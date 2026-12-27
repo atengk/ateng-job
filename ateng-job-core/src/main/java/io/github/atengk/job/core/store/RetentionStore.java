@@ -1,0 +1,63 @@
+package io.github.atengk.job.core.store;
+
+/**
+ * 低冲击小批量 Retention 过期数据清理存储接口。
+ *
+ * <p>实现方必须在 SQL 层二次限定终态/离线/非活跃条件，严禁误删活跃 {@code PENDING}/{@code RUNNING} 记录。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public interface RetentionStore {
+
+    /**
+     * 单批删除进入终态时间严格早于 {@code finishedBeforeMs} 的 {@code JobExecution} 记录。
+     *
+     * @param finishedBeforeMs 终态时间截止点（UTC 毫秒）
+     * @param batchSize        单批删除上限
+     * @return 实际删除行数
+     */
+    int deleteExpiredTerminalExecutions(long finishedBeforeMs, int batchSize);
+
+    /**
+     * 单批删除记录时间严格早于 {@code loggedBeforeMs} 且不归属活跃热表任务的日志记录。
+     *
+     * @param loggedBeforeMs 日志时间截止点（UTC 毫秒）
+     * @param batchSize      单批删除上限
+     * @return 实际删除行数
+     */
+    int deleteExpiredLogs(long loggedBeforeMs, int batchSize);
+
+    /**
+     * 单批删除状态为 {@code OFFLINE} 且最后心跳严格早于 {@code lastHeartbeatBeforeMs} 的节点记录。
+     *
+     * @param lastHeartbeatBeforeMs 最后心跳时间截止点（UTC 毫秒）
+     * @param batchSize             单批删除上限
+     * @return 实际删除行数
+     */
+    int deleteExpiredOfflineWorkerNodes(long lastHeartbeatBeforeMs, int batchSize);
+
+    /**
+     * 返回无副作用的空清理实现（供纯内存接缝测试与默认配置使用）。
+     *
+     * @return 空操作存储实现
+     */
+    static RetentionStore noop() {
+        return new RetentionStore() {
+            @Override
+            public int deleteExpiredTerminalExecutions(long finishedBeforeMs, int batchSize) {
+                return 0;
+            }
+
+            @Override
+            public int deleteExpiredLogs(long loggedBeforeMs, int batchSize) {
+                return 0;
+            }
+
+            @Override
+            public int deleteExpiredOfflineWorkerNodes(long lastHeartbeatBeforeMs, int batchSize) {
+                return 0;
+            }
+        };
+    }
+}

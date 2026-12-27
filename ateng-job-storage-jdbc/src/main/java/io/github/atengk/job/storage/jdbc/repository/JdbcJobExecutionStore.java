@@ -143,11 +143,16 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             WHERE id = ?
             """;
 
+    private static final String SELECT_ACTIVE_CANCEL_FLAG_SQL = """
+            SELECT cancel_requested FROM ateng_job_execution_active
+            WHERE id = ? AND status = 'RUNNING' AND version = ? AND lease_until <= ?
+            """;
+
     private static final String SWEEP_RECOVER_ACTIVE_SQL = """
             UPDATE ateng_job_execution_active
             SET status = 'PENDING', scheduled_at = ?, attempt = attempt + 1,
                 lease_owner = NULL, lease_until = NULL, version = version + 1
-            WHERE id = ? AND status = 'RUNNING' AND version = ? AND lease_until <= ?
+            WHERE id = ? AND status = 'RUNNING' AND version = ? AND lease_until <= ? AND cancel_requested = 0
             """;
 
     private static final String SWEEP_RECOVER_COLD_SQL = """
@@ -351,9 +356,6 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             return LeaseSweepResult.empty();
         }
         List<ExpiredLeaseCandidate> candidates = fetchExpiredCandidates(nowMs, batchSize);
-        if (candidates.isEmpty()) {
-            return LeaseSweepResult.empty();
-        }
 
         int recovered = 0;
         int failed = 0;
@@ -362,8 +364,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         List<ExecutionEvent> events = new ArrayList<>();
 
         for (ExpiredLeaseCandidate candidate : candidates) {
-            SweepOutcome outcome = processExpiredCandidate(candidate, nowMs);
-            switch (outcome) {
+            SweepBatchOutcome outcome = processExpiredCandidate(candidate, nowMs);
+            switch (outcome.type()) {
                 case RECOVERED -> {
                     recovered++;
                     wakeupGroups.add(candidate.workerGroup());
@@ -383,6 +385,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                             "LEASE_EXPIRED",
                             expiredMessage(candidate)
                     ));
+                    if (outcome.alertEvent() != null) {
+                        events.add(outcome.alertEvent());
+                    }
                 }
                 case CANCELLED -> {
                     cancelled++;
@@ -405,6 +410,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 }
             }
         }
+        // 每轮巡检末尾按热表 RUNNING 实况自愈校准漂移的 running_count，防止崩溃泄露或负值
+        JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider);
         return new LeaseSweepResult(recovered, failed, cancelled, Set.copyOf(wakeupGroups), List.copyOf(events));
     }
 
@@ -424,6 +431,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                         result.add(new ExpiredLeaseCandidate(
                                 rs.getString("id"),
                                 rs.getString("tenant_id"),
+                                rs.getString("definition_id"),
                                 rs.getString("definition_key"),
                                 rs.getString("worker_group"),
                                 rs.getString("handler_name"),
@@ -445,18 +453,28 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
     }
 
-    private SweepOutcome processExpiredCandidate(ExpiredLeaseCandidate candidate, long nowMs) {
+    private SweepBatchOutcome processExpiredCandidate(ExpiredLeaseCandidate candidate, long nowMs) {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                if (candidate.cancelRequested()) {
+                // 严格遵守锁序：definition -> active -> cold
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, candidate.definitionId());
+
+                // 在父定义锁保护下复核最新 cancel_requested，防止并发 CANCEL_PREVIOUS 置位后被误回拨重跑
+                Boolean latestCancelFlag = loadCancelFlagUnderLock(conn, candidate, nowMs);
+                if (latestCancelFlag == null) {
+                    conn.rollback();
+                    return SweepBatchOutcome.skipped();
+                }
+
+                if (latestCancelFlag) {
                     int deleted = deleteExpiredActive(conn, candidate, nowMs);
                     if (deleted != 1) {
                         conn.rollback();
-                        return SweepOutcome.SKIPPED;
+                        return SweepBatchOutcome.skipped();
                     }
                     try (PreparedStatement ps = conn.prepareStatement(SWEEP_CANCEL_COLD_SQL)) {
                         ps.setLong(1, nowMs);
@@ -464,9 +482,10 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                         ps.setString(3, candidate.id());
                         ps.executeUpdate();
                     }
+                    JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
                     JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
                     conn.commit();
-                    return SweepOutcome.CANCELLED;
+                    return new SweepBatchOutcome(SweepOutcome.CANCELLED, null);
                 }
 
                 if (candidate.failoverAttempts() < candidate.failoverMaxRetries()) {
@@ -480,7 +499,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                     }
                     if (recoveredRows != 1) {
                         conn.rollback();
-                        return SweepOutcome.SKIPPED;
+                        return SweepBatchOutcome.skipped();
                     }
                     try (PreparedStatement ps = conn.prepareStatement(SWEEP_RECOVER_COLD_SQL)) {
                         ps.setLong(1, nowMs);
@@ -489,25 +508,40 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                         ps.setString(4, candidate.id());
                         ps.executeUpdate();
                     }
+                    JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
                     conn.commit();
-                    return SweepOutcome.RECOVERED;
+                    return new SweepBatchOutcome(SweepOutcome.RECOVERED, null);
                 }
 
                 int deleted = deleteExpiredActive(conn, candidate, nowMs);
                 if (deleted != 1) {
                     conn.rollback();
-                    return SweepOutcome.SKIPPED;
+                    return SweepBatchOutcome.skipped();
                 }
+                String expiredMsg = expiredMessage(candidate);
                 try (PreparedStatement ps = conn.prepareStatement(SWEEP_FAIL_COLD_SQL)) {
                     ps.setLong(1, nowMs);
-                    ps.setString(2, expiredMessage(candidate));
+                    ps.setString(2, expiredMsg);
                     ps.setLong(3, nowMs);
                     ps.setString(4, candidate.id());
                     ps.executeUpdate();
                 }
+                JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
+                ExecutionEvent alertEvent = JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                        conn,
+                        new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                candidate.definitionId(),
+                                candidate.id(),
+                                candidate.attempt(),
+                                JobExecutionStatus.FAILED,
+                                nowMs,
+                                "LEASE_EXPIRED",
+                                expiredMsg
+                        )
+                ).orElse(null);
                 JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
                 conn.commit();
-                return SweepOutcome.FAILED;
+                return new SweepBatchOutcome(SweepOutcome.FAILED, alertEvent);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("处理过期租约失败: " + candidate.id(), e);
@@ -518,6 +552,21 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
             connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private Boolean loadCancelFlagUnderLock(Connection conn, ExpiredLeaseCandidate candidate, long nowMs)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_CANCEL_FLAG_SQL)) {
+            ps.setString(1, candidate.id());
+            ps.setLong(2, candidate.version());
+            ps.setLong(3, nowMs);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                return rs.getInt("cancel_requested") == 1;
+            }
         }
     }
 
@@ -765,6 +814,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     private record ExpiredLeaseCandidate(
             String id,
             String tenantId,
+            String definitionId,
             String definitionKey,
             String workerGroup,
             String handlerName,
@@ -775,6 +825,12 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             int failoverAttempts,
             int failoverMaxRetries
     ) {
+    }
+
+    private record SweepBatchOutcome(SweepOutcome type, ExecutionEvent alertEvent) {
+        static SweepBatchOutcome skipped() {
+            return new SweepBatchOutcome(SweepOutcome.SKIPPED, null);
+        }
     }
 
     private enum SweepOutcome {

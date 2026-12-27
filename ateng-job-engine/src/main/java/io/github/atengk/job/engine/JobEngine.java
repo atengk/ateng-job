@@ -6,7 +6,9 @@ import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.handler.JobHandlerRegistry;
 import io.github.atengk.job.core.id.UuidV7Generator;
+import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
@@ -21,6 +23,7 @@ import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.NodeRole;
+import io.github.atengk.job.core.model.RetentionCleanupResult;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.schedule.RetryBackoffCalculator;
@@ -33,6 +36,7 @@ import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,7 +78,6 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class JobEngine implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(JobEngine.class);
-    private static final long DEFAULT_ALERT_COOLDOWN_MS = 300_000L;
     private static final long TIMEOUT_WATCHDOG_TICK_MS = 100L;
 
     private final Clock clock;
@@ -84,6 +87,7 @@ public final class JobEngine implements AutoCloseable {
     private final JobDefinitionStore definitionStore;
     private final JobExecutionStore executionStore;
     private final WorkerNodeStore workerNodeStore;
+    private final RetentionStore retentionStore;
     private final ExecutionTransport executionTransport;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
@@ -120,6 +124,7 @@ public final class JobEngine implements AutoCloseable {
         this.definitionStore = Objects.requireNonNull(builder.definitionStore, "definitionStore 不能为空");
         this.executionStore = Objects.requireNonNull(builder.executionStore, "executionStore 不能为空");
         this.workerNodeStore = builder.workerNodeStore != null ? builder.workerNodeStore : WorkerNodeStore.noop();
+        this.retentionStore = builder.retentionStore != null ? builder.retentionStore : RetentionStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
         JobLogStore logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
@@ -322,6 +327,76 @@ public final class JobEngine implements AutoCloseable {
     }
 
     /**
+     * 立即执行一轮低冲击小批量 Retention 清理（依次清理超期终态执行、非活跃旧日志与超期离线节点）。
+     *
+     * @return 本轮删除统计
+     */
+    public RetentionCleanupResult runRetentionCleanupOnce() {
+        long nowMs = clock.millis();
+        int batchSize = config.retentionBatchSize();
+        long pauseMs = config.retentionBatchPause().toMillis();
+
+        int[] execStats = cleanupInBatches(
+                () -> retentionStore.deleteExpiredTerminalExecutions(
+                        nowMs - config.executionRetention().toMillis(), batchSize),
+                batchSize,
+                pauseMs);
+        int[] logStats = cleanupInBatches(
+                () -> retentionStore.deleteExpiredLogs(
+                        nowMs - config.logRetention().toMillis(), batchSize),
+                batchSize,
+                pauseMs);
+        int[] nodeStats = cleanupInBatches(
+                () -> retentionStore.deleteExpiredOfflineWorkerNodes(
+                        nowMs - config.offlineNodeRetention().toMillis(), batchSize),
+                batchSize,
+                pauseMs);
+
+        return new RetentionCleanupResult(
+                execStats[0],
+                logStats[0],
+                nodeStats[0],
+                execStats[1] + logStats[1] + nodeStats[1]
+        );
+    }
+
+    private int[] cleanupInBatches(java.util.function.IntSupplier batchAction, int batchSize, long pauseMs) {
+        int totalDeleted = 0;
+        int batches = 0;
+        while (!started.get() || running.get()) {
+            int deleted = batchAction.getAsInt();
+            if (deleted <= 0) {
+                break;
+            }
+            totalDeleted += deleted;
+            batches++;
+            if (deleted < batchSize) {
+                break;
+            }
+            if (pauseMs > 0L && !awaitRetentionPause(pauseMs)) {
+                break;
+            }
+        }
+        return new int[]{totalDeleted, batches};
+    }
+
+    private boolean awaitRetentionPause(long pauseMs) {
+        schedulerLock.lock();
+        try {
+            if (started.get() && !running.get()) {
+                return false;
+            }
+            schedulerStopCondition.await(pauseMs, TimeUnit.MILLISECONDS);
+            return !started.get() || running.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            schedulerLock.unlock();
+        }
+    }
+
+    /**
      * 立即按 {@code workerOfflineThreshold} 判定并标记离线 {@code WorkerNode}。
      *
      * @return 本次转为 {@code OFFLINE} 的节点数量
@@ -358,17 +433,19 @@ public final class JobEngine implements AutoCloseable {
                         : null;
                 Long nextLastFireAt = decision.dispatch() ? decision.scheduledAt() : definition.lastFireAt();
 
-                boolean advanced = definitionStore.advanceSchedule(
-                        definition.id(),
-                        definition.version(),
+                AdvanceScheduleResult result = definitionStore.advanceScheduleWithPolicy(
+                        definition,
                         decision.nextFireAt(),
                         nextLastFireAt,
                         nowMs,
                         executionToDispatch
                 );
-                if (advanced) {
+                if (result.advanced()) {
                     advancedCount++;
-                    if (executionToDispatch != null) {
+                    for (ExecutionEvent event : result.events()) {
+                        emitEvent(event);
+                    }
+                    if (result.dispatched()) {
                         wakeupNotifier.notifyDue(definition.workerGroup());
                     }
                 }
@@ -458,7 +535,7 @@ public final class JobEngine implements AutoCloseable {
                     handler.misfirePolicy(),
                     handler.misfireThresholdMs(),
                     handler.maxConcurrency(),
-                    0,
+                    handler.maxQueueSize(),
                     0,
                     handler.maxRetries(),
                     handler.retryBackoffMs(),
@@ -468,8 +545,8 @@ public final class JobEngine implements AutoCloseable {
                     initialNextFireAt,
                     null,
                     0,
-                    1,
-                    DEFAULT_ALERT_COOLDOWN_MS,
+                    handler.alertFailureThreshold(),
+                    handler.alertCooldownMs(),
                     null,
                     0,
                     null,
@@ -520,8 +597,10 @@ public final class JobEngine implements AutoCloseable {
     private void runSchedulerLoop() {
         long scanIntervalMs = config.schedulerScanInterval().toMillis();
         long sweepIntervalNanos = config.leaseSweepInterval().toNanos();
-        // 后台周期节拍采用真实单调 nanoTime，避免测试期推进 Clock 时误触发租约过期扫描
+        long retentionIntervalNanos = config.retentionInterval().toNanos();
+        // 后台周期节拍采用真实单调 nanoTime，避免测试期推进 Clock 时误触发租约过期扫描或 Retention
         long nextSweepNano = System.nanoTime() + sweepIntervalNanos;
+        long nextRetentionNano = System.nanoTime() + retentionIntervalNanos;
         while (running.get()) {
             try {
                 scanDueDefinitionsOnce();
@@ -541,8 +620,22 @@ public final class JobEngine implements AutoCloseable {
                     log.error("ateng-job 节点离线判定异常: nodeId={}", config.nodeId(), e);
                 }
             }
+            if (config.retentionEnabled() && System.nanoTime() - nextRetentionNano >= 0L) {
+                nextRetentionNano = System.nanoTime() + retentionIntervalNanos;
+                try {
+                    runRetentionCleanupOnce();
+                } catch (Exception e) {
+                    log.error("ateng-job Retention 自动清理异常: nodeId={}", config.nodeId(), e);
+                }
+            }
             long remainingSweepMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(nextSweepNano - System.nanoTime()));
-            awaitSchedulerInterval(Math.min(scanIntervalMs, remainingSweepMs));
+            long sleepMs = Math.min(scanIntervalMs, remainingSweepMs);
+            if (config.retentionEnabled()) {
+                long remainingRetentionMs = Math.max(
+                        1L, TimeUnit.NANOSECONDS.toMillis(nextRetentionNano - System.nanoTime()));
+                sleepMs = Math.min(sleepMs, remainingRetentionMs);
+            }
+            awaitSchedulerInterval(sleepMs);
         }
     }
 
@@ -847,6 +940,9 @@ public final class JobEngine implements AutoCloseable {
                 ));
                 if (rescheduled) {
                     wakeupNotifier.notifyDue(execution.workerGroup());
+                } else if (!inFlight.leaseLost.get()) {
+                    // 若仍持有租约但 retry 被 cancel_requested=0 拒绝，直接按协作取消收口（失权场景会被 complete Fencing 拦截）
+                    completeAsCancelled(execution, finishedAt, "CANCELLED", "重试前检测到取消请求并已退出");
                 }
                 return;
             }
@@ -858,7 +954,7 @@ public final class JobEngine implements AutoCloseable {
     }
 
     private void completeAsSucceeded(ClaimedExecution execution, long finishedAt, String summary) {
-        boolean settled = executionTransport.complete(new ExecutionCompletion(
+        CompleteResult result = executionTransport.completeWithEvents(new ExecutionCompletion(
                 execution.id(),
                 execution.leaseOwner(),
                 execution.attempt(),
@@ -869,7 +965,7 @@ public final class JobEngine implements AutoCloseable {
                 null,
                 null
         ));
-        if (settled) {
+        if (result.settled()) {
             emitEvent(new ExecutionEvent(
                     ExecutionEventType.EXECUTION_SUCCEEDED,
                     execution.id(),
@@ -883,6 +979,10 @@ public final class JobEngine implements AutoCloseable {
                     null,
                     null
             ));
+            for (ExecutionEvent followUp : result.followUpEvents()) {
+                emitEvent(followUp);
+            }
+            wakeupNotifier.notifyDue(execution.workerGroup());
         }
     }
 
@@ -891,7 +991,7 @@ public final class JobEngine implements AutoCloseable {
                                   String errorCode,
                                   String errorMessage,
                                   String errorStack) {
-        boolean settled = executionTransport.complete(new ExecutionCompletion(
+        CompleteResult result = executionTransport.completeWithEvents(new ExecutionCompletion(
                 execution.id(),
                 execution.leaseOwner(),
                 execution.attempt(),
@@ -902,7 +1002,7 @@ public final class JobEngine implements AutoCloseable {
                 errorMessage,
                 errorStack
         ));
-        if (settled) {
+        if (result.settled()) {
             emitEvent(new ExecutionEvent(
                     ExecutionEventType.EXECUTION_FAILED,
                     execution.id(),
@@ -916,6 +1016,10 @@ public final class JobEngine implements AutoCloseable {
                     errorCode,
                     errorMessage
             ));
+            for (ExecutionEvent followUp : result.followUpEvents()) {
+                emitEvent(followUp);
+            }
+            wakeupNotifier.notifyDue(execution.workerGroup());
         }
     }
 
@@ -923,7 +1027,7 @@ public final class JobEngine implements AutoCloseable {
                                      long finishedAt,
                                      String errorCode,
                                      String errorMessage) {
-        boolean settled = executionTransport.complete(new ExecutionCompletion(
+        CompleteResult result = executionTransport.completeWithEvents(new ExecutionCompletion(
                 execution.id(),
                 execution.leaseOwner(),
                 execution.attempt(),
@@ -934,7 +1038,7 @@ public final class JobEngine implements AutoCloseable {
                 errorMessage,
                 null
         ));
-        if (settled) {
+        if (result.settled()) {
             emitEvent(new ExecutionEvent(
                     ExecutionEventType.EXECUTION_CANCELLED,
                     execution.id(),
@@ -948,6 +1052,10 @@ public final class JobEngine implements AutoCloseable {
                     errorCode,
                     errorMessage
             ));
+            for (ExecutionEvent followUp : result.followUpEvents()) {
+                emitEvent(followUp);
+            }
+            wakeupNotifier.notifyDue(execution.workerGroup());
         }
     }
 
@@ -1150,6 +1258,7 @@ public final class JobEngine implements AutoCloseable {
         private JobDefinitionStore definitionStore;
         private JobExecutionStore executionStore;
         private WorkerNodeStore workerNodeStore = WorkerNodeStore.noop();
+        private RetentionStore retentionStore = RetentionStore.noop();
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier;
         private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
@@ -1184,6 +1293,11 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder workerNodeStore(WorkerNodeStore workerNodeStore) {
             this.workerNodeStore = workerNodeStore;
+            return this;
+        }
+
+        public Builder retentionStore(RetentionStore retentionStore) {
+            this.retentionStore = retentionStore;
             return this;
         }
 

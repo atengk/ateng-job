@@ -89,6 +89,33 @@ public interface JobHandler<P> {
         return 0;
     }
 
+    /**
+     * {@link OverlappingPolicy#QUEUE} 策略下允许的最大待执行排队数；{@code 0} 表示不限。
+     *
+     * @return 最大排队数
+     */
+    default int maxQueueSize() {
+        return 0;
+    }
+
+    /**
+     * 触发 {@code ALERT_TRIGGERED} 告警所需的连续失败次数阈值，默认 {@code 1}。
+     *
+     * @return 连续失败告警阈值
+     */
+    default int alertFailureThreshold() {
+        return 1;
+    }
+
+    /**
+     * 告警冷却窗口时长（单位：毫秒），默认 {@code 300_000L}（5 分钟）。
+     *
+     * @return 冷却窗口毫秒数
+     */
+    default long alertCooldownMs() {
+        return 300_000L;
+    }
+
     default int maxRetries() {
         return 0;
     }

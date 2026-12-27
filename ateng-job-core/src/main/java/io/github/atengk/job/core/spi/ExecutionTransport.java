@@ -1,6 +1,7 @@
 package io.github.atengk.job.core.spi;
 
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
@@ -62,6 +63,16 @@ public interface ExecutionTransport {
      * @return 实际完成结算返回 {@code true}；租约已失权被拒写时返回 {@code false}
      */
     boolean complete(ExecutionCompletion completion);
+
+    /**
+     * 上报执行终态并返回同事务判定的告警/恢复衍生事件。
+     *
+     * @param completion 终态结算载荷
+     * @return 结算结果与衍生旁路事件
+     */
+    default CompleteResult completeWithEvents(ExecutionCompletion completion) {
+        return complete(completion) ? CompleteResult.accepted() : CompleteResult.notSettled();
+    }
 
     /**
      * 上报业务异常退避重试；必须校验 {@code (leaseOwner, attempt)} Fencing 条件，
