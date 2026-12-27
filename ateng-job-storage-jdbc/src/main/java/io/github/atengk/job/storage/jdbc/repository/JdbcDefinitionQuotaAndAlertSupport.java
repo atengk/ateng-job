@@ -4,8 +4,8 @@ import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.JobExecutionStatus;
-import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.spi.ConnectionProvider;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -19,29 +19,39 @@ import java.util.Optional;
  * 共享的定义级 {@code running_count} 原子配额、自愈校准与集群持久化三阶防风暴告警辅助类。
  *
  * <p>所有多表写事务统一严格遵守锁序 {@code ateng_job_definition -> ateng_job_execution_active -> ateng_job_execution}，
- * 避免高并发认领、结算与租约回收之间出现 AB-BA 死锁。</p>
+ * 并通过单语句原子 {@code UPDATE ... WHERE} 配额扣占与可选 {@code FOR UPDATE} current read 消除
+ * MySQL/MariaDB {@code REPEATABLE READ} 旧快照并发超发与告警状态丢失。</p>
  *
  * @author Ateng
  * @since 2026-12-27
  */
 public final class JdbcDefinitionQuotaAndAlertSupport {
 
-    private static final String LOCK_DEF_SQL = """
+    private static final String LOCK_DEF_UPDATE_SQL = """
             UPDATE ateng_job_definition
             SET updated_at = updated_at
             WHERE id = ?
             """;
 
-    private static final String SELECT_DEF_QUOTA_SQL = """
-            SELECT overlapping_policy, max_concurrency, running_count
-            FROM ateng_job_definition
-            WHERE id = ?
+    private static final String LOCK_DEF_FOR_UPDATE_SQL = """
+            SELECT id FROM ateng_job_definition WHERE id = ? FOR UPDATE
             """;
 
-    private static final String INC_RUNNING_COUNT_SQL = """
+    private static final String EXISTS_DEF_SQL = """
+            SELECT 1 FROM ateng_job_definition WHERE id = ?
+            """;
+
+    /**
+     * 单语句原子配额扣占：所有 8 库均强制 current read，彻底杜绝 REPEATABLE READ 快照读导致并发超发。
+     */
+    private static final String ATOMIC_ACQUIRE_SLOT_SQL = """
             UPDATE ateng_job_definition
             SET running_count = running_count + 1
             WHERE id = ?
+              AND (
+                  (overlapping_policy = 'CONCURRENT' AND (max_concurrency <= 0 OR running_count < max_concurrency))
+                  OR (overlapping_policy <> 'CONCURRENT' AND running_count < 1)
+              )
             """;
 
     private static final String DEC_RUNNING_COUNT_SQL = """
@@ -50,7 +60,7 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
             WHERE id = ?
             """;
 
-    private static final String SELECT_ALERT_STATE_SQL = """
+    private static final String SELECT_ALERT_STATE_BASE_SQL = """
             SELECT tenant_id, definition_key, worker_group, handler_name,
                    consecutive_failures, alert_failure_threshold, alert_cooldown_ms,
                    last_alert_at, suppressed_alert_count
@@ -98,48 +108,61 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
      * @return 定义行存在返回 {@code true}
      */
     public static boolean lockDefinitionRow(Connection conn, String definitionId) throws SQLException {
+        return lockDefinitionRow(conn, definitionId, null);
+    }
+
+    /**
+     * 按目标方言先行锁定父定义行（支持行锁的数据库优先使用 {@code SELECT ... FOR UPDATE} 强制 current read）。
+     *
+     * @param conn         当前事务连接
+     * @param definitionId 目标定义 ID
+     * @param dialect      数据库方言，为 {@code null} 时使用通用 {@code UPDATE} 锁语句
+     * @return 定义行存在返回 {@code true}
+     */
+    public static boolean lockDefinitionRow(Connection conn, String definitionId, SqlDialect dialect)
+            throws SQLException {
         if (definitionId == null || definitionId.isBlank()) {
             return false;
         }
-        try (PreparedStatement ps = conn.prepareStatement(LOCK_DEF_SQL)) {
+        if (dialect != null && dialect.supportsSelectForUpdate()) {
+            try (PreparedStatement ps = conn.prepareStatement(LOCK_DEF_FOR_UPDATE_SQL)) {
+                ps.setString(1, definitionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next();
+                }
+            }
+        }
+        try (PreparedStatement ps = conn.prepareStatement(LOCK_DEF_UPDATE_SQL)) {
             ps.setString(1, definitionId);
             return ps.executeUpdate() == 1;
         }
     }
 
     /**
-     * 在当前事务内先锁父定义行，再按最新持久化 {@link OverlappingPolicy} 与 {@code max_concurrency}
-     * 尝试获取 1 个运行槽位。定义不存在时放行返回 {@code true}。
+     * 在当前事务内以单语句原子条件更新尝试获取 1 个运行槽位。定义不存在（孤儿执行）时放行返回 {@code true}。
      *
      * @param conn         当前事务连接
      * @param definitionId 目标定义 ID
      * @return 获得槽位返回 {@code true}；已满配额返回 {@code false}
      */
     public static boolean tryAcquireSlot(Connection conn, String definitionId) throws SQLException {
-        if (!lockDefinitionRow(conn, definitionId)) {
+        if (definitionId == null || definitionId.isBlank()) {
             return true;
         }
-        OverlappingPolicy policy;
-        int maxConcurrency;
-        int runningCount;
-        try (PreparedStatement ps = conn.prepareStatement(SELECT_DEF_QUOTA_SQL)) {
+        int updated;
+        try (PreparedStatement ps = conn.prepareStatement(ATOMIC_ACQUIRE_SLOT_SQL)) {
+            ps.setString(1, definitionId);
+            updated = ps.executeUpdate();
+        }
+        if (updated == 1) {
+            return true;
+        }
+        // 仅在原子更新返回 0 行时区分“配额已满”与“父定义已被删除”
+        try (PreparedStatement ps = conn.prepareStatement(EXISTS_DEF_SQL)) {
             ps.setString(1, definitionId);
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    return true;
-                }
-                policy = OverlappingPolicy.valueOf(rs.getString("overlapping_policy"));
-                maxConcurrency = rs.getInt("max_concurrency");
-                runningCount = rs.getInt("running_count");
+                return !rs.next();
             }
-        }
-        int limit = policy.effectiveConcurrencyLimit(maxConcurrency);
-        if (limit > 0 && runningCount >= limit) {
-            return false;
-        }
-        try (PreparedStatement ps = conn.prepareStatement(INC_RUNNING_COUNT_SQL)) {
-            ps.setString(1, definitionId);
-            return ps.executeUpdate() == 1;
         }
     }
 
@@ -162,16 +185,26 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
     /**
      * 在已锁定父定义行的事务内更新三阶防风暴告警状态并生成 {@code ALERT_TRIGGERED} / {@code ALERT_RECOVERED} 事件。
      *
-     * <p>{@code CANCELLED} 与 {@code DISCARDED} 绝不修改失败计数或触发告警；
-     * 冷却窗口内重复失败仅累加 {@code suppressed_alert_count}，窗口结束后首次失败携带该抑制计数触发告警；
-     * 告警态后的首次 {@code SUCCEEDED} 原子清零并发送 {@code ALERT_RECOVERED}。</p>
-     *
      * @param conn 当前事务连接（必须已通过 {@link #lockDefinitionRow} 锁定义行）
      * @param ctx  终态告警评估上下文
      * @return 需旁路发布的告警或恢复事件
      */
     public static Optional<ExecutionEvent> evaluateTerminalAlert(Connection conn, ExecutionAlertContext ctx)
             throws SQLException {
+        return evaluateTerminalAlert(conn, ctx, null);
+    }
+
+    /**
+     * 在已锁定父定义行的事务内更新三阶防风暴告警状态并生成 {@code ALERT_TRIGGERED} / {@code ALERT_RECOVERED} 事件。
+     *
+     * @param conn    当前事务连接（必须已通过 {@link #lockDefinitionRow} 锁定义行）
+     * @param ctx     终态告警评估上下文
+     * @param dialect 数据库方言，支持 {@code FOR UPDATE} 时确保读取最新已提交告警计数
+     * @return 需旁路发布的告警或恢复事件
+     */
+    public static Optional<ExecutionEvent> evaluateTerminalAlert(Connection conn,
+                                                                 ExecutionAlertContext ctx,
+                                                                 SqlDialect dialect) throws SQLException {
         if (ctx.terminalStatus() != JobExecutionStatus.FAILED
                 && ctx.terminalStatus() != JobExecutionStatus.SUCCEEDED) {
             return Optional.empty();
@@ -190,7 +223,11 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
         Long lastAlertAt;
         int suppressedCount;
 
-        try (PreparedStatement ps = conn.prepareStatement(SELECT_ALERT_STATE_SQL)) {
+        String selectSql = (dialect != null && dialect.supportsSelectForUpdate())
+                ? SELECT_ALERT_STATE_BASE_SQL + " FOR UPDATE"
+                : SELECT_ALERT_STATE_BASE_SQL;
+
+        try (PreparedStatement ps = conn.prepareStatement(selectSql)) {
             ps.setString(1, ctx.definitionId());
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
@@ -280,6 +317,17 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
      * @return 实际校准修正的定义数量
      */
     public static int reconcileRunningCounts(ConnectionProvider connectionProvider) {
+        return reconcileRunningCounts(connectionProvider, null);
+    }
+
+    /**
+     * 按热表 {@code RUNNING} 实况自愈校准全部漂移定义的 {@code running_count}（消除崩溃泄露或负值）。
+     *
+     * @param connectionProvider 连接提供器
+     * @param dialect            数据库方言
+     * @return 实际校准修正的定义数量
+     */
+    public static int reconcileRunningCounts(ConnectionProvider connectionProvider, SqlDialect dialect) {
         List<String> driftedIds = new ArrayList<>();
         Connection conn = null;
         try {
@@ -298,14 +346,16 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
 
         int reconciled = 0;
         for (String definitionId : driftedIds) {
-            if (reconcileSingleDefinition(connectionProvider, definitionId)) {
+            if (reconcileSingleDefinition(connectionProvider, definitionId, dialect)) {
                 reconciled++;
             }
         }
         return reconciled;
     }
 
-    private static boolean reconcileSingleDefinition(ConnectionProvider connectionProvider, String definitionId) {
+    private static boolean reconcileSingleDefinition(ConnectionProvider connectionProvider,
+                                                     String definitionId,
+                                                     SqlDialect dialect) {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
@@ -313,7 +363,7 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
             conn.setAutoCommit(false);
             try {
                 // 先锁定父定义行，再重数热表 RUNNING 行数，保证校准值与并发认领/结算线性一致
-                if (!lockDefinitionRow(conn, definitionId)) {
+                if (!lockDefinitionRow(conn, definitionId, dialect)) {
                     conn.rollback();
                     return false;
                 }

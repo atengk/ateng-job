@@ -26,6 +26,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Savepoint;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,7 +58,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             WHERE id = ?
             """;
 
-    private static final String SELECT_COLD_BY_DEF_SQL = """
+    private static final String SELECT_COLD_BY_DEF_BASE_SQL = """
             SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
                    trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
                    attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
@@ -67,7 +68,6 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             FROM ateng_job_execution
             WHERE tenant_id = ? AND definition_key = ?
             ORDER BY created_at ASC, id ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String EXISTS_ACTIVE_SQL = "SELECT 1 FROM ateng_job_execution_active WHERE id = ?";
@@ -113,7 +113,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             WHERE id = ? AND status = 'RUNNING'
             """;
 
-    private static final String SELECT_EXPIRED_LEASES_SQL = """
+    private static final String SELECT_EXPIRED_LEASES_BASE_SQL = """
             SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name,
                    a.attempt, a.lease_owner, a.cancel_requested, a.version,
                    e.failover_attempts, d.failover_max_retries
@@ -122,7 +122,6 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             LEFT JOIN ateng_job_definition d ON d.id = a.definition_id
             WHERE a.status = 'RUNNING' AND a.lease_until IS NOT NULL AND a.lease_until <= ?
             ORDER BY a.lease_until ASC, a.id ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String SWEEP_DELETE_EXPIRED_ACTIVE_SQL = """
@@ -165,6 +164,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
+    private final String selectColdByDefSql;
+    private final String selectExpiredLeasesSql;
+    private final String selectActiveByHashSql;
     private final TriggerScheduleCalculator scheduleCalculator;
 
     public JdbcJobExecutionStore(ConnectionProvider connectionProvider) {
@@ -178,6 +180,11 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     public JdbcJobExecutionStore(ConnectionProvider connectionProvider, SqlDialect dialect, JobJsonCodec jsonCodec) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        this.selectColdByDefSql = SELECT_COLD_BY_DEF_BASE_SQL + dialect.limitClause();
+        this.selectExpiredLeasesSql = SELECT_EXPIRED_LEASES_BASE_SQL + dialect.limitClause();
+        this.selectActiveByHashSql = dialect.supportsSelectForUpdate()
+                ? SELECT_ACTIVE_BY_HASH_SQL + " FOR UPDATE"
+                : SELECT_ACTIVE_BY_HASH_SQL;
         this.scheduleCalculator = new TriggerScheduleCalculator(
                 Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空"));
     }
@@ -332,7 +339,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
-            try (PreparedStatement ps = conn.prepareStatement(SELECT_COLD_BY_DEF_SQL)) {
+            try (PreparedStatement ps = conn.prepareStatement(selectColdByDefSql)) {
                 ps.setString(1, tenantId);
                 ps.setString(2, definitionKey);
                 ps.setInt(3, limit);
@@ -411,7 +418,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             }
         }
         // 每轮巡检末尾按热表 RUNNING 实况自愈校准漂移的 running_count，防止崩溃泄露或负值
-        JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider);
+        JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider, dialect);
         return new LeaseSweepResult(recovered, failed, cancelled, Set.copyOf(wakeupGroups), List.copyOf(events));
     }
 
@@ -420,7 +427,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
-            try (PreparedStatement ps = conn.prepareStatement(SELECT_EXPIRED_LEASES_SQL)) {
+            try (PreparedStatement ps = conn.prepareStatement(selectExpiredLeasesSql)) {
                 ps.setLong(1, nowMs);
                 ps.setInt(2, batchSize);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -461,7 +468,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             conn.setAutoCommit(false);
             try {
                 // 严格遵守锁序：definition -> active -> cold
-                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, candidate.definitionId());
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, candidate.definitionId(), dialect);
 
                 // 在父定义锁保护下复核最新 cancel_requested，防止并发 CANCEL_PREVIOUS 置位后被误回拨重跑
                 Boolean latestCancelFlag = loadCancelFlagUnderLock(conn, candidate, nowMs);
@@ -537,7 +544,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                 nowMs,
                                 "LEASE_EXPIRED",
                                 expiredMsg
-                        )
+                        ),
+                        dialect
                 ).orElse(null);
                 JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
                 conn.commit();
@@ -593,43 +601,60 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         // 无活跃 bizKey 时无需保存点与冲突回查，直接按“先热后冷”写入
         if (activeBizKeyHash == null) {
             JdbcExecutionWriter.insertActiveOnly(conn, execution, null);
-            JdbcExecutionWriter.insertColdOnly(conn, execution);
+            JdbcExecutionWriter.insertColdOnly(conn, execution, dialect);
             return new EnqueueOutcome(execution.id(), true);
         }
 
         SqlDialect.ActiveInsertConflictStrategy strategy = dialect.activeInsertConflictStrategy();
-        if (strategy != SqlDialect.ActiveInsertConflictStrategy.SAVEPOINT) {
-            throw new AtengJobException("当前方言冲突恢复策略尚未提供实现: " + dialect.name() + "/" + strategy);
-        }
 
         SQLException lastConflict = null;
         // 最多重试 5 轮，吸收“插入命中唯一冲突后、回查前原活跃行刚被终态删除”的高并发竞态
         for (int round = 0; round < MAX_CONFLICT_ROUNDS; round++) {
-            Savepoint sp = conn.setSavepoint();
             boolean inserted = false;
-            try {
-                int activeRows = JdbcExecutionWriter.insertActiveOnly(conn, execution, activeBizKeyHash);
-                inserted = (activeRows == 1);
-            } catch (SQLException ex) {
-                if (!dialect.isUniqueConstraintViolation(ex)) {
-                    rollbackToSavepointQuietly(conn, sp);
-                    throw ex;
+            if (strategy == SqlDialect.ActiveInsertConflictStrategy.ON_CONFLICT_DO_NOTHING) {
+                inserted = JdbcExecutionWriter.insertActiveOnConflictDoNothing(
+                        conn, execution, activeBizKeyHash) == 1;
+                if (inserted) {
+                    JdbcExecutionWriter.insertColdOnly(conn, execution, dialect);
+                    return new EnqueueOutcome(execution.id(), true);
                 }
-                // 仅回滚至当前保存点，确保外层业务 SQL 不受污染且冷表零孤儿写入
-                conn.rollback(sp);
-                lastConflict = ex;
-            }
-
-            if (inserted) {
+            } else if (strategy == SqlDialect.ActiveInsertConflictStrategy.INSERT_IGNORE) {
+                inserted = JdbcExecutionWriter.insertActiveIgnore(conn, execution, activeBizKeyHash) == 1;
+                if (inserted) {
+                    JdbcExecutionWriter.insertColdOnly(conn, execution, dialect);
+                    return new EnqueueOutcome(execution.id(), true);
+                }
+                // INSERT IGNORE 可能降级非唯一键错误（如 NOT NULL 1048 / 超长 1406）；须在回查清空告警前即时捕获
+                SQLException nonDuplicateWarning = readNonDuplicateInsertIgnoreWarning(conn);
+                if (nonDuplicateWarning != null) {
+                    throw nonDuplicateWarning;
+                }
+            } else {
+                Savepoint sp = conn.setSavepoint();
                 try {
-                    // 冷表写入成功后再释放保存点；若写冷表失败则回滚保存点，防止外层吞异常后遗留热表孤儿
-                    JdbcExecutionWriter.insertColdOnly(conn, execution);
-                } catch (SQLException | RuntimeException ex) {
-                    rollbackToSavepointQuietly(conn, sp);
-                    throw ex;
+                    int activeRows = JdbcExecutionWriter.insertActiveOnly(conn, execution, activeBizKeyHash);
+                    inserted = (activeRows == 1);
+                } catch (SQLException ex) {
+                    if (!dialect.isUniqueConstraintViolation(ex)) {
+                        rollbackToSavepointQuietly(conn, sp);
+                        throw ex;
+                    }
+                    // 仅回滚至当前保存点，确保外层业务 SQL 不受污染且冷表零孤儿写入
+                    conn.rollback(sp);
+                    lastConflict = ex;
                 }
-                releaseSavepointQuietly(conn, sp);
-                return new EnqueueOutcome(execution.id(), true);
+
+                if (inserted) {
+                    try {
+                        // 冷表写入成功后再释放保存点；若写冷表失败则回滚保存点，防止外层吞异常后遗留热表孤儿
+                        JdbcExecutionWriter.insertColdOnly(conn, execution, dialect);
+                    } catch (SQLException | RuntimeException ex) {
+                        rollbackToSavepointQuietly(conn, sp);
+                        throw ex;
+                    }
+                    releaseSavepointQuietly(conn, sp);
+                    return new EnqueueOutcome(execution.id(), true);
+                }
             }
 
             Optional<ActiveRow> existingOpt = findActiveByHash(conn, activeBizKeyHash);
@@ -678,7 +703,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         int coldUpdated;
         try (PreparedStatement ps = conn.prepareStatement(RESCHEDULE_COLD_SQL)) {
             ps.setLong(1, replacement.scheduledAt());
-            JdbcSupport.setNullableString(ps, 2, replacement.paramsSnapshot());
+            JdbcSupport.setNullableClob(ps, 2, replacement.paramsSnapshot(), dialect.clobSqlType());
             ps.setLong(3, replacement.updatedAt());
             ps.setString(4, existingId);
             coldUpdated = ps.executeUpdate();
@@ -687,6 +712,26 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             throw new AtengJobException("重排 PENDING 执行实例时冷表未同步更新: " + existingId);
         }
         return true;
+    }
+
+    /**
+     * 读取 MySQL/MariaDB {@code INSERT IGNORE} 产生的告警；若命中非唯一键冲突（如 1048/1406/1364）则立即返回异常，
+     * 避免错误被静默吞掉后空转 5 轮误报为并发冲突未收敛。
+     */
+    private static SQLException readNonDuplicateInsertIgnoreWarning(Connection conn) throws SQLException {
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SHOW WARNINGS")) {
+            while (rs.next()) {
+                String level = rs.getString(1);
+                int code = rs.getInt(2);
+                String message = rs.getString(3);
+                if (code == 1062 || code == 1022 || "Note".equalsIgnoreCase(level)) {
+                    continue;
+                }
+                return new SQLException("INSERT IGNORE 执行被数据库拒绝（code=" + code + "）: " + message, null, code);
+            }
+            return null;
+        }
     }
 
     private CancelResult doCancelByHash(Connection conn, String activeBizKeyHash, long nowMs) throws SQLException {
@@ -752,7 +797,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     }
 
     private Optional<ActiveRow> findActiveByHash(Connection conn, String activeBizKeyHash) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_BY_HASH_SQL)) {
+        try (PreparedStatement ps = conn.prepareStatement(selectActiveByHashSql)) {
             ps.setString(1, activeBizKeyHash);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {

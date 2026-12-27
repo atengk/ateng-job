@@ -219,6 +219,7 @@ class GovernanceAndRetentionIntegrationTest {
 
         JobEngineConfig config = JobEngineConfig.builder()
                 .nodeId("node-skip-queue")
+                .schedulerEnabled(false)
                 .schedulerScanInterval(Duration.ofHours(1))
                 .retentionEnabled(false)
                 .pollMinBackoff(Duration.ofMillis(20))
@@ -333,6 +334,7 @@ class GovernanceAndRetentionIntegrationTest {
 
         JobEngineConfig config = JobEngineConfig.builder()
                 .nodeId("node-cancel-prev")
+                .schedulerEnabled(false)
                 .schedulerScanInterval(Duration.ofHours(1))
                 .retentionEnabled(false)
                 .pollMinBackoff(Duration.ofMillis(20))
@@ -886,6 +888,7 @@ class GovernanceAndRetentionIntegrationTest {
         ScheduleWakeupNotifier sharedWakeup = new InMemoryScheduleWakeupNotifier();
         JobEngineConfig nodeACfg = JobEngineConfig.builder()
                 .nodeId("edge-node-a")
+                .schedulerEnabled(false)
                 .schedulerScanInterval(Duration.ofHours(1))
                 .retentionEnabled(false)
                 .pollMinBackoff(Duration.ofMillis(20))

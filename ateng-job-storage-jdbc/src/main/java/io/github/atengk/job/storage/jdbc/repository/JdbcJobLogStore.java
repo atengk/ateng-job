@@ -7,6 +7,8 @@ import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.LogTailListener;
+import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,20 +98,18 @@ public final class JdbcJobLogStore implements JobLogStore {
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """;
 
-    private static final String QUERY_LOGS_SQL = """
+    private static final String QUERY_LOGS_BASE_SQL = """
             SELECT execution_id, attempt, seq, tenant_id, level, logged_at, message
             FROM ateng_job_execution_log
             WHERE execution_id = ? AND attempt = ? AND seq > ?
             ORDER BY seq ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
-    private static final String QUERY_TAIL_LOGS_SQL = """
+    private static final String QUERY_TAIL_LOGS_BASE_SQL = """
             SELECT execution_id, attempt, seq, tenant_id, level, logged_at, message
             FROM ateng_job_execution_log
             WHERE execution_id = ? AND (attempt > ? OR (attempt = ? AND seq > ?))
             ORDER BY attempt ASC, seq ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String QUERY_EXECUTION_STATUS_SQL = """
@@ -117,6 +117,9 @@ public final class JdbcJobLogStore implements JobLogStore {
             """;
 
     private final ConnectionProvider connectionProvider;
+    private final SqlDialect dialect;
+    private final String queryLogsSql;
+    private final String queryTailLogsSql;
     private final int maxLinesPerExecution;
     private final Duration tailPollInterval;
     private final int tailBatchSize;
@@ -127,14 +130,30 @@ public final class JdbcJobLogStore implements JobLogStore {
     }
 
     public JdbcJobLogStore(ConnectionProvider connectionProvider, int maxLinesPerExecution) {
-        this(connectionProvider, maxLinesPerExecution, DEFAULT_TAIL_POLL_INTERVAL, DEFAULT_TAIL_BATCH_SIZE);
+        this(connectionProvider, DialectDetector.detect(connectionProvider),
+                maxLinesPerExecution, DEFAULT_TAIL_POLL_INTERVAL, DEFAULT_TAIL_BATCH_SIZE);
+    }
+
+    public JdbcJobLogStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
+        this(connectionProvider, dialect,
+                JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION, DEFAULT_TAIL_POLL_INTERVAL, DEFAULT_TAIL_BATCH_SIZE);
+    }
+
+    public JdbcJobLogStore(ConnectionProvider connectionProvider, SqlDialect dialect, int maxLinesPerExecution) {
+        this(connectionProvider, dialect,
+                maxLinesPerExecution, DEFAULT_TAIL_POLL_INTERVAL, DEFAULT_TAIL_BATCH_SIZE);
     }
 
     private JdbcJobLogStore(ConnectionProvider connectionProvider,
+                            SqlDialect dialect,
                             int maxLinesPerExecution,
                             Duration tailPollInterval,
                             int tailBatchSize) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
+        this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        String limit = dialect.limitClause();
+        this.queryLogsSql = QUERY_LOGS_BASE_SQL + limit;
+        this.queryTailLogsSql = QUERY_TAIL_LOGS_BASE_SQL + limit;
         if (maxLinesPerExecution <= 0) {
             throw new IllegalArgumentException("maxLinesPerExecution 必须大于 0");
         }
@@ -224,7 +243,8 @@ public final class JdbcJobLogStore implements JobLogStore {
                             ps.setString(4, entry.tenantId());
                             ps.setString(5, entry.level().name());
                             ps.setLong(6, entry.loggedAt());
-                            ps.setString(7, entry.message() == null ? "" : entry.message());
+                            JdbcSupport.setNullableClob(
+                                    ps, 7, entry.message() == null ? "" : entry.message(), dialect.clobSqlType());
                             ps.addBatch();
                         }
                         ps.executeBatch();
@@ -403,7 +423,7 @@ public final class JdbcJobLogStore implements JobLogStore {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
-            try (PreparedStatement ps = conn.prepareStatement(QUERY_LOGS_SQL)) {
+            try (PreparedStatement ps = conn.prepareStatement(queryLogsSql)) {
                 ps.setString(1, executionId);
                 ps.setInt(2, attempt);
                 ps.setLong(3, afterSeq);
@@ -441,7 +461,7 @@ public final class JdbcJobLogStore implements JobLogStore {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
-            try (PreparedStatement ps = conn.prepareStatement(QUERY_TAIL_LOGS_SQL)) {
+            try (PreparedStatement ps = conn.prepareStatement(queryTailLogsSql)) {
                 ps.setString(1, executionId);
                 ps.setInt(2, afterAttempt);
                 ps.setInt(3, afterAttempt);
@@ -637,12 +657,18 @@ public final class JdbcJobLogStore implements JobLogStore {
     public static final class Builder {
 
         private final ConnectionProvider connectionProvider;
+        private SqlDialect dialect;
         private int maxLinesPerExecution = JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION;
         private Duration tailPollInterval = DEFAULT_TAIL_POLL_INTERVAL;
         private int tailBatchSize = DEFAULT_TAIL_BATCH_SIZE;
 
         private Builder(ConnectionProvider connectionProvider) {
             this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
+        }
+
+        public Builder dialect(SqlDialect dialect) {
+            this.dialect = dialect;
+            return this;
         }
 
         public Builder maxLinesPerExecution(int maxLinesPerExecution) {
@@ -661,7 +687,9 @@ public final class JdbcJobLogStore implements JobLogStore {
         }
 
         public JdbcJobLogStore build() {
-            return new JdbcJobLogStore(connectionProvider, maxLinesPerExecution, tailPollInterval, tailBatchSize);
+            SqlDialect resolved = this.dialect != null ? this.dialect : DialectDetector.detect(connectionProvider);
+            return new JdbcJobLogStore(
+                    connectionProvider, resolved, maxLinesPerExecution, tailPollInterval, tailBatchSize);
         }
     }
 }

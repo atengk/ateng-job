@@ -27,76 +27,160 @@ import java.util.Objects;
 /**
  * 轻量幂等纯 JDBC 表结构迁移器，零 Flyway/Liquibase 依赖。
  *
- * <p>依托数据库 {@code ateng_job_schema_version} 主键原子占位行
- * （{@code success = 0 -> DDL -> success = 1}）保障多节点与多线程并发启动零冲突，
- * 并基于 SHA-256 校验和检测已应用脚本是否被篡改。全流程无 {@code synchronized}，原生兼容虚拟线程。</p>
+ * <p>按 {@link SqlDialect} 自动加载对应方言版本化 DDL，依托数据库 {@code ateng_job_schema_version}
+ * 主键原子占位行（{@code success = 0 -> DDL -> success = 1}）保障多节点并发启动零冲突，
+ * 并基于 SHA-256 校验和检测已应用脚本是否被篡改。支持 {@code ateng.job.schema.auto-migrate=false}
+ * 彻底关闭启动期自动 DDL（配合 {@link SchemaDdlExporter} 交付 DBA 审批执行）。</p>
  *
  * @author Ateng
  * @since 2026-12-27
  */
 public final class JdbcSchemaMigrator {
 
+    static final String V001_VERSION = "V001";
+    static final String V001_DESCRIPTION = "初始化 ateng-job M1 六张热冷核心表与预留列";
+
     private static final Logger log = LoggerFactory.getLogger(JdbcSchemaMigrator.class);
     private static final HexFormat HEX = HexFormat.of();
     private static final long WAIT_TIMEOUT_MS = 30_000L;
     private static final long POLL_INTERVAL_MS = 50L;
 
-    private static final String CREATE_VERSION_TABLE_SQL = """
-            CREATE TABLE IF NOT EXISTS ateng_job_schema_version (
-                version      VARCHAR(32)  NOT NULL,
-                description  VARCHAR(255) NOT NULL,
-                checksum     VARCHAR(64)  NOT NULL,
-                installed_at BIGINT       NOT NULL,
-                execution_ms BIGINT       NOT NULL,
-                success      SMALLINT     NOT NULL,
-                PRIMARY KEY (version)
-            )
-            """;
-
-    private static final List<MigrationScript> SCRIPTS = List.of(
-            new MigrationScript(
-                    "V001",
-                    "初始化 ateng-job M1 六张热冷核心表与预留列",
-                    "io/github/atengk/job/storage/jdbc/migration/V001__init_ateng_job_schema.sql"
-            )
+    private static final List<MigrationMeta> MIGRATIONS = List.of(
+            new MigrationMeta(V001_VERSION, V001_DESCRIPTION)
     );
 
     private final ConnectionProvider connectionProvider;
-    private final SqlDialect dialect;
+    private final SqlDialect explicitDialect;
     private final Clock clock;
+    private final SchemaMigrationConfig config;
 
     public JdbcSchemaMigrator(ConnectionProvider connectionProvider, Clock clock) {
-        this(connectionProvider, DialectDetector.detect(connectionProvider), clock);
+        this(connectionProvider, null, clock, SchemaMigrationConfig.fromSystemProperties());
     }
 
     public JdbcSchemaMigrator(ConnectionProvider connectionProvider, SqlDialect dialect, Clock clock) {
+        this(connectionProvider, Objects.requireNonNull(dialect, "dialect 不能为空"),
+                clock, SchemaMigrationConfig.fromSystemProperties());
+    }
+
+    public JdbcSchemaMigrator(ConnectionProvider connectionProvider,
+                              Clock clock,
+                              SchemaMigrationConfig config) {
+        this(connectionProvider, null, clock, config);
+    }
+
+    public JdbcSchemaMigrator(ConnectionProvider connectionProvider,
+                              SqlDialect dialect,
+                              Clock clock,
+                              SchemaMigrationConfig config) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
-        this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        this.explicitDialect = dialect;
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
+        this.config = Objects.requireNonNull(config, "config 不能为空");
     }
 
     /**
      * 幂等执行全部待应用迁移脚本并校验已应用脚本 SHA-256 校验和。
+     *
+     * <p>当 {@link SchemaMigrationConfig#autoMigrate()} 为 {@code false} 时直接跳过并返回，
+     * 绝不获取数据库连接或执行任何 DDL 语句。</p>
      */
     public void migrate() {
-        ensureVersionTable();
-        for (MigrationScript script : SCRIPTS) {
-            String sql = loadScript(script.resourcePath());
-            String checksum = sha256(sql);
-            applyScript(script, sql, checksum);
+        if (!config.autoMigrate()) {
+            log.info("ateng-job 已禁用自动建表迁移（{}=false），跳过启动期 DDL 执行",
+                    SchemaMigrationConfig.PROPERTY_AUTO_MIGRATE);
+            return;
         }
+        SqlDialect dialect = this.explicitDialect != null
+                ? this.explicitDialect
+                : DialectDetector.detect(connectionProvider);
+        ensureVersionTable(dialect);
+        for (MigrationMeta meta : MIGRATIONS) {
+            String sql = loadScript(dialect, meta.version());
+            String checksum = sha256(sql);
+            applyScript(dialect, meta, sql, checksum);
+        }
+    }
+
+    /**
+     * 返回当前全部内置迁移版本清单（供 {@link SchemaDdlExporter} 复用）。
+     *
+     * @return 不可变迁移元信息列表
+     */
+    static List<MigrationMeta> migrations() {
+        return MIGRATIONS;
+    }
+
+    /**
+     * 读取指定方言与版本号对应的原始 DDL 脚本文本（UTF-8）。
+     *
+     * @param dialect 数据库方言
+     * @param version 版本号，如 {@code V001}
+     * @return DDL 脚本全文
+     */
+    public static String loadScript(SqlDialect dialect, String version) {
+        Objects.requireNonNull(dialect, "dialect 不能为空");
+        String resourcePath = dialect.ddlResourcePath(version);
+        ClassLoader cl = JdbcSchemaMigrator.class.getClassLoader();
+        try (InputStream in = cl.getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                throw new SchemaMigrationException("未找到方言迁移脚本资源: " + resourcePath);
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new SchemaMigrationException("读取迁移脚本失败: " + resourcePath, e);
+        }
+    }
+
+    /**
+     * 计算指定方言版本脚本的 SHA-256 十六进制校验和（与运行期账本校验完全一致）。
+     *
+     * @param dialect 数据库方言
+     * @param version 版本号，如 {@code V001}
+     * @return 64 位小写十六进制 SHA-256
+     */
+    public static String computeChecksum(SqlDialect dialect, String version) {
+        return sha256(loadScript(dialect, version));
+    }
+
+    /**
+     * 将 DDL 脚本拆分为独立的单条 SQL 语句（跳过空行与 {@code --} 注释行）。
+     *
+     * @param sql DDL 脚本全文
+     * @return 去除了尾部分号的单条 SQL 列表
+     */
+    static List<String> splitStatements(String sql) {
+        List<String> statements = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        for (String line : sql.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("--")) {
+                continue;
+            }
+            current.append(line).append('\n');
+            if (trimmed.endsWith(";")) {
+                String stmt = current.toString().trim();
+                statements.add(stmt.substring(0, stmt.length() - 1).trim());
+                current.setLength(0);
+            }
+        }
+        String tail = current.toString().trim();
+        if (!tail.isEmpty()) {
+            statements.add(tail);
+        }
+        return statements;
     }
 
     // ===== 1. 版本账本初始化与脚本应用 =====
 
-    private void ensureVersionTable() {
+    private void ensureVersionTable(SqlDialect dialect) {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(true);
             try (Statement stmt = conn.createStatement()) {
-                stmt.execute(CREATE_VERSION_TABLE_SQL);
+                stmt.execute(dialect.createSchemaVersionTableSql());
             } catch (SQLException e) {
                 if (!dialect.isTableAlreadyExists(e)) {
                     throw new SchemaMigrationException("创建 ateng_job_schema_version 版本账本失败", e);
@@ -111,20 +195,20 @@ public final class JdbcSchemaMigrator {
         }
     }
 
-    private void applyScript(MigrationScript script, String sql, String checksum) {
-        VersionRow existing = findVersionRow(script.version());
+    private void applyScript(SqlDialect dialect, MigrationMeta meta, String sql, String checksum) {
+        VersionRow existing = findVersionRow(meta.version());
         if (existing != null) {
             if (existing.success() == 1) {
-                verifyChecksum(script.version(), checksum, existing.checksum());
+                verifyChecksum(meta.version(), checksum, existing.checksum());
                 return;
             }
-            waitForConcurrentMigration(script.version(), checksum);
+            waitForConcurrentMigration(meta.version(), checksum);
             return;
         }
 
         // 先独立提交占位行，依托主键唯一性在多节点/多线程并发启动时直接由数据库裁决唯一执行方
-        if (!tryClaimMigration(script, checksum)) {
-            waitForConcurrentMigration(script.version(), checksum);
+        if (!tryClaimMigration(dialect, meta, checksum)) {
+            waitForConcurrentMigration(meta.version(), checksum);
             return;
         }
 
@@ -138,21 +222,26 @@ public final class JdbcSchemaMigrator {
                 for (String statement : splitStatements(sql)) {
                     try (Statement stmt = conn.createStatement()) {
                         stmt.execute(statement);
+                    } catch (SQLException e) {
+                        if (dialect.isTableAlreadyExists(e) || dialect.isIndexAlreadyExists(e)) {
+                            continue;
+                        }
+                        throw e;
                     }
                 }
                 long elapsedMs = Math.max(0L, clock.millis() - startMs);
-                markMigrationSucceeded(conn, script.version(), elapsedMs);
+                markMigrationSucceeded(conn, meta.version(), elapsedMs);
                 log.info("ateng-job 数据库迁移完成: version={}, dialect={}, cost={}ms",
-                        script.version(), dialect.name(), elapsedMs);
+                        meta.version(), dialect.name(), elapsedMs);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
-            deleteFailedPlaceholder(script.version());
-            throw new SchemaMigrationException("执行迁移脚本失败: " + script.version(), e);
+            deleteFailedPlaceholder(meta.version());
+            throw new SchemaMigrationException("执行迁移脚本失败: " + meta.version(), e);
         } catch (RuntimeException | Error e) {
             // 防止非 SQL 异常或严重错误在账本中遗留 success=0 僵尸占位行
-            deleteFailedPlaceholder(script.version());
+            deleteFailedPlaceholder(meta.version());
             throw e;
         } finally {
             connectionProvider.releaseConnection(conn);
@@ -182,7 +271,7 @@ public final class JdbcSchemaMigrator {
         }
     }
 
-    private boolean tryClaimMigration(MigrationScript script, String checksum) {
+    private boolean tryClaimMigration(SqlDialect dialect, MigrationMeta meta, String checksum) {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
@@ -191,8 +280,8 @@ public final class JdbcSchemaMigrator {
             try (PreparedStatement ps = conn.prepareStatement(
                     "INSERT INTO ateng_job_schema_version (version, description, checksum, installed_at, execution_ms, success) "
                             + "VALUES (?, ?, ?, ?, 0, 0)")) {
-                ps.setString(1, script.version());
-                ps.setString(2, script.description());
+                ps.setString(1, meta.version());
+                ps.setString(2, meta.description());
                 ps.setString(3, checksum);
                 ps.setLong(4, clock.millis());
                 ps.executeUpdate();
@@ -203,12 +292,12 @@ public final class JdbcSchemaMigrator {
                 if (dialect.isUniqueConstraintViolation(e)) {
                     return false;
                 }
-                throw new SchemaMigrationException("写入迁移占位记录失败: " + script.version(), e);
+                throw new SchemaMigrationException("写入迁移占位记录失败: " + meta.version(), e);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
-            throw new SchemaMigrationException("获取数据库连接抢占迁移锁失败: " + script.version(), e);
+            throw new SchemaMigrationException("获取数据库连接抢占迁移锁失败: " + meta.version(), e);
         } finally {
             connectionProvider.releaseConnection(conn);
         }
@@ -243,7 +332,7 @@ public final class JdbcSchemaMigrator {
         }
     }
 
-    // ===== 3. 校验和与脚本解析 =====
+    // ===== 3. 校验和与等待 =====
 
     private void waitForConcurrentMigration(String version, String expectedChecksum) {
         long deadline = System.nanoTime() + WAIT_TIMEOUT_MS * 1_000_000L;
@@ -273,41 +362,7 @@ public final class JdbcSchemaMigrator {
         }
     }
 
-    private static String loadScript(String resourcePath) {
-        ClassLoader cl = JdbcSchemaMigrator.class.getClassLoader();
-        try (InputStream in = cl.getResourceAsStream(resourcePath)) {
-            if (in == null) {
-                throw new SchemaMigrationException("未找到迁移脚本资源: " + resourcePath);
-            }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new SchemaMigrationException("读取迁移脚本失败: " + resourcePath, e);
-        }
-    }
-
-    private static List<String> splitStatements(String sql) {
-        List<String> statements = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        for (String line : sql.split("\\R")) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("--")) {
-                continue;
-            }
-            current.append(line).append('\n');
-            if (trimmed.endsWith(";")) {
-                String stmt = current.toString().trim();
-                statements.add(stmt.substring(0, stmt.length() - 1).trim());
-                current.setLength(0);
-            }
-        }
-        String tail = current.toString().trim();
-        if (!tail.isEmpty()) {
-            statements.add(tail);
-        }
-        return statements;
-    }
-
-    private static String sha256(String content) {
+    static String sha256(String content) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HEX.formatHex(digest.digest(content.getBytes(StandardCharsets.UTF_8)));
@@ -316,7 +371,7 @@ public final class JdbcSchemaMigrator {
         }
     }
 
-    private record MigrationScript(String version, String description, String resourcePath) {
+    record MigrationMeta(String version, String description) {
     }
 
     private record VersionRow(String checksum, int success) {
