@@ -13,6 +13,7 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.LogLevel;
+import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DataSourceConnectionProvider;
@@ -345,6 +346,11 @@ class JobEngineWalkingSkeletonTest {
             @Override
             public String name() {
                 return "semaphore-job";
+            }
+
+            @Override
+            public OverlappingPolicy overlappingPolicy() {
+                return OverlappingPolicy.CONCURRENT;
             }
 
             @Override

@@ -32,6 +32,13 @@ import java.util.UUID;
  * @param shutdownTimeout        优雅停机排空等待上限
  * @param virtualThreads         是否请求在 JDK 21+ 环境下启用虚拟线程执行器
  * @param fatalExceptions        直接短路进入终态 {@code FAILED}（不重试）的致命异常类集合
+ * @param retentionEnabled       是否在 {@code schedulerEnabled=true} 节点启用低冲击 Retention 自动清理
+ * @param retentionInterval      Retention 清理周期，默认 {@code 1h}，必须为正数
+ * @param executionRetention     终态 {@code JobExecution} 保留时长，默认 {@code 30d}，必须为正数
+ * @param logRetention           非活跃执行日志保留时长，默认 {@code 7d}，必须为正数
+ * @param offlineNodeRetention   离线 {@code WorkerNode} 保留时长，默认 {@code 24h}，必须为正数
+ * @param retentionBatchSize     Retention 单批删除上限，默认 {@code 500}，必须 > 0
+ * @param retentionBatchPause    Retention 批间休眠间隔，默认 {@code 100ms}，不能为负
  * @author Ateng
  * @since 2026-12-27
  */
@@ -55,7 +62,14 @@ public record JobEngineConfig(
         Duration pollMaxBackoff,
         Duration shutdownTimeout,
         boolean virtualThreads,
-        Set<Class<? extends Throwable>> fatalExceptions
+        Set<Class<? extends Throwable>> fatalExceptions,
+        boolean retentionEnabled,
+        Duration retentionInterval,
+        Duration executionRetention,
+        Duration logRetention,
+        Duration offlineNodeRetention,
+        int retentionBatchSize,
+        Duration retentionBatchPause
 ) {
 
     public JobEngineConfig {
@@ -93,6 +107,17 @@ public record JobEngineConfig(
             throw new IllegalArgumentException("pollMaxBackoff 不能小于 pollMinBackoff");
         }
         fatalExceptions = fatalExceptions == null ? Set.of() : Set.copyOf(fatalExceptions);
+        requirePositive(retentionInterval, "retentionInterval");
+        requirePositive(executionRetention, "executionRetention");
+        requirePositive(logRetention, "logRetention");
+        requirePositive(offlineNodeRetention, "offlineNodeRetention");
+        if (retentionBatchSize <= 0) {
+            throw new IllegalArgumentException("retentionBatchSize 必须大于 0");
+        }
+        Objects.requireNonNull(retentionBatchPause, "retentionBatchPause 不能为空");
+        if (retentionBatchPause.isNegative()) {
+            throw new IllegalArgumentException("retentionBatchPause 不能为负数");
+        }
     }
 
     private static void requirePositive(Duration value, String name) {
@@ -127,6 +152,13 @@ public record JobEngineConfig(
         private Duration shutdownTimeout = Duration.ofSeconds(10);
         private boolean virtualThreads = Boolean.getBoolean("ateng.job.virtual-threads");
         private final Set<Class<? extends Throwable>> fatalExceptions = new LinkedHashSet<>();
+        private boolean retentionEnabled = true;
+        private Duration retentionInterval = Duration.ofHours(1);
+        private Duration executionRetention = Duration.ofDays(30);
+        private Duration logRetention = Duration.ofDays(7);
+        private Duration offlineNodeRetention = Duration.ofHours(24);
+        private int retentionBatchSize = 500;
+        private Duration retentionBatchPause = Duration.ofMillis(100);
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -236,13 +268,50 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder retentionEnabled(boolean retentionEnabled) {
+            this.retentionEnabled = retentionEnabled;
+            return this;
+        }
+
+        public Builder retentionInterval(Duration retentionInterval) {
+            this.retentionInterval = retentionInterval;
+            return this;
+        }
+
+        public Builder executionRetention(Duration executionRetention) {
+            this.executionRetention = executionRetention;
+            return this;
+        }
+
+        public Builder logRetention(Duration logRetention) {
+            this.logRetention = logRetention;
+            return this;
+        }
+
+        public Builder offlineNodeRetention(Duration offlineNodeRetention) {
+            this.offlineNodeRetention = offlineNodeRetention;
+            return this;
+        }
+
+        public Builder retentionBatchSize(int retentionBatchSize) {
+            this.retentionBatchSize = retentionBatchSize;
+            return this;
+        }
+
+        public Builder retentionBatchPause(Duration retentionBatchPause) {
+            this.retentionBatchPause = retentionBatchPause;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
                     schedulerScanInterval, schedulerBatchSize, maxConcurrency, batch,
                     leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
                     timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
-                    shutdownTimeout, virtualThreads, fatalExceptions);
+                    shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                    retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                    retentionBatchSize, retentionBatchPause);
         }
     }
 }

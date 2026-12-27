@@ -1,5 +1,6 @@
 package io.github.atengk.job.core.store;
 
+import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 
@@ -57,4 +58,39 @@ public interface JobDefinitionStore {
                             Long lastFireAt,
                             long updatedAt,
                             JobExecution executionToDispatch);
+
+    /**
+     * 使用乐观锁版本原子推进调度计划，并依据数据库当前持久化的 {@code OverlappingPolicy} 与
+     * {@code max_queue_size} 执行派发、丢弃或取消前序裁决。
+     *
+     * @param definition          当前到期定义快照
+     * @param nextFireAt          推进后的下次触发 UTC 毫秒时间戳
+     * @param lastFireAt          本次触发 UTC 毫秒时间戳
+     * @param updatedAt           更新 UTC 毫秒时间戳
+     * @param executionToDispatch 待派发的初始 {@code PENDING} 执行实例，为空表示仅推进不派发
+     * @return 推进结果、是否实际派发新实例与需发布的旁路事件
+     */
+    default AdvanceScheduleResult advanceScheduleWithPolicy(JobDefinition definition,
+                                                            Long nextFireAt,
+                                                            Long lastFireAt,
+                                                            long updatedAt,
+                                                            JobExecution executionToDispatch) {
+        boolean advanced = advanceSchedule(
+                definition.id(), definition.version(), nextFireAt, lastFireAt, updatedAt, executionToDispatch);
+        if (!advanced) {
+            return AdvanceScheduleResult.notAdvanced();
+        }
+        return executionToDispatch != null
+                ? AdvanceScheduleResult.dispatched(java.util.List.of())
+                : AdvanceScheduleResult.advancedNoDispatch();
+    }
+
+    /**
+     * 按活跃热表 {@code RUNNING} 实况自愈校准漂移的 {@code running_count} 计数。
+     *
+     * @return 本次被校准修正的定义数量
+     */
+    default int reconcileRunningCounts() {
+        return 0;
+    }
 }

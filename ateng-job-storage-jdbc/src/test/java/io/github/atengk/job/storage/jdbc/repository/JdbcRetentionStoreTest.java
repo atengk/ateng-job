@@ -1,0 +1,159 @@
+package io.github.atengk.job.storage.jdbc.repository;
+
+import io.github.atengk.job.core.spi.DataSourceConnectionProvider;
+import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * {@link JdbcRetentionStore} 集成测试：验证分批淘汰终态执行、非活跃日志与离线节点，并严格保护活跃数据。
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+class JdbcRetentionStoreTest {
+
+    @Test
+    void deletesOnlyExpiredTerminalExecutionsInactiveLogsAndOfflineNodesInBatches() throws SQLException {
+        Instant now = Instant.parse("2026-12-27T10:00:00Z");
+        long nowMs = now.toEpochMilli();
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:ateng_job_ret_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        DataSourceConnectionProvider provider = new DataSourceConnectionProvider(ds);
+        new JdbcSchemaMigrator(provider, Clock.fixed(now, ZoneOffset.UTC)).migrate();
+        JdbcRetentionStore store = new JdbcRetentionStore(provider);
+
+        long oldExecAt = nowMs - 31L * 86_400_000L;
+        long freshExecAt = nowMs - 10L * 86_400_000L;
+        long oldLogAt = nowMs - 8L * 86_400_000L;
+        long oldNodeAt = nowMs - 25L * 3_600_000L;
+
+        // 1. 插入 4 条超期终态执行（覆盖 SUCCEEDED/FAILED/CANCELLED/DISCARDED）、1 条未超期终态、1 条 PENDING 与 1 条 RUNNING
+        insertColdExec(ds, "old-succ", "SUCCEEDED", oldExecAt, nowMs);
+        insertColdExec(ds, "old-fail", "FAILED", oldExecAt + 1, nowMs);
+        insertColdExec(ds, "old-cancel", "CANCELLED", oldExecAt + 2, nowMs);
+        insertColdExec(ds, "old-disc", "DISCARDED", oldExecAt + 3, nowMs);
+        insertColdExec(ds, "fresh-succ", "SUCCEEDED", freshExecAt, nowMs);
+        insertActiveAndCold(ds, "active-pend", "PENDING", oldExecAt);
+        insertActiveAndCold(ds, "active-run", "RUNNING", oldExecAt);
+
+        // 2. 插入旧日志：非活跃任务日志应删除，活跃任务旧日志必须保留
+        insertLog(ds, "old-succ", 1, 1, oldLogAt);
+        insertLog(ds, "old-fail", 1, 1, oldLogAt + 1);
+        insertLog(ds, "active-run", 1, 1, oldLogAt);
+        insertLog(ds, "fresh-succ", 1, 1, nowMs - 86_400_000L);
+
+        // 3. 插入节点：超期 OFFLINE 删除，超期但 ONLINE 保留，未超期 OFFLINE 保留
+        insertNode(ds, "node-old-off", "OFFLINE", oldNodeAt);
+        insertNode(ds, "node-old-on", "ONLINE", oldNodeAt);
+        insertNode(ds, "node-fresh-off", "OFFLINE", nowMs - 3_600_000L);
+
+        // 单批限制 2 条：首批删 2 条，次批删 2 条，三批 0 条
+        long execCutoff = nowMs - 30L * 86_400_000L;
+        assertThat(store.deleteExpiredTerminalExecutions(execCutoff, 2)).isEqualTo(2);
+        assertThat(store.deleteExpiredTerminalExecutions(execCutoff, 2)).isEqualTo(2);
+        assertThat(store.deleteExpiredTerminalExecutions(execCutoff, 2)).isZero();
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_execution")).isEqualTo(3);
+
+        long logCutoff = nowMs - 7L * 86_400_000L;
+        assertThat(store.deleteExpiredLogs(logCutoff, 10)).isEqualTo(2);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_execution_log WHERE execution_id = 'active-run'"))
+                .isEqualTo(1);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_execution_log WHERE execution_id = 'fresh-succ'"))
+                .isEqualTo(1);
+
+        long nodeCutoff = nowMs - 24L * 3_600_000L;
+        assertThat(store.deleteExpiredOfflineWorkerNodes(nodeCutoff, 10)).isEqualTo(1);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_worker_node")).isEqualTo(2);
+    }
+
+    private void insertColdExec(JdbcDataSource ds, String id, String status, long finishedAt, long createdAt)
+            throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_execution (
+                         id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                         trigger_source, status, scheduled_at, finished_at, attempt, max_retries,
+                         failover_attempts, cancel_requested, created_at, updated_at
+                     ) VALUES (?, 'default', 'def-1', 'k', 'default', 'k', 'MANUAL', ?, ?, ?, 1, 0, 0, 0, ?, ?)
+                     """)) {
+            ps.setString(1, id);
+            ps.setString(2, status);
+            ps.setLong(3, createdAt);
+            ps.setLong(4, finishedAt);
+            ps.setLong(5, createdAt);
+            ps.setLong(6, finishedAt);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertActiveAndCold(JdbcDataSource ds, String id, String status, long createdAt) throws SQLException {
+        insertColdExec(ds, id, status, createdAt, createdAt);
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_execution_active (
+                         id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                         status, scheduled_at, attempt, cancel_requested, version, created_at
+                     ) VALUES (?, 'default', 'def-1', 'k', 'default', 'k', ?, ?, 1, 0, 0, ?)
+                     """)) {
+            ps.setString(1, id);
+            ps.setString(2, status);
+            ps.setLong(3, createdAt);
+            ps.setLong(4, createdAt);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertLog(JdbcDataSource ds, String execId, int attempt, long seq, long loggedAt) throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_execution_log (
+                         execution_id, attempt, seq, tenant_id, level, logged_at, message
+                     ) VALUES (?, ?, ?, 'default', 'INFO', ?, 'msg')
+                     """)) {
+            ps.setString(1, execId);
+            ps.setInt(2, attempt);
+            ps.setLong(3, seq);
+            ps.setLong(4, loggedAt);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertNode(JdbcDataSource ds, String nodeId, String status, long lastHb) throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_worker_node (
+                         node_id, worker_group, roles_mask, registered_handlers,
+                         max_concurrency, active_count, status, started_at, last_heartbeat_at
+                     ) VALUES (?, 'default', 2, '[]', 4, 0, ?, ?, ?)
+                     """)) {
+            ps.setString(1, nodeId);
+            ps.setString(2, status);
+            ps.setLong(3, lastHb);
+            ps.setLong(4, lastHb);
+            ps.executeUpdate();
+        }
+    }
+
+    private long count(JdbcDataSource ds, String sql) throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+}

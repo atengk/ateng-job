@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 解析器与 Active-Active 周期调度**、**`ONE_SHOT` 延迟任务与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**，以及 **执行韧性闭环（`DatabaseSyncedClock`、租约续期与 Failover 自愈、退避重试、硬超时宽限期与 `WorkerNode` 心跳）**，持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**，以及 **`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -249,7 +249,57 @@ try (DatabaseSyncedClock dbClock = DatabaseSyncedClock.builder(
 }
 ```
 
-预期输出与落库形态：启动后 `ateng_job_worker_node` 立即登记 `ONLINE` 心跳（含角色掩码、已注册 `JobHandler` 清单与实时 `active_count`），超过 `45s` 无心跳自动置为 `OFFLINE`；执行期每 `15s` 批量续期 `ExecutionLease` 并回传 `cancelledIds`/`lostLeaseIds`，失权节点携带旧 `(lease_owner, attempt)` 上报心跳、重试或终态均被严格拒写；过期租约按 `failoverMaxRetries`（默认 `1`，可配 `0` 严守至多一次）递增 `attempt` 与 `failover_attempts` 回拨 `PENDING`，与业务 `maxRetries`（默认 `0`，指数退避 ±20% 抖动、上限 `1h`）额度完全解耦；硬超时触发中断并在 `5s` 宽限期耗尽后停止续租、强制落盘 `FAILED (error_code='TIMEOUT')` 并释放 `Semaphore` 并发槽位。
+预期输出与落库形态：启动后 `ateng_job_worker_node` 立即登记 `ONLINE` 心跳（含角色掩码、已注册 `JobHandler` 清单与实时 `active_count`），超过 `45s` 无心跳自动置为 `OFFLINE`；执行期每 `15s` 批量续期 `ExecutionLease` 并回传 `cancelledIds`/`lostLeaseIds`，失权节点携带旧 `(lease_owner, attempt)` 上报心跳、重试或终态均被严格拒写；过期租约按 `failoverMaxRetries`（默认 `1`，可配 `0` 严守至多一次）递增 `attempt` 与 `failover_attempts` 回拨 `PENDING`，与业务 `maxRetries`（默认 `0`，指数退避 ±20% 抖动、上限 `1h`）额度完全解耦；硬超时触发中断并在 `5s` 宽限期耗尽后停续租、强制落盘 `FAILED (error_code='TIMEOUT')` 并释放 `Semaphore` 并发槽位。
+
+### 6. `OverlappingPolicy` 并发槽位配额、三阶防风暴告警与低冲击 Retention 自动清理
+
+> **场景痛点**：防止长耗时周期任务重入打爆下游、避免多节点告警风暴刷屏，并在不加锁阻塞业务表的前提下自动淘汰超期历史执行、日志与离线节点。
+
+```java
+// 1. 声明并发防重叠策略、排队上限与集群防风暴告警阈值
+SimpleJobHandler syncOrderJob = new SimpleJobHandler() {
+    @Override public String name() { return "sync-order"; }
+    @Override public OverlappingPolicy overlappingPolicy() { return OverlappingPolicy.QUEUE; } // 或 SKIP/CONCURRENT/CANCEL_PREVIOUS
+    @Override public int maxQueueSize() { return 10; }          // 0 表示不限；超限以 DISCARDED 落冷表
+    @Override public int alertFailureThreshold() { return 3; }  // 连续失败 3 次触发 ALERT_TRIGGERED
+    @Override public long alertCooldownMs() { return 300_000L; }// 默认 5 分钟冷却窗口
+    @Override public JobResult execute(JobContext ctx) { return JobResult.ok(); }
+};
+
+// 2. 在仅 schedulerEnabled=true 节点自动按默认每小时/单批 500 条/批间 100ms 清理超期数据
+ConnectionProvider provider = new DataSourceConnectionProvider(dataSource);
+SqlDialect dialect = DialectDetector.detect(provider);
+JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
+JdbcJobLogStore logStore = new JdbcJobLogStore(provider);
+JobEngineConfig config = JobEngineConfig.builder()
+        .nodeId("sched-1")
+        .retentionEnabled(true)
+        .retentionInterval(Duration.ofHours(1))
+        .executionRetention(Duration.ofDays(30))
+        .logRetention(Duration.ofDays(7))
+        .offlineNodeRetention(Duration.ofHours(24))
+        .retentionBatchSize(500)
+        .retentionBatchPause(Duration.ofMillis(100))
+        .build();
+
+try (JobEngine engine = JobEngine.builder()
+        .clock(Clock.systemUTC())
+        .config(config)
+        .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec))
+        .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec))
+        .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+        .retentionStore(new JdbcRetentionStore(provider))
+        .executionTransport(new DirectJdbcTransport(provider, dialect, logStore, jsonCodec))
+        .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
+        .logStore(logStore)
+        .jsonCodec(jsonCodec)
+        .registerHandler(syncOrderJob)
+        .build()) {
+    engine.start();
+}
+```
+
+预期输出与落库形态：`SKIP` 与超限 `QUEUE` 仅在冷表 `ateng_job_execution` 落盘 `DISCARDED`（不写热表、不告警）；`CANCEL_PREVIOUS` 立即取消活跃 `PENDING`、向 `RUNNING` 双表置位 `cancel_requested=1` 并严格依托 `ateng_job_definition.running_count` 等待前序释放槽位后才认领新实例（租约巡检自动校准漂移计数）；`CANCELLED`/`DISCARDED`/中间重试永不告警，冷却窗口内重复失败累加 `suppressed_alert_count`，窗口结束后随 `ALERT_TRIGGERED` 带出，首次 `SUCCEEDED` 清零并发送 `ALERT_RECOVERED`；Retention 严格跳过 `PENDING`/`RUNNING` 记录、活跃任务旧日志与 `ONLINE` 节点。
 
 ---
 

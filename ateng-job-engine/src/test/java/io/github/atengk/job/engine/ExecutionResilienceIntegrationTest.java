@@ -19,6 +19,7 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.NodeRole;
+import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerConfig;
 import io.github.atengk.job.core.model.TriggerType;
@@ -849,6 +850,11 @@ class ExecutionResilienceIntegrationTest {
             @Override
             public String name() {
                 return "vt-backpressure-job";
+            }
+
+            @Override
+            public OverlappingPolicy overlappingPolicy() {
+                return OverlappingPolicy.CONCURRENT;
             }
 
             @Override

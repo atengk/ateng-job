@@ -2,7 +2,9 @@ package io.github.atengk.job.storage.jdbc.transport;
 
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
+import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
@@ -14,6 +16,7 @@ import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.repository.JdbcDefinitionQuotaAndAlertSupport;
 import io.github.atengk.job.storage.jdbc.repository.JdbcFixedDelaySupport;
 import io.github.atengk.job.storage.jdbc.repository.JdbcSupport;
 
@@ -76,6 +79,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             WHERE id = ? AND lease_owner = ? AND attempt = ?
             """;
 
+    private static final String SELECT_ACTIVE_DEF_ID_SQL = """
+            SELECT definition_id FROM ateng_job_execution_active WHERE id = ?
+            """;
+
     private static final String COMPLETE_DELETE_ACTIVE_SQL = """
             DELETE FROM ateng_job_execution_active
             WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING'
@@ -92,7 +99,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             UPDATE ateng_job_execution_active
             SET status = 'PENDING', scheduled_at = ?, attempt = attempt + 1,
                 lease_owner = NULL, lease_until = NULL, version = version + 1
-            WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING'
+            WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING' AND cancel_requested = 0
             """;
 
     private static final String RETRY_UPDATE_COLD_SQL = """
@@ -164,13 +171,17 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                                long nowMs,
                                                int limit) {
         String placeholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
-        String sql = "SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name, "
-                + "scheduled_at, attempt, version "
-                + "FROM ateng_job_execution_active "
-                + "WHERE status = 'PENDING' AND worker_group = ? AND scheduled_at <= ? "
-                + "AND (target_node_id IS NULL OR target_node_id = ?) "
-                + "AND handler_name IN (" + placeholders + ") "
-                + "ORDER BY scheduled_at ASC, id ASC "
+        String sql = "SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name, "
+                + "a.scheduled_at, a.attempt, a.version "
+                + "FROM ateng_job_execution_active a "
+                + "LEFT JOIN ateng_job_definition d ON d.id = a.definition_id "
+                + "WHERE a.status = 'PENDING' AND a.worker_group = ? AND a.scheduled_at <= ? "
+                + "AND (a.target_node_id IS NULL OR a.target_node_id = ?) "
+                + "AND a.handler_name IN (" + placeholders + ") "
+                + "AND (d.id IS NULL "
+                + "OR (d.overlapping_policy = 'CONCURRENT' AND (d.max_concurrency <= 0 OR d.running_count < d.max_concurrency)) "
+                + "OR (d.overlapping_policy <> 'CONCURRENT' AND d.running_count < 1)) "
+                + "ORDER BY a.scheduled_at ASC, a.id ASC "
                 + "FETCH FIRST ? ROWS ONLY";
 
         List<CandidateRow> result = new ArrayList<>();
@@ -217,6 +228,11 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
+                // 严格遵守父先子后锁序：先原子获取定义级 running_count 配额，再 CAS 认领热表行
+                if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, candidate.definitionId())) {
+                    conn.rollback();
+                    return null;
+                }
                 int updated;
                 try (PreparedStatement ps = conn.prepareStatement(CLAIM_UPDATE_ACTIVE_SQL)) {
                     ps.setString(1, nodeId);
@@ -287,6 +303,13 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         if (request == null || request.activeLeases() == null || request.activeLeases().isEmpty()) {
             return HeartbeatResponse.empty();
         }
+        // 按 executionId 固定加锁顺序，消除多节点/多线程并发批量心跳时的 AB-BA 死锁风险
+        List<HeartbeatRequest.ExecutionLeaseRef> orderedLeases = new ArrayList<>(request.activeLeases());
+        orderedLeases.sort((a, b) -> {
+            String left = a.executionId() == null ? "" : a.executionId();
+            String right = b.executionId() == null ? "" : b.executionId();
+            return left.compareTo(right);
+        });
         Set<String> cancelledIds = new HashSet<>();
         Set<String> lostLeaseIds = new HashSet<>();
         Connection conn = null;
@@ -295,7 +318,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                for (HeartbeatRequest.ExecutionLeaseRef ref : request.activeLeases()) {
+                for (HeartbeatRequest.ExecutionLeaseRef ref : orderedLeases) {
                     int renewed;
                     boolean enforceUnexpired = request.heartbeatAt() > 0L;
                     String renewSql = enforceUnexpired ? HEARTBEAT_RENEW_IF_UNEXPIRED_SQL : HEARTBEAT_RENEW_SQL;
@@ -346,14 +369,26 @@ public final class DirectJdbcTransport implements ExecutionTransport {
 
     @Override
     public boolean complete(ExecutionCompletion completion) {
+        return completeWithEvents(completion).settled();
+    }
+
+    @Override
+    public CompleteResult completeWithEvents(ExecutionCompletion completion) {
         Objects.requireNonNull(completion, "completion 不能为空");
+        String definitionId = findActiveDefinitionId(completion.executionId());
+        if (definitionId == null) {
+            return CompleteResult.notSettled();
+        }
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                // 先以 (id, lease_owner, attempt) 条件删除热表，确保失权僵尸节点无法覆写冷表
+                // 严格遵守锁序：definition -> active -> cold
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, definitionId);
+
+                // 先以 (id, lease_owner, attempt) 条件删除热表，确保失权僵尸节点无法覆写冷表或扣减槽位
                 int deleted;
                 try (PreparedStatement deletePs = conn.prepareStatement(COMPLETE_DELETE_ACTIVE_SQL)) {
                     deletePs.setString(1, completion.executionId());
@@ -363,7 +398,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 }
                 if (deleted != 1) {
                     conn.rollback();
-                    return false;
+                    return CompleteResult.notSettled();
                 }
 
                 try (PreparedStatement coldPs = conn.prepareStatement(COMPLETE_UPDATE_COLD_SQL)) {
@@ -378,11 +413,27 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     coldPs.executeUpdate();
                 }
 
+                JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
+
+                List<ExecutionEvent> followUpEvents = new ArrayList<>(1);
+                JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                        conn,
+                        new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                definitionId,
+                                completion.executionId(),
+                                completion.attempt(),
+                                completion.terminalStatus(),
+                                completion.finishedAt(),
+                                completion.errorCode(),
+                                completion.errorMessage()
+                        )
+                ).ifPresent(followUpEvents::add);
+
                 // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
                 JdbcFixedDelaySupport.rearmIfNeeded(
                         conn, scheduleCalculator, completion.executionId(), completion.finishedAt());
                 conn.commit();
-                return true;
+                return CompleteResult.accepted(followUpEvents);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("结算执行终态失败: " + completion.executionId(), e);
@@ -399,13 +450,19 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     @Override
     public boolean retry(ExecutionRetryRequest request) {
         Objects.requireNonNull(request, "request 不能为空");
+        String definitionId = findActiveDefinitionId(request.executionId());
+        if (definitionId == null) {
+            return false;
+        }
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                // 先以 (id, lease_owner, attempt) Fencing 条件回拨热表，拒绝失权僵尸节点写入
+                // 严格遵守锁序：definition -> active -> cold，中间重试绝不触发告警
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, definitionId);
+
                 int updated;
                 try (PreparedStatement activePs = conn.prepareStatement(RETRY_UPDATE_ACTIVE_SQL)) {
                     activePs.setLong(1, request.nextScheduledAt());
@@ -427,6 +484,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     coldPs.setString(6, request.executionId());
                     coldPs.executeUpdate();
                 }
+                JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
                 conn.commit();
                 return true;
             } catch (SQLException e) {
@@ -437,6 +495,23 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private String findActiveDefinitionId(String executionId) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_DEF_ID_SQL)) {
+                ps.setString(1, executionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getString("definition_id") : null;
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("查询活跃任务所属定义失败: " + executionId, e);
         } finally {
             connectionProvider.releaseConnection(conn);
         }
