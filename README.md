@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架、Enforcer 依赖红线与许可证门禁**、**纯 Java 6 位 Cron 解析器（与 Spring `CronExpression` 对拍一致）**、**Active-Active 无选主周期调度闭环**（支持 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与 `MisfirePolicy`）以及 **`ONE_SHOT` 延迟任务、`TransactionalEnqueue` 同事务入队与活跃态 `bizKey` 管控**，持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 解析器与 Active-Active 周期调度**、**`ONE_SHOT` 延迟任务与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**，以及 **执行韧性闭环（`DatabaseSyncedClock`、租约续期与 Failover 自愈、退避重试、硬超时宽限期与 `WorkerNode` 心跳）**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -201,6 +201,55 @@ try (JobEngine engine = JobEngine.builder()
 ```
 
 预期输出与落库形态：事务提交时业务记录与 `ateng_job_execution_active` / `ateng_job_execution`（`trigger_source='ONE_SHOT'`）原子落库，且 `ScheduleWakeupNotifier` 仅在事务提交后触发 1 次（回滚为 0 次、双表零残留）；`IGNORE_EXISTING` 命中活跃 `bizKey` 时通过 JDBC `Savepoint` 局部回滚并返回原 `executionId`（冷表零孤儿、不污染外层事务、不触发唤醒）；`RESCHEDULE_IF_PENDING` 在 `PENDING` 态同步更新热冷两表计划时刻与参数快照，在 `RUNNING` 态抛出 `ExecutionAlreadyRunningException` 且不改动运行中入参；终态移除热表行后同 `bizKey` 可立即重入，`biz_key IS NULL`（或全空白）允许并发多行写入。
+
+### 5. 执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）
+
+> **场景痛点**：消除多节点 NTP 时钟漂移导致的误判过期、防止僵尸节点覆写已接管任务、隔离业务异常重试与宕机自愈额度，并避免长阻塞任务拖死并发槽位。
+
+```java
+ConnectionProvider provider = new DataSourceConnectionProvider(dataSource);
+SqlDialect dialect = DialectDetector.detect(provider);
+JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
+JdbcJobLogStore logStore = new JdbcJobLogStore(provider);
+DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec);
+
+try (DatabaseSyncedClock dbClock = DatabaseSyncedClock.builder(
+        new JdbcDatabaseTimeSource(provider, dialect))
+        .syncInterval(Duration.ofSeconds(60))
+        .build()) {
+    dbClock.start(); // 默认 60s 校准一次数据库时间，带异常跳变保护（连续 3 次确认）
+
+    JobEngineConfig config = JobEngineConfig.builder()
+            .nodeId("worker-1")
+            .maxConcurrency(8)
+            .leaseDuration(Duration.ofSeconds(60))
+            .heartbeatInterval(Duration.ofSeconds(15))
+            .leaseSweepInterval(Duration.ofSeconds(15))
+            .leaseSweepBatchSize(100)
+            .timeoutGracePeriod(Duration.ofSeconds(5))
+            .workerOfflineThreshold(Duration.ofSeconds(45))
+            .fatalException(IllegalStateException.class) // 致命异常直接短路终态 FAILED
+            .build();
+
+    try (JobEngine engine = JobEngine.builder()
+            .clock(dbClock)
+            .config(config)
+            .definitionStore(new JdbcJobDefinitionStore(provider, dialect))
+            .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec))
+            .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+            .executionTransport(transport)
+            .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
+            .logStore(logStore)
+            .jsonCodec(jsonCodec)
+            .registerHandler(handler)
+            .build()) {
+        engine.start();
+        List<WorkerNodeInfo> nodes = engine.client().listWorkerNodes();
+    }
+}
+```
+
+预期输出与落库形态：启动后 `ateng_job_worker_node` 立即登记 `ONLINE` 心跳（含角色掩码、已注册 `JobHandler` 清单与实时 `active_count`），超过 `45s` 无心跳自动置为 `OFFLINE`；执行期每 `15s` 批量续期 `ExecutionLease` 并回传 `cancelledIds`/`lostLeaseIds`，失权节点携带旧 `(lease_owner, attempt)` 上报心跳、重试或终态均被严格拒写；过期租约按 `failoverMaxRetries`（默认 `1`，可配 `0` 严守至多一次）递增 `attempt` 与 `failover_attempts` 回拨 `PENDING`，与业务 `maxRetries`（默认 `0`，指数退避 ±20% 抖动、上限 `1h`）额度完全解耦；硬超时触发中断并在 `5s` 宽限期耗尽后停止续租、强制落盘 `FAILED (error_code='TIMEOUT')` 并释放 `Semaphore` 并发槽位。
 
 ---
 

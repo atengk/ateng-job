@@ -4,6 +4,7 @@ import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.LeaseSweepResult;
 
 import java.util.List;
 import java.util.Optional;
@@ -73,4 +74,17 @@ public interface JobExecutionStore {
      * @return 执行实例快照列表
      */
     List<JobExecution> findByDefinition(String tenantId, String definitionKey, int limit);
+
+    /**
+     * 扫描并裁决过期 {@code ExecutionLease}：已取消直转 {@code CANCELLED}、
+     * 仍有宕机自愈额度回拨 {@code PENDING} 并递增 {@code attempt} 与 {@code failover_attempts}、
+     * 额度耗尽进入终态 {@code FAILED (LEASE_EXPIRED)}。
+     *
+     * @param nowMs     当前校准 UTC 毫秒时间戳
+     * @param batchSize 单批扫描上限
+     * @return 扫描裁决统计及需唤醒工作组与终态事件
+     */
+    default LeaseSweepResult sweepExpiredLeases(long nowMs, int batchSize) {
+        return LeaseSweepResult.empty();
+    }
 }

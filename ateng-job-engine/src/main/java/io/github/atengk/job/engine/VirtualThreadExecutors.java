@@ -21,8 +21,31 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class VirtualThreadExecutors {
 
     private static final Logger log = LoggerFactory.getLogger(VirtualThreadExecutors.class);
+    private static final Method IS_VIRTUAL_METHOD = resolveIsVirtualMethod();
 
     private VirtualThreadExecutors() {
+    }
+
+    static boolean isCurrentThreadVirtual() {
+        if (IS_VIRTUAL_METHOD == null) {
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(IS_VIRTUAL_METHOD.invoke(Thread.currentThread()));
+        } catch (ReflectiveOperationException ignored) {
+            return false;
+        }
+    }
+
+    private static Method resolveIsVirtualMethod() {
+        if (Runtime.version().feature() < 21) {
+            return null;
+        }
+        try {
+            return Thread.class.getMethod("isVirtual");
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
     }
 
     static WorkerExecutorHandle createWorkerExecutor(boolean requestVirtualThreads, String namePrefix) {

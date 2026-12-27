@@ -11,6 +11,7 @@ import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.JobDefinition;
@@ -196,6 +197,11 @@ class JobEngineSeamContractTest {
                 ));
                 completed.countDown();
                 return true;
+            }
+
+            @Override
+            public boolean retry(ExecutionRetryRequest request) {
+                return false;
             }
 
             @Override

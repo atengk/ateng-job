@@ -93,6 +93,15 @@ public interface JobHandler<P> {
         return 0;
     }
 
+    /**
+     * 业务异常重试指数退避基准时长（毫秒），默认 {@code 5_000L}。
+     *
+     * @return 基准退避毫秒数
+     */
+    default long retryBackoffMs() {
+        return 5_000L;
+    }
+
     default int failoverMaxRetries() {
         return 1;
     }

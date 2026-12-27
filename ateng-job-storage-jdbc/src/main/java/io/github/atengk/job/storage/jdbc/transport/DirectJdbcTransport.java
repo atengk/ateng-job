@@ -4,10 +4,9 @@ import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
-import io.github.atengk.job.core.model.TriggerSource;
-import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ConnectionProvider;
@@ -15,6 +14,7 @@ import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.repository.JdbcFixedDelaySupport;
 import io.github.atengk.job.storage.jdbc.repository.JdbcSupport;
 
 import java.sql.Connection;
@@ -52,7 +52,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             """;
 
     private static final String LOAD_CLAIM_DETAILS_SQL = """
-            SELECT e.params_snapshot, e.max_retries, e.failover_attempts, e.trace_parent, d.timeout_ms
+            SELECT e.params_snapshot, e.max_retries, e.failover_attempts, e.trace_parent,
+                   d.timeout_ms, d.retry_backoff_ms
             FROM ateng_job_execution e
             LEFT JOIN ateng_job_definition d ON d.id = e.definition_id
             WHERE e.id = ?
@@ -62,6 +63,12 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             UPDATE ateng_job_execution_active
             SET lease_until = ?, version = version + 1
             WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING'
+            """;
+
+    private static final String HEARTBEAT_RENEW_IF_UNEXPIRED_SQL = """
+            UPDATE ateng_job_execution_active
+            SET lease_until = ?, version = version + 1
+            WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING' AND lease_until > ?
             """;
 
     private static final String HEARTBEAT_CHECK_CANCEL_SQL = """
@@ -81,17 +88,18 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             WHERE id = ?
             """;
 
-    private static final String LOAD_FIXED_DELAY_TARGET_SQL = """
-            SELECT e.definition_id, e.trigger_source, d.trigger_type, d.trigger_config, d.enabled, d.next_fire_at
-            FROM ateng_job_execution e
-            INNER JOIN ateng_job_definition d ON d.id = e.definition_id
-            WHERE e.id = ?
+    private static final String RETRY_UPDATE_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET status = 'PENDING', scheduled_at = ?, attempt = attempt + 1,
+                lease_owner = NULL, lease_until = NULL, version = version + 1
+            WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING'
             """;
 
-    private static final String REARM_FIXED_DELAY_SQL = """
-            UPDATE ateng_job_definition
-            SET next_fire_at = ?, version = version + 1, updated_at = ?
-            WHERE id = ? AND trigger_type = 'FIXED_DELAY' AND enabled = 1 AND next_fire_at IS NULL
+    private static final String RETRY_UPDATE_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'PENDING', scheduled_at = ?, attempt = attempt + 1,
+                lease_owner = NULL, error_code = ?, error_message = ?, error_stack = ?, updated_at = ?
+            WHERE id = ?
             """;
 
     private static final String UPDATE_NODE_SQL = """
@@ -251,6 +259,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                 rs.getString("params_snapshot"),
                                 rs.getLong("timeout_ms"),
                                 rs.getInt("max_retries"),
+                                rs.getLong("retry_backoff_ms"),
                                 rs.getInt("failover_attempts"),
                                 rs.getString("trace_parent"),
                                 candidate.scheduledAt(),
@@ -288,11 +297,16 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             try {
                 for (HeartbeatRequest.ExecutionLeaseRef ref : request.activeLeases()) {
                     int renewed;
-                    try (PreparedStatement ps = conn.prepareStatement(HEARTBEAT_RENEW_SQL)) {
+                    boolean enforceUnexpired = request.heartbeatAt() > 0L;
+                    String renewSql = enforceUnexpired ? HEARTBEAT_RENEW_IF_UNEXPIRED_SQL : HEARTBEAT_RENEW_SQL;
+                    try (PreparedStatement ps = conn.prepareStatement(renewSql)) {
                         ps.setLong(1, request.renewUntil());
                         ps.setString(2, ref.executionId());
                         ps.setString(3, request.nodeId());
                         ps.setInt(4, ref.attempt());
+                        if (enforceUnexpired) {
+                            ps.setLong(5, request.heartbeatAt());
+                        }
                         renewed = ps.executeUpdate();
                     }
                     if (renewed != 1) {
@@ -365,12 +379,59 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 }
 
                 // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
-                rearmFixedDelayIfNeeded(conn, completion.executionId(), completion.finishedAt());
+                JdbcFixedDelaySupport.rearmIfNeeded(
+                        conn, scheduleCalculator, completion.executionId(), completion.finishedAt());
                 conn.commit();
                 return true;
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("结算执行终态失败: " + completion.executionId(), e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public boolean retry(ExecutionRetryRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                // 先以 (id, lease_owner, attempt) Fencing 条件回拨热表，拒绝失权僵尸节点写入
+                int updated;
+                try (PreparedStatement activePs = conn.prepareStatement(RETRY_UPDATE_ACTIVE_SQL)) {
+                    activePs.setLong(1, request.nextScheduledAt());
+                    activePs.setString(2, request.executionId());
+                    activePs.setString(3, request.leaseOwner());
+                    activePs.setInt(4, request.attempt());
+                    updated = activePs.executeUpdate();
+                }
+                if (updated != 1) {
+                    conn.rollback();
+                    return false;
+                }
+                try (PreparedStatement coldPs = conn.prepareStatement(RETRY_UPDATE_COLD_SQL)) {
+                    coldPs.setLong(1, request.nextScheduledAt());
+                    JdbcSupport.setNullableString(coldPs, 2, request.errorCode());
+                    JdbcSupport.setNullableString(coldPs, 3, request.errorMessage());
+                    JdbcSupport.setNullableString(coldPs, 4, request.errorStack());
+                    coldPs.setLong(5, request.failedAt());
+                    coldPs.setString(6, request.executionId());
+                    coldPs.executeUpdate();
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("回拨执行重试状态失败: " + request.executionId(), e);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
@@ -438,40 +499,6 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             ps.setLong(8, heartbeat.lastHeartbeatAt());
             ps.setString(9, heartbeat.nodeId());
             return ps.executeUpdate();
-        }
-    }
-
-    private void rearmFixedDelayIfNeeded(Connection conn, String executionId, long finishedAt) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(LOAD_FIXED_DELAY_TARGET_SQL)) {
-            ps.setString(1, executionId);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    return;
-                }
-                if (!TriggerSource.SCHEDULED.name().equals(rs.getString("trigger_source"))) {
-                    return;
-                }
-                TriggerType triggerType = TriggerType.valueOf(rs.getString("trigger_type"));
-                if (triggerType != TriggerType.FIXED_DELAY || rs.getInt("enabled") != 1) {
-                    return;
-                }
-                Long existingNext = JdbcSupport.getNullableLong(rs, "next_fire_at");
-                if (existingNext != null) {
-                    return;
-                }
-                Long nextFireAt = scheduleCalculator.computeNextAfterCompletion(
-                        triggerType, rs.getString("trigger_config"), finishedAt);
-                if (nextFireAt == null) {
-                    return;
-                }
-                String definitionId = rs.getString("definition_id");
-                try (PreparedStatement updatePs = conn.prepareStatement(REARM_FIXED_DELAY_SQL)) {
-                    updatePs.setLong(1, nextFireAt);
-                    updatePs.setLong(2, finishedAt);
-                    updatePs.setString(3, definitionId);
-                    updatePs.executeUpdate();
-                }
-            }
         }
     }
 

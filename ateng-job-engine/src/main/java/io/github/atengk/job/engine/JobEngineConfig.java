@@ -3,25 +3,35 @@ package io.github.atengk.job.engine;
 import io.github.atengk.job.core.model.WorkerGroup;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * {@link JobEngine} 运行参数配置对象，含正交节点角色开关（{@code schedulerEnabled} / {@code workerEnabled}）。
+ * {@link JobEngine} 运行参数配置对象，含正交节点角色开关、租约续期、巡检、超时宽限、离线阈值与致命异常清单。
  *
- * @param nodeId                节点唯一标识，缺省随机生成
- * @param workerGroup           默认工作组名称
- * @param schedulerEnabled      是否启用 Active-Active 周期调度扫描角色
- * @param workerEnabled         是否启用 Pull 任务执行角色
- * @param schedulerScanInterval 周期调度扫描间隔，必须为正数
- * @param schedulerBatchSize    单次扫描到期定义上限，必须 > 0
- * @param maxConcurrency        并发执行槽位上限（经由 {@code Semaphore} 管控），必须 > 0
- * @param claimBatchSize        单次批量认领上限，必须 > 0
- * @param leaseDuration         初始租约有效期，必须为正数
- * @param pollMinBackoff        空轮询最小退避间隔，必须为正数
- * @param pollMaxBackoff        空轮询最大退避间隔，必须 >= {@code pollMinBackoff}
- * @param shutdownTimeout       优雅停机排空等待上限
- * @param virtualThreads        是否请求在 JDK 21+ 环境下启用虚拟线程执行器
+ * @param nodeId                 节点唯一标识，缺省随机生成
+ * @param workerGroup            默认工作组名称
+ * @param schedulerEnabled       是否启用 Active-Active 周期调度扫描角色
+ * @param workerEnabled          是否启用 Pull 任务执行角色
+ * @param consoleEnabled         是否标记启用控制台角色（写入 {@code WorkerNode} 角色掩码）
+ * @param schedulerScanInterval  周期调度扫描间隔，必须为正数
+ * @param schedulerBatchSize     单次扫描到期定义上限，必须 > 0
+ * @param maxConcurrency         并发执行槽位上限（经由 {@code Semaphore} 管控），必须 > 0
+ * @param claimBatchSize         单次批量认领上限，必须 > 0
+ * @param leaseDuration          租约有效期，默认 {@code 60s}，必须为正数
+ * @param heartbeatInterval      租约批量续期与节点存活心跳间隔，默认 {@code 15s}，必须为正数
+ * @param leaseSweepInterval     过期租约扫描与离线节点判定间隔，默认 {@code 15s}，必须为正数
+ * @param leaseSweepBatchSize    单次过期租约扫描上限，默认 {@code 100}，必须 > 0
+ * @param timeoutGracePeriod     硬超时中断后的优雅收尾宽限期，默认 {@code 5s}，不能为负
+ * @param workerOfflineThreshold {@code WorkerNode} 无心跳离线判定阈值，默认 {@code 45s}，必须为正数
+ * @param pollMinBackoff         空轮询最小退避间隔，必须为正数
+ * @param pollMaxBackoff         空轮询最大退避间隔，必须 >= {@code pollMinBackoff}
+ * @param shutdownTimeout        优雅停机排空等待上限
+ * @param virtualThreads         是否请求在 JDK 21+ 环境下启用虚拟线程执行器
+ * @param fatalExceptions        直接短路进入终态 {@code FAILED}（不重试）的致命异常类集合
  * @author Ateng
  * @since 2026-12-27
  */
@@ -30,15 +40,22 @@ public record JobEngineConfig(
         String workerGroup,
         boolean schedulerEnabled,
         boolean workerEnabled,
+        boolean consoleEnabled,
         Duration schedulerScanInterval,
         int schedulerBatchSize,
         int maxConcurrency,
         int claimBatchSize,
         Duration leaseDuration,
+        Duration heartbeatInterval,
+        Duration leaseSweepInterval,
+        int leaseSweepBatchSize,
+        Duration timeoutGracePeriod,
+        Duration workerOfflineThreshold,
         Duration pollMinBackoff,
         Duration pollMaxBackoff,
         Duration shutdownTimeout,
-        boolean virtualThreads
+        boolean virtualThreads,
+        Set<Class<? extends Throwable>> fatalExceptions
 ) {
 
     public JobEngineConfig {
@@ -48,10 +65,7 @@ public record JobEngineConfig(
         if (workerGroup == null || workerGroup.isBlank()) {
             workerGroup = WorkerGroup.DEFAULT_NAME;
         }
-        Objects.requireNonNull(schedulerScanInterval, "schedulerScanInterval 不能为空");
-        if (schedulerScanInterval.isZero() || schedulerScanInterval.isNegative()) {
-            throw new IllegalArgumentException("schedulerScanInterval 必须为正数");
-        }
+        requirePositive(schedulerScanInterval, "schedulerScanInterval");
         if (schedulerBatchSize <= 0) {
             throw new IllegalArgumentException("schedulerBatchSize 必须大于 0");
         }
@@ -61,18 +75,30 @@ public record JobEngineConfig(
         if (claimBatchSize <= 0) {
             throw new IllegalArgumentException("claimBatchSize 必须大于 0");
         }
-        Objects.requireNonNull(leaseDuration, "leaseDuration 不能为空");
-        Objects.requireNonNull(pollMinBackoff, "pollMinBackoff 不能为空");
+        requirePositive(leaseDuration, "leaseDuration");
+        requirePositive(heartbeatInterval, "heartbeatInterval");
+        requirePositive(leaseSweepInterval, "leaseSweepInterval");
+        if (leaseSweepBatchSize <= 0) {
+            throw new IllegalArgumentException("leaseSweepBatchSize 必须大于 0");
+        }
+        Objects.requireNonNull(timeoutGracePeriod, "timeoutGracePeriod 不能为空");
+        if (timeoutGracePeriod.isNegative()) {
+            throw new IllegalArgumentException("timeoutGracePeriod 不能为负数");
+        }
+        requirePositive(workerOfflineThreshold, "workerOfflineThreshold");
+        requirePositive(pollMinBackoff, "pollMinBackoff");
         Objects.requireNonNull(pollMaxBackoff, "pollMaxBackoff 不能为空");
         Objects.requireNonNull(shutdownTimeout, "shutdownTimeout 不能为空");
-        if (leaseDuration.isZero() || leaseDuration.isNegative()) {
-            throw new IllegalArgumentException("leaseDuration 必须为正数");
-        }
-        if (pollMinBackoff.isZero() || pollMinBackoff.isNegative()) {
-            throw new IllegalArgumentException("pollMinBackoff 必须为正数");
-        }
         if (pollMaxBackoff.compareTo(pollMinBackoff) < 0) {
             throw new IllegalArgumentException("pollMaxBackoff 不能小于 pollMinBackoff");
+        }
+        fatalExceptions = fatalExceptions == null ? Set.of() : Set.copyOf(fatalExceptions);
+    }
+
+    private static void requirePositive(Duration value, String name) {
+        Objects.requireNonNull(value, name + " 不能为空");
+        if (value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException(name + " 必须为正数");
         }
     }
 
@@ -85,15 +111,22 @@ public record JobEngineConfig(
         private String workerGroup = WorkerGroup.DEFAULT_NAME;
         private boolean schedulerEnabled = true;
         private boolean workerEnabled = true;
+        private boolean consoleEnabled = false;
         private Duration schedulerScanInterval = Duration.ofMillis(500);
         private int schedulerBatchSize = 100;
         private int maxConcurrency = Math.max(2, Runtime.getRuntime().availableProcessors() * 2);
         private int claimBatchSize;
         private Duration leaseDuration = Duration.ofSeconds(60);
+        private Duration heartbeatInterval = Duration.ofSeconds(15);
+        private Duration leaseSweepInterval = Duration.ofSeconds(15);
+        private int leaseSweepBatchSize = 100;
+        private Duration timeoutGracePeriod = Duration.ofSeconds(5);
+        private Duration workerOfflineThreshold = Duration.ofSeconds(45);
         private Duration pollMinBackoff = Duration.ofMillis(200);
         private Duration pollMaxBackoff = Duration.ofSeconds(2);
         private Duration shutdownTimeout = Duration.ofSeconds(10);
         private boolean virtualThreads = Boolean.getBoolean("ateng.job.virtual-threads");
+        private final Set<Class<? extends Throwable>> fatalExceptions = new LinkedHashSet<>();
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -112,6 +145,11 @@ public record JobEngineConfig(
 
         public Builder workerEnabled(boolean workerEnabled) {
             this.workerEnabled = workerEnabled;
+            return this;
+        }
+
+        public Builder consoleEnabled(boolean consoleEnabled) {
+            this.consoleEnabled = consoleEnabled;
             return this;
         }
 
@@ -140,6 +178,31 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder heartbeatInterval(Duration heartbeatInterval) {
+            this.heartbeatInterval = heartbeatInterval;
+            return this;
+        }
+
+        public Builder leaseSweepInterval(Duration leaseSweepInterval) {
+            this.leaseSweepInterval = leaseSweepInterval;
+            return this;
+        }
+
+        public Builder leaseSweepBatchSize(int leaseSweepBatchSize) {
+            this.leaseSweepBatchSize = leaseSweepBatchSize;
+            return this;
+        }
+
+        public Builder timeoutGracePeriod(Duration timeoutGracePeriod) {
+            this.timeoutGracePeriod = timeoutGracePeriod;
+            return this;
+        }
+
+        public Builder workerOfflineThreshold(Duration workerOfflineThreshold) {
+            this.workerOfflineThreshold = workerOfflineThreshold;
+            return this;
+        }
+
         public Builder pollMinBackoff(Duration pollMinBackoff) {
             this.pollMinBackoff = pollMinBackoff;
             return this;
@@ -160,11 +223,26 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder fatalException(Class<? extends Throwable> exceptionType) {
+            this.fatalExceptions.add(Objects.requireNonNull(exceptionType, "exceptionType 不能为空"));
+            return this;
+        }
+
+        public Builder fatalExceptions(Collection<Class<? extends Throwable>> exceptionTypes) {
+            Objects.requireNonNull(exceptionTypes, "exceptionTypes 不能为空");
+            for (Class<? extends Throwable> type : exceptionTypes) {
+                fatalException(type);
+            }
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
-            return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled,
+            return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
                     schedulerScanInterval, schedulerBatchSize, maxConcurrency, batch,
-                    leaseDuration, pollMinBackoff, pollMaxBackoff, shutdownTimeout, virtualThreads);
+                    leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                    timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                    shutdownTimeout, virtualThreads, fatalExceptions);
         }
     }
 }

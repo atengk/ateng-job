@@ -12,11 +12,18 @@ import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionRetryRequest;
+import io.github.atengk.job.core.model.HeartbeatRequest;
+import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.LeaseSweepResult;
+import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.TriggerSource;
+import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.schedule.RetryBackoffCalculator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
@@ -26,18 +33,25 @@ import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.core.store.WorkerNodeStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.InetAddress;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -61,6 +75,7 @@ public final class JobEngine implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(JobEngine.class);
     private static final long DEFAULT_ALERT_COOLDOWN_MS = 300_000L;
+    private static final long TIMEOUT_WATCHDOG_TICK_MS = 100L;
 
     private final Clock clock;
     private final JobEngineConfig config;
@@ -68,26 +83,34 @@ public final class JobEngine implements AutoCloseable {
     private final JobHandlerRegistry handlerRegistry;
     private final JobDefinitionStore definitionStore;
     private final JobExecutionStore executionStore;
+    private final WorkerNodeStore workerNodeStore;
     private final ExecutionTransport executionTransport;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
     private final JobClient jobClient;
+    private final String hostName;
+    private final String ipAddress;
 
     private final Semaphore concurrencySlots;
+    private final ConcurrentHashMap<String, InFlightExecution> inFlightExecutions = new ConcurrentHashMap<>();
     private final ReentrantLock loopLock = new ReentrantLock();
     private final Condition wakeupCondition = loopLock.newCondition();
     private final ReentrantLock schedulerLock = new ReentrantLock();
     private final Condition schedulerStopCondition = schedulerLock.newCondition();
+    private final ReentrantLock heartbeatLock = new ReentrantLock();
+    private final Condition heartbeatStopCondition = heartbeatLock.newCondition();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final List<AutoCloseable> subscriptions = new ArrayList<>();
 
     private volatile boolean wakeupPending = false;
+    private volatile long startedAtMs = 0L;
     private volatile VirtualThreadExecutors.WorkerExecutorHandle workerHandle;
     private volatile Thread pullLoopThread;
     private volatile Thread schedulerLoopThread;
+    private volatile Thread heartbeatLoopThread;
 
     private JobEngine(Builder builder) {
         this.clock = Objects.requireNonNull(builder.clock, "clock 不能为空");
@@ -96,6 +119,7 @@ public final class JobEngine implements AutoCloseable {
         this.handlerRegistry = builder.handlerRegistry;
         this.definitionStore = Objects.requireNonNull(builder.definitionStore, "definitionStore 不能为空");
         this.executionStore = Objects.requireNonNull(builder.executionStore, "executionStore 不能为空");
+        this.workerNodeStore = builder.workerNodeStore != null ? builder.workerNodeStore : WorkerNodeStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
         JobLogStore logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
@@ -103,6 +127,9 @@ public final class JobEngine implements AutoCloseable {
         this.jsonCodec = Objects.requireNonNull(builder.jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
         this.concurrencySlots = new Semaphore(config.maxConcurrency());
+        String[] localHost = resolveLocalHost();
+        this.hostName = localHost[0];
+        this.ipAddress = localHost[1];
         TransactionHookRegistry transactionHookRegistry = builder.transactionHookRegistry != null
                 ? builder.transactionHookRegistry
                 : TransactionHookRegistry.immediate();
@@ -114,6 +141,7 @@ public final class JobEngine implements AutoCloseable {
                 logStore,
                 wakeupNotifier,
                 transactionHookRegistry,
+                workerNodeStore,
                 jsonCodec);
     }
 
@@ -128,6 +156,8 @@ public final class JobEngine implements AutoCloseable {
         if (!started.compareAndSet(false, true)) {
             return;
         }
+        this.startedAtMs = clock.millis();
+
         // 1. 首次发现本地 JobHandler 并以 DB-Wins 策略建档
         registerDefinitionsIfAbsent();
 
@@ -145,12 +175,160 @@ public final class JobEngine implements AutoCloseable {
             this.pullLoopThread.start();
         }
 
-        // 3. 按正交开关启动 Active-Active 周期调度扫描线程
+        // 3. 按正交开关启动 Active-Active 周期调度扫描与租约/节点离线巡检线程
         if (config.schedulerEnabled()) {
             this.schedulerLoopThread = new Thread(this::runSchedulerLoop, "ateng-job-sched-" + config.nodeId());
             this.schedulerLoopThread.setDaemon(true);
             this.schedulerLoopThread.start();
         }
+
+        // 4. 节点具备任意角色时立即上报上线心跳，并启动周期心跳与硬超时看门狗线程
+        if (config.schedulerEnabled() || config.workerEnabled() || config.consoleEnabled()) {
+            sendNodeHeartbeatOnceQuietly();
+            this.heartbeatLoopThread = new Thread(this::runHeartbeatLoop, "ateng-job-hb-" + config.nodeId());
+            this.heartbeatLoopThread.setDaemon(true);
+            this.heartbeatLoopThread.start();
+        }
+    }
+
+    /**
+     * 立即执行一轮本节点在途活跃租约批量续期心跳，同步处理协作式取消信号与失权租约。
+     *
+     * @return 取消集合与失权集合
+     */
+    public HeartbeatResponse sendExecutionHeartbeatOnce() {
+        List<HeartbeatRequest.ExecutionLeaseRef> activeRefs = new ArrayList<>();
+        for (InFlightExecution inFlight : inFlightExecutions.values()) {
+            if (!inFlight.leaseRenewalStopped.get() && !inFlight.leaseLost.get()) {
+                activeRefs.add(new HeartbeatRequest.ExecutionLeaseRef(
+                        inFlight.execution.id(), inFlight.execution.attempt()));
+            }
+        }
+        if (activeRefs.isEmpty()) {
+            return HeartbeatResponse.empty();
+        }
+        long hbNowMs = clock.millis();
+        long renewUntil = saturatedAdd(hbNowMs, config.leaseDuration().toMillis());
+        HeartbeatResponse response = executionTransport.heartbeat(
+                new HeartbeatRequest(config.nodeId(), activeRefs, renewUntil, hbNowMs));
+
+        if (response.cancelledIds() != null) {
+            for (String executionId : response.cancelledIds()) {
+                InFlightExecution inFlight = inFlightExecutions.get(executionId);
+                if (inFlight != null) {
+                    inFlight.cancelRequestedBySignal.set(true);
+                    inFlight.cancelled.set(true);
+                }
+            }
+        }
+        if (response.lostLeaseIds() != null) {
+            for (String executionId : response.lostLeaseIds()) {
+                InFlightExecution inFlight = inFlightExecutions.get(executionId);
+                if (inFlight != null) {
+                    // 保留在途登记直至线程退出或超时回收，保证 activeCount 准确并允许中断失权线程
+                    inFlight.leaseLost.set(true);
+                    inFlight.leaseRenewalStopped.set(true);
+                    inFlight.cancelled.set(true);
+                    inFlight.interruptWorkerThread();
+                }
+            }
+        }
+        return response;
+    }
+
+    /**
+     * 立即扫描本节点在途任务的硬超时与宽限期收尾（超宽限期后停止续租、强制落盘 {@code TIMEOUT} 并释放槽位）。
+     *
+     * @return 本轮触发中断或强制收尾的动作次数
+     */
+    public int checkTimeoutsOnce() {
+        long nowMs = clock.millis();
+        int actions = 0;
+        for (InFlightExecution inFlight : inFlightExecutions.values()) {
+            if (inFlight.deadlineMs == Long.MAX_VALUE) {
+                continue;
+            }
+            if (nowMs >= inFlight.deadlineMs && inFlight.timedOut.compareAndSet(false, true)) {
+                inFlight.cancelled.set(true);
+                // 宽限期自实际发出中断信号的时刻（nowMs）起算，避免看门狗调度抖动吞掉宽限期
+                inFlight.graceDeadlineMs = saturatedAdd(nowMs, config.timeoutGracePeriod().toMillis());
+                inFlight.interruptWorkerThread();
+                actions++;
+            }
+            if (inFlight.timedOut.get()
+                    && nowMs >= inFlight.graceDeadlineMs
+                    && inFlight.finishedLatch.getCount() > 0
+                    && inFlight.settled.compareAndSet(false, true)) {
+                // 宽限期耗尽仍未响应中断：立即停续租、强写 TIMEOUT 终态并回收并发槽位，避免单任务拖死节点
+                inFlight.leaseRenewalStopped.set(true);
+                inFlightExecutions.remove(inFlight.execution.id(), inFlight);
+                flushLogsQuietly(drainLogs(inFlight.bufferedLogs));
+                try {
+                    if (!inFlight.leaseLost.get()) {
+                        completeAsFailed(
+                                inFlight.execution,
+                                nowMs,
+                                "TIMEOUT",
+                                "任务执行超过硬超时及优雅宽限期，已强制终止续租并回收并发槽位",
+                                null
+                        );
+                    }
+                } finally {
+                    releaseSlotOnce(inFlight);
+                }
+                actions++;
+            }
+        }
+        return actions;
+    }
+
+    /**
+     * 立即执行一轮过期 {@code ExecutionLease} 扫描与宕机自愈回收。
+     *
+     * @return 本轮回收、失败与取消的实例总数
+     */
+    public int sweepExpiredLeasesOnce() {
+        LeaseSweepResult result = executionStore.sweepExpiredLeases(clock.millis(), config.leaseSweepBatchSize());
+        for (String group : result.wakeupWorkerGroups()) {
+            wakeupNotifier.notifyDue(group);
+        }
+        for (ExecutionEvent event : result.terminalEvents()) {
+            emitEvent(event);
+        }
+        return result.recoveredCount() + result.failedCount() + result.cancelledCount();
+    }
+
+    /**
+     * 立即上报一次当前 {@code WorkerNode} 在线存活心跳、角色掩码、处理器列表与并发负载。
+     */
+    public void sendNodeHeartbeatOnce() {
+        long nowMs = clock.millis();
+        long startedAt = this.startedAtMs > 0L ? this.startedAtMs : nowMs;
+        List<String> handlers = handlerRegistry.handlerNames();
+        Collections.sort(handlers);
+        WorkerNodeHeartbeat heartbeat = new WorkerNodeHeartbeat(
+                config.nodeId(),
+                config.workerGroup(),
+                hostName,
+                ipAddress,
+                currentRolesMask(),
+                List.copyOf(handlers),
+                config.maxConcurrency(),
+                inFlightExecutions.size(),
+                startedAt,
+                nowMs
+        );
+        executionTransport.registerNodeHeartbeat(heartbeat);
+    }
+
+    /**
+     * 立即按 {@code workerOfflineThreshold} 判定并标记离线 {@code WorkerNode}。
+     *
+     * @return 本次转为 {@code OFFLINE} 的节点数量
+     */
+    public int markOfflineNodesOnce() {
+        long cutoff = clock.millis() - config.workerOfflineThreshold().toMillis();
+        return workerNodeStore.markOfflineBefore(cutoff);
     }
 
     /**
@@ -229,6 +407,7 @@ public final class JobEngine implements AutoCloseable {
         }
         signalWakeup();
         signalSchedulerStop();
+        signalHeartbeatStop();
 
         for (AutoCloseable subscription : subscriptions) {
             try {
@@ -239,6 +418,7 @@ public final class JobEngine implements AutoCloseable {
         }
         subscriptions.clear();
 
+        joinQuietly(this.heartbeatLoopThread);
         joinQuietly(this.schedulerLoopThread);
         joinQuietly(this.pullLoopThread);
 
@@ -281,7 +461,7 @@ public final class JobEngine implements AutoCloseable {
                     0,
                     0,
                     handler.maxRetries(),
-                    0L,
+                    handler.retryBackoffMs(),
                     handler.failoverMaxRetries(),
                     handler.timeoutMs(),
                     true,
@@ -339,13 +519,90 @@ public final class JobEngine implements AutoCloseable {
 
     private void runSchedulerLoop() {
         long scanIntervalMs = config.schedulerScanInterval().toMillis();
+        long sweepIntervalNanos = config.leaseSweepInterval().toNanos();
+        // 后台周期节拍采用真实单调 nanoTime，避免测试期推进 Clock 时误触发租约过期扫描
+        long nextSweepNano = System.nanoTime() + sweepIntervalNanos;
         while (running.get()) {
             try {
                 scanDueDefinitionsOnce();
             } catch (Exception e) {
                 log.error("ateng-job 调度扫描循环发生未预期异常，稍后重试: nodeId={}", config.nodeId(), e);
             }
-            awaitSchedulerInterval(scanIntervalMs);
+            if (System.nanoTime() - nextSweepNano >= 0L) {
+                nextSweepNano = System.nanoTime() + sweepIntervalNanos;
+                try {
+                    sweepExpiredLeasesOnce();
+                } catch (Exception e) {
+                    log.error("ateng-job 过期租约巡检异常: nodeId={}", config.nodeId(), e);
+                }
+                try {
+                    markOfflineNodesOnce();
+                } catch (Exception e) {
+                    log.error("ateng-job 节点离线判定异常: nodeId={}", config.nodeId(), e);
+                }
+            }
+            long remainingSweepMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(nextSweepNano - System.nanoTime()));
+            awaitSchedulerInterval(Math.min(scanIntervalMs, remainingSweepMs));
+        }
+    }
+
+    private void runHeartbeatLoop() {
+        long hbIntervalNanos = config.heartbeatInterval().toNanos();
+        long nextHbNano = System.nanoTime() + hbIntervalNanos;
+        long tickMs = Math.min(TIMEOUT_WATCHDOG_TICK_MS, Math.max(10L, config.heartbeatInterval().toMillis()));
+        while (running.get()) {
+            if (config.workerEnabled()) {
+                try {
+                    checkTimeoutsOnce();
+                } catch (Exception e) {
+                    log.error("ateng-job 硬超时看门狗检查异常: nodeId={}", config.nodeId(), e);
+                }
+            }
+            if (System.nanoTime() - nextHbNano >= 0L) {
+                nextHbNano = System.nanoTime() + hbIntervalNanos;
+                if (config.workerEnabled()) {
+                    try {
+                        sendExecutionHeartbeatOnce();
+                    } catch (Exception e) {
+                        log.warn("ateng-job 批量租约心跳上报失败，下轮重试: nodeId={}", config.nodeId(), e);
+                    }
+                }
+                sendNodeHeartbeatOnceQuietly();
+            }
+            long remainingHbMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(nextHbNano - System.nanoTime()));
+            awaitHeartbeatInterval(Math.min(tickMs, remainingHbMs));
+        }
+    }
+
+    private void sendNodeHeartbeatOnceQuietly() {
+        try {
+            sendNodeHeartbeatOnce();
+        } catch (Exception e) {
+            log.warn("ateng-job WorkerNode 心跳上报失败，下轮重试: nodeId={}", config.nodeId(), e);
+        }
+    }
+
+    private void signalHeartbeatStop() {
+        heartbeatLock.lock();
+        try {
+            heartbeatStopCondition.signalAll();
+        } finally {
+            heartbeatLock.unlock();
+        }
+    }
+
+    private void awaitHeartbeatInterval(long intervalMs) {
+        heartbeatLock.lock();
+        try {
+            if (running.get()) {
+                heartbeatStopCondition.await(intervalMs, TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            if (!running.get()) {
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            heartbeatLock.unlock();
         }
     }
 
@@ -365,7 +622,9 @@ public final class JobEngine implements AutoCloseable {
                 schedulerStopCondition.await(intervalMs, TimeUnit.MILLISECONDS);
             }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            if (!running.get()) {
+                Thread.currentThread().interrupt();
+            }
         } finally {
             schedulerLock.unlock();
         }
@@ -455,6 +714,8 @@ public final class JobEngine implements AutoCloseable {
     }
 
     private void dispatchExecution(ClaimedExecution execution) {
+        InFlightExecution inFlight = new InFlightExecution(execution);
+        inFlightExecutions.put(execution.id(), inFlight);
         emitEvent(new ExecutionEvent(
                 ExecutionEventType.EXECUTION_STARTED,
                 execution.id(),
@@ -469,18 +730,17 @@ public final class JobEngine implements AutoCloseable {
                 null
         ));
         try {
-            workerHandle.executor().execute(() -> executeClaimed(execution));
+            workerHandle.executor().execute(() -> executeClaimed(inFlight));
         } catch (RuntimeException ex) {
-            concurrencySlots.release();
-            signalWakeup();
+            inFlightExecutions.remove(execution.id(), inFlight);
+            releaseSlotOnce(inFlight);
             throw ex;
         }
     }
 
-    private void executeClaimed(ClaimedExecution execution) {
-        ConcurrentLinkedQueue<ExecutionLogEntry> bufferedLogs = new ConcurrentLinkedQueue<>();
+    private void executeClaimed(InFlightExecution inFlight) {
+        ClaimedExecution execution = inFlight.execution;
         AtomicLong seqGenerator = new AtomicLong(0L);
-        AtomicBoolean cancelled = new AtomicBoolean(false);
         JobContext context = new JobContext(
                 execution.id(),
                 execution.tenantId(),
@@ -489,8 +749,8 @@ public final class JobEngine implements AutoCloseable {
                 execution.attempt(),
                 execution.scheduledAt(),
                 execution.traceParent(),
-                cancelled,
-                (level, message) -> bufferedLogs.add(new ExecutionLogEntry(
+                inFlight.cancelled,
+                (level, message) -> inFlight.bufferedLogs.add(new ExecutionLogEntry(
                         execution.id(),
                         execution.attempt(),
                         seqGenerator.incrementAndGet(),
@@ -501,7 +761,18 @@ public final class JobEngine implements AutoCloseable {
                 ))
         );
 
+        // 若在执行器排队期间已被看门狗超时强杀或判定失权，直接跳过 Handler 调用并释放槽位
+        if (inFlight.settled.get() || inFlight.timedOut.get() || inFlight.leaseLost.get()) {
+            inFlight.finishedLatch.countDown();
+            inFlightExecutions.remove(execution.id(), inFlight);
+            releaseSlotOnce(inFlight);
+            return;
+        }
+
+        inFlight.bindWorkerThread(Thread.currentThread());
+
         JobResult result;
+        boolean retryable = false;
         try {
             JobHandler<?> handler = handlerRegistry.find(execution.handlerName())
                     .orElseThrow(() -> new IllegalStateException("本地未找到已注册的 JobHandler: " + execution.handlerName()));
@@ -509,51 +780,300 @@ public final class JobEngine implements AutoCloseable {
             if (result == null) {
                 result = JobResult.ok();
             }
+            if (!result.success()) {
+                retryable = true;
+            }
         } catch (NonRetryableJobException ex) {
             result = JobResult.failed(ex.getErrorCode(), safeMessage(ex), stackTraceOf(ex));
+            retryable = false;
+        } catch (InterruptedException ex) {
+            result = JobResult.failed("INTERRUPTED", safeMessage(ex), stackTraceOf(ex));
+            retryable = false;
+        } catch (Error err) {
+            result = JobResult.failed("FATAL_ERROR", safeMessage(err), stackTraceOf(err));
+            retryable = false;
         } catch (Throwable ex) {
             result = JobResult.failed("HANDLER_EXCEPTION", safeMessage(ex), stackTraceOf(ex));
+            retryable = !isFatalException(ex);
         } finally {
-            // 始终在释放槽位和发送终态事件前尝试刷出本次执行的结构化日志
-            flushLogsQuietly(List.copyOf(bufferedLogs));
+            inFlight.unbindWorkerThreadAndClearInterrupt();
+            inFlight.finishedLatch.countDown();
+            flushLogsQuietly(drainLogs(inFlight.bufferedLogs));
         }
 
-        long finishedAt = clock.millis();
-        JobExecutionStatus terminalStatus = result.success()
-                ? JobExecutionStatus.SUCCEEDED
-                : JobExecutionStatus.FAILED;
-        ExecutionCompletion completion = new ExecutionCompletion(
+        // 若超时看门狗已抢先结算并释放槽位，本线程直接退出以杜绝双结算与重复归还许可
+        if (!inFlight.settled.compareAndSet(false, true)) {
+            return;
+        }
+
+        inFlightExecutions.remove(execution.id(), inFlight);
+        try {
+            if (inFlight.leaseLost.get()) {
+                return;
+            }
+
+            long finishedAt = clock.millis();
+            if (inFlight.timedOut.get()) {
+                completeAsFailed(
+                        execution,
+                        finishedAt,
+                        "TIMEOUT",
+                        "任务执行超过硬超时阈值并在宽限期内收尾",
+                        result.errorStack()
+                );
+                return;
+            }
+            if (inFlight.cancelRequestedBySignal.get()) {
+                completeAsCancelled(execution, finishedAt, "CANCELLED", "收到协作式取消信号并已退出");
+                return;
+            }
+            if (result.success()) {
+                completeAsSucceeded(execution, finishedAt, result.summary());
+                return;
+            }
+
+            int retriesUsed = businessRetriesUsed(execution);
+            if (retryable && retriesUsed < execution.maxRetries()) {
+                long delayMs = RetryBackoffCalculator.computeDelayMs(execution.retryBackoffMs(), retriesUsed + 1);
+                boolean rescheduled = executionTransport.retry(new ExecutionRetryRequest(
+                        execution.id(),
+                        execution.leaseOwner(),
+                        execution.attempt(),
+                        saturatedAdd(finishedAt, delayMs),
+                        finishedAt,
+                        result.errorCode(),
+                        result.errorMessage(),
+                        result.errorStack()
+                ));
+                if (rescheduled) {
+                    wakeupNotifier.notifyDue(execution.workerGroup());
+                }
+                return;
+            }
+
+            completeAsFailed(execution, finishedAt, result.errorCode(), result.errorMessage(), result.errorStack());
+        } finally {
+            releaseSlotOnce(inFlight);
+        }
+    }
+
+    private void completeAsSucceeded(ClaimedExecution execution, long finishedAt, String summary) {
+        boolean settled = executionTransport.complete(new ExecutionCompletion(
                 execution.id(),
                 execution.leaseOwner(),
                 execution.attempt(),
-                terminalStatus,
+                JobExecutionStatus.SUCCEEDED,
                 finishedAt,
-                result.summary(),
-                result.errorCode(),
-                result.errorMessage(),
-                result.errorStack()
-        );
+                summary,
+                null,
+                null,
+                null
+        ));
+        if (settled) {
+            emitEvent(new ExecutionEvent(
+                    ExecutionEventType.EXECUTION_SUCCEEDED,
+                    execution.id(),
+                    execution.tenantId(),
+                    execution.definitionKey(),
+                    execution.workerGroup(),
+                    execution.handlerName(),
+                    execution.attempt(),
+                    finishedAt,
+                    summary,
+                    null,
+                    null
+            ));
+        }
+    }
 
-        try {
-            boolean settled = executionTransport.complete(completion);
-            if (settled) {
-                emitEvent(new ExecutionEvent(
-                        result.success() ? ExecutionEventType.EXECUTION_SUCCEEDED : ExecutionEventType.EXECUTION_FAILED,
-                        execution.id(),
-                        execution.tenantId(),
-                        execution.definitionKey(),
-                        execution.workerGroup(),
-                        execution.handlerName(),
-                        execution.attempt(),
-                        finishedAt,
-                        result.summary(),
-                        result.errorCode(),
-                        result.errorMessage()
-                ));
-            }
-        } finally {
+    private void completeAsFailed(ClaimedExecution execution,
+                                  long finishedAt,
+                                  String errorCode,
+                                  String errorMessage,
+                                  String errorStack) {
+        boolean settled = executionTransport.complete(new ExecutionCompletion(
+                execution.id(),
+                execution.leaseOwner(),
+                execution.attempt(),
+                JobExecutionStatus.FAILED,
+                finishedAt,
+                null,
+                errorCode,
+                errorMessage,
+                errorStack
+        ));
+        if (settled) {
+            emitEvent(new ExecutionEvent(
+                    ExecutionEventType.EXECUTION_FAILED,
+                    execution.id(),
+                    execution.tenantId(),
+                    execution.definitionKey(),
+                    execution.workerGroup(),
+                    execution.handlerName(),
+                    execution.attempt(),
+                    finishedAt,
+                    null,
+                    errorCode,
+                    errorMessage
+            ));
+        }
+    }
+
+    private void completeAsCancelled(ClaimedExecution execution,
+                                     long finishedAt,
+                                     String errorCode,
+                                     String errorMessage) {
+        boolean settled = executionTransport.complete(new ExecutionCompletion(
+                execution.id(),
+                execution.leaseOwner(),
+                execution.attempt(),
+                JobExecutionStatus.CANCELLED,
+                finishedAt,
+                null,
+                errorCode,
+                errorMessage,
+                null
+        ));
+        if (settled) {
+            emitEvent(new ExecutionEvent(
+                    ExecutionEventType.EXECUTION_CANCELLED,
+                    execution.id(),
+                    execution.tenantId(),
+                    execution.definitionKey(),
+                    execution.workerGroup(),
+                    execution.handlerName(),
+                    execution.attempt(),
+                    finishedAt,
+                    null,
+                    errorCode,
+                    errorMessage
+            ));
+        }
+    }
+
+    private void releaseSlotOnce(InFlightExecution inFlight) {
+        if (inFlight.slotReleased.compareAndSet(false, true)) {
             concurrencySlots.release();
             signalWakeup();
+        }
+    }
+
+    private boolean isFatalException(Throwable error) {
+        Set<Class<? extends Throwable>> fatalTypes = config.fatalExceptions();
+        if (fatalTypes.isEmpty() || error == null) {
+            return false;
+        }
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable current = error;
+        while (current != null && visited.add(current)) {
+            for (Class<? extends Throwable> fatalType : fatalTypes) {
+                if (fatalType.isInstance(current)) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private int currentRolesMask() {
+        EnumSet<NodeRole> roles = EnumSet.noneOf(NodeRole.class);
+        if (config.schedulerEnabled()) {
+            roles.add(NodeRole.SCHEDULER);
+        }
+        if (config.workerEnabled()) {
+            roles.add(NodeRole.WORKER);
+        }
+        if (config.consoleEnabled()) {
+            roles.add(NodeRole.CONSOLE);
+        }
+        return NodeRole.toMask(roles);
+    }
+
+    private static int businessRetriesUsed(ClaimedExecution execution) {
+        return Math.max(0, (execution.attempt() - 1) - execution.failoverAttempts());
+    }
+
+    private static List<ExecutionLogEntry> drainLogs(ConcurrentLinkedQueue<ExecutionLogEntry> queue) {
+        List<ExecutionLogEntry> drained = new ArrayList<>();
+        ExecutionLogEntry entry;
+        while ((entry = queue.poll()) != null) {
+            drained.add(entry);
+        }
+        return drained;
+    }
+
+    private static long saturatedAdd(long base, long delta) {
+        if (delta <= 0L) {
+            return base;
+        }
+        return base > Long.MAX_VALUE - delta ? Long.MAX_VALUE : base + delta;
+    }
+
+    private static String[] resolveLocalHost() {
+        try {
+            InetAddress local = InetAddress.getLocalHost();
+            return new String[]{local.getHostName(), local.getHostAddress()};
+        } catch (Exception ignored) {
+            return new String[]{null, null};
+        }
+    }
+
+    private static final class InFlightExecution {
+        private final ClaimedExecution execution;
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicBoolean cancelRequestedBySignal = new AtomicBoolean(false);
+        private final AtomicBoolean timedOut = new AtomicBoolean(false);
+        private final AtomicBoolean leaseLost = new AtomicBoolean(false);
+        private final AtomicBoolean leaseRenewalStopped = new AtomicBoolean(false);
+        private final AtomicBoolean slotReleased = new AtomicBoolean(false);
+        private final AtomicBoolean settled = new AtomicBoolean(false);
+        private final CountDownLatch finishedLatch = new CountDownLatch(1);
+        private final ConcurrentLinkedQueue<ExecutionLogEntry> bufferedLogs = new ConcurrentLinkedQueue<>();
+        private final ReentrantLock interruptLock = new ReentrantLock();
+        private final long deadlineMs;
+        private volatile long graceDeadlineMs = Long.MAX_VALUE;
+        private Thread workerThread;
+
+        private InFlightExecution(ClaimedExecution execution) {
+            this.execution = execution;
+            this.deadlineMs = execution.timeoutMs() > 0L
+                    ? saturatedAdd(execution.startedAt(), execution.timeoutMs())
+                    : Long.MAX_VALUE;
+        }
+
+        private void bindWorkerThread(Thread thread) {
+            interruptLock.lock();
+            try {
+                this.workerThread = thread;
+                if (timedOut.get() || leaseLost.get()) {
+                    thread.interrupt();
+                }
+            } finally {
+                interruptLock.unlock();
+            }
+        }
+
+        private void interruptWorkerThread() {
+            interruptLock.lock();
+            try {
+                if (workerThread != null) {
+                    workerThread.interrupt();
+                }
+            } finally {
+                interruptLock.unlock();
+            }
+        }
+
+        private void unbindWorkerThreadAndClearInterrupt() {
+            interruptLock.lock();
+            try {
+                this.workerThread = null;
+                // 与看门狗 interrupt 互斥清理中断标志位，防止平台线程池复用时泄露给后续任务
+                Thread.interrupted();
+            } finally {
+                interruptLock.unlock();
+            }
         }
     }
 
@@ -604,7 +1124,9 @@ public final class JobEngine implements AutoCloseable {
             }
             wakeupPending = false;
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            if (!running.get()) {
+                Thread.currentThread().interrupt();
+            }
         } finally {
             loopLock.unlock();
         }
@@ -627,6 +1149,7 @@ public final class JobEngine implements AutoCloseable {
         private final JobHandlerRegistry handlerRegistry = new JobHandlerRegistry();
         private JobDefinitionStore definitionStore;
         private JobExecutionStore executionStore;
+        private WorkerNodeStore workerNodeStore = WorkerNodeStore.noop();
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier;
         private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
@@ -656,6 +1179,11 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder executionStore(JobExecutionStore executionStore) {
             this.executionStore = executionStore;
+            return this;
+        }
+
+        public Builder workerNodeStore(WorkerNodeStore workerNodeStore) {
+            this.workerNodeStore = workerNodeStore;
             return this;
         }
 

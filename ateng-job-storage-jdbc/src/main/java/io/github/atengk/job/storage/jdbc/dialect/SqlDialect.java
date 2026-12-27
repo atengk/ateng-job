@@ -34,6 +34,15 @@ public interface SqlDialect {
     boolean isTableAlreadyExists(SQLException ex);
 
     /**
+     * 返回查询数据库服务端当前 UTC 时间的 SQL 语句。
+     *
+     * @return 返回单行单列时间戳或纪元毫秒数的 SQL
+     */
+    default String currentTimestampSql() {
+        return "SELECT CURRENT_TIMESTAMP";
+    }
+
+    /**
      * 返回热表活跃 {@code bizKey} 插入冲突时使用的无事务污染恢复策略。
      *
      * <p>默认使用标准 JDBC {@link ActiveInsertConflictStrategy#SAVEPOINT}（适配 H2 / Oracle / 达梦 DM8 / 人大金仓等）。</p>

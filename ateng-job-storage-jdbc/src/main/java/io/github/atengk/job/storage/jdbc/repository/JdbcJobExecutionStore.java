@@ -6,11 +6,17 @@ import io.github.atengk.job.core.id.BizKeyHasher;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
+import io.github.atengk.job.core.model.ExecutionEvent;
+import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
+import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ConnectionProvider;
+import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
+import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
@@ -21,9 +27,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 基于标准 JDBC 的热冷双表 {@link JobExecutionStore} 实现。
@@ -105,16 +113,68 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             WHERE id = ? AND status = 'RUNNING'
             """;
 
+    private static final String SELECT_EXPIRED_LEASES_SQL = """
+            SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name,
+                   a.attempt, a.lease_owner, a.cancel_requested, a.version,
+                   e.failover_attempts, d.failover_max_retries
+            FROM ateng_job_execution_active a
+            INNER JOIN ateng_job_execution e ON e.id = a.id
+            LEFT JOIN ateng_job_definition d ON d.id = a.definition_id
+            WHERE a.status = 'RUNNING' AND a.lease_until IS NOT NULL AND a.lease_until <= ?
+            ORDER BY a.lease_until ASC, a.id ASC
+            FETCH FIRST ? ROWS ONLY
+            """;
+
+    private static final String SWEEP_DELETE_EXPIRED_ACTIVE_SQL = """
+            DELETE FROM ateng_job_execution_active
+            WHERE id = ? AND status = 'RUNNING' AND version = ? AND lease_until <= ?
+            """;
+
+    private static final String SWEEP_CANCEL_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'CANCELLED', finished_at = ?, updated_at = ?
+            WHERE id = ?
+            """;
+
+    private static final String SWEEP_FAIL_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'FAILED', finished_at = ?, error_code = 'LEASE_EXPIRED',
+                error_message = ?, updated_at = ?
+            WHERE id = ?
+            """;
+
+    private static final String SWEEP_RECOVER_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET status = 'PENDING', scheduled_at = ?, attempt = attempt + 1,
+                lease_owner = NULL, lease_until = NULL, version = version + 1
+            WHERE id = ? AND status = 'RUNNING' AND version = ? AND lease_until <= ?
+            """;
+
+    private static final String SWEEP_RECOVER_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'PENDING', scheduled_at = ?, attempt = attempt + 1,
+                failover_attempts = failover_attempts + 1, lease_owner = NULL,
+                error_code = 'LEASE_EXPIRED', error_message = ?, updated_at = ?
+            WHERE id = ?
+            """;
+
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
+    private final TriggerScheduleCalculator scheduleCalculator;
 
     public JdbcJobExecutionStore(ConnectionProvider connectionProvider) {
-        this(connectionProvider, DialectDetector.detect(connectionProvider));
+        this(connectionProvider, DialectDetector.detect(connectionProvider), new DefaultJobJsonCodec());
     }
 
     public JdbcJobExecutionStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
+        this(connectionProvider, dialect, new DefaultJobJsonCodec());
+    }
+
+    public JdbcJobExecutionStore(ConnectionProvider connectionProvider, SqlDialect dialect, JobJsonCodec jsonCodec) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        this.scheduleCalculator = new TriggerScheduleCalculator(
+                Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空"));
     }
 
     @Override
@@ -283,6 +343,198 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         } finally {
             connectionProvider.releaseConnection(conn);
         }
+    }
+
+    @Override
+    public LeaseSweepResult sweepExpiredLeases(long nowMs, int batchSize) {
+        if (batchSize <= 0) {
+            return LeaseSweepResult.empty();
+        }
+        List<ExpiredLeaseCandidate> candidates = fetchExpiredCandidates(nowMs, batchSize);
+        if (candidates.isEmpty()) {
+            return LeaseSweepResult.empty();
+        }
+
+        int recovered = 0;
+        int failed = 0;
+        int cancelled = 0;
+        Set<String> wakeupGroups = new LinkedHashSet<>();
+        List<ExecutionEvent> events = new ArrayList<>();
+
+        for (ExpiredLeaseCandidate candidate : candidates) {
+            SweepOutcome outcome = processExpiredCandidate(candidate, nowMs);
+            switch (outcome) {
+                case RECOVERED -> {
+                    recovered++;
+                    wakeupGroups.add(candidate.workerGroup());
+                }
+                case FAILED -> {
+                    failed++;
+                    events.add(new ExecutionEvent(
+                            ExecutionEventType.EXECUTION_FAILED,
+                            candidate.id(),
+                            candidate.tenantId(),
+                            candidate.definitionKey(),
+                            candidate.workerGroup(),
+                            candidate.handlerName(),
+                            candidate.attempt(),
+                            nowMs,
+                            null,
+                            "LEASE_EXPIRED",
+                            expiredMessage(candidate)
+                    ));
+                }
+                case CANCELLED -> {
+                    cancelled++;
+                    events.add(new ExecutionEvent(
+                            ExecutionEventType.EXECUTION_CANCELLED,
+                            candidate.id(),
+                            candidate.tenantId(),
+                            candidate.definitionKey(),
+                            candidate.workerGroup(),
+                            candidate.handlerName(),
+                            candidate.attempt(),
+                            nowMs,
+                            null,
+                            "CANCELLED",
+                            "租约过期且已存在取消请求"
+                    ));
+                }
+                case SKIPPED -> {
+                    // 并发续租或被其他巡检节点处理
+                }
+            }
+        }
+        return new LeaseSweepResult(recovered, failed, cancelled, Set.copyOf(wakeupGroups), List.copyOf(events));
+    }
+
+    private List<ExpiredLeaseCandidate> fetchExpiredCandidates(long nowMs, int batchSize) {
+        List<ExpiredLeaseCandidate> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_EXPIRED_LEASES_SQL)) {
+                ps.setLong(1, nowMs);
+                ps.setInt(2, batchSize);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        int maxFailover = rs.getObject("failover_max_retries") != null
+                                ? rs.getInt("failover_max_retries")
+                                : 0;
+                        result.add(new ExpiredLeaseCandidate(
+                                rs.getString("id"),
+                                rs.getString("tenant_id"),
+                                rs.getString("definition_key"),
+                                rs.getString("worker_group"),
+                                rs.getString("handler_name"),
+                                rs.getInt("attempt"),
+                                rs.getString("lease_owner"),
+                                rs.getInt("cancel_requested") == 1,
+                                rs.getLong("version"),
+                                rs.getInt("failover_attempts"),
+                                maxFailover
+                        ));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("扫描过期 ExecutionLease 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private SweepOutcome processExpiredCandidate(ExpiredLeaseCandidate candidate, long nowMs) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                if (candidate.cancelRequested()) {
+                    int deleted = deleteExpiredActive(conn, candidate, nowMs);
+                    if (deleted != 1) {
+                        conn.rollback();
+                        return SweepOutcome.SKIPPED;
+                    }
+                    try (PreparedStatement ps = conn.prepareStatement(SWEEP_CANCEL_COLD_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setLong(2, nowMs);
+                        ps.setString(3, candidate.id());
+                        ps.executeUpdate();
+                    }
+                    JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
+                    conn.commit();
+                    return SweepOutcome.CANCELLED;
+                }
+
+                if (candidate.failoverAttempts() < candidate.failoverMaxRetries()) {
+                    int recoveredRows;
+                    try (PreparedStatement ps = conn.prepareStatement(SWEEP_RECOVER_ACTIVE_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setString(2, candidate.id());
+                        ps.setLong(3, candidate.version());
+                        ps.setLong(4, nowMs);
+                        recoveredRows = ps.executeUpdate();
+                    }
+                    if (recoveredRows != 1) {
+                        conn.rollback();
+                        return SweepOutcome.SKIPPED;
+                    }
+                    try (PreparedStatement ps = conn.prepareStatement(SWEEP_RECOVER_COLD_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setString(2, expiredMessage(candidate));
+                        ps.setLong(3, nowMs);
+                        ps.setString(4, candidate.id());
+                        ps.executeUpdate();
+                    }
+                    conn.commit();
+                    return SweepOutcome.RECOVERED;
+                }
+
+                int deleted = deleteExpiredActive(conn, candidate, nowMs);
+                if (deleted != 1) {
+                    conn.rollback();
+                    return SweepOutcome.SKIPPED;
+                }
+                try (PreparedStatement ps = conn.prepareStatement(SWEEP_FAIL_COLD_SQL)) {
+                    ps.setLong(1, nowMs);
+                    ps.setString(2, expiredMessage(candidate));
+                    ps.setLong(3, nowMs);
+                    ps.setString(4, candidate.id());
+                    ps.executeUpdate();
+                }
+                JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
+                conn.commit();
+                return SweepOutcome.FAILED;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("处理过期租约失败: " + candidate.id(), e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private int deleteExpiredActive(Connection conn, ExpiredLeaseCandidate candidate, long nowMs) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SWEEP_DELETE_EXPIRED_ACTIVE_SQL)) {
+            ps.setString(1, candidate.id());
+            ps.setLong(2, candidate.version());
+            ps.setLong(3, nowMs);
+            return ps.executeUpdate();
+        }
+    }
+
+    private static String expiredMessage(ExpiredLeaseCandidate candidate) {
+        return "租约已过期并触发回收: leaseOwner=" + candidate.leaseOwner()
+                + ", attempt=" + candidate.attempt()
+                + ", failoverAttempts=" + candidate.failoverAttempts()
+                + "/" + candidate.failoverMaxRetries();
     }
 
     private EnqueueOutcome doEnqueue(Connection conn,
@@ -508,5 +760,27 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     }
 
     private record ActiveRow(String id, JobExecutionStatus status) {
+    }
+
+    private record ExpiredLeaseCandidate(
+            String id,
+            String tenantId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            int attempt,
+            String leaseOwner,
+            boolean cancelRequested,
+            long version,
+            int failoverAttempts,
+            int failoverMaxRetries
+    ) {
+    }
+
+    private enum SweepOutcome {
+        RECOVERED,
+        FAILED,
+        CANCELLED,
+        SKIPPED
     }
 }
