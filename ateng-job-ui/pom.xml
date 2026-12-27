@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>ateng-job-ui</artifactId>
+  <name>ateng-job UI Static Shell</name>
+  <description>单 Jar 内置控制台静态资源壳（默认跳过前端编译，仅 -Pbuild-ui 触发联编）</description>
+
+  <profiles>
+    <profile>
+      <id>build-ui</id>
+      <properties>
+        <ateng.job.ui.build>true</ateng.job.ui.build>
+      </properties>
+      <!-- 前端工程与构建插件将在控制台切片引入，默认构建保持零 Node 依赖 -->
+    </profile>
+  </profiles>
+</project>

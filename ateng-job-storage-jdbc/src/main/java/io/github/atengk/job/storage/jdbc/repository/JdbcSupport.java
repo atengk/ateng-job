@@ -1,0 +1,46 @@
+package io.github.atengk.job.storage.jdbc.repository;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
+/**
+ * JDBC 存储层内部共享的事务恢复与可空列读取辅助方法。
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public final class JdbcSupport {
+
+    private JdbcSupport() {
+    }
+
+    public static Long getNullableLong(ResultSet rs, String column) throws SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
+    }
+
+    public static void rollbackQuietly(Connection conn) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            conn.rollback();
+        } catch (SQLException ignored) {
+            // 保留原始业务或数据库异常
+        }
+    }
+
+    public static void restoreAutoCommit(Connection conn, boolean autoCommit) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            if (conn.getAutoCommit() != autoCommit) {
+                conn.setAutoCommit(autoCommit);
+            }
+        } catch (SQLException ignored) {
+            // 连接已不可用时不再覆盖主流程异常
+        }
+    }
+}

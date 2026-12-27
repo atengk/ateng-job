@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：顶层架构评估、竞品/技术栈一手调研、8 篇核心 ADR、M1 详细技术规格书（[#16](https://github.com/atengk/ateng-job/issues/16)）与 15 张垂直切片研发工单均已定型就绪，正式进入 **M1 工程脚手架与 TDD 迭代研发阶段**。
+> 📌 **当前阶段**：已搭建 **M1 多模块 Maven 骨架、Enforcer 依赖红线与许可证门禁**，并在 H2 上跑通首个端到端最小调度闭环（Walking Skeleton：`JobHandler<P>` 注册 → 入队 → `DirectJdbcTransport` 拉取执行 → 终态落冷表并删热表），持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -48,6 +48,78 @@
 | [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0008`），记录所有不可逆架构拍板与取舍依据 |
 | [**docs/research/**](./docs/research/) | 4 份一手技术调研报告（主流调度框架横评、前端嵌入方案、后端框架与中间件评估、Vue 3 vs React 19 对决） |
 | [**docs/agents/**](./docs/agents/) | AI Agent 工单追踪、分诊标签与领域文档消费规范 |
+
+---
+
+## 🚀 本地构建与纯 Java 最小闭环
+
+> **场景痛点**：在无需 Spring、无需 Node.js、无需额外中间件的前提下，直接基于单个关系数据库完成类型安全任务注册、入队、异步拉取执行、结构化日志留痕与热冷双表终态归档。
+
+### 1. 构建与红线门禁（默认零 Node 依赖）
+
+```bash
+# Linux / macOS（Windows 使用 .\mvnw.cmd）
+./mvnw -B -V verify
+
+# JDK 21 / JDK 25 开启虚拟线程模式执行全量验证
+./mvnw -B -V verify -Dateng.job.virtual-threads=true
+
+# 预留前端联编开关（控制台切片接入后启用）
+./mvnw -B -V verify -Pbuild-ui
+```
+
+默认 `verify` 自动执行：JDK 17 最低基线编译（`<release>17</release>`）、Maven Enforcer 全局黑名单与内核三模块白名单拦截、第三方许可证白名单/黑名单扫描以及全部测试（含内核零 `synchronized` 守卫测试）。
+
+### 2. 复制即用的纯 Java 内核最小用例
+
+```java
+record GreetingParams(String target, int count) {}
+
+Clock clock = Clock.systemUTC();
+ConnectionProvider provider = new DataSourceConnectionProvider(dataSource); // 任意 JDBC DataSource（如 H2）
+new JdbcSchemaMigrator(provider, clock).migrate(); // 幂等建出 6 张 ateng_job_* 热冷核心表
+
+SqlDialect dialect = DialectDetector.detect(provider);
+JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
+JdbcJobLogStore logStore = new JdbcJobLogStore(provider);
+DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec);
+
+JobHandler<GreetingParams> handler = new JobHandler<>() {
+    @Override public String name() { return "greeting-job"; }
+    @Override public Class<GreetingParams> parameterType() { return GreetingParams.class; }
+    @Override public JobResult execute(JobContext ctx, GreetingParams params) {
+        ctx.logInfo("开始问候 " + params.target());
+        return JobResult.ok("greeted:" + params.target() + "x" + params.count());
+    }
+};
+
+try (JobEngine engine = JobEngine.builder()
+        .clock(clock)
+        .config(JobEngineConfig.builder().nodeId("node-1").maxConcurrency(2).build())
+        .definitionStore(new JdbcJobDefinitionStore(provider, dialect))
+        .executionStore(new JdbcJobExecutionStore(provider))
+        .executionTransport(transport)
+        .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
+        .logStore(logStore)
+        .jsonCodec(jsonCodec)
+        .registerHandler(handler)
+        .build()) {
+    engine.start();
+    JobClient client = engine.client();
+    String executionId = client.enqueue(EnqueueRequest.immediate("greeting-job", new GreetingParams("ateng-job", 3)));
+    // 等待异步拉取执行进入终态（生产可订阅 ExecutionEventSink 事件）
+    JobExecution execution;
+    do {
+        Thread.sleep(50);
+        execution = client.findExecution(executionId).orElseThrow();
+    } while (!execution.status().isTerminal());
+    // execution -> status=SUCCEEDED, resultSummary="greeted:ateng-jobx3", attempt=1
+    // client.isExecutionActive(executionId) -> false（已从 ateng_job_execution_active 热表删除）
+    // client.queryLogs(executionId, 1, 0, 100) -> [INFO] 开始问候 ateng-job
+}
+```
+
+预期落库形态：`ateng_job_schema_version` 记录 `V001` 的 64 位 SHA-256 校验和与 `success=1`；`ateng_job_definition` 首次自动建档（重启严格保留 DB-Wins 配置）；`ateng_job_execution` 保留完整不可变终态记录与参数快照，`ateng_job_execution_active` 在终态提交同事务内删除对应行。
 
 ---
 
@@ -94,6 +166,15 @@ git config core.hooksPath .githooks
 │   └── PULL_REQUEST_TEMPLATE.md    # Pull Request 提交模板
 ├── .githooks/
 │   └── commit-msg                  # Git 原生提交规范守护钩子
+├── .mvn/wrapper/                   # Maven Wrapper 配置（纯脚本模式，零二进制 JAR）
+├── ateng-job-bom/                  # 对外统一依赖版本管控清单 (BOM)
+├── ateng-job-core/                 # [内核层] 纯 Java 17 领域模型、UUIDv7、四大插件接缝与 SPI
+├── ateng-job-storage-jdbc/         # [内核层] 6 表 DDL、幂等迁移器、JDBC 日志与 DirectJdbcTransport
+├── ateng-job-engine/               # [内核层] Pull 执行引擎、Semaphore 背压与虚拟线程兼容工厂
+├── ateng-job-admin-api/            # [适配层] REST / SSE 控制面骨架
+├── ateng-job-ui/                   # [静态壳] 单 Jar 控制台静态资源壳（-Pbuild-ui 条件联编位）
+├── ateng-job-spring-boot-starter/  # [适配层] Spring Boot 3.5 WebMVC 嵌入式 Starter 骨架
+├── ateng-job-server/               # [发行壳] 共享库多副本独立调度控制台服务端骨架
 ├── docs/
 │   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
 │   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0008)
@@ -102,6 +183,8 @@ git config core.hooksPath .githooks
 ├── scripts/
 │   ├── commit.sh                   # Conventional Commits 规范化提交助手
 │   └── release.sh                  # 版本发版前置自检与防呆脚本
+├── mvnw / mvnw.cmd                 # 跨平台 Maven Wrapper 启动脚本
+├── pom.xml                         # 多模块父 POM（含 Enforcer 依赖红线与许可证门禁）
 ├── .cliff.toml                     # git-cliff 变更日志提取配置
 ├── .dockerignore                   # Docker 构建上下文忽略配置
 ├── .editorconfig                   # 跨编辑器编码与缩进规范

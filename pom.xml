@@ -1,0 +1,316 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <name>ateng-job Parent</name>
+  <description>嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台</description>
+  <url>https://github.com/atengk/ateng-job</url>
+
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
+  <developers>
+    <developer>
+      <id>atengk</id>
+      <name>Ateng</name>
+      <url>https://github.com/atengk</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:https://github.com/atengk/ateng-job.git</connection>
+    <developerConnection>scm:git:https://github.com/atengk/ateng-job.git</developerConnection>
+    <url>https://github.com/atengk/ateng-job</url>
+  </scm>
+
+  <modules>
+    <module>ateng-job-bom</module>
+    <module>ateng-job-core</module>
+    <module>ateng-job-storage-jdbc</module>
+    <module>ateng-job-engine</module>
+    <module>ateng-job-admin-api</module>
+    <module>ateng-job-ui</module>
+    <module>ateng-job-spring-boot-starter</module>
+    <module>ateng-job-server</module>
+  </modules>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    <maven.compiler.release>17</maven.compiler.release>
+    <ateng.job.virtual-threads>false</ateng.job.virtual-threads>
+
+    <!-- 经批准的核心与测试依赖版本 -->
+    <slf4j.version>2.0.17</slf4j.version>
+    <junit.version>5.11.4</junit.version>
+    <assertj.version>3.27.3</assertj.version>
+    <h2.version>2.3.232</h2.version>
+
+    <!-- Maven 插件版本 -->
+    <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
+    <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
+    <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
+    <license-maven-plugin.version>2.5.0</license-maven-plugin.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <!-- 内部模块版本管理（严禁在此 import ateng-job-bom，避免父子循环继承） -->
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-storage-jdbc</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-engine</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-admin-api</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-ui</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-spring-boot-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-server</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+
+      <!-- 内核允许依赖 -->
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-api</artifactId>
+        <version>${slf4j.version}</version>
+      </dependency>
+
+      <!-- 仅测试期依赖 -->
+      <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-simple</artifactId>
+        <version>${slf4j.version}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>${junit.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.assertj</groupId>
+        <artifactId>assertj-core</artifactId>
+        <version>${assertj.version}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.h2database</groupId>
+        <artifactId>h2</artifactId>
+        <version>${h2.version}</version>
+        <scope>test</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>${maven-compiler-plugin.version}</version>
+          <configuration>
+            <release>${maven.compiler.release}</release>
+            <encoding>${project.build.sourceEncoding}</encoding>
+            <parameters>true</parameters>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>${maven-surefire-plugin.version}</version>
+          <configuration>
+            <systemPropertyVariables>
+              <ateng.job.virtual-threads>${ateng.job.virtual-threads}</ateng.job.virtual-threads>
+            </systemPropertyVariables>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-enforcer-plugin</artifactId>
+          <version>${maven-enforcer-plugin.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.codehaus.mojo</groupId>
+          <artifactId>license-maven-plugin</artifactId>
+          <version>${license-maven-plugin.version}</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-global-governance</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <requireMavenVersion>
+                  <version>[3.9.0,)</version>
+                </requireMavenVersion>
+                <requireJavaVersion>
+                  <version>[17,)</version>
+                </requireJavaVersion>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发 ateng-job 全局依赖红线门禁（见 ADR-0002 / ADR-0006）：禁止引入黑名单工具包、重量级 ORM 或高冲突组件。</message>
+                  <excludes>
+                    <!-- 全 scope 严禁引入的黑名单依赖 -->
+                    <exclude>cn.hutool:*</exclude>
+                    <exclude>com.google.guava:*</exclude>
+                    <exclude>org.projectlombok:*</exclude>
+                    <exclude>org.mybatis:*</exclude>
+                    <exclude>org.mybatis.spring.boot:*</exclude>
+                    <exclude>com.baomidou:*</exclude>
+                    <exclude>org.hibernate:*</exclude>
+                    <exclude>org.hibernate.orm:*</exclude>
+                    <exclude>jakarta.persistence:*</exclude>
+                    <exclude>org.springframework.data:spring-data-jpa</exclude>
+                    <exclude>org.flywaydb:*</exclude>
+                    <exclude>org.liquibase:*</exclude>
+                    <exclude>com.googlecode.aviator:*</exclude>
+                    <exclude>com.yomahub:*</exclude>
+                    <exclude>org.redisson:*</exclude>
+                    <exclude>io.github.resilience4j:*</exclude>
+                    <exclude>io.grpc:*</exclude>
+                    <exclude>io.netty:*</exclude>
+                    <exclude>com.cronutils:*</exclude>
+                    <!-- 非 test scope 严禁引入 Apache Commons 传递或直接依赖，避免误伤未来 Testcontainers 测试依赖 -->
+                    <exclude>commons-*:*:*:*:compile</exclude>
+                    <exclude>commons-*:*:*:*:runtime</exclude>
+                    <exclude>commons-*:*:*:*:provided</exclude>
+                    <exclude>org.apache.commons:*:*:*:compile</exclude>
+                    <exclude>org.apache.commons:*:*:*:runtime</exclude>
+                    <exclude>org.apache.commons:*:*:*:provided</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>license-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>check-third-party-licenses</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>add-third-party</goal>
+            </goals>
+            <configuration>
+              <failOnMissing>true</failOnMissing>
+              <failOnBlacklist>true</failOnBlacklist>
+              <excludedGroups>^io\.github\.atengk$</excludedGroups>
+              <licenseMerges>
+                <licenseMerge>Apache-2.0|Apache License, Version 2.0|Apache License 2.0|The Apache Software License, Version 2.0|The Apache License, Version 2.0|Apache 2.0|Apache v2|ASL 2.0|Apache-2.0 License</licenseMerge>
+                <licenseMerge>MIT|MIT License|The MIT License|The MIT License (MIT)</licenseMerge>
+                <licenseMerge>BSD-2-Clause|BSD 2-Clause License|Simplified BSD License</licenseMerge>
+                <licenseMerge>BSD-3-Clause|BSD 3-Clause License|The BSD 3-Clause License|New BSD License|BSD-3-Clause License</licenseMerge>
+                <licenseMerge>ISC|ISC License</licenseMerge>
+                <licenseMerge>EPL-1.0|EPL 1.0|Eclipse Public License 1.0|Eclipse Public License - v 1.0|Eclipse Public License, Version 1.0</licenseMerge>
+                <licenseMerge>EPL-2.0|Eclipse Public License 2.0|Eclipse Public License - v 2.0|Eclipse Public License v2.0|Eclipse Public License, Version 2.0</licenseMerge>
+                <licenseMerge>MPL-2.0|MPL 2.0|Mozilla Public License Version 2.0|Mozilla Public License, Version 2.0</licenseMerge>
+                <licenseMerge>CC0-1.0|Public Domain|Creative Commons Zero v1.0 Universal|CC0</licenseMerge>
+              </licenseMerges>
+              <includedLicenses>
+                <includedLicense>Apache-2.0</includedLicense>
+                <includedLicense>MIT</includedLicense>
+                <includedLicense>BSD-2-Clause</includedLicense>
+                <includedLicense>BSD-3-Clause</includedLicense>
+                <includedLicense>ISC</includedLicense>
+                <includedLicense>EPL-1.0</includedLicense>
+                <includedLicense>EPL-2.0</includedLicense>
+                <includedLicense>MPL-2.0</includedLicense>
+                <includedLicense>CC0-1.0</includedLicense>
+              </includedLicenses>
+              <excludedLicenses>
+                <excludedLicense>GPL</excludedLicense>
+                <excludedLicense>GPL-2.0</excludedLicense>
+                <excludedLicense>GPL-2.0-only</excludedLicense>
+                <excludedLicense>GPL-2.0-or-later</excludedLicense>
+                <excludedLicense>GPL-3.0</excludedLicense>
+                <excludedLicense>GPL-3.0-only</excludedLicense>
+                <excludedLicense>GPL-3.0-or-later</excludedLicense>
+                <excludedLicense>GNU General Public License</excludedLicense>
+                <excludedLicense>GNU General Public License, Version 2.0</excludedLicense>
+                <excludedLicense>GNU General Public License, Version 3.0</excludedLicense>
+                <excludedLicense>GNU General Public License v2.0</excludedLicense>
+                <excludedLicense>GNU General Public License v3.0</excludedLicense>
+                <excludedLicense>LGPL</excludedLicense>
+                <excludedLicense>LGPL-2.1</excludedLicense>
+                <excludedLicense>LGPL-2.1-only</excludedLicense>
+                <excludedLicense>LGPL-2.1-or-later</excludedLicense>
+                <excludedLicense>LGPL-3.0</excludedLicense>
+                <excludedLicense>LGPL-3.0-only</excludedLicense>
+                <excludedLicense>LGPL-3.0-or-later</excludedLicense>
+                <excludedLicense>GNU Lesser General Public License</excludedLicense>
+                <excludedLicense>GNU Lesser General Public License, Version 2.1</excludedLicense>
+                <excludedLicense>GNU Lesser General Public License v2.1 or later</excludedLicense>
+                <excludedLicense>GNU Lesser General Public License, Version 3.0</excludedLicense>
+                <excludedLicense>GNU Library General Public License</excludedLicense>
+                <excludedLicense>AGPL-3.0</excludedLicense>
+                <excludedLicense>GNU Affero General Public License</excludedLicense>
+                <excludedLicense>SSPL-1.0</excludedLicense>
+                <excludedLicense>Server Side Public License</excludedLicense>
+                <excludedLicense>FSL-1.1-ALv2</excludedLicense>
+                <excludedLicense>FSL-1.1-MIT</excludedLicense>
+                <excludedLicense>Functional Source License</excludedLicense>
+                <excludedLicense>BUSL-1.1</excludedLicense>
+                <excludedLicense>BSL-1.1</excludedLicense>
+                <excludedLicense>Business Source License 1.1</excludedLicense>
+              </excludedLicenses>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
