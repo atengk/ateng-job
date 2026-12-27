@@ -1,0 +1,43 @@
+package io.github.atengk.job.core.model;
+
+/**
+ * 工作节点经 {@code ExecutionTransport.claimBatch} 认领并持有租约的待执行上下文。
+ *
+ * @param id               执行实例 ID
+ * @param tenantId         租户隔离域标识
+ * @param definitionId     所属定义 ID
+ * @param definitionKey    所属定义键
+ * @param workerGroup      所属工作组
+ * @param handlerName      目标处理器名称
+ * @param attempt          1-based 当前尝试序号
+ * @param leaseOwner       租约持有节点 ID
+ * @param leaseUntil       租约到期 UTC 毫秒时间戳
+ * @param paramsSnapshot   入参 JSON 快照，可为空
+ * @param timeoutMs        硬超时阈值（毫秒），{@code 0} 表示不限
+ * @param maxRetries       业务异常重试上限
+ * @param failoverAttempts 已发生的宕机自愈次数
+ * @param traceParent      W3C 链路上下文，可为空
+ * @param scheduledAt      计划触发 UTC 毫秒时间戳
+ * @param startedAt        本次认领开始 UTC 毫秒时间戳
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public record ClaimedExecution(
+        String id,
+        String tenantId,
+        String definitionId,
+        String definitionKey,
+        String workerGroup,
+        String handlerName,
+        int attempt,
+        String leaseOwner,
+        long leaseUntil,
+        String paramsSnapshot,
+        long timeoutMs,
+        int maxRetries,
+        int failoverAttempts,
+        String traceParent,
+        long scheduledAt,
+        long startedAt
+) {
+}

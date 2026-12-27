@@ -8,6 +8,7 @@
 
 # 纯文本与配置文件强制 LF
 .githooks/* text eol=lf
+mvnw text eol=lf
 *.sh text eol=lf
 *.bash text eol=lf
 *.zsh text eol=lf

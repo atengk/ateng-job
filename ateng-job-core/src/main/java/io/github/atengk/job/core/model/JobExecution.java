@@ -1,0 +1,69 @@
+package io.github.atengk.job.core.model;
+
+/**
+ * 不可变执行实例 {@code JobExecution} 全景快照，对应冷表 {@code ateng_job_execution}。
+ *
+ * @param id                UUIDv7 主键（热冷两表共享同一 ID）
+ * @param tenantId          租户隔离域标识
+ * @param definitionId      所属 {@code JobDefinition} ID
+ * @param definitionKey     所属 {@code JobDefinition} 键
+ * @param workerGroup       执行工作组
+ * @param handlerName       目标 {@code JobHandler} 名称
+ * @param triggerSource     触发来源
+ * @param triggeredBy       触发操作人，可为空
+ * @param status            当前 6 态生命周期状态
+ * @param scheduledAt       计划触发 UTC 毫秒时间戳
+ * @param startedAt         开始执行 UTC 毫秒时间戳，未开始时为空
+ * @param finishedAt        进入终态 UTC 毫秒时间戳，未结束时为空
+ * @param attempt           1-based 执行尝试序号
+ * @param maxRetries        业务异常重试上限快照
+ * @param failoverAttempts  宕机租约自愈已发生次数
+ * @param leaseOwner        当前或最后持有租约的节点标识，可为空
+ * @param cancelRequested   协作式取消请求标志
+ * @param bizKey            活跃态业务幂等键，可为空
+ * @param paramsSnapshot    入参 JSON 快照，可为空
+ * @param resultSummary     成功结果摘要，可为空
+ * @param errorCode         失败错误码，可为空
+ * @param errorMessage      失败简短原因，可为空
+ * @param errorStack        失败异常堆栈，可为空
+ * @param traceParent       W3C 链路追踪上下文，可为空
+ * @param targetNodeId      M2 预留：广播定向认领目标节点 ID，可为空
+ * @param parentExecutionId M3 预留：父执行实例 ID，可为空
+ * @param rootExecutionId   M3 预留：根执行实例 ID，可为空
+ * @param createdAt         创建 UTC 毫秒时间戳
+ * @param updatedAt         最后更新 UTC 毫秒时间戳
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public record JobExecution(
+        String id,
+        String tenantId,
+        String definitionId,
+        String definitionKey,
+        String workerGroup,
+        String handlerName,
+        TriggerSource triggerSource,
+        String triggeredBy,
+        JobExecutionStatus status,
+        long scheduledAt,
+        Long startedAt,
+        Long finishedAt,
+        int attempt,
+        int maxRetries,
+        int failoverAttempts,
+        String leaseOwner,
+        boolean cancelRequested,
+        String bizKey,
+        String paramsSnapshot,
+        String resultSummary,
+        String errorCode,
+        String errorMessage,
+        String errorStack,
+        String traceParent,
+        String targetNodeId,
+        String parentExecutionId,
+        String rootExecutionId,
+        long createdAt,
+        long updatedAt
+) {
+}

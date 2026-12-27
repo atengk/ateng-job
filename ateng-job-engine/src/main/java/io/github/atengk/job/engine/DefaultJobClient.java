@@ -1,0 +1,119 @@
+package io.github.atengk.job.engine;
+
+import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.id.UuidV7Generator;
+import io.github.atengk.job.core.model.EnqueueRequest;
+import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.JobDefinition;
+import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.store.JobDefinitionStore;
+import io.github.atengk.job.core.store.JobExecutionStore;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * {@link JobClient} 的默认实现，封装 UUIDv7 生成、参数快照序列化、热冷双表入队与唤醒通知。
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+final class DefaultJobClient implements JobClient {
+
+    private final Clock clock;
+    private final UuidV7Generator idGenerator;
+    private final JobDefinitionStore definitionStore;
+    private final JobExecutionStore executionStore;
+    private final JobLogStore logStore;
+    private final ScheduleWakeupNotifier wakeupNotifier;
+    private final JobJsonCodec jsonCodec;
+
+    DefaultJobClient(Clock clock,
+                     UuidV7Generator idGenerator,
+                     JobDefinitionStore definitionStore,
+                     JobExecutionStore executionStore,
+                     JobLogStore logStore,
+                     ScheduleWakeupNotifier wakeupNotifier,
+                     JobJsonCodec jsonCodec) {
+        this.clock = Objects.requireNonNull(clock, "clock 不能为空");
+        this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
+        this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
+        this.executionStore = Objects.requireNonNull(executionStore, "executionStore 不能为空");
+        this.logStore = Objects.requireNonNull(logStore, "logStore 不能为空");
+        this.wakeupNotifier = Objects.requireNonNull(wakeupNotifier, "wakeupNotifier 不能为空");
+        this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+    }
+
+    @Override
+    public String enqueue(EnqueueRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        JobDefinition definition = definitionStore.findByKey(request.tenantId(), request.definitionKey())
+                .orElseThrow(() -> new AtengJobException(
+                        "未找到目标 JobDefinition: tenantId=" + request.tenantId()
+                                + ", definitionKey=" + request.definitionKey()));
+
+        long nowMs = clock.millis();
+        long scheduledAt = request.scheduledAt() != null ? request.scheduledAt() : nowMs;
+        String paramsSnapshot = request.params() != null
+                ? jsonCodec.toJson(request.params())
+                : definition.defaultParams();
+
+        JobExecution execution = new JobExecution(
+                idGenerator.generate(),
+                definition.tenantId(),
+                definition.id(),
+                definition.definitionKey(),
+                definition.workerGroup(),
+                definition.handlerName(),
+                request.triggerSource(),
+                request.triggeredBy(),
+                JobExecutionStatus.PENDING,
+                scheduledAt,
+                null,
+                null,
+                1,
+                definition.maxRetries(),
+                0,
+                null,
+                false,
+                request.bizKey(),
+                paramsSnapshot,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                nowMs,
+                nowMs
+        );
+
+        String executionId = executionStore.enqueue(execution);
+        wakeupNotifier.notifyDue(definition.workerGroup());
+        return executionId;
+    }
+
+    @Override
+    public Optional<JobExecution> findExecution(String executionId) {
+        return executionStore.findById(executionId);
+    }
+
+    @Override
+    public boolean isExecutionActive(String executionId) {
+        return executionStore.isActive(executionId);
+    }
+
+    @Override
+    public List<ExecutionLogEntry> queryLogs(String executionId, int attempt, long afterSeq, int limit) {
+        return logStore.query(executionId, attempt, afterSeq, limit);
+    }
+}

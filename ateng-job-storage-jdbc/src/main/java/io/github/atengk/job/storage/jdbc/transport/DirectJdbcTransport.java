@@ -1,0 +1,444 @@
+package io.github.atengk.job.storage.jdbc.transport;
+
+import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.ExecutionCompletion;
+import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.HeartbeatRequest;
+import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.spi.ConnectionProvider;
+import io.github.atengk.job.core.spi.ExecutionTransport;
+import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.repository.JdbcSupport;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 接缝一默认实现：同库嵌入式直连 JDBC 的 {@link ExecutionTransport}。
+ *
+ * <p>M1-01 骨架采用标准 ANSI SQL + 乐观锁 CAS（{@code WHERE id = ? AND status = 'PENDING' AND version = ?}）
+ * 认领热表任务，并在终态结算时同事务校验 {@code (lease_owner, attempt)} 后删除热表行并更新冷表。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public final class DirectJdbcTransport implements ExecutionTransport {
+
+    private static final String CLAIM_UPDATE_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET status = 'RUNNING', lease_owner = ?, lease_until = ?, version = version + 1
+            WHERE id = ? AND status = 'PENDING' AND version = ?
+            """;
+
+    private static final String CLAIM_UPDATE_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'RUNNING', started_at = ?, lease_owner = ?, updated_at = ?
+            WHERE id = ?
+            """;
+
+    private static final String LOAD_CLAIM_DETAILS_SQL = """
+            SELECT e.params_snapshot, e.max_retries, e.failover_attempts, e.trace_parent, d.timeout_ms
+            FROM ateng_job_execution e
+            LEFT JOIN ateng_job_definition d ON d.id = e.definition_id
+            WHERE e.id = ?
+            """;
+
+    private static final String HEARTBEAT_RENEW_SQL = """
+            UPDATE ateng_job_execution_active
+            SET lease_until = ?, version = version + 1
+            WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING'
+            """;
+
+    private static final String HEARTBEAT_CHECK_CANCEL_SQL = """
+            SELECT cancel_requested FROM ateng_job_execution_active
+            WHERE id = ? AND lease_owner = ? AND attempt = ?
+            """;
+
+    private static final String COMPLETE_DELETE_ACTIVE_SQL = """
+            DELETE FROM ateng_job_execution_active
+            WHERE id = ? AND lease_owner = ? AND attempt = ? AND status = 'RUNNING'
+            """;
+
+    private static final String COMPLETE_UPDATE_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = ?, finished_at = ?, result_summary = ?, error_code = ?,
+                error_message = ?, error_stack = ?, updated_at = ?
+            WHERE id = ?
+            """;
+
+    private static final String UPDATE_NODE_SQL = """
+            UPDATE ateng_job_worker_node
+            SET worker_group = ?, host_name = ?, ip_address = ?, roles_mask = ?,
+                registered_handlers = ?, max_concurrency = ?, active_count = ?,
+                status = 'ONLINE', last_heartbeat_at = ?
+            WHERE node_id = ?
+            """;
+
+    private static final String INSERT_NODE_SQL = """
+            INSERT INTO ateng_job_worker_node (
+                node_id, worker_group, host_name, ip_address, roles_mask,
+                registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?)
+            """;
+
+    private final ConnectionProvider connectionProvider;
+    private final SqlDialect dialect;
+    private final JobLogStore logStore;
+    private final JobJsonCodec jsonCodec;
+
+    public DirectJdbcTransport(ConnectionProvider connectionProvider,
+                               SqlDialect dialect,
+                               JobLogStore logStore,
+                               JobJsonCodec jsonCodec) {
+        this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
+        this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        this.logStore = Objects.requireNonNull(logStore, "logStore 不能为空");
+        this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+    }
+
+    @Override
+    public List<ClaimedExecution> claimBatch(String nodeId,
+                                             String workerGroup,
+                                             Collection<String> handlerNames,
+                                             long nowMs,
+                                             long leaseUntilMs,
+                                             int maxBatch) {
+        if (handlerNames == null || handlerNames.isEmpty() || maxBatch <= 0) {
+            return List.of();
+        }
+        List<CandidateRow> candidates = fetchCandidates(nodeId, workerGroup, handlerNames, nowMs, maxBatch * 2);
+        List<ClaimedExecution> claimed = new ArrayList<>(Math.min(candidates.size(), maxBatch));
+        for (CandidateRow candidate : candidates) {
+            if (claimed.size() >= maxBatch) {
+                break;
+            }
+            ClaimedExecution item = tryClaimCandidate(candidate, nodeId, nowMs, leaseUntilMs);
+            if (item != null) {
+                claimed.add(item);
+            }
+        }
+        return claimed;
+    }
+
+    private List<CandidateRow> fetchCandidates(String nodeId,
+                                               String workerGroup,
+                                               Collection<String> handlerNames,
+                                               long nowMs,
+                                               int limit) {
+        String placeholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
+        String sql = "SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name, "
+                + "scheduled_at, attempt, version "
+                + "FROM ateng_job_execution_active "
+                + "WHERE status = 'PENDING' AND worker_group = ? AND scheduled_at <= ? "
+                + "AND (target_node_id IS NULL OR target_node_id = ?) "
+                + "AND handler_name IN (" + placeholders + ") "
+                + "ORDER BY scheduled_at ASC, id ASC "
+                + "FETCH FIRST ? ROWS ONLY";
+
+        List<CandidateRow> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int i = 1;
+                ps.setString(i++, workerGroup);
+                ps.setLong(i++, nowMs);
+                ps.setString(i++, nodeId);
+                for (String handlerName : handlerNames) {
+                    ps.setString(i++, handlerName);
+                }
+                ps.setInt(i, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(new CandidateRow(
+                                rs.getString("id"),
+                                rs.getString("tenant_id"),
+                                rs.getString("definition_id"),
+                                rs.getString("definition_key"),
+                                rs.getString("worker_group"),
+                                rs.getString("handler_name"),
+                                rs.getLong("scheduled_at"),
+                                rs.getInt("attempt"),
+                                rs.getLong("version")
+                        ));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("扫描待认领执行实例失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private ClaimedExecution tryClaimCandidate(CandidateRow candidate, String nodeId, long nowMs, long leaseUntilMs) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                int updated;
+                try (PreparedStatement ps = conn.prepareStatement(CLAIM_UPDATE_ACTIVE_SQL)) {
+                    ps.setString(1, nodeId);
+                    ps.setLong(2, leaseUntilMs);
+                    ps.setString(3, candidate.id());
+                    ps.setLong(4, candidate.version());
+                    updated = ps.executeUpdate();
+                }
+                if (updated != 1) {
+                    conn.rollback();
+                    return null;
+                }
+
+                try (PreparedStatement coldPs = conn.prepareStatement(CLAIM_UPDATE_COLD_SQL)) {
+                    coldPs.setLong(1, nowMs);
+                    coldPs.setString(2, nodeId);
+                    coldPs.setLong(3, nowMs);
+                    coldPs.setString(4, candidate.id());
+                    coldPs.executeUpdate();
+                }
+
+                ClaimedExecution claimed;
+                try (PreparedStatement detailPs = conn.prepareStatement(LOAD_CLAIM_DETAILS_SQL)) {
+                    detailPs.setString(1, candidate.id());
+                    try (ResultSet rs = detailPs.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            return null;
+                        }
+                        claimed = new ClaimedExecution(
+                                candidate.id(),
+                                candidate.tenantId(),
+                                candidate.definitionId(),
+                                candidate.definitionKey(),
+                                candidate.workerGroup(),
+                                candidate.handlerName(),
+                                candidate.attempt(),
+                                nodeId,
+                                leaseUntilMs,
+                                rs.getString("params_snapshot"),
+                                rs.getLong("timeout_ms"),
+                                rs.getInt("max_retries"),
+                                rs.getInt("failover_attempts"),
+                                rs.getString("trace_parent"),
+                                candidate.scheduledAt(),
+                                nowMs
+                        );
+                    }
+                }
+                conn.commit();
+                return claimed;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("认领执行实例失败: " + candidate.id(), e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public HeartbeatResponse heartbeat(HeartbeatRequest request) {
+        if (request == null || request.activeLeases() == null || request.activeLeases().isEmpty()) {
+            return HeartbeatResponse.empty();
+        }
+        Set<String> cancelledIds = new HashSet<>();
+        Set<String> lostLeaseIds = new HashSet<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                for (HeartbeatRequest.ExecutionLeaseRef ref : request.activeLeases()) {
+                    int renewed;
+                    try (PreparedStatement ps = conn.prepareStatement(HEARTBEAT_RENEW_SQL)) {
+                        ps.setLong(1, request.renewUntil());
+                        ps.setString(2, ref.executionId());
+                        ps.setString(3, request.nodeId());
+                        ps.setInt(4, ref.attempt());
+                        renewed = ps.executeUpdate();
+                    }
+                    if (renewed != 1) {
+                        lostLeaseIds.add(ref.executionId());
+                        continue;
+                    }
+                    try (PreparedStatement ps = conn.prepareStatement(HEARTBEAT_CHECK_CANCEL_SQL)) {
+                        ps.setString(1, ref.executionId());
+                        ps.setString(2, request.nodeId());
+                        ps.setInt(3, ref.attempt());
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next() && rs.getInt("cancel_requested") == 1) {
+                                cancelledIds.add(ref.executionId());
+                            }
+                        }
+                    }
+                }
+                conn.commit();
+                return new HeartbeatResponse(cancelledIds, lostLeaseIds);
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("续期租约心跳失败", e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public void appendLogs(List<ExecutionLogEntry> entries) {
+        logStore.appendBatch(entries);
+    }
+
+    @Override
+    public boolean complete(ExecutionCompletion completion) {
+        Objects.requireNonNull(completion, "completion 不能为空");
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                // 先以 (id, lease_owner, attempt) 条件删除热表，确保失权僵尸节点无法覆写冷表
+                int deleted;
+                try (PreparedStatement deletePs = conn.prepareStatement(COMPLETE_DELETE_ACTIVE_SQL)) {
+                    deletePs.setString(1, completion.executionId());
+                    deletePs.setString(2, completion.leaseOwner());
+                    deletePs.setInt(3, completion.attempt());
+                    deleted = deletePs.executeUpdate();
+                }
+                if (deleted != 1) {
+                    conn.rollback();
+                    return false;
+                }
+
+                try (PreparedStatement coldPs = conn.prepareStatement(COMPLETE_UPDATE_COLD_SQL)) {
+                    coldPs.setString(1, completion.terminalStatus().name());
+                    coldPs.setLong(2, completion.finishedAt());
+                    setNullableString(coldPs, 3, completion.resultSummary());
+                    setNullableString(coldPs, 4, completion.errorCode());
+                    setNullableString(coldPs, 5, completion.errorMessage());
+                    setNullableString(coldPs, 6, completion.errorStack());
+                    coldPs.setLong(7, completion.finishedAt());
+                    coldPs.setString(8, completion.executionId());
+                    coldPs.executeUpdate();
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("结算执行终态失败: " + completion.executionId(), e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public void registerNodeHeartbeat(WorkerNodeHeartbeat heartbeat) {
+        Objects.requireNonNull(heartbeat, "heartbeat 不能为空");
+        String handlersJson = jsonCodec.toJson(heartbeat.registeredHandlers());
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                if (updateNode(conn, heartbeat, handlersJson) == 0) {
+                    try (PreparedStatement insertPs = conn.prepareStatement(INSERT_NODE_SQL)) {
+                        insertPs.setString(1, heartbeat.nodeId());
+                        insertPs.setString(2, heartbeat.workerGroup());
+                        setNullableString(insertPs, 3, heartbeat.hostName());
+                        setNullableString(insertPs, 4, heartbeat.ipAddress());
+                        insertPs.setInt(5, heartbeat.rolesMask());
+                        insertPs.setString(6, handlersJson);
+                        insertPs.setInt(7, heartbeat.maxConcurrency());
+                        insertPs.setInt(8, heartbeat.activeCount());
+                        insertPs.setLong(9, heartbeat.startedAt());
+                        insertPs.setLong(10, heartbeat.lastHeartbeatAt());
+                        insertPs.executeUpdate();
+                    } catch (SQLException e) {
+                        if (!dialect.isUniqueConstraintViolation(e)) {
+                            throw e;
+                        }
+                        conn.rollback();
+                        updateNode(conn, heartbeat, handlersJson);
+                    }
+                }
+                conn.commit();
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("登记 WorkerNode 心跳失败: " + heartbeat.nodeId(), e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private int updateNode(Connection conn, WorkerNodeHeartbeat heartbeat, String handlersJson) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(UPDATE_NODE_SQL)) {
+            ps.setString(1, heartbeat.workerGroup());
+            setNullableString(ps, 2, heartbeat.hostName());
+            setNullableString(ps, 3, heartbeat.ipAddress());
+            ps.setInt(4, heartbeat.rolesMask());
+            ps.setString(5, handlersJson);
+            ps.setInt(6, heartbeat.maxConcurrency());
+            ps.setInt(7, heartbeat.activeCount());
+            ps.setLong(8, heartbeat.lastHeartbeatAt());
+            ps.setString(9, heartbeat.nodeId());
+            return ps.executeUpdate();
+        }
+    }
+
+    private static void setNullableString(PreparedStatement ps, int index, String value) throws SQLException {
+        if (value == null) {
+            ps.setNull(index, Types.VARCHAR);
+        } else {
+            ps.setString(index, value);
+        }
+    }
+
+    private record CandidateRow(
+            String id,
+            String tenantId,
+            String definitionId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            long scheduledAt,
+            int attempt,
+            long version
+    ) {
+    }
+}

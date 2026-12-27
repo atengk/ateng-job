@@ -1,0 +1,71 @@
+package io.github.atengk.job.core.spi;
+
+import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.ExecutionCompletion;
+import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.HeartbeatRequest;
+import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+
+import java.util.Collection;
+import java.util.List;
+
+/**
+ * 接缝一：工作节点与存储/中心之间的 Pull 执行传输契约。
+ *
+ * <p>M1 默认实现为 {@code DirectJdbcTransport}，M2 跨库远程模式平滑切换为 {@code HttpPullTransport}，
+ * 引擎与执行循环严禁绕过本接口直接操作数据库。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public interface ExecutionTransport {
+
+    /**
+     * 按工作组与本地已注册处理器集合批量认领到期执行实例。
+     *
+     * @param nodeId        认领节点标识
+     * @param workerGroup   目标工作组
+     * @param handlerNames  本节点可执行的 {@code JobHandler} 名称集合
+     * @param nowMs         当前 UTC 毫秒时间戳
+     * @param leaseUntilMs  初始租约到期 UTC 毫秒时间戳
+     * @param maxBatch      最大认领条数（必须 > 0）
+     * @return 成功获得租约的执行实例列表
+     */
+    List<ClaimedExecution> claimBatch(String nodeId,
+                                      String workerGroup,
+                                      Collection<String> handlerNames,
+                                      long nowMs,
+                                      long leaseUntilMs,
+                                      int maxBatch);
+
+    /**
+     * 批量续期当前节点持有的活跃租约，并带回协作式取消及失权租约清单。
+     *
+     * @param request 批量心跳请求
+     * @return 取消集合与失权集合
+     */
+    HeartbeatResponse heartbeat(HeartbeatRequest request);
+
+    /**
+     * 批量上报结构化执行日志。
+     *
+     * @param entries 待写入日志条目列表
+     */
+    void appendLogs(List<ExecutionLogEntry> entries);
+
+    /**
+     * 上报执行终态；必须校验 {@code (leaseOwner, attempt)} Fencing 条件。
+     *
+     * @param completion 终态结算载荷
+     * @return 实际完成结算返回 {@code true}；租约已失权被拒写时返回 {@code false}
+     */
+    boolean complete(ExecutionCompletion completion);
+
+    /**
+     * 上报工作节点在线存活心跳。
+     *
+     * @param heartbeat 节点心跳载荷
+     */
+    void registerNodeHeartbeat(WorkerNodeHeartbeat heartbeat);
+}
