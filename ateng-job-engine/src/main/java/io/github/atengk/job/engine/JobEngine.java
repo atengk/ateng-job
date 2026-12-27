@@ -30,6 +30,7 @@ import io.github.atengk.job.core.schedule.RetryBackoffCalculator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
+import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
@@ -54,13 +55,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -105,6 +104,8 @@ public final class JobEngine implements AutoCloseable {
     private final Condition schedulerStopCondition = schedulerLock.newCondition();
     private final ReentrantLock heartbeatLock = new ReentrantLock();
     private final Condition heartbeatStopCondition = heartbeatLock.newCondition();
+    private final ReentrantLock logFlushLock = new ReentrantLock();
+    private final Condition logFlushStopCondition = logFlushLock.newCondition();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final List<AutoCloseable> subscriptions = new ArrayList<>();
@@ -115,6 +116,7 @@ public final class JobEngine implements AutoCloseable {
     private volatile Thread pullLoopThread;
     private volatile Thread schedulerLoopThread;
     private volatile Thread heartbeatLoopThread;
+    private volatile Thread logFlushLoopThread;
 
     private JobEngine(Builder builder) {
         this.clock = Objects.requireNonNull(builder.clock, "clock 不能为空");
@@ -178,6 +180,9 @@ public final class JobEngine implements AutoCloseable {
             this.pullLoopThread = new Thread(this::runPullLoop, "ateng-job-pull-" + config.nodeId());
             this.pullLoopThread.setDaemon(true);
             this.pullLoopThread.start();
+            this.logFlushLoopThread = new Thread(this::runLogFlushLoop, "ateng-job-log-flush-" + config.nodeId());
+            this.logFlushLoopThread.setDaemon(true);
+            this.logFlushLoopThread.start();
         }
 
         // 3. 按正交开关启动 Active-Active 周期调度扫描与租约/节点离线巡检线程
@@ -267,7 +272,7 @@ public final class JobEngine implements AutoCloseable {
                 // 宽限期耗尽仍未响应中断：立即停续租、强写 TIMEOUT 终态并回收并发槽位，避免单任务拖死节点
                 inFlight.leaseRenewalStopped.set(true);
                 inFlightExecutions.remove(inFlight.execution.id(), inFlight);
-                flushLogsQuietly(drainLogs(inFlight.bufferedLogs));
+                inFlight.logBuffer.flush();
                 try {
                     if (!inFlight.leaseLost.get()) {
                         completeAsFailed(
@@ -485,6 +490,7 @@ public final class JobEngine implements AutoCloseable {
         signalWakeup();
         signalSchedulerStop();
         signalHeartbeatStop();
+        signalLogFlushStop();
 
         for (AutoCloseable subscription : subscriptions) {
             try {
@@ -496,6 +502,7 @@ public final class JobEngine implements AutoCloseable {
         subscriptions.clear();
 
         joinQuietly(this.heartbeatLoopThread);
+        joinQuietly(this.logFlushLoopThread);
         joinQuietly(this.schedulerLoopThread);
         joinQuietly(this.pullLoopThread);
 
@@ -667,6 +674,59 @@ public final class JobEngine implements AutoCloseable {
         }
     }
 
+    private void runLogFlushLoop() {
+        long logFlushIntervalNanos = config.logFlushInterval().toNanos();
+        long nextLogFlushNano = System.nanoTime() + logFlushIntervalNanos;
+        while (running.get()) {
+            long waitMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(nextLogFlushNano - System.nanoTime()));
+            awaitLogFlushInterval(waitMs);
+            if (!running.get()) {
+                return;
+            }
+            if (System.nanoTime() - nextLogFlushNano >= 0L) {
+                nextLogFlushNano = System.nanoTime() + logFlushIntervalNanos;
+                try {
+                    flushInFlightLogsOnce();
+                } catch (Exception e) {
+                    log.warn("ateng-job 在途执行日志定时刷盘异常，下轮重试: nodeId={}", config.nodeId(), e);
+                }
+            }
+        }
+    }
+
+    /**
+     * 立即将在途执行实例缓冲区中攒批的结构化日志刷写至 {@link ExecutionTransport#appendLogs}。
+     */
+    public void flushInFlightLogsOnce() {
+        for (InFlightExecution inFlight : inFlightExecutions.values()) {
+            inFlight.logBuffer.flush();
+        }
+    }
+
+    private void signalLogFlushStop() {
+        logFlushLock.lock();
+        try {
+            logFlushStopCondition.signalAll();
+        } finally {
+            logFlushLock.unlock();
+        }
+    }
+
+    private void awaitLogFlushInterval(long intervalMs) {
+        logFlushLock.lock();
+        try {
+            if (running.get()) {
+                logFlushStopCondition.await(intervalMs, TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            if (!running.get()) {
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            logFlushLock.unlock();
+        }
+    }
+
     private void sendNodeHeartbeatOnceQuietly() {
         try {
             sendNodeHeartbeatOnce();
@@ -745,23 +805,25 @@ public final class JobEngine implements AutoCloseable {
     }
 
     private void runPullLoop() {
-        long backoffMs = config.pollMinBackoff().toMillis();
         long minBackoffMs = config.pollMinBackoff().toMillis();
         long maxBackoffMs = config.pollMaxBackoff().toMillis();
+        long backoffMs = minBackoffMs;
 
         while (running.get()) {
+            // 在 pollOnce 前先原子清零待处理唤醒标记，确保 pollOnce 期间新到达的 notifyDue 绝不丢失
+            consumeWakeupPending();
             try {
                 int claimedCount = pollOnce();
                 if (claimedCount > 0) {
                     backoffMs = minBackoffMs;
                     continue;
                 }
-                awaitWakeup(backoffMs);
-                backoffMs = Math.min(maxBackoffMs, backoffMs * 2L);
+                boolean wokenBySignal = awaitWakeup(backoffMs);
+                backoffMs = wokenBySignal ? minBackoffMs : Math.min(maxBackoffMs, backoffMs * 2L);
             } catch (Exception e) {
                 log.error("ateng-job 拉取循环发生未预期异常，稍后重试: nodeId={}", config.nodeId(), e);
-                awaitWakeup(backoffMs);
-                backoffMs = Math.min(maxBackoffMs, backoffMs * 2L);
+                boolean wokenBySignal = awaitWakeup(backoffMs);
+                backoffMs = wokenBySignal ? minBackoffMs : Math.min(maxBackoffMs, backoffMs * 2L);
             }
         }
     }
@@ -807,7 +869,16 @@ public final class JobEngine implements AutoCloseable {
     }
 
     private void dispatchExecution(ClaimedExecution execution) {
-        InFlightExecution inFlight = new InFlightExecution(execution);
+        ExecutionLogBuffer logBuffer = new ExecutionLogBuffer(
+                execution.id(),
+                execution.attempt(),
+                execution.tenantId(),
+                clock,
+                config.logBatchSize(),
+                config.logMaxLinesPerExecution(),
+                this::flushLogsQuietly
+        );
+        InFlightExecution inFlight = new InFlightExecution(execution, logBuffer);
         inFlightExecutions.put(execution.id(), inFlight);
         emitEvent(new ExecutionEvent(
                 ExecutionEventType.EXECUTION_STARTED,
@@ -833,7 +904,6 @@ public final class JobEngine implements AutoCloseable {
 
     private void executeClaimed(InFlightExecution inFlight) {
         ClaimedExecution execution = inFlight.execution;
-        AtomicLong seqGenerator = new AtomicLong(0L);
         JobContext context = new JobContext(
                 execution.id(),
                 execution.tenantId(),
@@ -843,15 +913,7 @@ public final class JobEngine implements AutoCloseable {
                 execution.scheduledAt(),
                 execution.traceParent(),
                 inFlight.cancelled,
-                (level, message) -> inFlight.bufferedLogs.add(new ExecutionLogEntry(
-                        execution.id(),
-                        execution.attempt(),
-                        seqGenerator.incrementAndGet(),
-                        execution.tenantId(),
-                        level,
-                        clock.millis(),
-                        message
-                ))
+                inFlight.logBuffer::append
         );
 
         // 若在执行器排队期间已被看门狗超时强杀或判定失权，直接跳过 Handler 调用并释放槽位
@@ -891,7 +953,7 @@ public final class JobEngine implements AutoCloseable {
         } finally {
             inFlight.unbindWorkerThreadAndClearInterrupt();
             inFlight.finishedLatch.countDown();
-            flushLogsQuietly(drainLogs(inFlight.bufferedLogs));
+            inFlight.logBuffer.flush();
         }
 
         // 若超时看门狗已抢先结算并释放槽位，本线程直接退出以杜绝双结算与重复归还许可
@@ -1102,15 +1164,6 @@ public final class JobEngine implements AutoCloseable {
         return Math.max(0, (execution.attempt() - 1) - execution.failoverAttempts());
     }
 
-    private static List<ExecutionLogEntry> drainLogs(ConcurrentLinkedQueue<ExecutionLogEntry> queue) {
-        List<ExecutionLogEntry> drained = new ArrayList<>();
-        ExecutionLogEntry entry;
-        while ((entry = queue.poll()) != null) {
-            drained.add(entry);
-        }
-        return drained;
-    }
-
     private static long saturatedAdd(long base, long delta) {
         if (delta <= 0L) {
             return base;
@@ -1137,14 +1190,15 @@ public final class JobEngine implements AutoCloseable {
         private final AtomicBoolean slotReleased = new AtomicBoolean(false);
         private final AtomicBoolean settled = new AtomicBoolean(false);
         private final CountDownLatch finishedLatch = new CountDownLatch(1);
-        private final ConcurrentLinkedQueue<ExecutionLogEntry> bufferedLogs = new ConcurrentLinkedQueue<>();
+        private final ExecutionLogBuffer logBuffer;
         private final ReentrantLock interruptLock = new ReentrantLock();
         private final long deadlineMs;
         private volatile long graceDeadlineMs = Long.MAX_VALUE;
         private Thread workerThread;
 
-        private InFlightExecution(ClaimedExecution execution) {
+        private InFlightExecution(ClaimedExecution execution, ExecutionLogBuffer logBuffer) {
             this.execution = execution;
+            this.logBuffer = logBuffer;
             this.deadlineMs = execution.timeoutMs() > 0L
                     ? saturatedAdd(execution.startedAt(), execution.timeoutMs())
                     : Long.MAX_VALUE;
@@ -1194,14 +1248,16 @@ public final class JobEngine implements AutoCloseable {
         return handler.execute(context, params);
     }
 
-    private void flushLogsQuietly(List<ExecutionLogEntry> entries) {
+    private boolean flushLogsQuietly(List<ExecutionLogEntry> entries) {
         if (entries.isEmpty()) {
-            return;
+            return true;
         }
         try {
             executionTransport.appendLogs(entries);
+            return true;
         } catch (Exception e) {
-            log.warn("刷写执行日志失败，不影响主状态机收口", e);
+            log.warn("刷写执行日志失败，已保留批次待后续重试且不影响主状态机收口", e);
+            return false;
         }
     }
 
@@ -1211,6 +1267,15 @@ public final class JobEngine implements AutoCloseable {
         } catch (Exception e) {
             log.warn("旁路 ExecutionEventSink 回调异常: type={}, executionId={}",
                     event.type(), event.executionId(), e);
+        }
+    }
+
+    private void consumeWakeupPending() {
+        loopLock.lock();
+        try {
+            wakeupPending = false;
+        } finally {
+            loopLock.unlock();
         }
     }
 
@@ -1224,17 +1289,25 @@ public final class JobEngine implements AutoCloseable {
         }
     }
 
-    private void awaitWakeup(long timeoutMs) {
+    private boolean awaitWakeup(long timeoutMs) {
         loopLock.lock();
         try {
-            if (!wakeupPending && running.get()) {
-                wakeupCondition.await(timeoutMs, TimeUnit.MILLISECONDS);
+            if (wakeupPending) {
+                wakeupPending = false;
+                return true;
             }
+            if (!running.get()) {
+                return false;
+            }
+            wakeupCondition.await(timeoutMs, TimeUnit.MILLISECONDS);
+            boolean woken = wakeupPending;
             wakeupPending = false;
+            return woken;
         } catch (InterruptedException e) {
             if (!running.get()) {
                 Thread.currentThread().interrupt();
             }
+            return false;
         } finally {
             loopLock.unlock();
         }
@@ -1260,7 +1333,7 @@ public final class JobEngine implements AutoCloseable {
         private WorkerNodeStore workerNodeStore = WorkerNodeStore.noop();
         private RetentionStore retentionStore = RetentionStore.noop();
         private ExecutionTransport executionTransport;
-        private ScheduleWakeupNotifier wakeupNotifier;
+        private ScheduleWakeupNotifier wakeupNotifier = new InMemoryScheduleWakeupNotifier();
         private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
         private JobLogStore logStore;
         private ExecutionEventSink eventSink;

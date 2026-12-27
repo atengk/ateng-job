@@ -7,6 +7,7 @@ import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
+import io.github.atengk.job.core.spi.LogTailListener;
 
 import java.util.List;
 import java.util.Optional;
@@ -75,6 +76,19 @@ public interface JobClient {
      * @return 日志列表
      */
     List<ExecutionLogEntry> queryLogs(String executionId, int attempt, long afterSeq, int limit);
+
+    /**
+     * 按断点游标 {@code (lastAttempt, lastSeq)} 实时尾随订阅执行日志流。
+     *
+     * @param executionId 执行实例 ID
+     * @param lastAttempt 断点尝试序号
+     * @param lastSeq     断点行序号
+     * @param listener    尾随回调监听器
+     * @return 用于取消订阅的句柄
+     */
+    default AutoCloseable tailLogs(String executionId, int lastAttempt, long lastSeq, LogTailListener listener) {
+        throw new UnsupportedOperationException("当前 JobClient 未启用实时日志尾随");
+    }
 
     /**
      * 按租户域与定义键查询持久化 {@code JobDefinition}。
