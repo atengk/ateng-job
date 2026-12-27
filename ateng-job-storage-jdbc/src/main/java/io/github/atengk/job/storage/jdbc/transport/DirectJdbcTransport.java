@@ -31,6 +31,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 
 /**
  * 接缝一默认实现：同库嵌入式直连 JDBC 的 {@link ExecutionTransport}。
@@ -48,7 +50,7 @@ import java.util.Set;
  */
 public final class DirectJdbcTransport implements ExecutionTransport {
 
-    private static final int MAX_TRANSIENT_RETRIES = 3;
+    private static final int MAX_TRANSIENT_RETRIES = 5;
 
     private static final String CLAIM_UPDATE_ACTIVE_SQL = """
             UPDATE ateng_job_execution_active
@@ -172,22 +174,28 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             return List.of();
         }
         SqlDialect.ClaimStrategy strategy = dialect.claimStrategy();
+        return executeWithTransientRetry(() -> switch (strategy) {
+            case POSTGRES_CTE_SKIP_LOCKED -> claimBatchPostgresSkipLocked(
+                    nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+            case MYSQL_SKIP_LOCKED -> claimBatchMysqlSkipLocked(
+                    nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+            case OPTIMISTIC_CAS -> claimBatchOptimisticCas(
+                    nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+        });
+    }
+
+    private <T> T executeWithTransientRetry(Supplier<T> action) {
         for (int attempt = 1; ; attempt++) {
             try {
-                return switch (strategy) {
-                    case POSTGRES_CTE_SKIP_LOCKED -> claimBatchPostgresSkipLocked(
-                            nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
-                    case MYSQL_SKIP_LOCKED -> claimBatchMysqlSkipLocked(
-                            nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
-                    case OPTIMISTIC_CAS -> claimBatchOptimisticCas(
-                            nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
-                };
+                return action.get();
             } catch (AtengJobException ex) {
                 if (attempt >= MAX_TRANSIENT_RETRIES
                         || !(ex.getCause() instanceof SQLException sqlEx)
                         || !dialect.isTransientConcurrencyFailure(sqlEx)) {
                     throw ex;
                 }
+                // 使用 LockSupport 轻量退避吸收瞬时死锁/锁等待，兼容虚拟线程且不触发 Carrier Pinning
+                LockSupport.parkNanos(attempt * 5_000_000L);
             }
         }
     }
@@ -335,6 +343,14 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
+            // InnoDB 在 REPEATABLE READ 下会保留非匹配行锁与间隙锁，易与终态 DELETE 形成 AB-BA 死锁；
+            // 短事务临时切换 READ COMMITTED 使 SKIP LOCKED 仅锁定命中的 PENDING 行并在结束时还原连接隔离级别
+            int prevIsolation = conn.getTransactionIsolation();
+            boolean switchedIsolation = false;
+            if (prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -406,11 +422,25 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 throw new AtengJobException("MySQL/MariaDB SKIP LOCKED 认领执行实例失败", e);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                if (switchedIsolation) {
+                    restoreTransactionIsolationQuietly(conn, prevIsolation);
+                }
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
             connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private static void restoreTransactionIsolationQuietly(Connection conn, int prevIsolation) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            conn.setTransactionIsolation(prevIsolation);
+        } catch (SQLException ignored) {
+            // 连接可能已断开，忽略隔离级别还原异常交由连接池驱逐
         }
     }
 
@@ -692,6 +722,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     @Override
     public CompleteResult completeWithEvents(ExecutionCompletion completion) {
         Objects.requireNonNull(completion, "completion 不能为空");
+        return executeWithTransientRetry(() -> doCompleteWithEvents(completion));
+    }
+
+    private CompleteResult doCompleteWithEvents(ExecutionCompletion completion) {
         String definitionId = findActiveDefinitionId(completion.executionId());
         if (definitionId == null) {
             return CompleteResult.notSettled();
@@ -768,6 +802,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     @Override
     public boolean retry(ExecutionRetryRequest request) {
         Objects.requireNonNull(request, "request 不能为空");
+        return executeWithTransientRetry(() -> doRetry(request));
+    }
+
+    private boolean doRetry(ExecutionRetryRequest request) {
         String definitionId = findActiveDefinitionId(request.executionId());
         if (definitionId == null) {
             return false;
