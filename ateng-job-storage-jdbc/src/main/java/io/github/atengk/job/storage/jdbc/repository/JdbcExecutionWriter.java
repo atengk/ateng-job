@@ -47,7 +47,14 @@ final class JdbcExecutionWriter {
     static int insertActiveAndCold(Connection conn, JobExecution execution) throws SQLException {
         String activeBizKeyHash = BizKeyHasher.hashOrNull(
                 execution.tenantId(), execution.definitionKey(), execution.bizKey());
-        int activeRows;
+        int activeRows = insertActiveOnly(conn, execution, activeBizKeyHash);
+        if (activeRows == 1) {
+            insertColdOnly(conn, execution);
+        }
+        return activeRows;
+    }
+
+    static int insertActiveOnly(Connection conn, JobExecution execution, String activeBizKeyHash) throws SQLException {
         try (PreparedStatement activePs = conn.prepareStatement(INSERT_ACTIVE_SQL)) {
             activePs.setString(1, execution.id());
             activePs.setString(2, execution.tenantId());
@@ -64,15 +71,15 @@ final class JdbcExecutionWriter {
             JdbcSupport.setNullableString(activePs, 13, activeBizKeyHash);
             JdbcSupport.setNullableString(activePs, 14, execution.targetNodeId());
             activePs.setLong(15, execution.createdAt());
-            activeRows = activePs.executeUpdate();
+            return activePs.executeUpdate();
         }
-        if (activeRows == 1) {
-            try (PreparedStatement coldPs = conn.prepareStatement(INSERT_COLD_SQL)) {
-                bindColdExecution(coldPs, execution);
-                coldPs.executeUpdate();
-            }
+    }
+
+    static void insertColdOnly(Connection conn, JobExecution execution) throws SQLException {
+        try (PreparedStatement coldPs = conn.prepareStatement(INSERT_COLD_SQL)) {
+            bindColdExecution(coldPs, execution);
+            coldPs.executeUpdate();
         }
-        return activeRows;
     }
 
     private static void bindColdExecution(PreparedStatement ps, JobExecution exec) throws SQLException {

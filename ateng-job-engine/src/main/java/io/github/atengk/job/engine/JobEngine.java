@@ -23,6 +23,7 @@ import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import org.slf4j.Logger;
@@ -102,8 +103,18 @@ public final class JobEngine implements AutoCloseable {
         this.jsonCodec = Objects.requireNonNull(builder.jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
         this.concurrencySlots = new Semaphore(config.maxConcurrency());
+        TransactionHookRegistry transactionHookRegistry = builder.transactionHookRegistry != null
+                ? builder.transactionHookRegistry
+                : TransactionHookRegistry.immediate();
         this.jobClient = new DefaultJobClient(
-                clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier, jsonCodec);
+                clock,
+                idGenerator,
+                definitionStore,
+                executionStore,
+                logStore,
+                wakeupNotifier,
+                transactionHookRegistry,
+                jsonCodec);
     }
 
     public static Builder builder() {
@@ -618,6 +629,7 @@ public final class JobEngine implements AutoCloseable {
         private JobExecutionStore executionStore;
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier;
+        private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
         private JobLogStore logStore;
         private ExecutionEventSink eventSink;
         private JobJsonCodec jsonCodec;
@@ -654,6 +666,17 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder wakeupNotifier(ScheduleWakeupNotifier wakeupNotifier) {
             this.wakeupNotifier = wakeupNotifier;
+            return this;
+        }
+
+        /**
+         * 配置事务提交后回调注册器（默认 {@link TransactionHookRegistry#immediate()}）。
+         *
+         * @param transactionHookRegistry 事务钩子注册器，如 {@code ThreadBoundConnectionProvider}
+         * @return 当前构建器
+         */
+        public Builder transactionHookRegistry(TransactionHookRegistry transactionHookRegistry) {
+            this.transactionHookRegistry = transactionHookRegistry;
             return this;
         }
 

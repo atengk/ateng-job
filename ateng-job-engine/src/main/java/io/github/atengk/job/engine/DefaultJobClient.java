@@ -3,14 +3,18 @@ package io.github.atengk.job.engine;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.id.UuidV7Generator;
+import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 
@@ -34,6 +38,7 @@ final class DefaultJobClient implements JobClient {
     private final JobLogStore logStore;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final JobJsonCodec jsonCodec;
+    private final TransactionHookRegistry transactionHookRegistry;
 
     DefaultJobClient(Clock clock,
                      UuidV7Generator idGenerator,
@@ -41,6 +46,7 @@ final class DefaultJobClient implements JobClient {
                      JobExecutionStore executionStore,
                      JobLogStore logStore,
                      ScheduleWakeupNotifier wakeupNotifier,
+                     TransactionHookRegistry transactionHookRegistry,
                      JobJsonCodec jsonCodec) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
@@ -48,6 +54,8 @@ final class DefaultJobClient implements JobClient {
         this.executionStore = Objects.requireNonNull(executionStore, "executionStore 不能为空");
         this.logStore = Objects.requireNonNull(logStore, "logStore 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(wakeupNotifier, "wakeupNotifier 不能为空");
+        this.transactionHookRegistry = Objects.requireNonNull(
+                transactionHookRegistry, "transactionHookRegistry 不能为空");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
     }
 
@@ -60,7 +68,7 @@ final class DefaultJobClient implements JobClient {
                                 + ", definitionKey=" + request.definitionKey()));
 
         long nowMs = clock.millis();
-        long scheduledAt = request.scheduledAt() != null ? request.scheduledAt() : nowMs;
+        long scheduledAt = resolveScheduledAt(request, nowMs);
         String paramsSnapshot = request.params() != null
                 ? jsonCodec.toJson(request.params())
                 : definition.defaultParams();
@@ -97,9 +105,38 @@ final class DefaultJobClient implements JobClient {
                 nowMs
         );
 
-        String executionId = executionStore.enqueue(execution);
-        wakeupNotifier.notifyDue(definition.workerGroup());
-        return executionId;
+        EnqueueOutcome outcome = executionStore.enqueue(execution, request.conflictPolicy());
+        if (outcome.wakeupNeeded()) {
+            String workerGroup = definition.workerGroup();
+            // 若处于外部事务内，唤醒信号严格推迟到事务成功提交后触发，避免回滚后误唤醒与提前抢查
+            transactionHookRegistry.afterCommit(() -> wakeupNotifier.notifyDue(workerGroup));
+        }
+        return outcome.executionId();
+    }
+
+    @Override
+    public CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey) {
+        if (definitionKey == null || definitionKey.isBlank()) {
+            throw new IllegalArgumentException("cancelByBizKey 的 definitionKey 不能为空");
+        }
+        String effectiveTenantId = (tenantId == null || tenantId.isBlank())
+                ? TenantScope.DEFAULT_ID
+                : tenantId;
+        return executionStore.cancelByBizKey(effectiveTenantId, definitionKey, bizKey, clock.millis());
+    }
+
+    private static long resolveScheduledAt(EnqueueRequest request, long nowMs) {
+        if (request.scheduledAt() != null) {
+            return request.scheduledAt();
+        }
+        if (request.delay() != null) {
+            try {
+                return Math.addExact(nowMs, request.delay().toMillis());
+            } catch (ArithmeticException ex) {
+                throw new IllegalArgumentException("EnqueueRequest.delay 超出时间戳可表示范围: " + request.delay(), ex);
+            }
+        }
+        return nowMs;
     }
 
     @Override

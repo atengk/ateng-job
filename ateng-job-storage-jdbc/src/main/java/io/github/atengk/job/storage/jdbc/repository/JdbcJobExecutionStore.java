@@ -1,16 +1,25 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
+import io.github.atengk.job.core.id.BizKeyHasher;
+import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -19,12 +28,15 @@ import java.util.Optional;
 /**
  * 基于标准 JDBC 的热冷双表 {@link JobExecutionStore} 实现。
  *
- * <p>入队逻辑复用 {@link JdbcExecutionWriter} 严格保证“先热后冷”。</p>
+ * <p>入队逻辑严格遵守 ADR-0008“先热表、影响 1 行再冷表”顺序，并通过方言冲突恢复策略
+ * （默认 JDBC {@link Savepoint} 局部回滚）保护调用方外层业务事务不被活跃 {@code bizKey} 唯一键冲突中止。</p>
  *
  * @author Ateng
  * @since 2026-12-27
  */
 public final class JdbcJobExecutionStore implements JobExecutionStore {
+
+    private static final int MAX_CONFLICT_ROUNDS = 5;
 
     private static final String SELECT_COLD_BY_ID_SQL = """
             SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
@@ -52,29 +64,153 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
     private static final String EXISTS_ACTIVE_SQL = "SELECT 1 FROM ateng_job_execution_active WHERE id = ?";
 
+    private static final String SELECT_ACTIVE_BY_HASH_SQL = """
+            SELECT id, status
+            FROM ateng_job_execution_active
+            WHERE active_biz_key_hash = ?
+            """;
+
+    private static final String RESCHEDULE_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET scheduled_at = ?, version = version + 1
+            WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String RESCHEDULE_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET scheduled_at = ?, params_snapshot = ?, updated_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String CANCEL_DELETE_PENDING_ACTIVE_SQL = """
+            DELETE FROM ateng_job_execution_active
+            WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String CANCEL_UPDATE_PENDING_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'CANCELLED', cancel_requested = 1, finished_at = ?, updated_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String CANCEL_REQUEST_RUNNING_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET cancel_requested = 1, version = version + 1
+            WHERE id = ? AND status = 'RUNNING'
+            """;
+
+    private static final String CANCEL_REQUEST_RUNNING_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET cancel_requested = 1, updated_at = ?
+            WHERE id = ? AND status = 'RUNNING'
+            """;
+
     private final ConnectionProvider connectionProvider;
+    private final SqlDialect dialect;
 
     public JdbcJobExecutionStore(ConnectionProvider connectionProvider) {
+        this(connectionProvider, DialectDetector.detect(connectionProvider));
+    }
+
+    public JdbcJobExecutionStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
+        this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
     }
 
     @Override
-    public String enqueue(JobExecution execution) {
+    public EnqueueOutcome enqueue(JobExecution execution, BizKeyConflictPolicy conflictPolicy) {
         Objects.requireNonNull(execution, "execution 不能为空");
+        BizKeyConflictPolicy effectivePolicy = conflictPolicy != null
+                ? conflictPolicy
+                : BizKeyConflictPolicy.IGNORE_EXISTING;
+        String activeBizKeyHash = BizKeyHasher.hashOrNull(
+                execution.tenantId(), execution.definitionKey(), execution.bizKey());
+
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态，无法安全创建保存点");
+            }
+            // 只要存在线程绑定事务或调用方已关闭 autoCommit，就严格视为外部事务，绝不越权提交/回滚/改 autoCommit
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
             try {
-                JdbcExecutionWriter.insertActiveAndCold(conn, execution);
-                conn.commit();
-                return execution.id();
+                EnqueueOutcome outcome = doEnqueue(conn, execution, activeBizKeyHash, effectivePolicy);
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return outcome;
             } catch (SQLException e) {
-                JdbcSupport.rollbackQuietly(conn);
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
                 throw new AtengJobException("入队 JobExecution 失败: " + execution.id(), e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
             } finally {
-                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey, long nowMs) {
+        if (definitionKey == null || definitionKey.isBlank()) {
+            throw new IllegalArgumentException("cancelByBizKey 的 definitionKey 不能为空");
+        }
+        String effectiveTenantId = (tenantId == null || tenantId.isBlank())
+                ? TenantScope.DEFAULT_ID
+                : tenantId;
+        String activeBizKeyHash = BizKeyHasher.hashOrNull(effectiveTenantId, definitionKey, bizKey);
+        if (activeBizKeyHash == null) {
+            return CancelResult.NOT_FOUND;
+        }
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态，无法安全执行原子取消");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try {
+                CancelResult result = doCancelByHash(conn, activeBizKeyHash, nowMs);
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return result;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("按 bizKey 取消 JobExecution 失败: definitionKey="
+                        + definitionKey + ", bizKey=" + bizKey, e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
@@ -149,6 +285,194 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
     }
 
+    private EnqueueOutcome doEnqueue(Connection conn,
+                                     JobExecution execution,
+                                     String activeBizKeyHash,
+                                     BizKeyConflictPolicy conflictPolicy) throws SQLException {
+        // 无活跃 bizKey 时无需保存点与冲突回查，直接按“先热后冷”写入
+        if (activeBizKeyHash == null) {
+            JdbcExecutionWriter.insertActiveOnly(conn, execution, null);
+            JdbcExecutionWriter.insertColdOnly(conn, execution);
+            return new EnqueueOutcome(execution.id(), true);
+        }
+
+        SqlDialect.ActiveInsertConflictStrategy strategy = dialect.activeInsertConflictStrategy();
+        if (strategy != SqlDialect.ActiveInsertConflictStrategy.SAVEPOINT) {
+            throw new AtengJobException("当前方言冲突恢复策略尚未提供实现: " + dialect.name() + "/" + strategy);
+        }
+
+        SQLException lastConflict = null;
+        // 最多重试 5 轮，吸收“插入命中唯一冲突后、回查前原活跃行刚被终态删除”的高并发竞态
+        for (int round = 0; round < MAX_CONFLICT_ROUNDS; round++) {
+            Savepoint sp = conn.setSavepoint();
+            boolean inserted = false;
+            try {
+                int activeRows = JdbcExecutionWriter.insertActiveOnly(conn, execution, activeBizKeyHash);
+                inserted = (activeRows == 1);
+            } catch (SQLException ex) {
+                if (!dialect.isUniqueConstraintViolation(ex)) {
+                    rollbackToSavepointQuietly(conn, sp);
+                    throw ex;
+                }
+                // 仅回滚至当前保存点，确保外层业务 SQL 不受污染且冷表零孤儿写入
+                conn.rollback(sp);
+                lastConflict = ex;
+            }
+
+            if (inserted) {
+                try {
+                    // 冷表写入成功后再释放保存点；若写冷表失败则回滚保存点，防止外层吞异常后遗留热表孤儿
+                    JdbcExecutionWriter.insertColdOnly(conn, execution);
+                } catch (SQLException | RuntimeException ex) {
+                    rollbackToSavepointQuietly(conn, sp);
+                    throw ex;
+                }
+                releaseSavepointQuietly(conn, sp);
+                return new EnqueueOutcome(execution.id(), true);
+            }
+
+            Optional<ActiveRow> existingOpt = findActiveByHash(conn, activeBizKeyHash);
+            if (existingOpt.isEmpty()) {
+                continue;
+            }
+
+            ActiveRow existing = existingOpt.get();
+            if (conflictPolicy == BizKeyConflictPolicy.IGNORE_EXISTING) {
+                return new EnqueueOutcome(existing.id(), false);
+            }
+
+            if (existing.status() == JobExecutionStatus.RUNNING) {
+                throw new ExecutionAlreadyRunningException(
+                        existing.id(), execution.definitionKey(), execution.bizKey());
+            }
+
+            if (tryReschedulePending(conn, existing.id(), execution)) {
+                return new EnqueueOutcome(existing.id(), true);
+            }
+
+            // 热表 CAS 未命中：若已被认领为 RUNNING 立即抛冲突异常；若已删则进入下一轮重插
+            Optional<ActiveRow> recheckedOpt = findActiveByHash(conn, activeBizKeyHash);
+            if (recheckedOpt.isPresent() && recheckedOpt.get().status() == JobExecutionStatus.RUNNING) {
+                throw new ExecutionAlreadyRunningException(
+                        recheckedOpt.get().id(), execution.definitionKey(), execution.bizKey());
+            }
+        }
+
+        throw new AtengJobException("活跃 bizKey 并发冲突未收敛: definitionKey="
+                + execution.definitionKey() + ", bizKey=" + execution.bizKey(), lastConflict);
+    }
+
+    private boolean tryReschedulePending(Connection conn,
+                                         String existingId,
+                                         JobExecution replacement) throws SQLException {
+        int activeUpdated;
+        try (PreparedStatement ps = conn.prepareStatement(RESCHEDULE_ACTIVE_SQL)) {
+            ps.setLong(1, replacement.scheduledAt());
+            ps.setString(2, existingId);
+            activeUpdated = ps.executeUpdate();
+        }
+        if (activeUpdated != 1) {
+            return false;
+        }
+        int coldUpdated;
+        try (PreparedStatement ps = conn.prepareStatement(RESCHEDULE_COLD_SQL)) {
+            ps.setLong(1, replacement.scheduledAt());
+            JdbcSupport.setNullableString(ps, 2, replacement.paramsSnapshot());
+            ps.setLong(3, replacement.updatedAt());
+            ps.setString(4, existingId);
+            coldUpdated = ps.executeUpdate();
+        }
+        if (coldUpdated != 1) {
+            throw new AtengJobException("重排 PENDING 执行实例时冷表未同步更新: " + existingId);
+        }
+        return true;
+    }
+
+    private CancelResult doCancelByHash(Connection conn, String activeBizKeyHash, long nowMs) throws SQLException {
+        for (int round = 0; round < MAX_CONFLICT_ROUNDS; round++) {
+            Optional<ActiveRow> existingOpt = findActiveByHash(conn, activeBizKeyHash);
+            if (existingOpt.isEmpty()) {
+                return CancelResult.NOT_FOUND;
+            }
+            ActiveRow existing = existingOpt.get();
+            if (existing.status() == JobExecutionStatus.PENDING) {
+                int deleted;
+                try (PreparedStatement ps = conn.prepareStatement(CANCEL_DELETE_PENDING_ACTIVE_SQL)) {
+                    ps.setString(1, existing.id());
+                    deleted = ps.executeUpdate();
+                }
+                if (deleted == 1) {
+                    int coldUpdated;
+                    try (PreparedStatement ps = conn.prepareStatement(CANCEL_UPDATE_PENDING_COLD_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setLong(2, nowMs);
+                        ps.setString(3, existing.id());
+                        coldUpdated = ps.executeUpdate();
+                    }
+                    if (coldUpdated != 1) {
+                        throw new AtengJobException("取消 PENDING 执行实例时冷表未同步更新: " + existing.id());
+                    }
+                    return CancelResult.CANCELLED_IMMEDIATELY;
+                }
+                // 并发瞬间被认领为 RUNNING 或终态移除，重查当前真实状态
+                continue;
+            }
+
+            if (existing.status() == JobExecutionStatus.RUNNING) {
+                int activeUpdated;
+                try (PreparedStatement ps = conn.prepareStatement(CANCEL_REQUEST_RUNNING_ACTIVE_SQL)) {
+                    ps.setString(1, existing.id());
+                    activeUpdated = ps.executeUpdate();
+                }
+                if (activeUpdated == 1) {
+                    int coldUpdated;
+                    try (PreparedStatement ps = conn.prepareStatement(CANCEL_REQUEST_RUNNING_COLD_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setString(2, existing.id());
+                        coldUpdated = ps.executeUpdate();
+                    }
+                    if (coldUpdated != 1) {
+                        throw new AtengJobException("标记 RUNNING 执行实例取消请求时冷表未同步更新: " + existing.id());
+                    }
+                    return CancelResult.CANCEL_REQUESTED;
+                }
+                // 并发瞬间已执行完毕并离开热表，重查后返回 NOT_FOUND
+            }
+        }
+        throw new AtengJobException("按 bizKey 取消并发冲突未收敛: activeBizKeyHash=" + activeBizKeyHash);
+    }
+
+    private static void rollbackToSavepointQuietly(Connection conn, Savepoint sp) {
+        try {
+            conn.rollback(sp);
+        } catch (SQLException ignored) {
+            // 保留触发回滚的原始异常
+        }
+    }
+
+    private Optional<ActiveRow> findActiveByHash(Connection conn, String activeBizKeyHash) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_BY_HASH_SQL)) {
+            ps.setString(1, activeBizKeyHash);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                return Optional.of(new ActiveRow(
+                        rs.getString("id"),
+                        JobExecutionStatus.valueOf(rs.getString("status"))
+                ));
+            }
+        }
+    }
+
+    private static void releaseSavepointQuietly(Connection conn, Savepoint sp) {
+        try {
+            conn.releaseSavepoint(sp);
+        } catch (SQLException ignored) {
+            // 部分方言（如 Oracle）不支持显式释放 Savepoint，忽略以免干扰主流程
+        }
+    }
+
     private static JobExecution mapColdExecution(ResultSet rs) throws SQLException {
         return new JobExecution(
                 rs.getString("id"),
@@ -181,5 +505,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 rs.getLong("created_at"),
                 rs.getLong("updated_at")
         );
+    }
+
+    private record ActiveRow(String id, JobExecutionStatus status) {
     }
 }

@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架、Enforcer 依赖红线与许可证门禁**、**纯 Java 6 位 Cron 解析器（与 Spring `CronExpression` 对拍一致）** 以及 **Active-Active 无选主周期调度闭环**（支持 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与 `MisfirePolicy`），持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架、Enforcer 依赖红线与许可证门禁**、**纯 Java 6 位 Cron 解析器（与 Spring `CronExpression` 对拍一致）**、**Active-Active 无选主周期调度闭环**（支持 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与 `MisfirePolicy`）以及 **`ONE_SHOT` 延迟任务、`TransactionalEnqueue` 同事务入队与活跃态 `bizKey` 管控**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -148,6 +148,59 @@ SimpleJobHandler dailyReport = new SimpleJobHandler() {
 ```
 
 预期输出与落库形态：`nextThree` 依次返回 `2026-12-25T01:00:00Z`、`2026-12-28T01:00:00Z`、`2026-12-29T01:00:00Z`（上海时间 `09:00` 工作日）；多个 `schedulerEnabled=true` 节点并发扫描时仅唯一节点通过 `version` CAS 推进 `ateng_job_definition.next_fire_at` 并同事务派发 `trigger_source='SCHEDULED'` 的 `JobExecution`；`FIXED_DELAY` 在派发时将 `next_fire_at` 置空，待终态完成同事务按 `finishedAt + delayMs` 回填。
+
+### 4. `ONE_SHOT` 延迟任务、`TransactionalEnqueue` 同事务入队与活跃态 `bizKey` 管控
+
+> **场景痛点**：消除订单超时关单等业务写库与延迟任务创建之间的双写不一致，并在不中止调用方外层业务事务的前提下完成活跃态 `bizKey` 幂等去重、重排与原子取消。
+
+```java
+record OrderParams(long orderId, String reason) {}
+
+ThreadBoundConnectionProvider provider = new ThreadBoundConnectionProvider(dataSource);
+SqlDialect dialect = DialectDetector.detect(provider);
+JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
+JdbcJobLogStore logStore = new JdbcJobLogStore(provider);
+DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec);
+
+try (JobEngine engine = JobEngine.builder()
+        .clock(Clock.systemUTC())
+        .config(JobEngineConfig.builder().nodeId("node-1").build())
+        .definitionStore(new JdbcJobDefinitionStore(provider, dialect))
+        .executionStore(new JdbcJobExecutionStore(provider, dialect))
+        .executionTransport(transport)
+        .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
+        .transactionHookRegistry(provider) // Spring 宿主可桥接 TransactionSynchronization
+        .logStore(logStore)
+        .jsonCodec(jsonCodec)
+        .registerHandler(orderTimeoutHandler)
+        .build()) {
+    engine.start();
+    JobClient client = engine.client();
+
+    // 业务 SQL 与延迟 30 分钟的 ONE_SHOT 任务同事务提交；回滚时热冷两表零残留且不触发唤醒
+    String executionId = provider.executeInTransaction(() -> {
+        Connection conn = provider.getConnection();
+        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO demo_orders (id, status) VALUES (?, ?)")) {
+            ps.setLong(1, 1001L);
+            ps.setString(2, "PENDING");
+            ps.executeUpdate();
+        } finally {
+            provider.releaseConnection(conn);
+        }
+        return client.enqueue(EnqueueRequest.builder("order-timeout")
+                .delay(Duration.ofMinutes(30))
+                .bizKey("order-1001")
+                .params(new OrderParams(1001L, "timeout-close"))
+                .conflictPolicy(BizKeyConflictPolicy.IGNORE_EXISTING) // 或 RESCHEDULE_IF_PENDING
+                .build());
+    });
+
+    // 按活跃 bizKey 原子取消：PENDING 立即删热表置 CANCELLED；RUNNING 双表置 cancel_requested=1
+    CancelResult cancelResult = client.cancelByBizKey("order-timeout", "order-1001");
+}
+```
+
+预期输出与落库形态：事务提交时业务记录与 `ateng_job_execution_active` / `ateng_job_execution`（`trigger_source='ONE_SHOT'`）原子落库，且 `ScheduleWakeupNotifier` 仅在事务提交后触发 1 次（回滚为 0 次、双表零残留）；`IGNORE_EXISTING` 命中活跃 `bizKey` 时通过 JDBC `Savepoint` 局部回滚并返回原 `executionId`（冷表零孤儿、不污染外层事务、不触发唤醒）；`RESCHEDULE_IF_PENDING` 在 `PENDING` 态同步更新热冷两表计划时刻与参数快照，在 `RUNNING` 态抛出 `ExecutionAlreadyRunningException` 且不改动运行中入参；终态移除热表行后同 `bizKey` 可立即重入，`biz_key IS NULL`（或全空白）允许并发多行写入。
 
 ---
 
