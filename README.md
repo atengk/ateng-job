@@ -1,7 +1,7 @@
 # ateng-job
 
 <p align="center">
-  <strong>ateng-job 项目仓库（项目初始化阶段，待补充具体业务定位与功能介绍）</strong>
+  <strong>嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台</strong>
 </p>
 
 <p align="center">
@@ -10,6 +10,9 @@
   </a>
   <a href="https://github.com/atengk/ateng-job/releases">
     <img src="https://img.shields.io/github/v/release/atengk/ateng-job?style=flat-square" alt="Release" />
+  </a>
+  <a href="https://github.com/atengk/ateng-job/milestones">
+    <img src="https://img.shields.io/badge/Roadmap-M1%20%7C%20M2%20%7C%20M3-blueviolet?style=flat-square" alt="Roadmap" />
   </a>
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square" alt="License" />
@@ -23,74 +26,66 @@
 
 ## 📖 项目简介
 
-`ateng-job` 目前已完成基础工程底座初始化，后续将持续补充核心业务定位、架构设计与使用文档。
+`ateng-job` 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型独立调度中心或商业阉割平台”之间的断层——**小可零额外进程细胞级嵌入三方业务系统，大可通过一等开源插件无缝升维为云原生分布式调度中心**：
 
-当前仓库已内置以下基础设施：
-- **持续集成与自动化发版**：基于 GitHub Actions 的 [CI 门禁](./.github/workflows/ci.yml) 与 [GitHub Release 发版流水线](./.github/workflows/release.yml)（配合 [.cliff.toml](./.cliff.toml) 自动生成更新日志）；
-- **提交规范与本地守门**：内置原生 Git 钩子 [.githooks/commit-msg](./.githooks/commit-msg) 及工程辅助脚本 [scripts/commit.sh](./scripts/commit.sh)、[scripts/release.sh](./scripts/release.sh)；
-- **AI Agent 协作配置**：根目录 [AGENTS.md](./AGENTS.md) 与 [docs/agents/](./docs/agents/) 已接入 GitHub Issues 工单追踪、分诊标签词表与领域文档消费规范；
-- **社区治理与安全规范**：包含 [贡献指南](./CONTRIBUTING.md)、[行为准则](./CODE_OF_CONDUCT.md)、[安全策略](./SECURITY.md) 与 Issue / PR 规范模板。
+- **零重中间件极简起步（M1）**：仅需单个关系数据库（PostgreSQL / MySQL 8+ / MariaDB 走原生 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI SQL + 乐观锁降级）即可在宿主进程内组成去中心化多活集群，支持同事务一次性延迟入队、DTO 自动推导参数表单、实时 SSE 日志与原生轻量多租户；
+- **纯 Java/JDBC 零污染内核**：核心层仅依赖 JDK 17 标准库 + `slf4j-api`，全链路采用 `ReentrantLock` 与 `Semaphore` 背压原生兼容 JDK 21 / JDK 25 虚拟线程；框架适配层首发 Spring Boot 3.5 WebMVC 薄 Starter 并预留 Spring Boot 4 适配位；
+- **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
+- **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
+
+> 📌 **当前阶段**：顶层架构评估、竞品/技术栈一手调研与 7 篇核心 ADR 已全部定型并闭环，即将进入 **M1 规格设计与脚手架研发阶段**。
+>
+> 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
 ---
 
-## 🛠️ 快速开始
+## 📚 架构文档导航
 
-### 1. 环境准备
+| 文档入口 | 说明 |
+| :--- | :--- |
+| [**docs/ROADMAP.md**](./docs/ROADMAP.md) | **M1 / M2 / M3 演进路线总览**、四大插件接缝、零返工演进不变量与交付标准 |
+| [**CONTEXT.md**](./CONTEXT.md) | 项目统一领域术语表（13 项核心领域概念及规避词规范） |
+| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0007`），记录所有不可逆架构拍板与取舍依据 |
+| [**docs/research/**](./docs/research/) | 4 份一手技术调研报告（主流调度框架横评、前端嵌入方案、后端框架与中间件评估、Vue 3 vs React 19 对决） |
+| [**docs/agents/**](./docs/agents/) | AI Agent 工单追踪、分诊标签与领域文档消费规范 |
 
-克隆仓库并进入工作目录：
+---
+
+## 🛠️ 本地协作与开发规范
+
+### 1. 克隆仓库并激活提交守门钩子
 
 ```bash
 git clone https://github.com/atengk/ateng-job.git
 cd ateng-job
-```
 
-### 2. 激活本地提交规范钩子
-
-```bash
 # 激活本地 Conventional Commits 守门钩子
 git config core.hooksPath .githooks
 ```
 
-### 3. 本地构建与测试
+### 2. 分支协作流程（GitHub Flow）
 
-> 当前处于通用项目初始化阶段，确定技术栈并引入业务代码后，请在此补充依赖安装、本地启动与测试命令，并同步更新 [.github/workflows/ci.yml](./.github/workflows/ci.yml)。
+本项目采用纯正 **GitHub Flow**（单主干 `main` + 短命特性分支）：
+1. 从最新 `main` 切出短命分支（如 `feat/m1-core-ddl`、`fix/...`、`docs/...`）；
+2. 使用精准路径暂存（`git add <file-path>`），并通过原生 `git commit` 或 [scripts/commit.sh](./scripts/commit.sh) 提交符合 Conventional Commits 规范的改动：
+   ```bash
+   git add <file-path>
+   bash scripts/commit.sh -t feat -s core -m "清晰描述本次改动" -y
+   ```
+3. 推送分支并向 `main` 发起 Pull Request，等待 CI 全部门禁绿灯后采用 **Squash and merge** 合入（合并后自动删除源分支）。
 
-### 4. 日常规范提交
+### 3. 版本发版
 
-可直接通过原生 `git commit` 提交（需符合 Conventional Commits 规范），或使用内置提交助手 [scripts/commit.sh](./scripts/commit.sh)：
-
-```bash
-# 交互式引导提交
-bash scripts/commit.sh
-
-# 非交互式提交（先精准 git add 目标文件）
-git add <file-path>
-bash scripts/commit.sh -t feat -s core -m "清晰描述本次改动" -y
-```
+本项目支持 GitHub 网页端一键发版、原生 Git 标签发版及本地防呆脚本 [scripts/release.sh](./scripts/release.sh) 三种发版路径，详见 [贡献指南 - 版本发版机制](./CONTRIBUTING.md#4-版本发版机制与发布说明)。历史版本记录可在 [GitHub Releases](https://github.com/atengk/ateng-job/releases) 查看。
 
 ---
 
-## 🚀 版本发版
-
-本项目支持以下三种发版方式，详细说明请参阅 [贡献指南 - 版本发版机制](./CONTRIBUTING.md#4-版本发版机制与发布说明)：
-
-1. **GitHub 网页端一键发版**：前往仓库 **Actions -> GitHub Release -> Run workflow**，输入版本号（如 `v1.0.0`）触发；
-2. **原生 Git 标签发版**：在最新 `main` 分支执行 `git tag -a v1.0.0 -m "Release v1.0.0" && git push origin v1.0.0`；
-3. **本地防呆脚本发版**：运行 `bash scripts/release.sh --dry-run` 预检，确认无误后执行 `bash scripts/release.sh`。
-
-所有历史版本的更新日志与发布说明均可在 [GitHub Releases](https://github.com/atengk/ateng-job/releases) 查看。
-
----
-
-## 📂 仓库目录结构
+## 📂 当前仓库目录结构
 
 ```text
 .
 ├── .github/
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.md           # Bug 缺陷反馈模板
-│   │   ├── feature_request.md      # 新特性建议模板
-│   │   └── config.yml              # Issue 治理配置
+│   ├── ISSUE_TEMPLATE/             # Bug / 特性反馈模板与治理配置
 │   ├── workflows/
 │   │   ├── ci.yml                  # 持续集成与质量门禁流水线
 │   │   └── release.yml             # 自动化发版与更新日志生成流水线
@@ -100,7 +95,10 @@ bash scripts/commit.sh -t feat -s core -m "清晰描述本次改动" -y
 ├── .githooks/
 │   └── commit-msg                  # Git 原生提交规范守护钩子
 ├── docs/
-│   └── agents/                     # AI Agent 工单追踪、分诊标签与领域文档规范
+│   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
+│   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0007)
+│   ├── agents/                     # AI Agent 协作规范配置
+│   └── research/                   # 4 份一手技术与架构调研档案
 ├── scripts/
 │   ├── commit.sh                   # Conventional Commits 规范化提交助手
 │   └── release.sh                  # 版本发版前置自检与防呆脚本
@@ -111,6 +109,7 @@ bash scripts/commit.sh -t feat -s core -m "清晰描述本次改动" -y
 ├── .gitignore                      # 通用忽略配置
 ├── AGENTS.md                       # AI Agent 协作规范入口
 ├── CODE_OF_CONDUCT.md              # 社区行为准则
+├── CONTEXT.md                      # 项目领域术语表
 ├── CONTRIBUTING.md                 # 贡献指南与提交规范
 ├── LICENSE                         # 开源许可证 (Apache-2.0)
 ├── README.md                       # 项目主文档
@@ -121,7 +120,7 @@ bash scripts/commit.sh -t feat -s core -m "清晰描述本次改动" -y
 
 ## 🤝 参与贡献
 
-欢迎任何形式的贡献与建议！提交代码前请先阅读 [贡献指南 (CONTRIBUTING.md)](./CONTRIBUTING.md)。
+欢迎任何形式的贡献与建议！提交代码前请先阅读 [贡献指南 (CONTRIBUTING.md)](./CONTRIBUTING.md) 与 [路线图 (docs/ROADMAP.md)](./docs/ROADMAP.md)。
 
 ---
 
