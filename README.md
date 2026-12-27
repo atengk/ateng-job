@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已搭建 **M1 多模块 Maven 骨架、Enforcer 依赖红线与许可证门禁**，并在 H2 上跑通首个端到端最小调度闭环（Walking Skeleton：`JobHandler<P>` 注册 → 入队 → `DirectJdbcTransport` 拉取执行 → 终态落冷表并删热表），持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架、Enforcer 依赖红线与许可证门禁**、**纯 Java 6 位 Cron 解析器（与 Spring `CronExpression` 对拍一致）** 以及 **Active-Active 无选主周期调度闭环**（支持 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与 `MisfirePolicy`），持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -120,6 +120,34 @@ try (JobEngine engine = JobEngine.builder()
 ```
 
 预期落库形态：`ateng_job_schema_version` 记录 `V001` 的 64 位 SHA-256 校验和与 `success=1`；`ateng_job_definition` 首次自动建档（重启严格保留 DB-Wins 配置）；`ateng_job_execution` 保留完整不可变终态记录与参数快照，`ateng_job_execution_active` 在终态提交同事务内删除对应行。
+
+### 3. 纯 Java 6 位 Cron 预演与周期调度（`CRON` / `FIXED_RATE` / `FIXED_DELAY`）
+
+> **场景痛点**：无需引入 Spring 或第三方 Cron 工具包即可在显式时区（含夏令时边界）下解析 6 位 Cron 并预演未来触发时刻，并通过数据库乐观锁 CAS 支持多节点 Active-Active 无选主周期调度与漏跑补偿。
+
+```java
+// 1. 零依赖 6 位 Cron 解析与显式时区预演（支持 @daily / @hourly 等宏与周日 0/7 等价）
+CronExpression cron = CronExpression.parse("0 0 9 * * MON-FRI");
+List<Instant> nextThree = cron.preview(
+        Instant.parse("2026-12-25T00:00:00Z"),
+        ZoneId.of("Asia/Shanghai"),
+        3
+);
+
+// 2. 声明周期 JobHandler（也支持 TriggerConfig.fixedRate / fixedDelay，或关闭 workerEnabled 做纯调度节点）
+JobJsonCodec codec = new DefaultJobJsonCodec();
+SimpleJobHandler dailyReport = new SimpleJobHandler() {
+    @Override public String name() { return "daily-report"; }
+    @Override public TriggerType triggerType() { return TriggerType.CRON; }
+    @Override public String triggerConfig() {
+        return codec.toJson(TriggerConfig.cron("0 10 * * * *", ZoneId.of("Asia/Shanghai")));
+    }
+    @Override public MisfirePolicy misfirePolicy() { return MisfirePolicy.FIRE_ONCE; }
+    @Override public JobResult execute(JobContext ctx) { return JobResult.ok("report-sent"); }
+};
+```
+
+预期输出与落库形态：`nextThree` 依次返回 `2026-12-25T01:00:00Z`、`2026-12-28T01:00:00Z`、`2026-12-29T01:00:00Z`（上海时间 `09:00` 工作日）；多个 `schedulerEnabled=true` 节点并发扫描时仅唯一节点通过 `version` CAS 推进 `ateng_job_definition.next_fire_at` 并同事务派发 `trigger_source='SCHEDULED'` 的 `JobExecution`；`FIXED_DELAY` 在派发时将 `next_fire_at` 置空，待终态完成同事务按 `finishedAt + delayMs` 回填。
 
 ---
 

@@ -13,8 +13,11 @@ import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
+import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.TriggerSource;
+import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
@@ -56,7 +59,6 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class JobEngine implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(JobEngine.class);
-    private static final long DEFAULT_MISFIRE_THRESHOLD_MS = 60_000L;
     private static final long DEFAULT_ALERT_COOLDOWN_MS = 300_000L;
 
     private final Clock clock;
@@ -69,11 +71,14 @@ public final class JobEngine implements AutoCloseable {
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
     private final JobJsonCodec jsonCodec;
+    private final TriggerScheduleCalculator scheduleCalculator;
     private final JobClient jobClient;
 
     private final Semaphore concurrencySlots;
     private final ReentrantLock loopLock = new ReentrantLock();
     private final Condition wakeupCondition = loopLock.newCondition();
+    private final ReentrantLock schedulerLock = new ReentrantLock();
+    private final Condition schedulerStopCondition = schedulerLock.newCondition();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final List<AutoCloseable> subscriptions = new ArrayList<>();
@@ -81,6 +86,7 @@ public final class JobEngine implements AutoCloseable {
     private volatile boolean wakeupPending = false;
     private volatile VirtualThreadExecutors.WorkerExecutorHandle workerHandle;
     private volatile Thread pullLoopThread;
+    private volatile Thread schedulerLoopThread;
 
     private JobEngine(Builder builder) {
         this.clock = Objects.requireNonNull(builder.clock, "clock 不能为空");
@@ -94,6 +100,7 @@ public final class JobEngine implements AutoCloseable {
         JobLogStore logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
         this.jsonCodec = Objects.requireNonNull(builder.jsonCodec, "jsonCodec 不能为空");
+        this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
         this.concurrencySlots = new Semaphore(config.maxConcurrency());
         this.jobClient = new DefaultJobClient(
                 clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier, jsonCodec);
@@ -113,20 +120,76 @@ public final class JobEngine implements AutoCloseable {
         // 1. 首次发现本地 JobHandler 并以 DB-Wins 策略建档
         registerDefinitionsIfAbsent();
 
-        // 2. 初始化工作执行器（JDK 21+ 且开启开关时使用虚拟线程）
-        this.workerHandle = VirtualThreadExecutors.createWorkerExecutor(
-                config.virtualThreads(), "ateng-job-worker-" + config.nodeId());
-
-        // 3. 订阅相关工作组的到期唤醒信号
         running.set(true);
-        for (String group : activeWorkerGroups()) {
-            subscriptions.add(wakeupNotifier.subscribe(group, this::signalWakeup));
+
+        // 2. 按正交开关启动 Pull 执行器与唤醒订阅
+        if (config.workerEnabled()) {
+            this.workerHandle = VirtualThreadExecutors.createWorkerExecutor(
+                    config.virtualThreads(), "ateng-job-worker-" + config.nodeId());
+            for (String group : activeWorkerGroups()) {
+                subscriptions.add(wakeupNotifier.subscribe(group, this::signalWakeup));
+            }
+            this.pullLoopThread = new Thread(this::runPullLoop, "ateng-job-pull-" + config.nodeId());
+            this.pullLoopThread.setDaemon(true);
+            this.pullLoopThread.start();
         }
 
-        // 4. 启动 Pull 拉取循环守护线程
-        this.pullLoopThread = new Thread(this::runPullLoop, "ateng-job-pull-" + config.nodeId());
-        this.pullLoopThread.setDaemon(true);
-        this.pullLoopThread.start();
+        // 3. 按正交开关启动 Active-Active 周期调度扫描线程
+        if (config.schedulerEnabled()) {
+            this.schedulerLoopThread = new Thread(this::runSchedulerLoop, "ateng-job-sched-" + config.nodeId());
+            this.schedulerLoopThread.setDaemon(true);
+            this.schedulerLoopThread.start();
+        }
+    }
+
+    /**
+     * 立即执行一轮到期 {@code JobDefinition} 扫描与原子 CAS 推进（供调度循环与确定性并发测试复用）。
+     *
+     * @return 本轮成功抢占并推进的定义数量
+     */
+    public int scanDueDefinitionsOnce() {
+        long nowMs = clock.millis();
+        List<JobDefinition> dueDefinitions = definitionStore.findDueDefinitions(nowMs, config.schedulerBatchSize());
+        int advancedCount = 0;
+        for (JobDefinition definition : dueDefinitions) {
+            if (definition.nextFireAt() == null) {
+                continue;
+            }
+            try {
+                TriggerScheduleCalculator.ScheduleDecision decision = scheduleCalculator.evaluateDue(
+                        definition.triggerType(),
+                        definition.triggerConfig(),
+                        definition.misfirePolicy(),
+                        definition.misfireThresholdMs(),
+                        definition.nextFireAt(),
+                        nowMs
+                );
+                JobExecution executionToDispatch = decision.dispatch()
+                        ? buildScheduledExecution(definition, decision.scheduledAt(), nowMs)
+                        : null;
+                Long nextLastFireAt = decision.dispatch() ? decision.scheduledAt() : definition.lastFireAt();
+
+                boolean advanced = definitionStore.advanceSchedule(
+                        definition.id(),
+                        definition.version(),
+                        decision.nextFireAt(),
+                        nextLastFireAt,
+                        nowMs,
+                        executionToDispatch
+                );
+                if (advanced) {
+                    advancedCount++;
+                    if (executionToDispatch != null) {
+                        wakeupNotifier.notifyDue(definition.workerGroup());
+                    }
+                }
+            } catch (Exception e) {
+                // 单条定义损坏或推进异常不得阻断同批其余到期定义
+                log.error("ateng-job 推进到期定义失败，已跳过避免队头阻塞: definitionKey={}, tenantId={}",
+                        definition.definitionKey(), definition.tenantId(), e);
+            }
+        }
+        return advancedCount;
     }
 
     /**
@@ -154,6 +217,7 @@ public final class JobEngine implements AutoCloseable {
             return;
         }
         signalWakeup();
+        signalSchedulerStop();
 
         for (AutoCloseable subscription : subscriptions) {
             try {
@@ -164,15 +228,8 @@ public final class JobEngine implements AutoCloseable {
         }
         subscriptions.clear();
 
-        Thread loopThread = this.pullLoopThread;
-        if (loopThread != null) {
-            loopThread.interrupt();
-            try {
-                loopThread.join(config.shutdownTimeout().toMillis());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
+        joinQuietly(this.schedulerLoopThread);
+        joinQuietly(this.pullLoopThread);
 
         VirtualThreadExecutors.WorkerExecutorHandle handle = this.workerHandle;
         if (handle != null) {
@@ -192,6 +249,8 @@ public final class JobEngine implements AutoCloseable {
     private void registerDefinitionsIfAbsent() {
         long nowMs = clock.millis();
         for (JobHandler<?> handler : handlerRegistry.all()) {
+            Long initialNextFireAt = scheduleCalculator.computeInitialNextFireAt(
+                    handler.triggerType(), handler.triggerConfig(), nowMs);
             JobDefinition definition = new JobDefinition(
                     idGenerator.generate(),
                     handler.tenantId(),
@@ -206,7 +265,7 @@ public final class JobEngine implements AutoCloseable {
                     null,
                     handler.overlappingPolicy(),
                     handler.misfirePolicy(),
-                    DEFAULT_MISFIRE_THRESHOLD_MS,
+                    handler.misfireThresholdMs(),
                     handler.maxConcurrency(),
                     0,
                     0,
@@ -215,7 +274,7 @@ public final class JobEngine implements AutoCloseable {
                     handler.failoverMaxRetries(),
                     handler.timeoutMs(),
                     true,
-                    null,
+                    initialNextFireAt,
                     null,
                     0,
                     1,
@@ -230,6 +289,86 @@ public final class JobEngine implements AutoCloseable {
                     nowMs
             );
             definitionStore.insertIfAbsent(definition);
+        }
+    }
+
+    private JobExecution buildScheduledExecution(JobDefinition definition, long scheduledAt, long nowMs) {
+        return new JobExecution(
+                idGenerator.generate(),
+                definition.tenantId(),
+                definition.id(),
+                definition.definitionKey(),
+                definition.workerGroup(),
+                definition.handlerName(),
+                TriggerSource.SCHEDULED,
+                null,
+                JobExecutionStatus.PENDING,
+                scheduledAt,
+                null,
+                null,
+                1,
+                definition.maxRetries(),
+                0,
+                null,
+                false,
+                null,
+                definition.defaultParams(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                nowMs,
+                nowMs
+        );
+    }
+
+    private void runSchedulerLoop() {
+        long scanIntervalMs = config.schedulerScanInterval().toMillis();
+        while (running.get()) {
+            try {
+                scanDueDefinitionsOnce();
+            } catch (Exception e) {
+                log.error("ateng-job 调度扫描循环发生未预期异常，稍后重试: nodeId={}", config.nodeId(), e);
+            }
+            awaitSchedulerInterval(scanIntervalMs);
+        }
+    }
+
+    private void signalSchedulerStop() {
+        schedulerLock.lock();
+        try {
+            schedulerStopCondition.signalAll();
+        } finally {
+            schedulerLock.unlock();
+        }
+    }
+
+    private void awaitSchedulerInterval(long intervalMs) {
+        schedulerLock.lock();
+        try {
+            if (running.get()) {
+                schedulerStopCondition.await(intervalMs, TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            schedulerLock.unlock();
+        }
+    }
+
+    private void joinQuietly(Thread thread) {
+        if (thread == null) {
+            return;
+        }
+        thread.interrupt();
+        try {
+            thread.join(config.shutdownTimeout().toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

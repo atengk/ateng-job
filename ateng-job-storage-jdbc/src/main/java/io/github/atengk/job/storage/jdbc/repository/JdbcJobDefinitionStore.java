@@ -3,6 +3,7 @@ package io.github.atengk.job.storage.jdbc.repository;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.JobDefinition;
+import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TriggerType;
@@ -14,7 +15,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -59,6 +61,27 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                    calendar_key, source, updated_by, version, created_at, updated_at
             FROM ateng_job_definition
             WHERE tenant_id = ? AND definition_key = ?
+            """;
+
+    private static final String SELECT_DUE_SQL = """
+            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
+                   trigger_type, trigger_config, default_params, params_schema,
+                   overlapping_policy, misfire_policy, misfire_threshold_ms,
+                   max_concurrency, max_queue_size, running_count,
+                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
+                   enabled, next_fire_at, last_fire_at,
+                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                   calendar_key, source, updated_by, version, created_at, updated_at
+            FROM ateng_job_definition
+            WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ?
+            ORDER BY next_fire_at ASC, id ASC
+            FETCH FIRST ? ROWS ONLY
+            """;
+
+    private static final String ADVANCE_SCHEDULE_CAS_SQL = """
+            UPDATE ateng_job_definition
+            SET next_fire_at = ?, last_fire_at = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND version = ? AND enabled = 1
             """;
 
     private final ConnectionProvider connectionProvider;
@@ -121,6 +144,77 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         }
     }
 
+    @Override
+    public List<JobDefinition> findDueDefinitions(long nowMs, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        List<JobDefinition> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_DUE_SQL)) {
+                ps.setLong(1, nowMs);
+                ps.setInt(2, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(mapDefinition(rs));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("扫描到期 JobDefinition 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public boolean advanceSchedule(String definitionId,
+                                   long expectedVersion,
+                                   Long nextFireAt,
+                                   Long lastFireAt,
+                                   long updatedAt,
+                                   JobExecution executionToDispatch) {
+        Objects.requireNonNull(definitionId, "definitionId 不能为空");
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                int updated;
+                try (PreparedStatement ps = conn.prepareStatement(ADVANCE_SCHEDULE_CAS_SQL)) {
+                    JdbcSupport.setNullableLong(ps, 1, nextFireAt);
+                    JdbcSupport.setNullableLong(ps, 2, lastFireAt);
+                    ps.setLong(3, updatedAt);
+                    ps.setString(4, definitionId);
+                    ps.setLong(5, expectedVersion);
+                    updated = ps.executeUpdate();
+                }
+                if (updated != 1) {
+                    conn.rollback();
+                    return false;
+                }
+                if (executionToDispatch != null) {
+                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch);
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("推进 JobDefinition 调度计划失败: " + definitionId, e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
     private static void bindDefinition(PreparedStatement ps, JobDefinition def) throws SQLException {
         int i = 1;
         ps.setString(i++, def.id());
@@ -129,11 +223,11 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         ps.setString(i++, def.workerGroup());
         ps.setString(i++, def.handlerName());
         ps.setString(i++, def.displayName());
-        setNullableString(ps, i++, def.description());
+        JdbcSupport.setNullableString(ps, i++, def.description());
         ps.setString(i++, def.triggerType().name());
         ps.setString(i++, def.triggerConfig());
-        setNullableString(ps, i++, def.defaultParams());
-        setNullableString(ps, i++, def.paramsSchema());
+        JdbcSupport.setNullableString(ps, i++, def.defaultParams());
+        JdbcSupport.setNullableString(ps, i++, def.paramsSchema());
         ps.setString(i++, def.overlappingPolicy().name());
         ps.setString(i++, def.misfirePolicy().name());
         ps.setLong(i++, def.misfireThresholdMs());
@@ -145,16 +239,16 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         ps.setInt(i++, def.failoverMaxRetries());
         ps.setLong(i++, def.timeoutMs());
         ps.setInt(i++, def.enabled() ? 1 : 0);
-        setNullableLong(ps, i++, def.nextFireAt());
-        setNullableLong(ps, i++, def.lastFireAt());
+        JdbcSupport.setNullableLong(ps, i++, def.nextFireAt());
+        JdbcSupport.setNullableLong(ps, i++, def.lastFireAt());
         ps.setInt(i++, def.consecutiveFailures());
         ps.setInt(i++, def.alertFailureThreshold());
         ps.setLong(i++, def.alertCooldownMs());
-        setNullableLong(ps, i++, def.lastAlertAt());
+        JdbcSupport.setNullableLong(ps, i++, def.lastAlertAt());
         ps.setInt(i++, def.suppressedAlertCount());
-        setNullableString(ps, i++, def.calendarKey());
+        JdbcSupport.setNullableString(ps, i++, def.calendarKey());
         ps.setString(i++, def.source().name());
-        setNullableString(ps, i++, def.updatedBy());
+        JdbcSupport.setNullableString(ps, i++, def.updatedBy());
         ps.setLong(i++, def.version());
         ps.setLong(i++, def.createdAt());
         ps.setLong(i, def.updatedAt());
@@ -198,21 +292,5 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 rs.getLong("created_at"),
                 rs.getLong("updated_at")
         );
-    }
-
-    private static void setNullableString(PreparedStatement ps, int index, String value) throws SQLException {
-        if (value == null) {
-            ps.setNull(index, Types.VARCHAR);
-        } else {
-            ps.setString(index, value);
-        }
-    }
-
-    private static void setNullableLong(PreparedStatement ps, int index, Long value) throws SQLException {
-        if (value == null) {
-            ps.setNull(index, Types.BIGINT);
-        } else {
-            ps.setLong(index, value);
-        }
     }
 }

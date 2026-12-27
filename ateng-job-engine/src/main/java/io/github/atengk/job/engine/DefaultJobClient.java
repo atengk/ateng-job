@@ -116,4 +116,14 @@ final class DefaultJobClient implements JobClient {
     public List<ExecutionLogEntry> queryLogs(String executionId, int attempt, long afterSeq, int limit) {
         return logStore.query(executionId, attempt, afterSeq, limit);
     }
+
+    @Override
+    public Optional<JobDefinition> findDefinition(String tenantId, String definitionKey) {
+        return definitionStore.findByKey(tenantId, definitionKey);
+    }
+
+    @Override
+    public List<JobExecution> findExecutionsByDefinition(String tenantId, String definitionKey, int limit) {
+        return executionStore.findByDefinition(tenantId, definitionKey, limit);
+    }
 }

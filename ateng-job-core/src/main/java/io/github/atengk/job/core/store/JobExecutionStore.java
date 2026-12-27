@@ -2,6 +2,7 @@ package io.github.atengk.job.core.store;
 
 import io.github.atengk.job.core.model.JobExecution;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -35,4 +36,14 @@ public interface JobExecutionStore {
      * @return 热表存在对应行返回 {@code true}
      */
     boolean isActive(String executionId);
+
+    /**
+     * 按租户域与定义键查询执行实例历史列表（按 {@code created_at ASC, id ASC} 升序）。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @param limit         返回条数上限
+     * @return 执行实例快照列表
+     */
+    List<JobExecution> findByDefinition(String tenantId, String definitionKey, int limit);
 }

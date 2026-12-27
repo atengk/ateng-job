@@ -1,7 +1,6 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.exception.AtengJobException;
-import io.github.atengk.job.core.id.BizKeyHasher;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -12,46 +11,20 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
  * 基于标准 JDBC 的热冷双表 {@link JobExecutionStore} 实现。
  *
- * <p>严格遵守 ADR-0008 写入顺序：同事务内先写活跃热表 {@code ateng_job_execution_active}，
- * 确认影响行数为 {@code 1} 后再写冷表 {@code ateng_job_execution}，杜绝冷表孤儿记录。</p>
+ * <p>入队逻辑复用 {@link JdbcExecutionWriter} 严格保证“先热后冷”。</p>
  *
  * @author Ateng
  * @since 2026-12-27
  */
 public final class JdbcJobExecutionStore implements JobExecutionStore {
-
-    private static final String INSERT_ACTIVE_SQL = """
-            INSERT INTO ateng_job_execution_active (
-                id, tenant_id, definition_id, definition_key, worker_group, handler_name,
-                status, scheduled_at, attempt, lease_owner, lease_until, cancel_requested,
-                biz_key, active_biz_key_hash, target_node_id, version, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?)
-            """;
-
-    private static final String INSERT_COLD_SQL = """
-            INSERT INTO ateng_job_execution (
-                id, tenant_id, definition_id, definition_key, worker_group, handler_name,
-                trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
-                attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
-                biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
-                trace_parent, target_node_id, parent_execution_id, root_execution_id,
-                created_at, updated_at
-            ) VALUES (
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?,
-                ?, ?
-            )
-            """;
 
     private static final String SELECT_COLD_BY_ID_SQL = """
             SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
@@ -62,6 +35,19 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                    created_at, updated_at
             FROM ateng_job_execution
             WHERE id = ?
+            """;
+
+    private static final String SELECT_COLD_BY_DEF_SQL = """
+            SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                   trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+                   attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+                   biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                   trace_parent, target_node_id, parent_execution_id, root_execution_id,
+                   created_at, updated_at
+            FROM ateng_job_execution
+            WHERE tenant_id = ? AND definition_key = ?
+            ORDER BY created_at ASC, id ASC
+            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String EXISTS_ACTIVE_SQL = "SELECT 1 FROM ateng_job_execution_active WHERE id = ?";
@@ -75,42 +61,13 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     @Override
     public String enqueue(JobExecution execution) {
         Objects.requireNonNull(execution, "execution 不能为空");
-        String activeBizKeyHash = BizKeyHasher.hashOrNull(
-                execution.tenantId(), execution.definitionKey(), execution.bizKey());
-
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                int activeRows;
-                try (PreparedStatement activePs = conn.prepareStatement(INSERT_ACTIVE_SQL)) {
-                    activePs.setString(1, execution.id());
-                    activePs.setString(2, execution.tenantId());
-                    activePs.setString(3, execution.definitionId());
-                    activePs.setString(4, execution.definitionKey());
-                    activePs.setString(5, execution.workerGroup());
-                    activePs.setString(6, execution.handlerName());
-                    activePs.setString(7, execution.status().name());
-                    activePs.setLong(8, execution.scheduledAt());
-                    activePs.setInt(9, execution.attempt());
-                    setNullableString(activePs, 10, execution.leaseOwner());
-                    activePs.setInt(11, execution.cancelRequested() ? 1 : 0);
-                    setNullableString(activePs, 12, execution.bizKey());
-                    setNullableString(activePs, 13, activeBizKeyHash);
-                    setNullableString(activePs, 14, execution.targetNodeId());
-                    activePs.setLong(15, execution.createdAt());
-                    activeRows = activePs.executeUpdate();
-                }
-
-                // 仅当活跃热表成功写入 1 行时才落冷表
-                if (activeRows == 1) {
-                    try (PreparedStatement coldPs = conn.prepareStatement(INSERT_COLD_SQL)) {
-                        bindColdExecution(coldPs, execution);
-                        coldPs.executeUpdate();
-                    }
-                }
+                JdbcExecutionWriter.insertActiveAndCold(conn, execution);
                 conn.commit();
                 return execution.id();
             } catch (SQLException e) {
@@ -165,37 +122,31 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
     }
 
-    private static void bindColdExecution(PreparedStatement ps, JobExecution exec) throws SQLException {
-        int i = 1;
-        ps.setString(i++, exec.id());
-        ps.setString(i++, exec.tenantId());
-        ps.setString(i++, exec.definitionId());
-        ps.setString(i++, exec.definitionKey());
-        ps.setString(i++, exec.workerGroup());
-        ps.setString(i++, exec.handlerName());
-        ps.setString(i++, exec.triggerSource().name());
-        setNullableString(ps, i++, exec.triggeredBy());
-        ps.setString(i++, exec.status().name());
-        ps.setLong(i++, exec.scheduledAt());
-        setNullableLong(ps, i++, exec.startedAt());
-        setNullableLong(ps, i++, exec.finishedAt());
-        ps.setInt(i++, exec.attempt());
-        ps.setInt(i++, exec.maxRetries());
-        ps.setInt(i++, exec.failoverAttempts());
-        setNullableString(ps, i++, exec.leaseOwner());
-        ps.setInt(i++, exec.cancelRequested() ? 1 : 0);
-        setNullableString(ps, i++, exec.bizKey());
-        setNullableString(ps, i++, exec.paramsSnapshot());
-        setNullableString(ps, i++, exec.resultSummary());
-        setNullableString(ps, i++, exec.errorCode());
-        setNullableString(ps, i++, exec.errorMessage());
-        setNullableString(ps, i++, exec.errorStack());
-        setNullableString(ps, i++, exec.traceParent());
-        setNullableString(ps, i++, exec.targetNodeId());
-        setNullableString(ps, i++, exec.parentExecutionId());
-        setNullableString(ps, i++, exec.rootExecutionId());
-        ps.setLong(i++, exec.createdAt());
-        ps.setLong(i, exec.updatedAt());
+    @Override
+    public List<JobExecution> findByDefinition(String tenantId, String definitionKey, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        List<JobExecution> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_COLD_BY_DEF_SQL)) {
+                ps.setString(1, tenantId);
+                ps.setString(2, definitionKey);
+                ps.setInt(3, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(mapColdExecution(rs));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("按定义查询 JobExecution 列表失败: " + definitionKey, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
     }
 
     private static JobExecution mapColdExecution(ResultSet rs) throws SQLException {
@@ -230,21 +181,5 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 rs.getLong("created_at"),
                 rs.getLong("updated_at")
         );
-    }
-
-    private static void setNullableString(PreparedStatement ps, int index, String value) throws SQLException {
-        if (value == null) {
-            ps.setNull(index, Types.VARCHAR);
-        } else {
-            ps.setString(index, value);
-        }
-    }
-
-    private static void setNullableLong(PreparedStatement ps, int index, Long value) throws SQLException {
-        if (value == null) {
-            ps.setNull(index, Types.BIGINT);
-        } else {
-            ps.setLong(index, value);
-        }
     }
 }

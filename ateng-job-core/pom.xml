@@ -36,6 +36,12 @@
       <artifactId>slf4j-simple</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- 仅测试期引入，用于对拍校验自研纯 Java 6 位 Cron 解析器 -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-context</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
