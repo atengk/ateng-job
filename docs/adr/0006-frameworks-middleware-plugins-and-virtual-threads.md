@@ -5,7 +5,7 @@ date: 2026-12-27
 
 # ADR-0006：成熟后端框架借力白名单、M2/M3 中间件合理性裁决与 JDK 21/25 虚拟线程规范
 
-在 [ADR-0002](./0002-backend-tech-stack-and-dependency-governance.md)（纯 Java/JDBC 框架无关内核与三层依赖隔离）和 [ADR-0003](./0003-pull-based-unified-topology-and-dual-mode-roadmap.md)（三大插件接缝）的基础上，结合一手源码、许可证与分布式调度工程复盘调研（[frameworks-and-middleware-eval.md](https://github.com/atengk/ateng-job/blob/research/frameworks-and-middleware-eval/docs/research/frameworks-and-middleware-eval.md)），我们正式裁决后端成熟框架的借力边界、M2/M3 可选中间件插件的合理定位与落地梯队，收口四大一等插件接缝契约，并固化全链路 JDK 21 / JDK 25 虚拟线程一等兼容硬守则。
+在 [ADR-0002](./0002-backend-tech-stack-and-dependency-governance.md)（纯 Java/JDBC 框架无关内核与三层依赖隔离）和 [ADR-0003](./0003-pull-based-unified-topology-and-dual-mode-roadmap.md)（三大插件接缝）的基础上，结合一手源码、许可证与分布式调度工程复盘调研（[frameworks-and-middleware-eval.md](../research/frameworks-and-middleware-eval.md)），我们正式裁决后端成熟框架的借力边界、M2/M3 可选中间件插件的合理定位与落地梯队，收口四大一等插件接缝契约，并固化全链路 JDK 21 / JDK 25 虚拟线程一等兼容硬守则。
 
 ### 1. 成熟后端框架分层借力裁决
 

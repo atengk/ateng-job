@@ -15,7 +15,7 @@ Java 任务调度生态长期存在“无 UI 极简嵌入库（如 `db-scheduler
 
 - **纯封闭嵌入式小工具（永久禁止引入任何中间件扩展）**：已被否决。虽然极致精简，但人为封死了产品在高并发调度精度、海量日志检索与跨微服务集中调度场景下的上限，难以打造出真正全面超越市面现存开源竞品的旗舰产品。
 - **一开始即强制捆绑多种中间件的重型调度中台（如强制 Redis + MQ + ES + 独立进程）**：已被否决。强绑定多中间件既违背“5 分钟无感嵌入三方业务系统”的刚需，也极易制造分布式状态割裂与单人维护失控风险（参考竞品调研中 `Hatchet v1` 移除强制 RabbitMQ、`PowerJob` Worker 内嵌 H2 及 `SnailJob` 23 表重耦的教训）。
-- **基于现有开源调度中心二次开发或商业版适配**：已被否决。`XXL-JOB` 为 GPL-3.0 强传染且强绑 MySQL 锁表与执行器本地日志；`JobRunr` 为 LGPL-3.0 且核心能力锁在 Pro 商业墙；`SnailJob` 耦合 23 张表/gRPC 且高并发与外置日志受限于 Pro 商业版（详见 [scheduler-frameworks-landscape.md](https://github.com/atengk/ateng-job/blob/research/scheduler-frameworks-landscape/docs/research/scheduler-frameworks-landscape.md)）。
+- **基于现有开源调度中心二次开发或商业版适配**：已被否决。`XXL-JOB` 为 GPL-3.0 强传染且强绑 MySQL 锁表与执行器本地日志；`JobRunr` 为 LGPL-3.0 且核心能力锁在 Pro 商业墙；`SnailJob` 耦合 23 张表/gRPC 且高并发与外置日志受限于 Pro 商业版（详见 [scheduler-frameworks-landscape.md](../research/scheduler-frameworks-landscape.md)）。
 - **应用重启以代码注解覆盖数据库配置（Code-Always-Wins）**：已被否决。会导致运维在控制台紧急暂停或调整的 Cron 计划在发版/重启后静默回滚，引发线上误触发事故。
 
 ## Consequences
