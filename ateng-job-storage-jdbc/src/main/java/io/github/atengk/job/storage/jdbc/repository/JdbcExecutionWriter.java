@@ -2,26 +2,39 @@ package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.id.BizKeyHasher;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Types;
 
 /**
- * 统一的热冷双表执行实例写入辅助类，严格遵守 ADR-0008“先热表、影响 1 行再冷表”顺序。
+ * 统一的热冷双表执行实例写入辅助类，严格遵守 ADR-0008“先热表、影响 1 行再冷表”顺序，
+ * 并支持 {@code SAVEPOINT} / {@code ON CONFLICT DO NOTHING} / {@code INSERT IGNORE} 三类无事务污染热表插入。
  *
  * @author Ateng
  * @since 2026-12-27
  */
 final class JdbcExecutionWriter {
 
-    private static final String INSERT_ACTIVE_SQL = """
-            INSERT INTO ateng_job_execution_active (
+    private static final String INSERT_ACTIVE_VALUES_CLAUSE = """
+            (
                 id, tenant_id, definition_id, definition_key, worker_group, handler_name,
                 status, scheduled_at, attempt, lease_owner, lease_until, cancel_requested,
                 biz_key, active_biz_key_hash, target_node_id, version, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?)
             """;
+
+    private static final String INSERT_ACTIVE_SQL =
+            "INSERT INTO ateng_job_execution_active " + INSERT_ACTIVE_VALUES_CLAUSE;
+
+    private static final String INSERT_ACTIVE_ON_CONFLICT_SQL =
+            "INSERT INTO ateng_job_execution_active " + INSERT_ACTIVE_VALUES_CLAUSE
+                    + " ON CONFLICT (active_biz_key_hash) DO NOTHING";
+
+    private static final String INSERT_ACTIVE_IGNORE_SQL =
+            "INSERT IGNORE INTO ateng_job_execution_active " + INSERT_ACTIVE_VALUES_CLAUSE;
 
     private static final String INSERT_COLD_SQL = """
             INSERT INTO ateng_job_execution (
@@ -44,18 +57,46 @@ final class JdbcExecutionWriter {
     private JdbcExecutionWriter() {
     }
 
-    static int insertActiveAndCold(Connection conn, JobExecution execution) throws SQLException {
+    static int insertActiveAndCold(Connection conn, JobExecution execution, SqlDialect dialect) throws SQLException {
         String activeBizKeyHash = BizKeyHasher.hashOrNull(
                 execution.tenantId(), execution.definitionKey(), execution.bizKey());
         int activeRows = insertActiveOnly(conn, execution, activeBizKeyHash);
         if (activeRows == 1) {
-            insertColdOnly(conn, execution);
+            insertColdOnly(conn, execution, dialect);
         }
         return activeRows;
     }
 
     static int insertActiveOnly(Connection conn, JobExecution execution, String activeBizKeyHash) throws SQLException {
-        try (PreparedStatement activePs = conn.prepareStatement(INSERT_ACTIVE_SQL)) {
+        return executeActiveInsert(conn, INSERT_ACTIVE_SQL, execution, activeBizKeyHash);
+    }
+
+    static int insertActiveOnConflictDoNothing(Connection conn, JobExecution execution, String activeBizKeyHash)
+            throws SQLException {
+        return executeActiveInsert(conn, INSERT_ACTIVE_ON_CONFLICT_SQL, execution, activeBizKeyHash);
+    }
+
+    static int insertActiveIgnore(Connection conn, JobExecution execution, String activeBizKeyHash) throws SQLException {
+        return executeActiveInsert(conn, INSERT_ACTIVE_IGNORE_SQL, execution, activeBizKeyHash);
+    }
+
+    static void insertColdOnly(Connection conn, JobExecution execution) throws SQLException {
+        insertColdOnly(conn, execution, null);
+    }
+
+    static void insertColdOnly(Connection conn, JobExecution execution, SqlDialect dialect) throws SQLException {
+        int clobSqlType = dialect != null ? dialect.clobSqlType() : Types.VARCHAR;
+        try (PreparedStatement coldPs = conn.prepareStatement(INSERT_COLD_SQL)) {
+            bindColdExecution(coldPs, execution, clobSqlType);
+            coldPs.executeUpdate();
+        }
+    }
+
+    private static int executeActiveInsert(Connection conn,
+                                           String sql,
+                                           JobExecution execution,
+                                           String activeBizKeyHash) throws SQLException {
+        try (PreparedStatement activePs = conn.prepareStatement(sql)) {
             activePs.setString(1, execution.id());
             activePs.setString(2, execution.tenantId());
             activePs.setString(3, execution.definitionId());
@@ -75,14 +116,7 @@ final class JdbcExecutionWriter {
         }
     }
 
-    static void insertColdOnly(Connection conn, JobExecution execution) throws SQLException {
-        try (PreparedStatement coldPs = conn.prepareStatement(INSERT_COLD_SQL)) {
-            bindColdExecution(coldPs, execution);
-            coldPs.executeUpdate();
-        }
-    }
-
-    private static void bindColdExecution(PreparedStatement ps, JobExecution exec) throws SQLException {
+    private static void bindColdExecution(PreparedStatement ps, JobExecution exec, int clobSqlType) throws SQLException {
         int i = 1;
         ps.setString(i++, exec.id());
         ps.setString(i++, exec.tenantId());
@@ -102,11 +136,11 @@ final class JdbcExecutionWriter {
         JdbcSupport.setNullableString(ps, i++, exec.leaseOwner());
         ps.setInt(i++, exec.cancelRequested() ? 1 : 0);
         JdbcSupport.setNullableString(ps, i++, exec.bizKey());
-        JdbcSupport.setNullableString(ps, i++, exec.paramsSnapshot());
+        JdbcSupport.setNullableClob(ps, i++, exec.paramsSnapshot(), clobSqlType);
         JdbcSupport.setNullableString(ps, i++, exec.resultSummary());
         JdbcSupport.setNullableString(ps, i++, exec.errorCode());
         JdbcSupport.setNullableString(ps, i++, exec.errorMessage());
-        JdbcSupport.setNullableString(ps, i++, exec.errorStack());
+        JdbcSupport.setNullableClob(ps, i++, exec.errorStack(), clobSqlType);
         JdbcSupport.setNullableString(ps, i++, exec.traceParent());
         JdbcSupport.setNullableString(ps, i++, exec.targetNodeId());
         JdbcSupport.setNullableString(ps, i++, exec.parentExecutionId());

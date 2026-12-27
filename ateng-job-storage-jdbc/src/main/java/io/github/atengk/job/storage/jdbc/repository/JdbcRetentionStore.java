@@ -3,6 +3,8 @@ package io.github.atengk.job.storage.jdbc.repository;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.store.RetentionStore;
+import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -24,14 +26,13 @@ import java.util.Objects;
  */
 public final class JdbcRetentionStore implements RetentionStore {
 
-    private static final String SELECT_EXPIRED_EXECUTIONS_SQL = """
+    private static final String SELECT_EXPIRED_EXECUTIONS_BASE_SQL = """
             SELECT id
             FROM ateng_job_execution
             WHERE status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
               AND finished_at IS NOT NULL
               AND finished_at < ?
             ORDER BY finished_at ASC, id ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String DELETE_EXECUTION_BY_ID_SQL = """
@@ -42,7 +43,7 @@ public final class JdbcRetentionStore implements RetentionStore {
               AND finished_at < ?
             """;
 
-    private static final String SELECT_EXPIRED_LOGS_SQL = """
+    private static final String SELECT_EXPIRED_LOGS_BASE_SQL = """
             SELECT l.execution_id, l.attempt, l.seq
             FROM ateng_job_execution_log l
             WHERE l.logged_at < ?
@@ -50,7 +51,6 @@ public final class JdbcRetentionStore implements RetentionStore {
                   SELECT 1 FROM ateng_job_execution_active a WHERE a.id = l.execution_id
               )
             ORDER BY l.logged_at ASC, l.execution_id ASC, l.attempt ASC, l.seq ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String DELETE_LOG_BY_PK_SQL = """
@@ -62,12 +62,11 @@ public final class JdbcRetentionStore implements RetentionStore {
               )
             """;
 
-    private static final String SELECT_EXPIRED_NODES_SQL = """
+    private static final String SELECT_EXPIRED_NODES_BASE_SQL = """
             SELECT node_id
             FROM ateng_job_worker_node
             WHERE status = 'OFFLINE' AND last_heartbeat_at < ?
             ORDER BY last_heartbeat_at ASC, node_id ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String DELETE_NODE_BY_ID_SQL = """
@@ -76,9 +75,21 @@ public final class JdbcRetentionStore implements RetentionStore {
             """;
 
     private final ConnectionProvider connectionProvider;
+    private final String selectExpiredExecutionsSql;
+    private final String selectExpiredLogsSql;
+    private final String selectExpiredNodesSql;
 
     public JdbcRetentionStore(ConnectionProvider connectionProvider) {
+        this(connectionProvider, DialectDetector.detect(connectionProvider));
+    }
+
+    public JdbcRetentionStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
+        SqlDialect effectiveDialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        String limit = effectiveDialect.limitClause();
+        this.selectExpiredExecutionsSql = SELECT_EXPIRED_EXECUTIONS_BASE_SQL + limit;
+        this.selectExpiredLogsSql = SELECT_EXPIRED_LOGS_BASE_SQL + limit;
+        this.selectExpiredNodesSql = SELECT_EXPIRED_NODES_BASE_SQL + limit;
     }
 
     @Override
@@ -87,7 +98,7 @@ public final class JdbcRetentionStore implements RetentionStore {
             return 0;
         }
         return deleteSingleKeyBatch(
-                SELECT_EXPIRED_EXECUTIONS_SQL,
+                selectExpiredExecutionsSql,
                 DELETE_EXECUTION_BY_ID_SQL,
                 finishedBeforeMs,
                 batchSize,
@@ -107,7 +118,7 @@ public final class JdbcRetentionStore implements RetentionStore {
             conn.setAutoCommit(false);
             try {
                 List<LogPk> keys = new ArrayList<>();
-                try (PreparedStatement selectPs = conn.prepareStatement(SELECT_EXPIRED_LOGS_SQL)) {
+                try (PreparedStatement selectPs = conn.prepareStatement(selectExpiredLogsSql)) {
                     selectPs.setLong(1, loggedBeforeMs);
                     selectPs.setInt(2, batchSize);
                     try (ResultSet rs = selectPs.executeQuery()) {
@@ -156,7 +167,7 @@ public final class JdbcRetentionStore implements RetentionStore {
             return 0;
         }
         return deleteSingleKeyBatch(
-                SELECT_EXPIRED_NODES_SQL,
+                selectExpiredNodesSql,
                 DELETE_NODE_BY_ID_SQL,
                 lastHeartbeatBeforeMs,
                 batchSize,

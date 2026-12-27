@@ -70,7 +70,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             WHERE tenant_id = ? AND definition_key = ?
             """;
 
-    private static final String SELECT_DUE_SQL = """
+    private static final String SELECT_DUE_BASE_SQL = """
             SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
                    trigger_type, trigger_config, default_params, params_schema,
                    overlapping_policy, misfire_policy, misfire_threshold_ms,
@@ -82,7 +82,6 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             FROM ateng_job_definition
             WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ?
             ORDER BY next_fire_at ASC, id ASC
-            FETCH FIRST ? ROWS ONLY
             """;
 
     private static final String ADVANCE_SCHEDULE_CAS_SQL = """
@@ -141,6 +140,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
+    private final String selectDueSql;
     private final TriggerScheduleCalculator scheduleCalculator;
 
     public JdbcJobDefinitionStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
@@ -150,6 +150,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     public JdbcJobDefinitionStore(ConnectionProvider connectionProvider, SqlDialect dialect, JobJsonCodec jsonCodec) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
+        this.selectDueSql = SELECT_DUE_BASE_SQL + dialect.limitClause();
         this.scheduleCalculator = new TriggerScheduleCalculator(
                 Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空"));
     }
@@ -163,7 +164,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try (PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
-                bindDefinition(ps, definition);
+                bindDefinition(ps, definition, dialect.clobSqlType());
                 ps.executeUpdate();
                 conn.commit();
                 return true;
@@ -215,7 +216,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
-            try (PreparedStatement ps = conn.prepareStatement(SELECT_DUE_SQL)) {
+            try (PreparedStatement ps = conn.prepareStatement(selectDueSql)) {
                 ps.setLong(1, nowMs);
                 ps.setInt(2, limit);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -260,7 +261,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     return false;
                 }
                 if (executionToDispatch != null) {
-                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch);
+                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
                 }
                 conn.commit();
                 return true;
@@ -331,12 +332,12 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     if (countRows(conn, COUNT_ACTIVE_BY_DEF_SQL, definition.id()) > 0) {
                         JobExecution discarded = asDiscarded(
                                 executionToDispatch, updatedAt, "OVERLAP_SKIPPED", "前序实例仍活跃，按 SKIP 策略丢弃");
-                        JdbcExecutionWriter.insertColdOnly(conn, discarded);
+                        JdbcExecutionWriter.insertColdOnly(conn, discarded, dialect);
                         rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
                         conn.commit();
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
-                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch);
+                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
                     conn.commit();
                     return AdvanceScheduleResult.dispatched(List.of());
                 }
@@ -349,25 +350,25 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                                 updatedAt,
                                 "QUEUE_FULL",
                                 "待执行队列已达上限 " + maxQueueSize + "，按 QUEUE 策略丢弃");
-                        JdbcExecutionWriter.insertColdOnly(conn, discarded);
+                        JdbcExecutionWriter.insertColdOnly(conn, discarded, dialect);
                         rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
                         conn.commit();
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
-                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch);
+                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
                     conn.commit();
                     return AdvanceScheduleResult.dispatched(List.of());
                 }
 
                 if (policy == OverlappingPolicy.CANCEL_PREVIOUS) {
                     List<ExecutionEvent> events = cancelPreviousExecutions(conn, definition.id(), updatedAt);
-                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch);
+                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
                     conn.commit();
                     return AdvanceScheduleResult.dispatched(events);
                 }
 
                 // CONCURRENT：直接入热冷双表，由认领阶段原子 running_count 配额控制并发
-                JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch);
+                JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
                 conn.commit();
                 return AdvanceScheduleResult.dispatched(List.of());
             } catch (SQLException e) {
@@ -385,7 +386,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     @Override
     public int reconcileRunningCounts() {
-        return JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider);
+        return JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider, dialect);
     }
 
     private List<ExecutionEvent> cancelPreviousExecutions(Connection conn, String definitionId, long nowMs)
@@ -535,7 +536,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     ) {
     }
 
-    private static void bindDefinition(PreparedStatement ps, JobDefinition def) throws SQLException {
+    private static void bindDefinition(PreparedStatement ps, JobDefinition def, int clobSqlType) throws SQLException {
         int i = 1;
         ps.setString(i++, def.id());
         ps.setString(i++, def.tenantId());
@@ -545,9 +546,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         ps.setString(i++, def.displayName());
         JdbcSupport.setNullableString(ps, i++, def.description());
         ps.setString(i++, def.triggerType().name());
-        ps.setString(i++, def.triggerConfig());
-        JdbcSupport.setNullableString(ps, i++, def.defaultParams());
-        JdbcSupport.setNullableString(ps, i++, def.paramsSchema());
+        JdbcSupport.setNullableClob(ps, i++, def.triggerConfig(), clobSqlType);
+        JdbcSupport.setNullableClob(ps, i++, def.defaultParams(), clobSqlType);
+        JdbcSupport.setNullableClob(ps, i++, def.paramsSchema(), clobSqlType);
         ps.setString(i++, def.overlappingPolicy().name());
         ps.setString(i++, def.misfirePolicy().name());
         ps.setLong(i++, def.misfireThresholdMs());

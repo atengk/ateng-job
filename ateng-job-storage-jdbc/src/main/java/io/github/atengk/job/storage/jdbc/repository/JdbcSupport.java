@@ -30,6 +30,24 @@ public final class JdbcSupport {
         }
     }
 
+    /**
+     * 按方言大文本类型码安全绑定可空 CLOB/TEXT 列（避免 PostgreSQL {@code oid} 报错与 Oracle {@code ORA-00932}）。
+     *
+     * @param ps          预编译语句
+     * @param index       1-based 参数位置
+     * @param value       文本值，可为空
+     * @param clobSqlType 方言 {@code clobSqlType()} 返回的 JDBC 类型码
+     * @throws SQLException 绑定失败时抛出
+     */
+    public static void setNullableClob(PreparedStatement ps, int index, String value, int clobSqlType)
+            throws SQLException {
+        if (value == null) {
+            ps.setNull(index, clobSqlType);
+        } else {
+            ps.setString(index, value);
+        }
+    }
+
     public static void setNullableLong(PreparedStatement ps, int index, Long value) throws SQLException {
         if (value == null) {
             ps.setNull(index, Types.BIGINT);

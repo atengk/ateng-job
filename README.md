@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**，以及 **`JobLogStore` 结构化日志自动攒批、50,000 行裁剪护栏、500ms 尾随订阅与自适应 / PostgreSQL `LISTEN/NOTIFY` 自动降级唤醒接缝**，持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**、**`JobLogStore` 结构化日志攒批与 50,000 行裁剪护栏/唤醒接缝**，以及 **双阶梯 8 库方言、全方言 DDL 导出与 Testcontainers 多库混沌验证**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -362,6 +362,34 @@ try (PostgresListenWakeupNotifier wakeupNotifier = new PostgresListenWakeupNotif
 ```
 
 预期输出与落库形态：业务经 `ctx.log().info/warn/error(...)` 写入的日志自动攒批并严格通过 `ExecutionTransport.appendLogs` 落盘至 `ateng_job_execution_log`（复合主键 `(execution_id, attempt, seq)`，重试/Failover 自动按不同 `attempt` 独立分段留痕）；单次执行超过 `50,000` 行软上限时立即短路截断并追加唯一 1 条 `LogLevel.SYSTEM` 级 `[ateng-job] LOG-TRUNCATED:` 提示日志；空闲时 Pull 循环按 `200ms → 2s` 指数退避降频、收到 `notifyDue` 立即唤醒。**部署提示**：启用 PostgreSQL 原生 `LISTEN/NOTIFY` 跨节点实时唤醒需直连数据库会话或使用连接池的 Session Pooling 模式；若位于 PgBouncer 事务池（Transaction Pooling）或非 PostgreSQL 数据源下，`PostgresListenWakeupNotifier` 会自动无感降级回自适应退避轮询且零丢任务（连接瞬断时自动退避重连并在恢复后补发补偿唤醒）。
+
+### 8. 双阶梯 8 库方言、关闭 `auto-migrate` 与全方言 DDL 导出
+
+> **场景痛点**：企业生产数据库禁止应用账号持有建表权限且需跨开源库与信创库统一运行，同时需要在 CI 与本地低成本验证并发抢占、双空 `bizKey` 与冲突局部回滚语义。
+
+```bash
+# 1. 一键导出全部 8 套方言幂等建表 DDL（postgresql / mysql / mariadb / dm8 / kingbase / oracle / h2 / sqlite）
+bash scripts/export-ddl.sh --dialect all --out ./ddl
+
+# 仅导出指定方言到标准输出
+bash scripts/export-ddl.sh --dialect oracle --stdout
+
+# 2. 执行 Testcontainers 多库并发与混沌测试（PostgreSQL 16 + MySQL 8.0 + MariaDB 10.11）
+./mvnw -B -V verify -pl ateng-job-engine -am -Ptestcontainers -Dateng.job.virtual-threads=true
+
+# 3. 预览或实跑国产信创与 Oracle 四阶段验证剧本（无真实凭据，支持环境变量覆写）
+bash scripts/verify-xinchuang.sh --target all --dry-run
+```
+
+关闭启动期自动 DDL（零连接、零 DDL，交由 DBA 审批执行导出脚本）：
+
+```java
+SchemaMigrationConfig migrationConfig = SchemaMigrationConfig.disabled();
+// 或通过 JVM 参数：-Dateng.job.schema.auto-migrate=false
+new JdbcSchemaMigrator(provider, Clock.systemUTC(), migrationConfig).migrate();
+```
+
+预期输出与落库形态：一等快路径在 PostgreSQL 14+ 走单语句 CTE `FOR UPDATE OF a SKIP LOCKED ... RETURNING` + `ON CONFLICT DO NOTHING`，在 MySQL 8.0+ / MariaDB 10.6+ 走短事务单表 `FOR UPDATE SKIP LOCKED` + `INSERT IGNORE`；降级路径在 DM8 / KingbaseES / Oracle / H2 / SQLite 走 ANSI SQL + 乐观锁 `version` CAS + `Savepoint`（SQLite 走 `ON CONFLICT DO NOTHING`）；导出的 8 套 SQL 文件均统一 UUIDv7、UTC 毫秒 `BIGINT`（Oracle `NUMBER(19)`）、布尔 `SMALLINT`（Oracle `NUMBER(5)`）与单列 `active_biz_key_hash` 唯一约束，且末尾附带 SHA-256 校验和一致的 `ateng_job_schema_version` 幂等入账语句。
 
 ---
 

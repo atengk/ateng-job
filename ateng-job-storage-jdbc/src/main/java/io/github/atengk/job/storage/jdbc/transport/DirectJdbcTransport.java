@@ -26,26 +26,48 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 
 /**
  * 接缝一默认实现：同库嵌入式直连 JDBC 的 {@link ExecutionTransport}。
  *
- * <p>M1-01 骨架采用标准 ANSI SQL + 乐观锁 CAS（{@code WHERE id = ? AND status = 'PENDING' AND version = ?}）
- * 认领热表任务，并在终态结算时同事务校验 {@code (lease_owner, attempt)} 后删除热表行并更新冷表。</p>
+ * <p>双阶梯认领路径：</p>
+ * <ol>
+ *   <li>PostgreSQL 14+：单语句 CTE {@code FOR UPDATE OF a SKIP LOCKED ... RETURNING} 快路径；</li>
+ *   <li>MySQL 8.0+ / MariaDB 10.6+：短事务单表 {@code FOR UPDATE SKIP LOCKED} 快路径（预过滤已满载定义防队头饥饿）；</li>
+ *   <li>DM8 / KingbaseES / Oracle / H2 / SQLite：标准 ANSI SQL + 乐观锁 {@code version} CAS 降级路径。</li>
+ * </ol>
+ * <p>终态结算时同事务校验 {@code (lease_owner, attempt)} 后删除热表行并更新冷表。</p>
  *
  * @author Ateng
  * @since 2026-12-27
  */
 public final class DirectJdbcTransport implements ExecutionTransport {
 
+    private static final int MAX_TRANSIENT_RETRIES = 5;
+
     private static final String CLAIM_UPDATE_ACTIVE_SQL = """
             UPDATE ateng_job_execution_active
             SET status = 'RUNNING', lease_owner = ?, lease_until = ?, version = version + 1
             WHERE id = ? AND status = 'PENDING' AND version = ?
+            """;
+
+    private static final String REVERT_ACTIVE_TO_PENDING_SQL = """
+            UPDATE ateng_job_execution_active
+            SET status = 'PENDING', lease_owner = NULL, lease_until = NULL, version = version - 1
+            WHERE id = ? AND lease_owner = ? AND status = 'RUNNING'
+            """;
+
+    private static final String FIND_SATURATED_DEFINITIONS_SQL = """
+            SELECT id FROM ateng_job_definition
+            WHERE (overlapping_policy = 'CONCURRENT' AND max_concurrency > 0 AND running_count >= max_concurrency)
+               OR (overlapping_policy <> 'CONCURRENT' AND running_count >= 1)
             """;
 
     private static final String CLAIM_UPDATE_COLD_SQL = """
@@ -151,6 +173,39 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         if (handlerNames == null || handlerNames.isEmpty() || maxBatch <= 0) {
             return List.of();
         }
+        SqlDialect.ClaimStrategy strategy = dialect.claimStrategy();
+        return executeWithTransientRetry(() -> switch (strategy) {
+            case POSTGRES_CTE_SKIP_LOCKED -> claimBatchPostgresSkipLocked(
+                    nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+            case MYSQL_SKIP_LOCKED -> claimBatchMysqlSkipLocked(
+                    nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+            case OPTIMISTIC_CAS -> claimBatchOptimisticCas(
+                    nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+        });
+    }
+
+    private <T> T executeWithTransientRetry(Supplier<T> action) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return action.get();
+            } catch (AtengJobException ex) {
+                if (attempt >= MAX_TRANSIENT_RETRIES
+                        || !(ex.getCause() instanceof SQLException sqlEx)
+                        || !dialect.isTransientConcurrencyFailure(sqlEx)) {
+                    throw ex;
+                }
+                // 使用 LockSupport 轻量退避吸收瞬时死锁/锁等待，兼容虚拟线程且不触发 Carrier Pinning
+                LockSupport.parkNanos(attempt * 5_000_000L);
+            }
+        }
+    }
+
+    private List<ClaimedExecution> claimBatchOptimisticCas(String nodeId,
+                                                           String workerGroup,
+                                                           Collection<String> handlerNames,
+                                                           long nowMs,
+                                                           long leaseUntilMs,
+                                                           int maxBatch) {
         List<CandidateRow> candidates = fetchCandidates(nodeId, workerGroup, handlerNames, nowMs, maxBatch * 2);
         List<ClaimedExecution> claimed = new ArrayList<>(Math.min(candidates.size(), maxBatch));
         for (CandidateRow candidate : candidates) {
@@ -163,6 +218,298 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             }
         }
         return claimed;
+    }
+
+    private List<ClaimedExecution> claimBatchPostgresSkipLocked(String nodeId,
+                                                                String workerGroup,
+                                                                Collection<String> handlerNames,
+                                                                long nowMs,
+                                                                long leaseUntilMs,
+                                                                int maxBatch) {
+        String placeholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
+        // PostgreSQL 必须将 LIMIT 置于 FOR UPDATE OF a SKIP LOCKED 之前，且仅锁定热表 a 避免 LEFT JOIN 可空侧报错
+        String sql = "WITH candidate AS ("
+                + "SELECT a.id FROM ateng_job_execution_active a "
+                + "LEFT JOIN ateng_job_definition d ON d.id = a.definition_id "
+                + "WHERE a.status = 'PENDING' AND a.worker_group = ? AND a.scheduled_at <= ? "
+                + "AND (a.target_node_id IS NULL OR a.target_node_id = ?) "
+                + "AND a.handler_name IN (" + placeholders + ") "
+                + "AND (d.id IS NULL "
+                + "OR (d.overlapping_policy = 'CONCURRENT' AND (d.max_concurrency <= 0 OR d.running_count < d.max_concurrency)) "
+                + "OR (d.overlapping_policy <> 'CONCURRENT' AND d.running_count < 1)) "
+                + "ORDER BY a.scheduled_at ASC, a.id ASC "
+                + "LIMIT ? "
+                + "FOR UPDATE OF a SKIP LOCKED"
+                + ") "
+                + "UPDATE ateng_job_execution_active a "
+                + "SET status = 'RUNNING', lease_owner = ?, lease_until = ?, version = a.version + 1 "
+                + "FROM candidate c WHERE a.id = c.id "
+                + "RETURNING a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, "
+                + "a.handler_name, a.scheduled_at, a.attempt, a.version";
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                List<CandidateRow> lockedRows = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    int i = 1;
+                    ps.setString(i++, workerGroup);
+                    ps.setLong(i++, nowMs);
+                    ps.setString(i++, nodeId);
+                    for (String handlerName : handlerNames) {
+                        ps.setString(i++, handlerName);
+                    }
+                    ps.setInt(i++, maxBatch);
+                    ps.setString(i++, nodeId);
+                    ps.setLong(i, leaseUntilMs);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            lockedRows.add(new CandidateRow(
+                                    rs.getString("id"),
+                                    rs.getString("tenant_id"),
+                                    rs.getString("definition_id"),
+                                    rs.getString("definition_key"),
+                                    rs.getString("worker_group"),
+                                    rs.getString("handler_name"),
+                                    rs.getLong("scheduled_at"),
+                                    rs.getInt("attempt"),
+                                    rs.getLong("version")
+                            ));
+                        }
+                    }
+                }
+                if (lockedRows.isEmpty()) {
+                    conn.rollback();
+                    return List.of();
+                }
+
+                // 按 definitionId ASC 排序获取配额锁，消除跨定义批量认领时的 AB-BA 死锁
+                lockedRows.sort(Comparator.comparing(CandidateRow::definitionId).thenComparing(CandidateRow::id));
+                List<ClaimedExecution> claimed = new ArrayList<>(lockedRows.size());
+                for (CandidateRow row : lockedRows) {
+                    if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, row.definitionId())) {
+                        revertActiveToPending(conn, row.id(), nodeId);
+                        continue;
+                    }
+                    ClaimedExecution item = finalizeClaimAndLoadDetails(conn, row, nodeId, nowMs, leaseUntilMs);
+                    if (item != null) {
+                        claimed.add(item);
+                    } else {
+                        revertActiveToPending(conn, row.id(), nodeId);
+                        JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                    }
+                }
+                conn.commit();
+                return claimed;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("PostgreSQL CTE SKIP LOCKED 认领执行实例失败", e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private List<ClaimedExecution> claimBatchMysqlSkipLocked(String nodeId,
+                                                             String workerGroup,
+                                                             Collection<String> handlerNames,
+                                                             long nowMs,
+                                                             long leaseUntilMs,
+                                                             int maxBatch) {
+        // 先无锁预过滤已满配额定义，避免已满载 QUEUE 定义占据队头饿死其他定义
+        Set<String> saturatedDefIds = findSaturatedDefinitionIds();
+        String handlerPlaceholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
+        StringBuilder sqlBuilder = new StringBuilder(
+                "SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name, "
+                        + "a.scheduled_at, a.attempt, a.version "
+                        + "FROM ateng_job_execution_active a "
+                        + "WHERE a.status = 'PENDING' AND a.worker_group = ? AND a.scheduled_at <= ? "
+                        + "AND (a.target_node_id IS NULL OR a.target_node_id = ?) "
+                        + "AND a.handler_name IN (" + handlerPlaceholders + ") ");
+        if (!saturatedDefIds.isEmpty()) {
+            String defPlaceholders = String.join(",", saturatedDefIds.stream().map(ignored -> "?").toList());
+            sqlBuilder.append("AND a.definition_id NOT IN (").append(defPlaceholders).append(") ");
+        }
+        // 单表 SKIP LOCKED 同时兼容 MySQL 8.0+ 与 MariaDB 10.6+（不依赖 FOR UPDATE OF 表别名）
+        sqlBuilder.append("ORDER BY a.scheduled_at ASC, a.id ASC LIMIT ? FOR UPDATE SKIP LOCKED");
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            // InnoDB 在 REPEATABLE READ 下会保留非匹配行锁与间隙锁，易与终态 DELETE 形成 AB-BA 死锁；
+            // 短事务临时切换 READ COMMITTED 使 SKIP LOCKED 仅锁定命中的 PENDING 行并在结束时还原连接隔离级别
+            int prevIsolation = conn.getTransactionIsolation();
+            boolean switchedIsolation = false;
+            if (prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                List<CandidateRow> lockedRows = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(sqlBuilder.toString())) {
+                    int i = 1;
+                    ps.setString(i++, workerGroup);
+                    ps.setLong(i++, nowMs);
+                    ps.setString(i++, nodeId);
+                    for (String handlerName : handlerNames) {
+                        ps.setString(i++, handlerName);
+                    }
+                    for (String defId : saturatedDefIds) {
+                        ps.setString(i++, defId);
+                    }
+                    ps.setInt(i, maxBatch);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            lockedRows.add(new CandidateRow(
+                                    rs.getString("id"),
+                                    rs.getString("tenant_id"),
+                                    rs.getString("definition_id"),
+                                    rs.getString("definition_key"),
+                                    rs.getString("worker_group"),
+                                    rs.getString("handler_name"),
+                                    rs.getLong("scheduled_at"),
+                                    rs.getInt("attempt"),
+                                    rs.getLong("version")
+                            ));
+                        }
+                    }
+                }
+                if (lockedRows.isEmpty()) {
+                    conn.rollback();
+                    return List.of();
+                }
+
+                // 按 definitionId ASC 排序获取原子配额，消除跨定义死锁风险
+                lockedRows.sort(Comparator.comparing(CandidateRow::definitionId).thenComparing(CandidateRow::id));
+                List<ClaimedExecution> claimed = new ArrayList<>(lockedRows.size());
+                for (CandidateRow row : lockedRows) {
+                    if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, row.definitionId())) {
+                        continue;
+                    }
+                    int updated;
+                    try (PreparedStatement ps = conn.prepareStatement(CLAIM_UPDATE_ACTIVE_SQL)) {
+                        ps.setString(1, nodeId);
+                        ps.setLong(2, leaseUntilMs);
+                        ps.setString(3, row.id());
+                        ps.setLong(4, row.version());
+                        updated = ps.executeUpdate();
+                    }
+                    if (updated != 1) {
+                        JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        continue;
+                    }
+                    ClaimedExecution item = finalizeClaimAndLoadDetails(conn, row, nodeId, nowMs, leaseUntilMs);
+                    if (item != null) {
+                        claimed.add(item);
+                    } else {
+                        revertActiveToPending(conn, row.id(), nodeId);
+                        JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                    }
+                }
+                conn.commit();
+                return claimed;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("MySQL/MariaDB SKIP LOCKED 认领执行实例失败", e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                if (switchedIsolation) {
+                    restoreTransactionIsolationQuietly(conn, prevIsolation);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private static void restoreTransactionIsolationQuietly(Connection conn, int prevIsolation) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            conn.setTransactionIsolation(prevIsolation);
+        } catch (SQLException ignored) {
+            // 连接可能已断开，忽略隔离级别还原异常交由连接池驱逐
+        }
+    }
+
+    private Set<String> findSaturatedDefinitionIds() {
+        Set<String> result = new HashSet<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(FIND_SATURATED_DEFINITIONS_SQL);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(rs.getString("id"));
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("查询满载配额定义失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private void revertActiveToPending(Connection conn, String executionId, String nodeId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(REVERT_ACTIVE_TO_PENDING_SQL)) {
+            ps.setString(1, executionId);
+            ps.setString(2, nodeId);
+            ps.executeUpdate();
+        }
+    }
+
+    private ClaimedExecution finalizeClaimAndLoadDetails(Connection conn,
+                                                         CandidateRow candidate,
+                                                         String nodeId,
+                                                         long nowMs,
+                                                         long leaseUntilMs) throws SQLException {
+        try (PreparedStatement coldPs = conn.prepareStatement(CLAIM_UPDATE_COLD_SQL)) {
+            coldPs.setLong(1, nowMs);
+            coldPs.setString(2, nodeId);
+            coldPs.setLong(3, nowMs);
+            coldPs.setString(4, candidate.id());
+            coldPs.executeUpdate();
+        }
+        try (PreparedStatement detailPs = conn.prepareStatement(LOAD_CLAIM_DETAILS_SQL)) {
+            detailPs.setString(1, candidate.id());
+            try (ResultSet rs = detailPs.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                return new ClaimedExecution(
+                        candidate.id(),
+                        candidate.tenantId(),
+                        candidate.definitionId(),
+                        candidate.definitionKey(),
+                        candidate.workerGroup(),
+                        candidate.handlerName(),
+                        candidate.attempt(),
+                        nodeId,
+                        leaseUntilMs,
+                        rs.getString("params_snapshot"),
+                        rs.getLong("timeout_ms"),
+                        rs.getInt("max_retries"),
+                        rs.getLong("retry_backoff_ms"),
+                        rs.getInt("failover_attempts"),
+                        rs.getString("trace_parent"),
+                        candidate.scheduledAt(),
+                        nowMs
+                );
+            }
+        }
     }
 
     private List<CandidateRow> fetchCandidates(String nodeId,
@@ -182,7 +529,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 + "OR (d.overlapping_policy = 'CONCURRENT' AND (d.max_concurrency <= 0 OR d.running_count < d.max_concurrency)) "
                 + "OR (d.overlapping_policy <> 'CONCURRENT' AND d.running_count < 1)) "
                 + "ORDER BY a.scheduled_at ASC, a.id ASC "
-                + "FETCH FIRST ? ROWS ONLY";
+                + dialect.limitClause();
 
         List<CandidateRow> result = new ArrayList<>();
         Connection conn = null;
@@ -375,6 +722,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     @Override
     public CompleteResult completeWithEvents(ExecutionCompletion completion) {
         Objects.requireNonNull(completion, "completion 不能为空");
+        return executeWithTransientRetry(() -> doCompleteWithEvents(completion));
+    }
+
+    private CompleteResult doCompleteWithEvents(ExecutionCompletion completion) {
         String definitionId = findActiveDefinitionId(completion.executionId());
         if (definitionId == null) {
             return CompleteResult.notSettled();
@@ -386,7 +737,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             conn.setAutoCommit(false);
             try {
                 // 严格遵守锁序：definition -> active -> cold
-                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, definitionId);
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, definitionId, dialect);
 
                 // 先以 (id, lease_owner, attempt) 条件删除热表，确保失权僵尸节点无法覆写冷表或扣减槽位
                 int deleted;
@@ -407,7 +758,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     JdbcSupport.setNullableString(coldPs, 3, completion.resultSummary());
                     JdbcSupport.setNullableString(coldPs, 4, completion.errorCode());
                     JdbcSupport.setNullableString(coldPs, 5, completion.errorMessage());
-                    JdbcSupport.setNullableString(coldPs, 6, completion.errorStack());
+                    JdbcSupport.setNullableClob(coldPs, 6, completion.errorStack(), dialect.clobSqlType());
                     coldPs.setLong(7, completion.finishedAt());
                     coldPs.setString(8, completion.executionId());
                     coldPs.executeUpdate();
@@ -426,7 +777,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                 completion.finishedAt(),
                                 completion.errorCode(),
                                 completion.errorMessage()
-                        )
+                        ),
+                        dialect
                 ).ifPresent(followUpEvents::add);
 
                 // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
@@ -450,6 +802,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     @Override
     public boolean retry(ExecutionRetryRequest request) {
         Objects.requireNonNull(request, "request 不能为空");
+        return executeWithTransientRetry(() -> doRetry(request));
+    }
+
+    private boolean doRetry(ExecutionRetryRequest request) {
         String definitionId = findActiveDefinitionId(request.executionId());
         if (definitionId == null) {
             return false;
@@ -461,7 +817,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             conn.setAutoCommit(false);
             try {
                 // 严格遵守锁序：definition -> active -> cold，中间重试绝不触发告警
-                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, definitionId);
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, definitionId, dialect);
 
                 int updated;
                 try (PreparedStatement activePs = conn.prepareStatement(RETRY_UPDATE_ACTIVE_SQL)) {
@@ -479,7 +835,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     coldPs.setLong(1, request.nextScheduledAt());
                     JdbcSupport.setNullableString(coldPs, 2, request.errorCode());
                     JdbcSupport.setNullableString(coldPs, 3, request.errorMessage());
-                    JdbcSupport.setNullableString(coldPs, 4, request.errorStack());
+                    JdbcSupport.setNullableClob(coldPs, 4, request.errorStack(), dialect.clobSqlType());
                     coldPs.setLong(5, request.failedAt());
                     coldPs.setString(6, request.executionId());
                     coldPs.executeUpdate();
@@ -534,7 +890,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         JdbcSupport.setNullableString(insertPs, 3, heartbeat.hostName());
                         JdbcSupport.setNullableString(insertPs, 4, heartbeat.ipAddress());
                         insertPs.setInt(5, heartbeat.rolesMask());
-                        insertPs.setString(6, handlersJson);
+                        JdbcSupport.setNullableClob(insertPs, 6, handlersJson, dialect.clobSqlType());
                         insertPs.setInt(7, heartbeat.maxConcurrency());
                         insertPs.setInt(8, heartbeat.activeCount());
                         insertPs.setLong(9, heartbeat.startedAt());
@@ -568,7 +924,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             JdbcSupport.setNullableString(ps, 2, heartbeat.hostName());
             JdbcSupport.setNullableString(ps, 3, heartbeat.ipAddress());
             ps.setInt(4, heartbeat.rolesMask());
-            ps.setString(5, handlersJson);
+            JdbcSupport.setNullableClob(ps, 5, handlersJson, dialect.clobSqlType());
             ps.setInt(6, heartbeat.maxConcurrency());
             ps.setInt(7, heartbeat.activeCount());
             ps.setLong(8, heartbeat.lastHeartbeatAt());
