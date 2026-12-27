@@ -18,6 +18,7 @@
 | 实现执行状态机、`bizKey` 幂等、重试或 Retention 清理 | [ADR-0004](./docs/adr/0004-capability-boundaries-and-execution-lifecycle.md) |
 | 开发控制台界面、SSE 日志流、动态表单或 `iframe` 嵌入 | [ADR-0005](./docs/adr/0005-frontend-tech-stack-and-embedded-console-delivery.md) |
 | 配置工程模块、CI 门禁、测试金字塔、示例或服务端发行物 | [ADR-0007](./docs/adr/0007-project-coordinates-server-distribution-and-dx-standards.md) |
+| 设计物理表结构、跨库 `bizKey` 唯一键、时钟配额或零表细粒度权限 | [ADR-0008](./docs/adr/0008-storage-schema-clock-and-auth-invariants.md) |
 | 复核选型背后的业界竞品、许可证与源码实证 | [docs/research/](./docs/research/) |
 
 ---
@@ -72,4 +73,4 @@
 
 ### Domain docs
 
-采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0007`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
+采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0008`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。

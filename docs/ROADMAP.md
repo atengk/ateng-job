@@ -129,6 +129,7 @@ flowchart LR
   - [ADR-0005：前端核心技术栈、单 Jar 静态 SPA 与免登 `iframe` 交付形态](./adr/0005-frontend-tech-stack-and-embedded-console-delivery.md)
   - [ADR-0006：成熟后端框架借力白名单、M2/M3 中间件合理性裁决与 JDK 21/25 虚拟线程规范](./adr/0006-frameworks-middleware-plugins-and-virtual-threads.md)
   - [ADR-0007：工程坐标、Monorepo 分层结构、服务端发行物与开源全链路交付标准](./adr/0007-project-coordinates-server-distribution-and-dx-standards.md)
+  - [ADR-0008：热冷物理分表、跨库活跃唯一键、时钟并发配额与零表权限委派不变量](./adr/0008-storage-schema-clock-and-auth-invariants.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)

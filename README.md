@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：顶层架构评估、竞品/技术栈一手调研与 7 篇核心 ADR 已全部定型并闭环，即将进入 **M1 规格设计与脚手架研发阶段**。
+> 📌 **当前阶段**：顶层架构评估、竞品/技术栈一手调研、8 篇核心 ADR、M1 详细技术规格书（[#16](https://github.com/atengk/ateng-job/issues/16)）与 15 张垂直切片研发工单均已定型就绪，正式进入 **M1 工程脚手架与 TDD 迭代研发阶段**。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -45,7 +45,7 @@
 | :--- | :--- |
 | [**docs/ROADMAP.md**](./docs/ROADMAP.md) | **M1 / M2 / M3 演进路线总览**、四大插件接缝、零返工演进不变量与交付标准 |
 | [**CONTEXT.md**](./CONTEXT.md) | 项目统一领域术语表（13 项核心领域概念及规避词规范） |
-| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0007`），记录所有不可逆架构拍板与取舍依据 |
+| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0008`），记录所有不可逆架构拍板与取舍依据 |
 | [**docs/research/**](./docs/research/) | 4 份一手技术调研报告（主流调度框架横评、前端嵌入方案、后端框架与中间件评估、Vue 3 vs React 19 对决） |
 | [**docs/agents/**](./docs/agents/) | AI Agent 工单追踪、分诊标签与领域文档消费规范 |
 
@@ -96,7 +96,7 @@ git config core.hooksPath .githooks
 │   └── commit-msg                  # Git 原生提交规范守护钩子
 ├── docs/
 │   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
-│   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0007)
+│   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0008)
 │   ├── agents/                     # AI Agent 协作规范配置
 │   └── research/                   # 4 份一手技术与架构调研档案
 ├── scripts/
