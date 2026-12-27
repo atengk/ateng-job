@@ -1,6 +1,7 @@
 package io.github.atengk.job.engine;
 
 import io.github.atengk.job.core.model.WorkerGroup;
+import io.github.atengk.job.core.spi.JobLogStore;
 
 import java.time.Duration;
 import java.util.Collection;
@@ -39,6 +40,9 @@ import java.util.UUID;
  * @param offlineNodeRetention   离线 {@code WorkerNode} 保留时长，默认 {@code 24h}，必须为正数
  * @param retentionBatchSize     Retention 单批删除上限，默认 {@code 500}，必须 > 0
  * @param retentionBatchPause    Retention 批间休眠间隔，默认 {@code 100ms}，不能为负
+ * @param logBatchSize           结构化日志攒批大小阈值，默认 {@code 100}，必须 > 0
+ * @param logFlushInterval       结构化日志定时刷写周期，默认 {@code 250ms}，必须为正数
+ * @param logMaxLinesPerExecution 单次执行日志软上限，默认 {@code 50,000}，必须 > 0
  * @author Ateng
  * @since 2026-12-27
  */
@@ -69,7 +73,10 @@ public record JobEngineConfig(
         Duration logRetention,
         Duration offlineNodeRetention,
         int retentionBatchSize,
-        Duration retentionBatchPause
+        Duration retentionBatchPause,
+        int logBatchSize,
+        Duration logFlushInterval,
+        int logMaxLinesPerExecution
 ) {
 
     public JobEngineConfig {
@@ -118,6 +125,13 @@ public record JobEngineConfig(
         if (retentionBatchPause.isNegative()) {
             throw new IllegalArgumentException("retentionBatchPause 不能为负数");
         }
+        if (logBatchSize <= 0) {
+            throw new IllegalArgumentException("logBatchSize 必须大于 0");
+        }
+        requirePositive(logFlushInterval, "logFlushInterval");
+        if (logMaxLinesPerExecution <= 0) {
+            throw new IllegalArgumentException("logMaxLinesPerExecution 必须大于 0");
+        }
     }
 
     private static void requirePositive(Duration value, String name) {
@@ -159,6 +173,9 @@ public record JobEngineConfig(
         private Duration offlineNodeRetention = Duration.ofHours(24);
         private int retentionBatchSize = 500;
         private Duration retentionBatchPause = Duration.ofMillis(100);
+        private int logBatchSize = 100;
+        private Duration logFlushInterval = Duration.ofMillis(250);
+        private int logMaxLinesPerExecution = JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -303,6 +320,21 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder logBatchSize(int logBatchSize) {
+            this.logBatchSize = logBatchSize;
+            return this;
+        }
+
+        public Builder logFlushInterval(Duration logFlushInterval) {
+            this.logFlushInterval = logFlushInterval;
+            return this;
+        }
+
+        public Builder logMaxLinesPerExecution(int logMaxLinesPerExecution) {
+            this.logMaxLinesPerExecution = logMaxLinesPerExecution;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -311,7 +343,8 @@ public record JobEngineConfig(
                     timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
                     shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
                     retentionInterval, executionRetention, logRetention, offlineNodeRetention,
-                    retentionBatchSize, retentionBatchPause);
+                    retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                    logMaxLinesPerExecution);
         }
     }
 }

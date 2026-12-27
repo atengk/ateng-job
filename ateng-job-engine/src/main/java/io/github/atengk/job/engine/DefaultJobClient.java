@@ -14,6 +14,7 @@ import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.LogTailListener;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
@@ -157,6 +158,11 @@ final class DefaultJobClient implements JobClient {
     @Override
     public List<ExecutionLogEntry> queryLogs(String executionId, int attempt, long afterSeq, int limit) {
         return logStore.query(executionId, attempt, afterSeq, limit);
+    }
+
+    @Override
+    public AutoCloseable tailLogs(String executionId, int lastAttempt, long lastSeq, LogTailListener listener) {
+        return logStore.tail(executionId, lastAttempt, lastSeq, listener);
     }
 
     @Override

@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**，以及 **`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**，持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**，以及 **`JobLogStore` 结构化日志自动攒批、50,000 行裁剪护栏、500ms 尾随订阅与自适应 / PostgreSQL `LISTEN/NOTIFY` 自动降级唤醒接缝**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -300,6 +300,68 @@ try (JobEngine engine = JobEngine.builder()
 ```
 
 预期输出与落库形态：`SKIP` 与超限 `QUEUE` 仅在冷表 `ateng_job_execution` 落盘 `DISCARDED`（不写热表、不告警）；`CANCEL_PREVIOUS` 立即取消活跃 `PENDING`、向 `RUNNING` 双表置位 `cancel_requested=1` 并严格依托 `ateng_job_definition.running_count` 等待前序释放槽位后才认领新实例（租约巡检自动校准漂移计数）；`CANCELLED`/`DISCARDED`/中间重试永不告警，冷却窗口内重复失败累加 `suppressed_alert_count`，窗口结束后随 `ALERT_TRIGGERED` 带出，首次 `SUCCEEDED` 清零并发送 `ALERT_RECOVERED`；Retention 严格跳过 `PENDING`/`RUNNING` 记录、活跃任务旧日志与 `ONLINE` 节点。
+
+### 7. 结构化日志攒批、50,000 行裁剪护栏、实时尾随与唤醒接缝
+
+> **场景痛点**：消除容器销毁导致的本地磁盘日志丢失、防止死循环任务刷爆数据库，并在降低空闲数据库轮询压力的同时兼顾任务秒级唤醒与 PgBouncer 事务池自动降级容错。
+
+```java
+ConnectionProvider provider = new DataSourceConnectionProvider(dataSource);
+SqlDialect dialect = DialectDetector.detect(provider);
+JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
+
+// 1. 构造带 50,000 行裁剪护栏与 500ms 轻量尾随能力的 JdbcJobLogStore
+JdbcJobLogStore logStore = JdbcJobLogStore.builder(provider)
+        .maxLinesPerExecution(JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION) // 默认 50,000 行
+        .tailPollInterval(Duration.ofMillis(500))                          // 默认 500ms 尾随轮询
+        .build();
+
+// 2. 可选装配 PostgreSQL LISTEN/NOTIFY 唤醒适配器（启用原生唤醒需直连数据库会话或 Session Pooling；
+//    遇连接中断或 PgBouncer 事务池受限时自动无感降级回自适应轮询）
+try (PostgresListenWakeupNotifier wakeupNotifier = new PostgresListenWakeupNotifier(dataSource)) {
+    SimpleJobHandler streamJob = new SimpleJobHandler() {
+        @Override public String name() { return "order-reconcile"; }
+        @Override public JobResult execute(JobContext ctx) {
+            ctx.log().info("开始对账，批次={}", "20261227");
+            ctx.log().warn("发现差异单据 {} 笔", 2);
+            return JobResult.ok("reconciled");
+        }
+    };
+
+    JobEngineConfig config = JobEngineConfig.builder()
+            .nodeId("node-log-1")
+            .pollMinBackoff(Duration.ofMillis(200)) // 默认自适应退避 200ms -> 2s
+            .pollMaxBackoff(Duration.ofSeconds(2))
+            .logBatchSize(100)                      // 达到 100 行或每 250ms 自动攒批经 ExecutionTransport.appendLogs 刷盘
+            .logFlushInterval(Duration.ofMillis(250))
+            .build();
+
+    try (JobEngine engine = JobEngine.builder()
+            .clock(Clock.systemUTC())
+            .config(config)
+            .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec))
+            .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec))
+            .executionTransport(new DirectJdbcTransport(provider, dialect, logStore, jsonCodec))
+            .wakeupNotifier(wakeupNotifier)
+            .logStore(logStore)
+            .jsonCodec(jsonCodec)
+            .registerHandler(streamJob)
+            .build()) {
+        engine.start();
+        String executionId = engine.client().enqueue(EnqueueRequest.immediate("order-reconcile", null));
+
+        // 3. 实时尾随日志流（支持按 (lastAttempt, lastSeq) 断点续传，执行进入终态且日志排空后触发 onComplete）
+        try (AutoCloseable sub = engine.client().tailLogs(executionId, 1, 0L, new LogTailListener() {
+            @Override public void onLogs(List<ExecutionLogEntry> entries) { /* 推送至 SSE 或观测终端 */ }
+            @Override public void onComplete() { /* 执行已终态且日志排空，优雅收口 */ }
+        })) {
+            // 等待消费完成
+        }
+    }
+}
+```
+
+预期输出与落库形态：业务经 `ctx.log().info/warn/error(...)` 写入的日志自动攒批并严格通过 `ExecutionTransport.appendLogs` 落盘至 `ateng_job_execution_log`（复合主键 `(execution_id, attempt, seq)`，重试/Failover 自动按不同 `attempt` 独立分段留痕）；单次执行超过 `50,000` 行软上限时立即短路截断并追加唯一 1 条 `LogLevel.SYSTEM` 级 `[ateng-job] LOG-TRUNCATED:` 提示日志；空闲时 Pull 循环按 `200ms → 2s` 指数退避降频、收到 `notifyDue` 立即唤醒。**部署提示**：启用 PostgreSQL 原生 `LISTEN/NOTIFY` 跨节点实时唤醒需直连数据库会话或使用连接池的 Session Pooling 模式；若位于 PgBouncer 事务池（Transaction Pooling）或非 PostgreSQL 数据源下，`PostgresListenWakeupNotifier` 会自动无感降级回自适应退避轮询且零丢任务（连接瞬断时自动退避重连并在恢复后补发补偿唤醒）。
 
 ---
 
