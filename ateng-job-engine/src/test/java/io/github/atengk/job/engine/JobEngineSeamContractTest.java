@@ -2,7 +2,10 @@ package io.github.atengk.job.engine;
 
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.SimpleJobHandler;
+import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
@@ -85,10 +88,15 @@ class JobEngineSeamContractTest {
 
         JobExecutionStore execStore = new JobExecutionStore() {
             @Override
-            public String enqueue(JobExecution execution) {
+            public EnqueueOutcome enqueue(JobExecution execution, BizKeyConflictPolicy conflictPolicy) {
                 active.put(execution.id(), execution);
                 executions.put(execution.id(), execution);
-                return execution.id();
+                return new EnqueueOutcome(execution.id(), true);
+            }
+
+            @Override
+            public CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey, long nowMs) {
+                return CancelResult.NOT_FOUND;
             }
 
             @Override

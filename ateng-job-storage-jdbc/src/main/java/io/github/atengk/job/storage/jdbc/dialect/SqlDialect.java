@@ -32,4 +32,33 @@ public interface SqlDialect {
      * @return 表已存在时返回 {@code true}
      */
     boolean isTableAlreadyExists(SQLException ex);
+
+    /**
+     * 返回热表活跃 {@code bizKey} 插入冲突时使用的无事务污染恢复策略。
+     *
+     * <p>默认使用标准 JDBC {@link ActiveInsertConflictStrategy#SAVEPOINT}（适配 H2 / Oracle / 达梦 DM8 / 人大金仓等）。</p>
+     *
+     * @return 冲突恢复策略
+     */
+    default ActiveInsertConflictStrategy activeInsertConflictStrategy() {
+        return ActiveInsertConflictStrategy.SAVEPOINT;
+    }
+
+    /**
+     * 活跃热表 {@code active_biz_key_hash} 唯一冲突恢复策略。
+     */
+    enum ActiveInsertConflictStrategy {
+        /**
+         * 通过 JDBC {@code Savepoint} 局部回滚唯一键冲突，避免中止调用方外层事务。
+         */
+        SAVEPOINT,
+        /**
+         * 预留给 PostgreSQL / SQLite 的 {@code ON CONFLICT DO NOTHING} 快路径。
+         */
+        ON_CONFLICT_DO_NOTHING,
+        /**
+         * 预留给 MySQL / MariaDB 的 {@code INSERT IGNORE} 快路径。
+         */
+        INSERT_IGNORE
+    }
 }

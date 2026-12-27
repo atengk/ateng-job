@@ -1,9 +1,11 @@
 package io.github.atengk.job.core.client;
 
+import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.TenantScope;
 
 import java.util.List;
 import java.util.Optional;
@@ -17,12 +19,34 @@ import java.util.Optional;
 public interface JobClient {
 
     /**
-     * 提交一次任务执行并返回生成的 {@code executionId}。
+     * 提交一次任务执行并返回生成的 {@code executionId}；
+     * 若命中活跃 {@code bizKey} 且采用 {@code IGNORE_EXISTING}，返回已有活跃实例 ID。
      *
      * @param request 入队请求
-     * @return 新建执行实例的 UUIDv7 ID
+     * @return 新建或命中的执行实例 UUIDv7 ID
      */
     String enqueue(EnqueueRequest request);
+
+    /**
+     * 按租户域、定义键与活跃 {@code bizKey} 原子取消任务。
+     *
+     * @param tenantId      租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
+     * @param definitionKey 定义键
+     * @param bizKey        业务幂等键
+     * @return 取消结果分类
+     */
+    CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey);
+
+    /**
+     * 在缺省租户域下按定义键与活跃 {@code bizKey} 原子取消任务。
+     *
+     * @param definitionKey 定义键
+     * @param bizKey        业务幂等键
+     * @return 取消结果分类
+     */
+    default CancelResult cancelByBizKey(String definitionKey, String bizKey) {
+        return cancelByBizKey(TenantScope.DEFAULT_ID, definitionKey, bizKey);
+    }
 
     /**
      * 按执行实例 ID 查询不可变冷表状态与结果快照。

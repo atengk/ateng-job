@@ -1,12 +1,15 @@
 package io.github.atengk.job.core.store;
 
+import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.JobExecution;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
- * {@code JobExecution} 热冷双表入队与查询存储接口。
+ * {@code JobExecution} 热冷双表入队、取消与查询存储接口。
  *
  * @author Ateng
  * @since 2026-12-27
@@ -14,12 +17,36 @@ import java.util.Optional;
 public interface JobExecutionStore {
 
     /**
-     * 同事务写入活跃热表与全量冷表（先热后冷）。
+     * 同事务写入活跃热表与全量冷表（先热后冷），并按 {@code conflictPolicy} 处理活跃 {@code bizKey} 冲突。
+     *
+     * @param execution      初始 {@code PENDING} 态执行实例
+     * @param conflictPolicy 活跃业务键冲突策略
+     * @return 入队结果（包含目标 {@code executionId} 及是否需要提交后唤醒）
+     */
+    EnqueueOutcome enqueue(JobExecution execution, BizKeyConflictPolicy conflictPolicy);
+
+    /**
+     * 默认以 {@link BizKeyConflictPolicy#IGNORE_EXISTING} 策略执行热冷双表入队。
      *
      * @param execution 初始 {@code PENDING} 态执行实例
-     * @return 实际入队的执行实例 ID
+     * @return 实际新建或幂等命中的执行实例 ID
      */
-    String enqueue(JobExecution execution);
+    default String enqueue(JobExecution execution) {
+        return enqueue(execution, BizKeyConflictPolicy.IGNORE_EXISTING).executionId();
+    }
+
+    /**
+     * 按活跃 {@code (tenantId, definitionKey, bizKey)} 执行原子取消：
+     * {@code PENDING} 立即删热表并将冷表置为 {@code CANCELLED}；
+     * {@code RUNNING} 在热表与冷表同时设置 {@code cancel_requested = 1}。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @param bizKey        业务幂等键
+     * @param nowMs         当前 UTC 毫秒时间戳
+     * @return 取消结果分类
+     */
+    CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey, long nowMs);
 
     /**
      * 从冷表按 ID 查询执行实例全景快照。
