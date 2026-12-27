@@ -13,7 +13,7 @@
 
   <artifactId>ateng-job-spring-boot-starter</artifactId>
   <name>ateng-job Spring Boot Starter</name>
-  <description>Spring Boot 3.5 WebMVC 嵌入式自动装配 Starter 骨架</description>
+  <description>Spring Boot 3.5 WebMVC 嵌入式自动装配 Starter</description>
 
   <dependencies>
     <dependency>
@@ -36,5 +36,128 @@
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-ui</artifactId>
     </dependency>
+
+    <!-- 宿主框架最小必选底座 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+
+    <!-- 全部按需软依赖（optional），零强制传递 -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.datatype</groupId>
+      <artifactId>jackson-datatype-jsr310</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>jakarta.validation</groupId>
+      <artifactId>jakarta.validation-api</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-observation</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-tracing</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- 接缝 2 真实 Spring Boot 3.5 集成测试依赖 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-adapter-boundaries</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发 Starter 依赖边界门禁（ADR-0002 / ADR-0006）：ateng-job-spring-boot-starter 非 test 作用域严禁引入数据库驱动、连接池与测试容器。</message>
+                  <excludes>
+                    <exclude>com.h2database:*:*:*:compile</exclude>
+                    <exclude>com.h2database:*:*:*:runtime</exclude>
+                    <exclude>com.h2database:*:*:*:provided</exclude>
+                    <exclude>org.postgresql:*:*:*:compile</exclude>
+                    <exclude>org.postgresql:*:*:*:runtime</exclude>
+                    <exclude>org.postgresql:*:*:*:provided</exclude>
+                    <exclude>com.mysql:*:*:*:compile</exclude>
+                    <exclude>com.mysql:*:*:*:runtime</exclude>
+                    <exclude>com.mysql:*:*:*:provided</exclude>
+                    <exclude>org.mariadb.jdbc:*:*:*:compile</exclude>
+                    <exclude>org.mariadb.jdbc:*:*:*:runtime</exclude>
+                    <exclude>org.mariadb.jdbc:*:*:*:provided</exclude>
+                    <exclude>org.xerial:*:*:*:compile</exclude>
+                    <exclude>org.xerial:*:*:*:runtime</exclude>
+                    <exclude>org.xerial:*:*:*:provided</exclude>
+                    <exclude>org.testcontainers:*:*:*:compile</exclude>
+                    <exclude>org.testcontainers:*:*:*:runtime</exclude>
+                    <exclude>org.testcontainers:*:*:*:provided</exclude>
+                    <exclude>com.zaxxer:*:*:*:compile</exclude>
+                    <exclude>com.zaxxer:*:*:*:runtime</exclude>
+                    <exclude>com.zaxxer:*:*:*:provided</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

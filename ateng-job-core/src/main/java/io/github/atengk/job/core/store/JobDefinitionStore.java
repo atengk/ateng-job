@@ -93,4 +93,23 @@ public interface JobDefinitionStore {
     default int reconcileRunningCounts() {
         return 0;
     }
+
+    /**
+     * 查询全部已持久化的 {@code JobDefinition}（按 {@code tenant_id ASC, definition_key ASC} 排序）。
+     *
+     * @return 定义列表；默认空实现便于精简测试替身
+     */
+    default List<JobDefinition> findAll() {
+        return List.of();
+    }
+
+    /**
+     * 按租户域查询全部已持久化的 {@code JobDefinition}（按 {@code definition_key ASC} 排序）。
+     *
+     * @param tenantId 租户隔离域标识
+     * @return 定义列表
+     */
+    default List<JobDefinition> findAllByTenant(String tenantId) {
+        return List.of();
+    }
 }

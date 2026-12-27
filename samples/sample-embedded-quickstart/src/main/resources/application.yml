@@ -1,0 +1,32 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: sample-embedded-quickstart
+  datasource:
+    # 零外部依赖内存数据库（仅用于本地快速体验）
+    url: jdbc:h2:mem:ateng_job_quickstart;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+ateng:
+  job:
+    node-id: quickstart-node-1
+    worker-group: default
+    schema:
+      auto-migrate: true
+    scheduler:
+      enabled: true
+      scan-interval: 200ms
+    worker:
+      enabled: true
+      poll-min-backoff: 50ms
+      poll-max-backoff: 500ms
+    console:
+      enabled: true
+    log:
+      flush-interval: 100ms
+      # 默认关闭 zero-overhead；按需打开可自动捕获业务 SLF4J 日志
+      mdc-bridge-enabled: false

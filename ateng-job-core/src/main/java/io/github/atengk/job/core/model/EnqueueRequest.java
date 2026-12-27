@@ -16,6 +16,7 @@ import java.util.Objects;
  * @param triggeredBy    触发操作人标识，可为空
  * @param triggerSource  触发来源，为空时默认 {@link TriggerSource#MANUAL}
  * @param conflictPolicy 活跃态 {@code bizKey} 冲突策略，为空时默认 {@link BizKeyConflictPolicy#IGNORE_EXISTING}
+ * @param traceParent    可选 W3C {@code traceparent} 链路上下文，为空时由 {@code TraceContextProvider} 自动提取
  * @author Ateng
  * @since 2026-12-27
  */
@@ -28,7 +29,8 @@ public record EnqueueRequest(
         String bizKey,
         String triggeredBy,
         TriggerSource triggerSource,
-        BizKeyConflictPolicy conflictPolicy
+        BizKeyConflictPolicy conflictPolicy,
+        String traceParent
 ) {
 
     public EnqueueRequest {
@@ -44,6 +46,22 @@ public record EnqueueRequest(
         tenantId = tenantId == null || tenantId.isBlank() ? TenantScope.DEFAULT_ID : tenantId;
         triggerSource = triggerSource == null ? TriggerSource.MANUAL : triggerSource;
         conflictPolicy = conflictPolicy == null ? BizKeyConflictPolicy.IGNORE_EXISTING : conflictPolicy;
+    }
+
+    /**
+     * 兼容历史 9 参构造器（无显式 {@code traceParent}）。
+     */
+    public EnqueueRequest(String tenantId,
+                          String definitionKey,
+                          Object params,
+                          Long scheduledAt,
+                          Duration delay,
+                          String bizKey,
+                          String triggeredBy,
+                          TriggerSource triggerSource,
+                          BizKeyConflictPolicy conflictPolicy) {
+        this(tenantId, definitionKey, params, scheduledAt, delay, bizKey, triggeredBy,
+                triggerSource, conflictPolicy, null);
     }
 
     /**
@@ -117,6 +135,7 @@ public record EnqueueRequest(
         private String triggeredBy;
         private TriggerSource triggerSource = TriggerSource.ONE_SHOT;
         private BizKeyConflictPolicy conflictPolicy = BizKeyConflictPolicy.IGNORE_EXISTING;
+        private String traceParent;
 
         private Builder(String definitionKey) {
             this.definitionKey = definitionKey;
@@ -167,9 +186,14 @@ public record EnqueueRequest(
             return this;
         }
 
+        public Builder traceParent(String traceParent) {
+            this.traceParent = traceParent;
+            return this;
+        }
+
         public EnqueueRequest build() {
             return new EnqueueRequest(tenantId, definitionKey, params, scheduledAt, delay,
-                    bizKey, triggeredBy, triggerSource, conflictPolicy);
+                    bizKey, triggeredBy, triggerSource, conflictPolicy, traceParent);
         }
     }
 }

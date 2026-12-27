@@ -14,12 +14,16 @@ import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.JobObservationListener;
 import io.github.atengk.job.core.spi.LogTailListener;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.util.List;
@@ -34,6 +38,8 @@ import java.util.Optional;
  */
 final class DefaultJobClient implements JobClient {
 
+    private static final Logger log = LoggerFactory.getLogger(DefaultJobClient.class);
+
     private final Clock clock;
     private final UuidV7Generator idGenerator;
     private final JobDefinitionStore definitionStore;
@@ -43,6 +49,8 @@ final class DefaultJobClient implements JobClient {
     private final JobJsonCodec jsonCodec;
     private final TransactionHookRegistry transactionHookRegistry;
     private final WorkerNodeStore workerNodeStore;
+    private final TraceContextProvider traceContextProvider;
+    private final JobObservationListener observationListener;
 
     DefaultJobClient(Clock clock,
                      UuidV7Generator idGenerator,
@@ -53,6 +61,22 @@ final class DefaultJobClient implements JobClient {
                      TransactionHookRegistry transactionHookRegistry,
                      WorkerNodeStore workerNodeStore,
                      JobJsonCodec jsonCodec) {
+        this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
+                transactionHookRegistry, workerNodeStore, jsonCodec,
+                TraceContextProvider.noop(), JobObservationListener.noop());
+    }
+
+    DefaultJobClient(Clock clock,
+                     UuidV7Generator idGenerator,
+                     JobDefinitionStore definitionStore,
+                     JobExecutionStore executionStore,
+                     JobLogStore logStore,
+                     ScheduleWakeupNotifier wakeupNotifier,
+                     TransactionHookRegistry transactionHookRegistry,
+                     WorkerNodeStore workerNodeStore,
+                     JobJsonCodec jsonCodec,
+                     TraceContextProvider traceContextProvider,
+                     JobObservationListener observationListener) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
@@ -63,6 +87,8 @@ final class DefaultJobClient implements JobClient {
                 transactionHookRegistry, "transactionHookRegistry 不能为空");
         this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+        this.traceContextProvider = traceContextProvider != null ? traceContextProvider : TraceContextProvider.noop();
+        this.observationListener = observationListener != null ? observationListener : JobObservationListener.noop();
     }
 
     @Override
@@ -78,6 +104,9 @@ final class DefaultJobClient implements JobClient {
         String paramsSnapshot = request.params() != null
                 ? jsonCodec.toJson(request.params())
                 : definition.defaultParams();
+        String traceParent = (request.traceParent() != null && !request.traceParent().isBlank())
+                ? request.traceParent()
+                : resolveTraceParentQuietly();
 
         JobExecution execution = new JobExecution(
                 idGenerator.generate(),
@@ -103,7 +132,7 @@ final class DefaultJobClient implements JobClient {
                 null,
                 null,
                 null,
-                null,
+                traceParent,
                 null,
                 null,
                 null,
@@ -112,12 +141,32 @@ final class DefaultJobClient implements JobClient {
         );
 
         EnqueueOutcome outcome = executionStore.enqueue(execution, request.conflictPolicy());
-        if (outcome.wakeupNeeded()) {
-            String workerGroup = definition.workerGroup();
-            // 若处于外部事务内，唤醒信号严格推迟到事务成功提交后触发，避免回滚后误唤醒与提前抢查
-            transactionHookRegistry.afterCommit(() -> wakeupNotifier.notifyDue(workerGroup));
-        }
+        String workerGroup = definition.workerGroup();
+        String tenantId = definition.tenantId();
+        String definitionKey = definition.definitionKey();
+        boolean wakeupNeeded = outcome.wakeupNeeded();
+        // 若处于外部事务内，入队指标与唤醒信号严格推迟到事务成功提交后触发，避免回滚导致指标虚增或误唤醒
+        transactionHookRegistry.afterCommit(() -> {
+            try {
+                observationListener.onEnqueue(tenantId, definitionKey, workerGroup, wakeupNeeded);
+            } catch (Exception e) {
+                log.warn("观测监听器 onEnqueue 回调异常: definitionKey={}", definitionKey, e);
+            }
+            if (wakeupNeeded) {
+                wakeupNotifier.notifyDue(workerGroup);
+            }
+        });
         return outcome.executionId();
+    }
+
+    private String resolveTraceParentQuietly() {
+        try {
+            String value = traceContextProvider.currentTraceParent();
+            return (value == null || value.isBlank()) ? null : value;
+        } catch (Exception e) {
+            log.warn("提取当前线程 W3C traceparent 失败，已忽略", e);
+            return null;
+        }
     }
 
     @Override
@@ -183,5 +232,15 @@ final class DefaultJobClient implements JobClient {
     @Override
     public List<WorkerNodeInfo> listWorkerNodes() {
         return workerNodeStore.findAll();
+    }
+
+    @Override
+    public List<JobDefinition> listDefinitions(String tenantId) {
+        return definitionStore.findAllByTenant(tenantId);
+    }
+
+    @Override
+    public List<JobDefinition> listAllDefinitions() {
+        return definitionStore.findAll();
     }
 }
