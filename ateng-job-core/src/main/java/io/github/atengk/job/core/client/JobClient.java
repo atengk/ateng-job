@@ -2,6 +2,7 @@ package io.github.atengk.job.core.client;
 
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 
 import java.util.List;
@@ -49,4 +50,23 @@ public interface JobClient {
      * @return 日志列表
      */
     List<ExecutionLogEntry> queryLogs(String executionId, int attempt, long afterSeq, int limit);
+
+    /**
+     * 按租户域与定义键查询持久化 {@code JobDefinition}。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @return 命中时返回定义快照
+     */
+    Optional<JobDefinition> findDefinition(String tenantId, String definitionKey);
+
+    /**
+     * 按租户域与定义键查询执行历史列表。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @param limit         返回上限
+     * @return 按 {@code created_at ASC, id ASC} 升序排列的执行实例列表
+     */
+    List<JobExecution> findExecutionsByDefinition(String tenantId, String definitionKey, int limit);
 }

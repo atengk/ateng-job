@@ -6,7 +6,10 @@ import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.TriggerSource;
+import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
@@ -18,7 +21,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -79,6 +81,19 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             WHERE id = ?
             """;
 
+    private static final String LOAD_FIXED_DELAY_TARGET_SQL = """
+            SELECT e.definition_id, e.trigger_source, d.trigger_type, d.trigger_config, d.enabled, d.next_fire_at
+            FROM ateng_job_execution e
+            INNER JOIN ateng_job_definition d ON d.id = e.definition_id
+            WHERE e.id = ?
+            """;
+
+    private static final String REARM_FIXED_DELAY_SQL = """
+            UPDATE ateng_job_definition
+            SET next_fire_at = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND trigger_type = 'FIXED_DELAY' AND enabled = 1 AND next_fire_at IS NULL
+            """;
+
     private static final String UPDATE_NODE_SQL = """
             UPDATE ateng_job_worker_node
             SET worker_group = ?, host_name = ?, ip_address = ?, roles_mask = ?,
@@ -98,6 +113,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     private final SqlDialect dialect;
     private final JobLogStore logStore;
     private final JobJsonCodec jsonCodec;
+    private final TriggerScheduleCalculator scheduleCalculator;
 
     public DirectJdbcTransport(ConnectionProvider connectionProvider,
                                SqlDialect dialect,
@@ -107,6 +123,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
         this.logStore = Objects.requireNonNull(logStore, "logStore 不能为空");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+        this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
     }
 
     @Override
@@ -338,14 +355,17 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 try (PreparedStatement coldPs = conn.prepareStatement(COMPLETE_UPDATE_COLD_SQL)) {
                     coldPs.setString(1, completion.terminalStatus().name());
                     coldPs.setLong(2, completion.finishedAt());
-                    setNullableString(coldPs, 3, completion.resultSummary());
-                    setNullableString(coldPs, 4, completion.errorCode());
-                    setNullableString(coldPs, 5, completion.errorMessage());
-                    setNullableString(coldPs, 6, completion.errorStack());
+                    JdbcSupport.setNullableString(coldPs, 3, completion.resultSummary());
+                    JdbcSupport.setNullableString(coldPs, 4, completion.errorCode());
+                    JdbcSupport.setNullableString(coldPs, 5, completion.errorMessage());
+                    JdbcSupport.setNullableString(coldPs, 6, completion.errorStack());
                     coldPs.setLong(7, completion.finishedAt());
                     coldPs.setString(8, completion.executionId());
                     coldPs.executeUpdate();
                 }
+
+                // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
+                rearmFixedDelayIfNeeded(conn, completion.executionId(), completion.finishedAt());
                 conn.commit();
                 return true;
             } catch (SQLException e) {
@@ -375,8 +395,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     try (PreparedStatement insertPs = conn.prepareStatement(INSERT_NODE_SQL)) {
                         insertPs.setString(1, heartbeat.nodeId());
                         insertPs.setString(2, heartbeat.workerGroup());
-                        setNullableString(insertPs, 3, heartbeat.hostName());
-                        setNullableString(insertPs, 4, heartbeat.ipAddress());
+                        JdbcSupport.setNullableString(insertPs, 3, heartbeat.hostName());
+                        JdbcSupport.setNullableString(insertPs, 4, heartbeat.ipAddress());
                         insertPs.setInt(5, heartbeat.rolesMask());
                         insertPs.setString(6, handlersJson);
                         insertPs.setInt(7, heartbeat.maxConcurrency());
@@ -409,8 +429,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     private int updateNode(Connection conn, WorkerNodeHeartbeat heartbeat, String handlersJson) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(UPDATE_NODE_SQL)) {
             ps.setString(1, heartbeat.workerGroup());
-            setNullableString(ps, 2, heartbeat.hostName());
-            setNullableString(ps, 3, heartbeat.ipAddress());
+            JdbcSupport.setNullableString(ps, 2, heartbeat.hostName());
+            JdbcSupport.setNullableString(ps, 3, heartbeat.ipAddress());
             ps.setInt(4, heartbeat.rolesMask());
             ps.setString(5, handlersJson);
             ps.setInt(6, heartbeat.maxConcurrency());
@@ -421,11 +441,37 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         }
     }
 
-    private static void setNullableString(PreparedStatement ps, int index, String value) throws SQLException {
-        if (value == null) {
-            ps.setNull(index, Types.VARCHAR);
-        } else {
-            ps.setString(index, value);
+    private void rearmFixedDelayIfNeeded(Connection conn, String executionId, long finishedAt) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(LOAD_FIXED_DELAY_TARGET_SQL)) {
+            ps.setString(1, executionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return;
+                }
+                if (!TriggerSource.SCHEDULED.name().equals(rs.getString("trigger_source"))) {
+                    return;
+                }
+                TriggerType triggerType = TriggerType.valueOf(rs.getString("trigger_type"));
+                if (triggerType != TriggerType.FIXED_DELAY || rs.getInt("enabled") != 1) {
+                    return;
+                }
+                Long existingNext = JdbcSupport.getNullableLong(rs, "next_fire_at");
+                if (existingNext != null) {
+                    return;
+                }
+                Long nextFireAt = scheduleCalculator.computeNextAfterCompletion(
+                        triggerType, rs.getString("trigger_config"), finishedAt);
+                if (nextFireAt == null) {
+                    return;
+                }
+                String definitionId = rs.getString("definition_id");
+                try (PreparedStatement updatePs = conn.prepareStatement(REARM_FIXED_DELAY_SQL)) {
+                    updatePs.setLong(1, nextFireAt);
+                    updatePs.setLong(2, finishedAt);
+                    updatePs.setString(3, definitionId);
+                    updatePs.executeUpdate();
+                }
+            }
         }
     }
 

@@ -75,6 +75,16 @@ public interface JobHandler<P> {
         return MisfirePolicy.IGNORE;
     }
 
+    /**
+     * 漏跑判定阈值（单位：毫秒）。当 {@code now - nextFireAt > misfireThresholdMs} 时按
+     * {@link #misfirePolicy()} 处置；默认 {@code 60_000L}，负数表示关闭漏跑判定。
+     *
+     * @return 漏跑判定阈值（毫秒）
+     */
+    default long misfireThresholdMs() {
+        return 60_000L;
+    }
+
     default int maxConcurrency() {
         return 0;
     }

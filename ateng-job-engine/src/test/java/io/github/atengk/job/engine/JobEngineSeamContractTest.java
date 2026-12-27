@@ -66,6 +66,21 @@ class JobEngineSeamContractTest {
             public Optional<JobDefinition> findByKey(String tenantId, String definitionKey) {
                 return Optional.ofNullable(definitions.get(tenantId + ":" + definitionKey));
             }
+
+            @Override
+            public List<JobDefinition> findDueDefinitions(long nowMs, int limit) {
+                return definitions.values().stream()
+                        .filter(d -> d.enabled() && d.nextFireAt() != null && d.nextFireAt() <= nowMs)
+                        .limit(limit)
+                        .toList();
+            }
+
+            @Override
+            public boolean advanceSchedule(String definitionId, long expectedVersion,
+                                           Long nextFireAt, Long lastFireAt, long updatedAt,
+                                           JobExecution executionToDispatch) {
+                return false;
+            }
         };
 
         JobExecutionStore execStore = new JobExecutionStore() {
@@ -84,6 +99,14 @@ class JobEngineSeamContractTest {
             @Override
             public boolean isActive(String executionId) {
                 return active.containsKey(executionId);
+            }
+
+            @Override
+            public List<JobExecution> findByDefinition(String tenantId, String definitionKey, int limit) {
+                return executions.values().stream()
+                        .filter(e -> e.tenantId().equals(tenantId) && e.definitionKey().equals(definitionKey))
+                        .limit(limit)
+                        .toList();
             }
         };
 
