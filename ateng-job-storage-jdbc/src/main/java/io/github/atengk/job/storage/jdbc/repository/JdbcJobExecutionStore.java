@@ -8,9 +8,13 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionMetricBucket;
+import io.github.atengk.job.core.model.ExecutionMetricsSummary;
+import io.github.atengk.job.core.model.ExecutionQuery;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.LeaseSweepResult;
+import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
@@ -28,6 +32,7 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -47,30 +52,29 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
     private static final int MAX_CONFLICT_ROUNDS = 5;
 
-    private static final String SELECT_COLD_BY_ID_SQL = """
-            SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
-                   trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
-                   attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
-                   biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
-                   trace_parent, target_node_id, parent_execution_id, root_execution_id,
-                   created_at, updated_at
-            FROM ateng_job_execution
-            WHERE id = ?
+    private static final String COLD_COLUMNS = """
+            id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+            trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+            attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+            biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+            trace_parent, target_node_id, parent_execution_id, root_execution_id,
+            created_at, updated_at
             """;
 
-    private static final String SELECT_COLD_BY_DEF_BASE_SQL = """
-            SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
-                   trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
-                   attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
-                   biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
-                   trace_parent, target_node_id, parent_execution_id, root_execution_id,
-                   created_at, updated_at
-            FROM ateng_job_execution
-            WHERE tenant_id = ? AND definition_key = ?
-            ORDER BY created_at ASC, id ASC
-            """;
+    private static final String SELECT_COLD_BY_ID_SQL = "SELECT " + COLD_COLUMNS
+            + " FROM ateng_job_execution WHERE id = ?";
+
+    private static final String SELECT_COLD_BY_DEF_BASE_SQL = "SELECT " + COLD_COLUMNS
+            + " FROM ateng_job_execution WHERE tenant_id = ? AND definition_key = ? "
+            + "ORDER BY created_at ASC, id ASC ";
 
     private static final String EXISTS_ACTIVE_SQL = "SELECT 1 FROM ateng_job_execution_active WHERE id = ?";
+
+    private static final String SELECT_ACTIVE_BY_ID_SQL = """
+            SELECT id, status
+            FROM ateng_job_execution_active
+            WHERE id = ?
+            """;
 
     private static final String SELECT_ACTIVE_BY_HASH_SQL = """
             SELECT id, status
@@ -292,6 +296,258 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     }
 
     @Override
+    public CancelResult cancelById(String executionId, long nowMs) {
+        if (executionId == null || executionId.isBlank()) {
+            return CancelResult.NOT_FOUND;
+        }
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态，无法安全执行原子取消");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try {
+                CancelResult result = doCancelActiveLookup(
+                        conn,
+                        c -> findActiveById(c, executionId),
+                        "executionId=" + executionId,
+                        nowMs
+                );
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return result;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("按 ID 取消 JobExecution 失败: executionId=" + executionId, e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public PageResult<JobExecution> query(ExecutionQuery query) {
+        Objects.requireNonNull(query, "query 不能为空");
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<Object> params = new ArrayList<>();
+        if (query.tenantId() != null && !query.tenantId().isBlank()) {
+            where.append(" AND tenant_id = ?");
+            params.add(query.tenantId());
+        }
+        if (!query.allowedWorkerGroups().isEmpty()) {
+            JdbcSupport.appendInClause(where, "worker_group", query.allowedWorkerGroups(), params);
+        }
+        if (query.definitionKey() != null && !query.definitionKey().isBlank()) {
+            where.append(" AND definition_key = ?");
+            params.add(query.definitionKey());
+        }
+        if (query.workerGroup() != null && !query.workerGroup().isBlank()) {
+            where.append(" AND worker_group = ?");
+            params.add(query.workerGroup());
+        }
+        if (query.status() != null) {
+            where.append(" AND status = ?");
+            params.add(query.status().name());
+        }
+        if (query.triggerSource() != null) {
+            where.append(" AND trigger_source = ?");
+            params.add(query.triggerSource().name());
+        }
+        if (query.bizKey() != null && !query.bizKey().isBlank()) {
+            where.append(" AND biz_key = ?");
+            params.add(query.bizKey());
+        }
+        if (query.traceParent() != null && !query.traceParent().isBlank()) {
+            where.append(" AND trace_parent = ?");
+            params.add(query.traceParent());
+        }
+        if (query.fromCreatedAtMs() != null) {
+            where.append(" AND created_at >= ?");
+            params.add(query.fromCreatedAtMs());
+        }
+        if (query.toCreatedAtMs() != null) {
+            where.append(" AND created_at <= ?");
+            params.add(query.toCreatedAtMs());
+        }
+
+        String countSql = "SELECT COUNT(*) FROM ateng_job_execution" + where;
+        String selectSql = "SELECT " + COLD_COLUMNS + " FROM ateng_job_execution" + where
+                + " ORDER BY created_at DESC, id DESC " + dialect.pageClause();
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            long total;
+            try (PreparedStatement ps = conn.prepareStatement(countSql)) {
+                JdbcSupport.bindParams(ps, params);
+                try (ResultSet rs = ps.executeQuery()) {
+                    total = rs.next() ? rs.getLong(1) : 0L;
+                }
+            }
+            if (total == 0L || query.offset() >= total) {
+                return new PageResult<>(query.page(), query.size(), total, List.of());
+            }
+            List<JobExecution> items = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(selectSql)) {
+                int nextIdx = JdbcSupport.bindParams(ps, params);
+                JdbcSupport.bindPageParams(ps, nextIdx, dialect, query.size(), query.offset());
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        items.add(mapColdExecution(rs));
+                    }
+                }
+            }
+            return new PageResult<>(query.page(), query.size(), total, items);
+        } catch (SQLException e) {
+            throw new AtengJobException("分页查询 JobExecution 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public ExecutionMetricsSummary aggregateMetrics(String tenantId,
+                                                    Set<String> allowedWorkerGroups,
+                                                    long fromMs,
+                                                    long toMs,
+                                                    int bucketCount) {
+        int safeBuckets = Math.max(1, Math.min(bucketCount, 60));
+        long safeToMs = Math.max(fromMs, toMs);
+        Set<String> groups = allowedWorkerGroups == null ? Set.of() : allowedWorkerGroups;
+
+        StringBuilder activeSql = new StringBuilder("SELECT status, COUNT(*) FROM ateng_job_execution_active WHERE 1 = 1");
+        List<Object> activeParams = new ArrayList<>();
+        if (tenantId != null && !tenantId.isBlank()) {
+            activeSql.append(" AND tenant_id = ?");
+            activeParams.add(tenantId);
+        }
+        if (!groups.isEmpty()) {
+            JdbcSupport.appendInClause(activeSql, "worker_group", groups, activeParams);
+        }
+        activeSql.append(" GROUP BY status");
+
+        StringBuilder coldSql = new StringBuilder(
+                "SELECT created_at, status, started_at, finished_at FROM ateng_job_execution WHERE created_at >= ? AND created_at <= ?");
+        List<Object> coldParams = new ArrayList<>();
+        coldParams.add(fromMs);
+        coldParams.add(safeToMs);
+        if (tenantId != null && !tenantId.isBlank()) {
+            coldSql.append(" AND tenant_id = ?");
+            coldParams.add(tenantId);
+        }
+        if (!groups.isEmpty()) {
+            JdbcSupport.appendInClause(coldSql, "worker_group", groups, coldParams);
+        }
+
+        long spanMs = safeToMs == fromMs ? 1L : (safeToMs - fromMs > 0 ? safeToMs - fromMs : Long.MAX_VALUE);
+        long bucketWidthMs = spanMs <= safeBuckets ? 1L : ((spanMs - 1L) / safeBuckets) + 1L;
+        long[] bTotal = new long[safeBuckets];
+        long[] bSucceeded = new long[safeBuckets];
+        long[] bFailed = new long[safeBuckets];
+        long[] bCancelled = new long[safeBuckets];
+        long[] bDiscarded = new long[safeBuckets];
+
+        long pendingActive = 0L;
+        long runningActive = 0L;
+        long totalInWindow = 0L;
+        long succeeded = 0L;
+        long failed = 0L;
+        long cancelled = 0L;
+        long discarded = 0L;
+        long durationSumMs = 0L;
+        long durationCount = 0L;
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(activeSql.toString())) {
+                JdbcSupport.bindParams(ps, activeParams);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String st = rs.getString(1);
+                        long cnt = rs.getLong(2);
+                        if (JobExecutionStatus.PENDING.name().equals(st)) {
+                            pendingActive = cnt;
+                        } else if (JobExecutionStatus.RUNNING.name().equals(st)) {
+                            runningActive = cnt;
+                        }
+                    }
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(coldSql.toString())) {
+                JdbcSupport.bindParams(ps, coldParams);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        long createdAt = rs.getLong(1);
+                        String st = rs.getString(2);
+                        long startedAt = rs.getLong(3);
+                        boolean startedPresent = !rs.wasNull();
+                        long finishedAt = rs.getLong(4);
+                        boolean finishedPresent = !rs.wasNull();
+
+                        totalInWindow++;
+                        int idx = (int) Math.min(safeBuckets - 1L, Math.max(0L, (createdAt - fromMs) / bucketWidthMs));
+                        bTotal[idx]++;
+
+                        if (JobExecutionStatus.SUCCEEDED.name().equals(st)) {
+                            succeeded++;
+                            bSucceeded[idx]++;
+                        } else if (JobExecutionStatus.FAILED.name().equals(st)) {
+                            failed++;
+                            bFailed[idx]++;
+                        } else if (JobExecutionStatus.CANCELLED.name().equals(st)) {
+                            cancelled++;
+                            bCancelled[idx]++;
+                        } else if (JobExecutionStatus.DISCARDED.name().equals(st)) {
+                            discarded++;
+                            bDiscarded[idx]++;
+                        }
+                        if (startedPresent && finishedPresent && finishedAt >= startedAt) {
+                            durationSumMs += (finishedAt - startedAt);
+                            durationCount++;
+                        }
+                    }
+                }
+            }
+            List<ExecutionMetricBucket> buckets = new ArrayList<>(safeBuckets);
+            for (int i = 0; i < safeBuckets; i++) {
+                long start = Math.min(safeToMs, fromMs + i * bucketWidthMs);
+                long end = (i == safeBuckets - 1) ? safeToMs : Math.min(safeToMs, start + bucketWidthMs);
+                buckets.add(new ExecutionMetricBucket(
+                        start, end, bTotal[i], bSucceeded[i], bFailed[i], bCancelled[i], bDiscarded[i]));
+            }
+            return new ExecutionMetricsSummary(
+                    pendingActive, runningActive, totalInWindow,
+                    succeeded, failed, cancelled, discarded,
+                    durationSumMs, durationCount, buckets
+            );
+        } catch (SQLException e) {
+            throw new AtengJobException("聚合执行监控指标失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
     public Optional<JobExecution> findById(String executionId) {
         Connection conn = null;
         try {
@@ -325,6 +581,34 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             }
         } catch (SQLException e) {
             throw new AtengJobException("查询活跃热表状态失败: " + executionId, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public Set<String> findActiveIds(Collection<String> executionIds) {
+        if (executionIds == null || executionIds.isEmpty()) {
+            return Set.of();
+        }
+        StringBuilder sql = new StringBuilder("SELECT id FROM ateng_job_execution_active WHERE 1 = 1");
+        List<Object> params = new ArrayList<>(executionIds.size());
+        JdbcSupport.appendInClause(sql, "id", executionIds, params);
+        Set<String> active = new LinkedHashSet<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+                JdbcSupport.bindParams(ps, params);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        active.add(rs.getString(1));
+                    }
+                }
+            }
+            return active;
+        } catch (SQLException e) {
+            throw new AtengJobException("批量查询活跃热表状态失败", e);
         } finally {
             connectionProvider.releaseConnection(conn);
         }
@@ -735,8 +1019,20 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     }
 
     private CancelResult doCancelByHash(Connection conn, String activeBizKeyHash, long nowMs) throws SQLException {
+        return doCancelActiveLookup(
+                conn,
+                c -> findActiveByHash(c, activeBizKeyHash),
+                "activeBizKeyHash=" + activeBizKeyHash,
+                nowMs
+        );
+    }
+
+    private CancelResult doCancelActiveLookup(Connection conn,
+                                              ActiveRowLookup lookup,
+                                              String label,
+                                              long nowMs) throws SQLException {
         for (int round = 0; round < MAX_CONFLICT_ROUNDS; round++) {
-            Optional<ActiveRow> existingOpt = findActiveByHash(conn, activeBizKeyHash);
+            Optional<ActiveRow> existingOpt = lookup.find(conn);
             if (existingOpt.isEmpty()) {
                 return CancelResult.NOT_FOUND;
             }
@@ -785,7 +1081,27 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 // 并发瞬间已执行完毕并离开热表，重查后返回 NOT_FOUND
             }
         }
-        throw new AtengJobException("按 bizKey 取消并发冲突未收敛: activeBizKeyHash=" + activeBizKeyHash);
+        throw new AtengJobException("取消执行并发冲突未收敛: " + label);
+    }
+
+    private Optional<ActiveRow> findActiveById(Connection conn, String executionId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_BY_ID_SQL)) {
+            ps.setString(1, executionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                return Optional.of(new ActiveRow(
+                        rs.getString("id"),
+                        JobExecutionStatus.valueOf(rs.getString("status"))
+                ));
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface ActiveRowLookup {
+        Optional<ActiveRow> find(Connection conn) throws SQLException;
     }
 
     private static void rollbackToSavepointQuietly(Connection conn, Savepoint sp) {

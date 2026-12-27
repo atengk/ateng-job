@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**、**`JobLogStore` 结构化日志攒批与 50,000 行裁剪护栏/唤醒接缝**、**双阶梯 8 库方言、全方言 DDL 导出与 Testcontainers 多库混沌验证**，以及 **Spring Boot 3.5 Starter、`@AtengJob` DB-Wins 自发现、`victools` 4.x Schema 与 30 秒 H2 快启示例**，持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**、**`JobLogStore` 结构化日志攒批与 50,000 行裁剪护栏/唤醒接缝**、**双阶梯 8 库方言、全方言 DDL 导出与 Testcontainers 多库混沌验证**、**Spring Boot 3.5 Starter、`@AtengJob` DB-Wins 自发现、`victools` 4.x Schema 与 30 秒 H2 快启示例**，以及 **控制面 REST API（19 端点）、零表 6 项权限委派、`TenantScope` 数据域隔离与 OpenAPI 3.1.0 契约**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -435,7 +435,76 @@ public JobResult closeOrder(JobContext ctx, OrderTimeoutParam param) {
 ./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run
 ```
 
-预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① 当前阶段 `console.enabled=true` 仅注册 `AtengJobConsoleRoleMarker` 角色标记（REST / SSE / SPA 控制台将在后续工单挂载）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
+预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① Servlet Web 宿主且 `console.enabled=true` 时自动挂载 `${contextPath}/ateng-job/api/v1` 控制面 REST API 与安全响应头（SSE 日志流与静态 SPA 界面将在后续工单交付）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
+
+### 10. 控制面 REST API、零表 6 项权限委派、多租户数据域隔离与 OpenAPI 3.1
+
+> **场景痛点**：嵌入式调度台要融入企业业务系统，不能再另建一套账号/RBAC 表，也不能让无权用户或跨租户请求越权触发/取消任务或篡改定义，同时需无缝支持非根 `context-path`、反向代理前缀与 `iframe` 安全嵌入。
+
+最小配置示例（零配置默认全放行 + 单租户 `default`；按需开启 Spring Security 软桥接或注册自定义 `AtengJobAuthProvider` 与 `TenantScopeResolver`）：
+
+```yaml
+ateng:
+  job:
+    console:
+      enabled: true
+      base-path: /ateng-job
+      openapi-enabled: true
+      frame-ancestors:
+        - "'self'"
+        - "https://portal.example.com"  # 严禁配置 * 或 null
+      auth:
+        spring-security:
+          enabled: false               # 设为 true 即零代码读取 GrantedAuthority
+          authority-prefix: ""
+          worker-group-authority-prefix: "ateng-job:group:"
+          authority-mappings:
+            ROLE_JOB_OPS:
+              - ateng-job:read
+              - ateng-job:execution:trigger
+            ROLE_JOB_ADMIN:
+              - "*"
+```
+
+```bash
+# 查看运行时引导配置、当前主体权限与动态 apiPrefix（兼容反向代理前缀）
+curl -H "Authorization: Bearer YOUR_API_TOKEN" \
+     -H "X-Forwarded-Prefix: /gw" \
+     -H "X-Tenant-Id: tenant-a" \
+     "http://localhost:8080/biz-app/ateng-job/api/v1/bootstrap"
+
+# 预演指定时区 6 位 Cron 未来 5 次触发时刻
+curl -X POST -H "Content-Type: application/json" \
+     -d '{"expression":"0 0 9 * * MON-FRI","zoneId":"Asia/Shanghai","count":5}' \
+     "http://localhost:8080/biz-app/ateng-job/api/v1/cron/preview"
+```
+
+预期输出与契约形态：全部控制面端点位于 `${contextPath}/ateng-job/api/v1`（涵盖 `/bootstrap`、`/overview/metrics`、`/handlers`、`/definitions` 全套 CRUD/启停/触发/Schema、`/cron/preview`、`/executions` 精确时间窗检索/取消/人工重跑派生新不可变实例、`/nodes` 与 `/openapi.json`）；`PUT /definitions/{key}` 必须携带当前乐观锁 `version`（缺失返回 `400 VERSION_REQUIRED`，冲突返回 `409`）；列表分页统一返回 `{ page, size, total, items }`；鉴权/缺权/冲突/非法参数统一返回 RFC 9457 `application/problem+json`（缺权为 `403` 且含 `code: "PERMISSION_DENIED"` 与 `requiredPermission`，工作组越权为 `403 WORKER_GROUP_FORBIDDEN`）；写/控操作自动将操作人写入 `updated_by` / `triggered_by`；控制台与 API 路由统一输出 `Content-Security-Policy: frame-ancestors` 白名单；静态 OpenAPI 3.1.0 契约文件已落盘于 [docs/openapi/ateng-job-admin-v1.json](./docs/openapi/ateng-job-admin-v1.json) 并由单元测试守护零漂移。
+
+精简 `GET /bootstrap` 预期响应示例：
+
+```json
+{
+  "apiPrefix": "/gw/biz-app/ateng-job/api/v1",
+  "basePath": "/gw/biz-app/ateng-job",
+  "version": "0.1.0-SNAPSHOT",
+  "embedMode": false,
+  "roles": { "scheduler": true, "worker": true, "console": true },
+  "authMode": "custom-spi",
+  "principal": {
+    "id": "ops-orders",
+    "displayName": "订单运维",
+    "permissions": ["ateng-job:read", "ateng-job:execution:trigger"],
+    "allowedWorkerGroups": ["orders"]
+  },
+  "tenantScope": {
+    "multiTenantEnabled": true,
+    "current": "tenant-a",
+    "globalSupported": false,
+    "availableTenants": ["tenant-a"]
+  }
+}
+```
 
 ---
 
@@ -497,6 +566,7 @@ git config core.hooksPath .githooks
 │   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
 │   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0008)
 │   ├── agents/                     # AI Agent 协作规范配置
+│   ├── openapi/                    # 控制面静态 OpenAPI 3.1.0 契约 (ateng-job-admin-v1.json)
 │   └── research/                   # 4 份一手技术与架构调研档案
 ├── scripts/
 │   ├── commit.sh                   # Conventional Commits 规范化提交助手

@@ -7,7 +7,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * {@code ateng-job} Spring Boot 3.5 强类型配置属性（前缀 {@code ateng.job}）。
@@ -303,6 +305,9 @@ public class AtengJobProperties {
 
         private boolean enabled = true;
         private String basePath = "/ateng-job";
+        private boolean openapiEnabled = true;
+        private List<String> frameAncestors = new ArrayList<>(List.of("'self'"));
+        private final Auth auth = new Auth();
 
         public boolean isEnabled() {
             return enabled;
@@ -318,6 +323,94 @@ public class AtengJobProperties {
 
         public void setBasePath(String basePath) {
             this.basePath = basePath;
+        }
+
+        public boolean isOpenapiEnabled() {
+            return openapiEnabled;
+        }
+
+        public void setOpenapiEnabled(boolean openapiEnabled) {
+            this.openapiEnabled = openapiEnabled;
+        }
+
+        public List<String> getFrameAncestors() {
+            return frameAncestors;
+        }
+
+        public void setFrameAncestors(List<String> frameAncestors) {
+            this.frameAncestors = frameAncestors == null || frameAncestors.isEmpty()
+                    ? new ArrayList<>(List.of("'self'"))
+                    : new ArrayList<>(frameAncestors);
+        }
+
+        public Auth getAuth() {
+            return auth;
+        }
+
+        /**
+         * 控制台零表权限委派桥接配置。
+         */
+        public static class Auth {
+
+            private final SpringSecurity springSecurity = new SpringSecurity();
+
+            public SpringSecurity getSpringSecurity() {
+                return springSecurity;
+            }
+
+            /**
+             * 可选零代码 Spring Security {@code GrantedAuthority} 软桥接配置。
+             */
+            public static class SpringSecurity {
+
+                private boolean enabled = false;
+                private String authorityPrefix = "";
+                private String workerGroupAuthorityPrefix = "ateng-job:group:";
+                private boolean allowAnonymous = false;
+                private Map<String, List<String>> authorityMappings = new LinkedHashMap<>();
+
+                public boolean isEnabled() {
+                    return enabled;
+                }
+
+                public void setEnabled(boolean enabled) {
+                    this.enabled = enabled;
+                }
+
+                public String getAuthorityPrefix() {
+                    return authorityPrefix;
+                }
+
+                public void setAuthorityPrefix(String authorityPrefix) {
+                    this.authorityPrefix = authorityPrefix == null ? "" : authorityPrefix;
+                }
+
+                public String getWorkerGroupAuthorityPrefix() {
+                    return workerGroupAuthorityPrefix;
+                }
+
+                public void setWorkerGroupAuthorityPrefix(String workerGroupAuthorityPrefix) {
+                    this.workerGroupAuthorityPrefix = workerGroupAuthorityPrefix == null
+                            ? "ateng-job:group:" : workerGroupAuthorityPrefix;
+                }
+
+                public boolean isAllowAnonymous() {
+                    return allowAnonymous;
+                }
+
+                public void setAllowAnonymous(boolean allowAnonymous) {
+                    this.allowAnonymous = allowAnonymous;
+                }
+
+                public Map<String, List<String>> getAuthorityMappings() {
+                    return authorityMappings;
+                }
+
+                public void setAuthorityMappings(Map<String, List<String>> authorityMappings) {
+                    this.authorityMappings = authorityMappings == null
+                            ? new LinkedHashMap<>() : new LinkedHashMap<>(authorityMappings);
+                }
+            }
         }
     }
 

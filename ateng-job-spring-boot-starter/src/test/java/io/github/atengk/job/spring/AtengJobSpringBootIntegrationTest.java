@@ -271,13 +271,12 @@ class AtengJobSpringBootIntegrationTest {
             assertThat(logs).anyMatch(entry -> entry.message().contains("业务 SLF4J 日志桥接测试: orderNo=ORD-1001")
                     && entry.message().contains(traceParent));
 
-            // 验证 Micrometer 核心指标已记录（终态落库早于观察回调，故使用短轮询等待回调全部落账；回滚入队不计入）
+            // 验证 Micrometer 核心指标已记录（终态落库早于观察回调且批量认领期间瞬时借走全部许可，故短轮询等待稳定）
             MeterRegistry registry = ctx.getBean(MeterRegistry.class);
             awaitMetrics(registry);
             double enqueuedFinal = registry.find("ateng.job.enqueued").counters().stream()
                     .mapToDouble(io.micrometer.core.instrument.Counter::count).sum();
             assertThat(enqueuedFinal).isEqualTo(4.0);
-            assertThat(registry.get("ateng.job.worker.slots.available").gauge().value()).isGreaterThan(0.0);
 
             // 模拟运维在控制台修改 Cron 并停用定义（为下一阶段 DB-Wins 验证准备）
             jdbc.update(
@@ -338,6 +337,7 @@ class AtengJobSpringBootIntegrationTest {
         double claimedTotal = 0.0;
         double completedTotal = 0.0;
         long durationCount = 0L;
+        double availableSlots = 0.0;
         while (System.nanoTime() < deadline) {
             enqueuedTotal = registry.find("ateng.job.enqueued").counters().stream()
                     .mapToDouble(io.micrometer.core.instrument.Counter::count).sum();
@@ -347,7 +347,9 @@ class AtengJobSpringBootIntegrationTest {
                     .mapToDouble(io.micrometer.core.instrument.Counter::count).sum();
             durationCount = registry.find("ateng.job.execution.duration").timers().stream()
                     .mapToLong(io.micrometer.core.instrument.Timer::count).sum();
-            if (enqueuedTotal >= 4.0 && claimedTotal >= 4.0 && completedTotal >= 4.0 && durationCount >= 4L) {
+            availableSlots = registry.get("ateng.job.worker.slots.available").gauge().value();
+            if (enqueuedTotal >= 4.0 && claimedTotal >= 4.0 && completedTotal >= 4.0
+                    && durationCount >= 4L && availableSlots > 0.0) {
                 return;
             }
             Thread.sleep(20);
@@ -356,6 +358,7 @@ class AtengJobSpringBootIntegrationTest {
         assertThat(claimedTotal).isGreaterThanOrEqualTo(4.0);
         assertThat(completedTotal).isGreaterThanOrEqualTo(4.0);
         assertThat(durationCount).isGreaterThanOrEqualTo(4L);
+        assertThat(availableSlots).isGreaterThan(0.0);
     }
 
     private List<ExecutionLogEntry> awaitLogs(JobClient client, String executionId) throws InterruptedException {

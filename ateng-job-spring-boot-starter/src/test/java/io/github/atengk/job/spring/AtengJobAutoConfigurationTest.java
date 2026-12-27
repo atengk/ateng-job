@@ -1,14 +1,19 @@
 package io.github.atengk.job.spring;
 
+import io.github.atengk.job.admin.web.AdminDefinitionController;
+import io.github.atengk.job.admin.web.AdminExecutionController;
+import io.github.atengk.job.admin.web.AdminSystemController;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.spi.JobObservationListener;
 import io.github.atengk.job.engine.JobEngine;
+import io.github.atengk.job.spring.autoconfigure.AtengJobAdminWebAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobConsoleAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobConsoleRoleMarker;
 import io.github.atengk.job.spring.autoconfigure.AtengJobLogbackMdcAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerTracingAutoConfiguration;
+import io.github.atengk.job.spring.autoconfigure.AtengJobSecurityBridgeAutoConfiguration;
 import io.github.atengk.job.spring.logging.AtengJobLogbackMdcBridge;
 import io.github.atengk.job.spring.observability.MicrometerJobObservationListener;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -18,8 +23,11 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.UUID;
@@ -192,5 +200,73 @@ class AtengJobAutoConfigurationTest {
     private static boolean hasThreadWithPrefix(String prefix) {
         return Thread.getAllStackTraces().keySet().stream()
                 .anyMatch(t -> t.isAlive() && t.getName().startsWith(prefix));
+    }
+
+    @Test
+    void mountsAdminWebControllersOnlyWhenConsoleEnabledAndIsolatesMissingSecurity() {
+        WebApplicationContextRunner webRunner = new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        DataSourceAutoConfiguration.class,
+                        DataSourceTransactionManagerAutoConfiguration.class,
+                        JacksonAutoConfiguration.class,
+                        DispatcherServletAutoConfiguration.class,
+                        WebMvcAutoConfiguration.class,
+                        AtengJobAutoConfiguration.class,
+                        AtengJobConsoleAutoConfiguration.class,
+                        AtengJobSecurityBridgeAutoConfiguration.class,
+                        AtengJobAdminWebAutoConfiguration.class
+                ));
+
+        // 1. 控制台开启 + 缺失 spring-security-core 时正常装配控制面端点且零报错
+        webRunner.withClassLoader(new FilteredClassLoader("org.springframework.security."))
+                .withPropertyValues(
+                        "spring.datasource.url=" + uniqueH2Url(),
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.console.enabled=true",
+                        "ateng.job.console.auth.spring-security.enabled=true",
+                        "ateng.job.retention.enabled=false")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(AdminSystemController.class);
+                    assertThat(ctx).hasSingleBean(AdminDefinitionController.class);
+                    assertThat(ctx).hasSingleBean(AdminExecutionController.class);
+                    assertThat(ctx).hasBean("atengJobConsoleSecurityFilterRegistration");
+                });
+
+        // 2. console.enabled=false 时绝不挂载控制面控制器与安全过滤器
+        webRunner.withPropertyValues(
+                        "spring.datasource.url=" + uniqueH2Url(),
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.console.enabled=false",
+                        "ateng.job.retention.enabled=false")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).doesNotHaveBean(AdminSystemController.class);
+                    assertThat(ctx).doesNotHaveBean(AdminDefinitionController.class);
+                    assertThat(ctx).doesNotHaveBean(AdminExecutionController.class);
+                    assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
+                });
+
+        // 3. 非 Web 宿主缺失 spring-webmvc 与 jakarta.servlet 时零报错启动且不挂载 Web 控制器
+        baseRunner.withConfiguration(AutoConfigurations.of(
+                        AtengJobSecurityBridgeAutoConfiguration.class,
+                        AtengJobAdminWebAutoConfiguration.class))
+                .withClassLoader(new FilteredClassLoader("org.springframework.web.servlet.", "jakarta.servlet."))
+                .withPropertyValues(
+                        "spring.datasource.url=" + uniqueH2Url(),
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.console.enabled=true",
+                        "ateng.job.retention.enabled=false")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(JobEngine.class);
+                    assertThat(ctx).doesNotHaveBean(AdminSystemController.class);
+                    assertThat(ctx).doesNotHaveBean(AdminDefinitionController.class);
+                    assertThat(ctx).doesNotHaveBean(AdminExecutionController.class);
+                    assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
+                });
     }
 }

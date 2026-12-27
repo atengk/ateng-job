@@ -588,6 +588,55 @@ public final class JobEngine implements AutoCloseable {
     }
 
     /**
+     * 获取引擎当前使用的分布式时钟 SPI。
+     */
+    public Clock clock() {
+        return clock;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link JobDefinitionStore} 存储 SPI。
+     */
+    public JobDefinitionStore definitionStore() {
+        return definitionStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link JobExecutionStore} 存储 SPI。
+     */
+    public JobExecutionStore executionStore() {
+        return executionStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link WorkerNodeStore} 存储 SPI。
+     */
+    public WorkerNodeStore workerNodeStore() {
+        return workerNodeStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link JobJsonCodec} 编解码 SPI。
+     */
+    public JobJsonCodec jsonCodec() {
+        return jsonCodec;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link JobSchemaGenerator} Schema 推导 SPI。
+     */
+    public JobSchemaGenerator schemaGenerator() {
+        return schemaGenerator;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link ScheduleWakeupNotifier} 触发唤醒 SPI。
+     */
+    public ScheduleWakeupNotifier wakeupNotifier() {
+        return wakeupNotifier;
+    }
+
+    /**
      * 判断当前工作执行器是否实际运行在 JDK 虚拟线程模式。
      *
      * @return 已激活虚拟线程返回 {@code true}

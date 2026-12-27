@@ -1,10 +1,14 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.Collection;
+import java.util.List;
 
 /**
  * JDBC 存储层内部共享的事务恢复、可空参数绑定与列读取辅助方法。
@@ -78,5 +82,80 @@ public final class JdbcSupport {
         } catch (SQLException ignored) {
             // 连接已不可用时不再覆盖主流程异常
         }
+    }
+
+    /**
+     * 按方言占位符顺序绑定分页参数 {@code limit} 与 {@code offset}。
+     *
+     * @param ps         预编译语句
+     * @param startIndex 起始 1-based 参数位置
+     * @param dialect    数据库方言
+     * @param limit      单页返回上限
+     * @param offset     跳过行数
+     * @return 下一个可用参数位置
+     * @throws SQLException 绑定失败时抛出
+     */
+    public static int bindPageParams(PreparedStatement ps,
+                                     int startIndex,
+                                     SqlDialect dialect,
+                                     int limit,
+                                     long offset) throws SQLException {
+        if (dialect.isLimitBeforeOffset()) {
+            ps.setInt(startIndex, limit);
+            ps.setLong(startIndex + 1, offset);
+        } else {
+            ps.setLong(startIndex, offset);
+            ps.setInt(startIndex + 1, limit);
+        }
+        return startIndex + 2;
+    }
+
+    /**
+     * 向 {@code WHERE} 子句追加参数化 {@code column IN (?, ?, ...)} 过滤片段。
+     *
+     * @param sql    SQL 构建器
+     * @param column 列名（由内部常量传入）
+     * @param values 过滤值集合
+     * @param params 绑定参数列表
+     */
+    public static void appendInClause(StringBuilder sql,
+                                      String column,
+                                      Collection<String> values,
+                                      List<Object> params) {
+        sql.append(" AND ").append(column).append(" IN (");
+        boolean first = true;
+        for (String value : values) {
+            if (!first) {
+                sql.append(", ");
+            }
+            sql.append('?');
+            params.add(value);
+            first = false;
+        }
+        sql.append(')');
+    }
+
+    /**
+     * 将参数列表按顺序绑定至 {@link PreparedStatement}（支持 {@link String}、{@link Integer}、{@link Long}）。
+     *
+     * @param ps     预编译语句
+     * @param params 参数列表
+     * @return 下一个可用 1-based 参数位置
+     * @throws SQLException 绑定失败时抛出
+     */
+    public static int bindParams(PreparedStatement ps, List<Object> params) throws SQLException {
+        int index = 1;
+        for (Object param : params) {
+            if (param instanceof String str) {
+                ps.setString(index++, str);
+            } else if (param instanceof Integer num) {
+                ps.setInt(index++, num);
+            } else if (param instanceof Long num) {
+                ps.setLong(index++, num);
+            } else {
+                ps.setObject(index++, param);
+            }
+        }
+        return index;
     }
 }

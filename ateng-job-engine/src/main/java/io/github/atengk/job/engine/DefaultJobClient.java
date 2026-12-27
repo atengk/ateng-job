@@ -10,6 +10,7 @@ import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.spi.JobJsonCodec;
@@ -101,9 +102,14 @@ final class DefaultJobClient implements JobClient {
 
         long nowMs = clock.millis();
         long scheduledAt = resolveScheduledAt(request, nowMs);
-        String paramsSnapshot = request.params() != null
-                ? jsonCodec.toJson(request.params())
-                : definition.defaultParams();
+        String paramsSnapshot;
+        if (request.params() instanceof RawJson rawJson) {
+            paramsSnapshot = rawJson.json();
+        } else if (request.params() != null) {
+            paramsSnapshot = jsonCodec.toJson(request.params());
+        } else {
+            paramsSnapshot = definition.defaultParams();
+        }
         String traceParent = (request.traceParent() != null && !request.traceParent().isBlank())
                 ? request.traceParent()
                 : resolveTraceParentQuietly();
@@ -178,6 +184,14 @@ final class DefaultJobClient implements JobClient {
                 ? TenantScope.DEFAULT_ID
                 : tenantId;
         return executionStore.cancelByBizKey(effectiveTenantId, definitionKey, bizKey, clock.millis());
+    }
+
+    @Override
+    public CancelResult cancelById(String executionId) {
+        if (executionId == null || executionId.isBlank()) {
+            return CancelResult.NOT_FOUND;
+        }
+        return executionStore.cancelById(executionId, clock.millis());
     }
 
     private static long resolveScheduledAt(EnqueueRequest request, long nowMs) {
