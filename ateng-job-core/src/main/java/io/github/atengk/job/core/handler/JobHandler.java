@@ -7,6 +7,8 @@ import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.WorkerGroup;
 
+import java.lang.reflect.Type;
+
 /**
  * 可执行任务逻辑单元 {@code JobHandler}，代码本身作为唯一真源。
  *
@@ -32,6 +34,33 @@ public interface JobHandler<P> {
      * @return 入参类型；无参时返回 {@code Void.class}
      */
     Class<P> parameterType();
+
+    /**
+     * 声明保留泛型参数的完整入参类型（用于泛型 DTO 的 Schema 推导与反序列化）。
+     *
+     * @return 泛型类型；默认退化为 {@link #parameterType()}
+     */
+    default Type parameterGenericType() {
+        return parameterType();
+    }
+
+    /**
+     * 首次自动建档时写入 {@code JobDefinition.default_params} 的默认 JSON 入参快照，可为空。
+     *
+     * @return 默认参数 JSON 或 {@code null}
+     */
+    default String defaultParams() {
+        return null;
+    }
+
+    /**
+     * 首次自动建档时的初始启停状态（入库后严格遵循 DB-Wins，重启不覆盖）。
+     *
+     * @return 默认 {@code true}
+     */
+    default boolean enabled() {
+        return true;
+    }
 
     /**
      * 执行单次任务逻辑。

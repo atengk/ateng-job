@@ -33,7 +33,10 @@ import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.JobObservationListener;
+import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -91,6 +94,9 @@ public final class JobEngine implements AutoCloseable {
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
     private final JobJsonCodec jsonCodec;
+    private final JobSchemaGenerator schemaGenerator;
+    private final JobObservationListener observationListener;
+    private final TraceContextProvider traceContextProvider;
     private final TriggerScheduleCalculator scheduleCalculator;
     private final JobClient jobClient;
     private final String hostName;
@@ -132,6 +138,15 @@ public final class JobEngine implements AutoCloseable {
         JobLogStore logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
         this.jsonCodec = Objects.requireNonNull(builder.jsonCodec, "jsonCodec 不能为空");
+        this.schemaGenerator = builder.schemaGenerator != null
+                ? builder.schemaGenerator
+                : JobSchemaGenerator.reflectionFallback();
+        this.observationListener = builder.observationListener != null
+                ? builder.observationListener
+                : JobObservationListener.noop();
+        this.traceContextProvider = builder.traceContextProvider != null
+                ? builder.traceContextProvider
+                : TraceContextProvider.noop();
         this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
         this.concurrencySlots = new Semaphore(config.maxConcurrency());
         String[] localHost = resolveLocalHost();
@@ -149,7 +164,21 @@ public final class JobEngine implements AutoCloseable {
                 wakeupNotifier,
                 transactionHookRegistry,
                 workerNodeStore,
-                jsonCodec);
+                jsonCodec,
+                traceContextProvider,
+                observationListener);
+    }
+
+    /**
+     * 在引擎启动前注册一个 {@link JobHandler}（便于 Spring {@code SmartLifecycle} 等阶段避开循环依赖延迟扫描）。
+     *
+     * @param handler 待注册处理器
+     */
+    public void registerHandler(JobHandler<?> handler) {
+        if (started.get()) {
+            throw new IllegalStateException("JobEngine 已启动，不允许继续注册 JobHandler: " + handler.name());
+        }
+        handlerRegistry.register(handler);
     }
 
     public static Builder builder() {
@@ -165,8 +194,9 @@ public final class JobEngine implements AutoCloseable {
         }
         this.startedAtMs = clock.millis();
 
-        // 1. 首次发现本地 JobHandler 并以 DB-Wins 策略建档
+        // 1. 首次发现本地 JobHandler 并以 DB-Wins 策略建档；保留但告警数据库中未注册本地处理器的孤儿定义
         registerDefinitionsIfAbsent();
+        warnUnregisteredDefinitions();
 
         running.set(true);
 
@@ -305,6 +335,7 @@ public final class JobEngine implements AutoCloseable {
         for (ExecutionEvent event : result.terminalEvents()) {
             emitEvent(event);
         }
+        notifyLeaseSweepQuietly(result.recoveredCount(), result.failedCount(), result.cancelledCount());
         return result.recoveredCount() + result.failedCount() + result.cancelledCount();
     }
 
@@ -460,7 +491,91 @@ public final class JobEngine implements AutoCloseable {
                         definition.definitionKey(), definition.tenantId(), e);
             }
         }
+        notifyScheduleScanQuietly(advancedCount);
         return advancedCount;
+    }
+
+    /**
+     * 获取当前引擎只读配置对象。
+     *
+     * @return 引擎配置
+     */
+    public JobEngineConfig config() {
+        return config;
+    }
+
+    /**
+     * 获取当前引擎关联的 {@link JobHandlerRegistry}。
+     *
+     * @return 处理器注册表
+     */
+    public JobHandlerRegistry handlerRegistry() {
+        return handlerRegistry;
+    }
+
+    /**
+     * 返回当前节点正在执行的活跃任务数（供健康探针与 Micrometer Gauge 读取）。
+     *
+     * @return 在途执行数
+     */
+    public int activeExecutionCount() {
+        return inFlightExecutions.size();
+    }
+
+    /**
+     * 返回当前剩余可用并发槽位许可数。
+     *
+     * @return 可用许可数
+     */
+    public int availableConcurrencySlots() {
+        return concurrencySlots.availablePermits();
+    }
+
+    /**
+     * 返回当前节点配置的最大并发执行槽位上限。
+     *
+     * @return 最大并发数
+     */
+    public int maxConcurrency() {
+        return config.maxConcurrency();
+    }
+
+    /**
+     * 返回引擎是否处于运行态。
+     *
+     * @return 已启动且尚未关闭时返回 {@code true}
+     */
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    /**
+     * 找出数据库中属于当前节点 {@code workerGroup} 但未注册本地 {@link JobHandler} 的定义（DB-Wins 孤儿定义保护）。
+     *
+     * @return 当前工作组下未注册处理器定义列表
+     */
+    public List<JobDefinition> findUnregisteredDefinitions() {
+        return findUnregisteredDefinitions(config.workerGroup());
+    }
+
+    /**
+     * 找出数据库中指定 {@code workerGroup} 下未在当前节点注册本地 {@link JobHandler} 的定义。
+     *
+     * @param workerGroup 目标工作组名称；为 {@code null} 或空白时核对全部工作组
+     * @return 未注册处理器定义列表
+     */
+    public List<JobDefinition> findUnregisteredDefinitions(String workerGroup) {
+        List<JobDefinition> unregistered = new ArrayList<>();
+        boolean filterByGroup = workerGroup != null && !workerGroup.isBlank();
+        for (JobDefinition definition : definitionStore.findAll()) {
+            if (filterByGroup && !workerGroup.equals(definition.workerGroup())) {
+                continue;
+            }
+            if (handlerRegistry.find(definition.handlerName()).isEmpty()) {
+                unregistered.add(definition);
+            }
+        }
+        return unregistered;
     }
 
     /**
@@ -526,6 +641,7 @@ public final class JobEngine implements AutoCloseable {
         for (JobHandler<?> handler : handlerRegistry.all()) {
             Long initialNextFireAt = scheduleCalculator.computeInitialNextFireAt(
                     handler.triggerType(), handler.triggerConfig(), nowMs);
+            String paramsSchema = generateSchemaQuietly(handler);
             JobDefinition definition = new JobDefinition(
                     idGenerator.generate(),
                     handler.tenantId(),
@@ -536,8 +652,8 @@ public final class JobEngine implements AutoCloseable {
                     handler.description(),
                     handler.triggerType(),
                     handler.triggerConfig(),
-                    null,
-                    null,
+                    handler.defaultParams(),
+                    paramsSchema,
                     handler.overlappingPolicy(),
                     handler.misfirePolicy(),
                     handler.misfireThresholdMs(),
@@ -548,7 +664,7 @@ public final class JobEngine implements AutoCloseable {
                     handler.retryBackoffMs(),
                     handler.failoverMaxRetries(),
                     handler.timeoutMs(),
-                    true,
+                    handler.enabled(),
                     initialNextFireAt,
                     null,
                     0,
@@ -845,6 +961,9 @@ public final class JobEngine implements AutoCloseable {
                 long leaseUntilMs = nowMs + config.leaseDuration().toMillis();
                 List<ClaimedExecution> claimed = executionTransport.claimBatch(
                         config.nodeId(), group, handlerNames, nowMs, leaseUntilMs, permits);
+                if (!claimed.isEmpty()) {
+                    notifyClaimedQuietly(group, claimed.size());
+                }
                 for (ClaimedExecution execution : claimed) {
                     usedPermits++;
                     totalClaimed++;
@@ -928,6 +1047,7 @@ public final class JobEngine implements AutoCloseable {
 
         JobResult result;
         boolean retryable = false;
+        JobObservationListener.ExecutionScope scope = openObservationScopeQuietly(context);
         try {
             JobHandler<?> handler = handlerRegistry.find(execution.handlerName())
                     .orElseThrow(() -> new IllegalStateException("本地未找到已注册的 JobHandler: " + execution.handlerName()));
@@ -951,6 +1071,7 @@ public final class JobEngine implements AutoCloseable {
             result = JobResult.failed("HANDLER_EXCEPTION", safeMessage(ex), stackTraceOf(ex));
             retryable = !isFatalException(ex);
         } finally {
+            closeObservationScopeQuietly(scope);
             inFlight.unbindWorkerThreadAndClearInterrupt();
             inFlight.finishedLatch.countDown();
             inFlight.logBuffer.flush();
@@ -1001,6 +1122,7 @@ public final class JobEngine implements AutoCloseable {
                         result.errorStack()
                 ));
                 if (rescheduled) {
+                    notifyRetriedQuietly(execution);
                     wakeupNotifier.notifyDue(execution.workerGroup());
                 } else if (!inFlight.leaseLost.get()) {
                     // 若仍持有租约但 retry 被 cancel_requested=0 拒绝，直接按协作取消收口（失权场景会被 complete Fencing 拦截）
@@ -1044,6 +1166,7 @@ public final class JobEngine implements AutoCloseable {
             for (ExecutionEvent followUp : result.followUpEvents()) {
                 emitEvent(followUp);
             }
+            notifyCompletedQuietly(execution, JobExecutionStatus.SUCCEEDED, finishedAt);
             wakeupNotifier.notifyDue(execution.workerGroup());
         }
     }
@@ -1081,6 +1204,7 @@ public final class JobEngine implements AutoCloseable {
             for (ExecutionEvent followUp : result.followUpEvents()) {
                 emitEvent(followUp);
             }
+            notifyCompletedQuietly(execution, JobExecutionStatus.FAILED, finishedAt);
             wakeupNotifier.notifyDue(execution.workerGroup());
         }
     }
@@ -1117,6 +1241,7 @@ public final class JobEngine implements AutoCloseable {
             for (ExecutionEvent followUp : result.followUpEvents()) {
                 emitEvent(followUp);
             }
+            notifyCompletedQuietly(execution, JobExecutionStatus.CANCELLED, finishedAt);
             wakeupNotifier.notifyDue(execution.workerGroup());
         }
     }
@@ -1241,11 +1366,107 @@ public final class JobEngine implements AutoCloseable {
 
     @SuppressWarnings("unchecked")
     private <P> JobResult invokeHandler(JobHandler<P> handler, JobContext context, String paramsSnapshot) throws Exception {
-        Class<P> paramType = handler.parameterType();
-        P params = (paramType == null || paramType == Void.class)
-                ? null
-                : jsonCodec.fromJson(paramsSnapshot, paramType);
+        java.lang.reflect.Type genericType = handler.parameterGenericType();
+        Class<P> rawType = handler.parameterType();
+        P params;
+        if (rawType == null || rawType == Void.class || rawType == void.class) {
+            params = null;
+        } else if (genericType != null && !genericType.equals(rawType)) {
+            params = (P) jsonCodec.fromJson(paramsSnapshot, genericType);
+        } else {
+            params = jsonCodec.fromJson(paramsSnapshot, rawType);
+        }
         return handler.execute(context, params);
+    }
+
+    private String generateSchemaQuietly(JobHandler<?> handler) {
+        java.lang.reflect.Type genericType = handler.parameterGenericType();
+        if (genericType == null || genericType == Void.class || genericType == void.class) {
+            return null;
+        }
+        try {
+            return schemaGenerator.generateSchema(genericType);
+        } catch (Exception e) {
+            log.warn("生成 JobHandler 入参 JSON Schema 失败，已降级为空: handler={}", handler.name(), e);
+            return null;
+        }
+    }
+
+    private void warnUnregisteredDefinitions() {
+        // 仅在启用 Worker 角色时按本节点工作组检查，避免纯调度/纯控制台或多工作组节点产生假阳性告警
+        if (!config.workerEnabled()) {
+            return;
+        }
+        try {
+            List<JobDefinition> unregistered = findUnregisteredDefinitions(config.workerGroup());
+            for (JobDefinition definition : unregistered) {
+                log.warn("ateng-job 检测到当前工作组数据库中存在未注册本地处理器的 JobDefinition（已保留不删除）: workerGroup={}, tenantId={}, definitionKey={}, handlerName={}",
+                        definition.workerGroup(), definition.tenantId(), definition.definitionKey(), definition.handlerName());
+            }
+        } catch (Exception e) {
+            log.warn("检测未注册 JobDefinition 失败，已忽略", e);
+        }
+    }
+
+    private JobObservationListener.ExecutionScope openObservationScopeQuietly(JobContext context) {
+        try {
+            JobObservationListener.ExecutionScope scope = observationListener.beforeExecute(context);
+            return scope != null ? scope : JobObservationListener.ExecutionScope.NOOP;
+        } catch (Exception e) {
+            log.warn("观测监听器 beforeExecute 回调异常: executionId={}", context.executionId(), e);
+            return JobObservationListener.ExecutionScope.NOOP;
+        }
+    }
+
+    private static void closeObservationScopeQuietly(JobObservationListener.ExecutionScope scope) {
+        try {
+            scope.close();
+        } catch (Exception e) {
+            log.warn("关闭观测作用域异常", e);
+        }
+    }
+
+    private void notifyClaimedQuietly(String workerGroup, int count) {
+        try {
+            observationListener.onClaimed(workerGroup, count);
+        } catch (Exception e) {
+            log.warn("观测监听器 onClaimed 回调异常: workerGroup={}", workerGroup, e);
+        }
+    }
+
+    private void notifyCompletedQuietly(ClaimedExecution execution, JobExecutionStatus status, long finishedAt) {
+        try {
+            long durationMs = Math.max(0L, finishedAt - execution.startedAt());
+            observationListener.onCompleted(
+                    execution.tenantId(), execution.definitionKey(), execution.workerGroup(), status, durationMs);
+        } catch (Exception e) {
+            log.warn("观测监听器 onCompleted 回调异常: executionId={}", execution.id(), e);
+        }
+    }
+
+    private void notifyRetriedQuietly(ClaimedExecution execution) {
+        try {
+            observationListener.onRetried(
+                    execution.tenantId(), execution.definitionKey(), execution.workerGroup());
+        } catch (Exception e) {
+            log.warn("观测监听器 onRetried 回调异常: executionId={}", execution.id(), e);
+        }
+    }
+
+    private void notifyScheduleScanQuietly(int advancedCount) {
+        try {
+            observationListener.onScheduleScan(advancedCount);
+        } catch (Exception e) {
+            log.warn("观测监听器 onScheduleScan 回调异常", e);
+        }
+    }
+
+    private void notifyLeaseSweepQuietly(int recovered, int failed, int cancelled) {
+        try {
+            observationListener.onLeaseSweep(recovered, failed, cancelled);
+        } catch (Exception e) {
+            log.warn("观测监听器 onLeaseSweep 回调异常", e);
+        }
     }
 
     private boolean flushLogsQuietly(List<ExecutionLogEntry> entries) {
@@ -1338,6 +1559,9 @@ public final class JobEngine implements AutoCloseable {
         private JobLogStore logStore;
         private ExecutionEventSink eventSink;
         private JobJsonCodec jsonCodec;
+        private JobSchemaGenerator schemaGenerator;
+        private JobObservationListener observationListener;
+        private TraceContextProvider traceContextProvider;
 
         public Builder clock(Clock clock) {
             this.clock = clock;
@@ -1407,6 +1631,21 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder jsonCodec(JobJsonCodec jsonCodec) {
             this.jsonCodec = jsonCodec;
+            return this;
+        }
+
+        public Builder schemaGenerator(JobSchemaGenerator schemaGenerator) {
+            this.schemaGenerator = schemaGenerator;
+            return this;
+        }
+
+        public Builder observationListener(JobObservationListener observationListener) {
+            this.observationListener = observationListener;
+            return this;
+        }
+
+        public Builder traceContextProvider(TraceContextProvider traceContextProvider) {
+            this.traceContextProvider = traceContextProvider;
             return this;
         }
 

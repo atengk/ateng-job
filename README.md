@@ -33,7 +33,7 @@
 - **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，跨框架零依赖冲突融入任意三方管理后台；
 - **四大接缝渐进升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔跨库 HTTP Pull 独立中心（`ateng-job-server` Jar / Docker / Helm）、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志插件，以及集中式状态机驱动的动态切片与轻量 JSON DAG（`@xyflow/react`）编排——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
 
-> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**、**`JobLogStore` 结构化日志攒批与 50,000 行裁剪护栏/唤醒接缝**，以及 **双阶梯 8 库方言、全方言 DDL 导出与 Testcontainers 多库混沌验证**，持续按 Milestone `#1` 切片推进中。
+> 📌 **当前阶段**：已交付 **M1 多模块 Maven 骨架与依赖/许可证门禁**、**纯 Java 6 位 Cron 与 Active-Active 周期调度**、**`ONE_SHOT` 延迟与 `TransactionalEnqueue` 同事务入队/活跃 `bizKey` 管控**、**执行韧性闭环（`DatabaseSyncedClock`、租约自愈、退避重试、硬超时与 `WorkerNode` 心跳）**、**`OverlappingPolicy` 并发配额、三阶防风暴告警与低冲击 Retention 自动清理**、**`JobLogStore` 结构化日志攒批与 50,000 行裁剪护栏/唤醒接缝**、**双阶梯 8 库方言、全方言 DDL 导出与 Testcontainers 多库混沌验证**，以及 **Spring Boot 3.5 Starter、`@AtengJob` DB-Wins 自发现、`victools` 4.x Schema 与 30 秒 H2 快启示例**，持续按 Milestone `#1` 切片推进中。
 >
 > 🗺️ **查看完整演进规划（M1 / M2 / M3）**：请直接查阅 [**项目架构演进路线图 (docs/ROADMAP.md)**](./docs/ROADMAP.md) 或前往 [**GitHub Milestones**](https://github.com/atengk/ateng-job/milestones)。
 
@@ -391,6 +391,52 @@ new JdbcSchemaMigrator(provider, Clock.systemUTC(), migrationConfig).migrate();
 
 预期输出与落库形态：一等快路径在 PostgreSQL 14+ 走单语句 CTE `FOR UPDATE OF a SKIP LOCKED ... RETURNING` + `ON CONFLICT DO NOTHING`，在 MySQL 8.0+ / MariaDB 10.6+ 走短事务单表 `FOR UPDATE SKIP LOCKED` + `INSERT IGNORE`；降级路径在 DM8 / KingbaseES / Oracle / H2 / SQLite 走 ANSI SQL + 乐观锁 `version` CAS + `Savepoint`（SQLite 走 `ON CONFLICT DO NOTHING`）；导出的 8 套 SQL 文件均统一 UUIDv7、UTC 毫秒 `BIGINT`（Oracle `NUMBER(19)`）、布尔 `SMALLINT`（Oracle `NUMBER(5)`）与单列 `active_biz_key_hash` 唯一约束，且末尾附带 SHA-256 校验和一致的 `ateng_job_schema_version` 幂等入账语句。
 
+### 9. Spring Boot 3.5 Starter、`@AtengJob` DB-Wins 自发现与 30 秒 H2 快启示例
+
+> **场景痛点**：在 Spring Boot 3.5 业务宿主机内以最小侵入复用现有 `DataSource`、`@Transactional` 事务与 Jackson 2 `ObjectMapper`，自动推导强类型 DTO 参数表单 Schema、透传 W3C `trace_parent` 并按需桥接 `Micrometer` 指标与 Logback MDC 业务日志。
+
+最小 Maven 依赖与配置：
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-spring-boot-starter</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+```yaml
+ateng:
+  job:
+    schema:
+      auto-migrate: true        # 生产无 DDL 权限时置为 false 并配合 scripts/export-ddl.sh
+    scheduler:
+      enabled: true             # 三正交角色开关，可任意独立组合
+    worker:
+      enabled: true
+    console:
+      enabled: true
+    log:
+      mdc-bridge-enabled: false # 默认关闭零开销；开启后自动捕获业务 SLF4J 日志
+    metrics:
+      enabled: true             # 类路径含 Micrometer 时自动生效，移除时零报错启动
+```
+
+注解任务与同事务延迟入队（完整示例见 [samples/sample-embedded-quickstart](./samples/sample-embedded-quickstart/)）：
+
+```java
+@AtengJob(name = "order-timeout", description = "接收同事务延迟入队的关单任务", maxRetries = 1)
+public JobResult closeOrder(JobContext ctx, OrderTimeoutParam param) {
+    ctx.log().info("处理订单超时关单: orderId={}", param.orderId());
+    return JobResult.ok("closed:" + param.orderId());
+}
+
+// 一键体验 30 秒零依赖 H2 示例
+./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run
+```
+
+预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① 当前阶段 `console.enabled=true` 仅注册 `AtengJobConsoleRoleMarker` 角色标记（REST / SSE / SPA 控制台将在后续工单挂载）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
+
 ---
 
 ## 🛠️ 本地协作与开发规范
@@ -441,10 +487,12 @@ git config core.hooksPath .githooks
 ├── ateng-job-core/                 # [内核层] 纯 Java 17 领域模型、UUIDv7、四大插件接缝与 SPI
 ├── ateng-job-storage-jdbc/         # [内核层] 6 表 DDL、幂等迁移器、JDBC 日志与 DirectJdbcTransport
 ├── ateng-job-engine/               # [内核层] Pull 执行引擎、Semaphore 背压与虚拟线程兼容工厂
-├── ateng-job-admin-api/            # [适配层] REST / SSE 控制面骨架
+├── ateng-job-admin-api/            # [适配层] victools 4.x Schema 推导与 REST / SSE 控制面
 ├── ateng-job-ui/                   # [静态壳] 单 Jar 控制台静态资源壳（-Pbuild-ui 条件联编位）
-├── ateng-job-spring-boot-starter/  # [适配层] Spring Boot 3.5 WebMVC 嵌入式 Starter 骨架
+├── ateng-job-spring-boot-starter/  # [适配层] Spring Boot 3.5 WebMVC 嵌入式 Starter
 ├── ateng-job-server/               # [发行壳] 共享库多副本独立调度控制台服务端骨架
+├── samples/
+│   └── sample-embedded-quickstart/ # [示例] 30 秒零依赖 H2 嵌入式快速体验工程
 ├── docs/
 │   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
 │   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0008)
@@ -452,7 +500,9 @@ git config core.hooksPath .githooks
 │   └── research/                   # 4 份一手技术与架构调研档案
 ├── scripts/
 │   ├── commit.sh                   # Conventional Commits 规范化提交助手
-│   └── release.sh                  # 版本发版前置自检与防呆脚本
+│   ├── export-ddl.sh               # 全方言幂等 DDL 导出脚本
+│   ├── release.sh                  # 版本发版前置自检与防呆脚本
+│   └── verify-xinchuang.sh         # DM8 / KingbaseES / Oracle 四阶段验证剧本
 ├── mvnw / mvnw.cmd                 # 跨平台 Maven Wrapper 启动脚本
 ├── pom.xml                         # 多模块父 POM（含 Enforcer 依赖红线与许可证门禁）
 ├── .cliff.toml                     # git-cliff 变更日志提取配置

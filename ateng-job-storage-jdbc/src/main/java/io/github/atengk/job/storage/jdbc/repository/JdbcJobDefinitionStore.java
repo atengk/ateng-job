@@ -70,6 +70,33 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             WHERE tenant_id = ? AND definition_key = ?
             """;
 
+    private static final String SELECT_ALL_SQL = """
+            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
+                   trigger_type, trigger_config, default_params, params_schema,
+                   overlapping_policy, misfire_policy, misfire_threshold_ms,
+                   max_concurrency, max_queue_size, running_count,
+                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
+                   enabled, next_fire_at, last_fire_at,
+                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                   calendar_key, source, updated_by, version, created_at, updated_at
+            FROM ateng_job_definition
+            ORDER BY tenant_id ASC, definition_key ASC
+            """;
+
+    private static final String SELECT_ALL_BY_TENANT_SQL = """
+            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
+                   trigger_type, trigger_config, default_params, params_schema,
+                   overlapping_policy, misfire_policy, misfire_threshold_ms,
+                   max_concurrency, max_queue_size, running_count,
+                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
+                   enabled, next_fire_at, last_fire_at,
+                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                   calendar_key, source, updated_by, version, created_at, updated_at
+            FROM ateng_job_definition
+            WHERE tenant_id = ?
+            ORDER BY definition_key ASC
+            """;
+
     private static final String SELECT_DUE_BASE_SQL = """
             SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
                    trigger_type, trigger_config, default_params, params_schema,
@@ -387,6 +414,48 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     @Override
     public int reconcileRunningCounts() {
         return JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider, dialect);
+    }
+
+    @Override
+    public List<JobDefinition> findAll() {
+        List<JobDefinition> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_ALL_SQL);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(mapDefinition(rs));
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("查询全部 JobDefinition 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public List<JobDefinition> findAllByTenant(String tenantId) {
+        List<JobDefinition> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_ALL_BY_TENANT_SQL)) {
+                ps.setString(1, tenantId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(mapDefinition(rs));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("按租户查询 JobDefinition 失败: " + tenantId, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
     }
 
     private List<ExecutionEvent> cancelPreviousExecutions(Connection conn, String definitionId, long nowMs)

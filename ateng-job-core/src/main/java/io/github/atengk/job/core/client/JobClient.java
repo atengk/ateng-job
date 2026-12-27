@@ -127,4 +127,23 @@ public interface JobClient {
     default List<WorkerNodeInfo> listWorkerNodes() {
         return List.of();
     }
+
+    /**
+     * 按租户域列出全部 {@code JobDefinition}。
+     *
+     * @param tenantId 租户隔离域标识
+     * @return 定义列表
+     */
+    default List<JobDefinition> listDefinitions(String tenantId) {
+        return List.of();
+    }
+
+    /**
+     * 列出全库全部 {@code JobDefinition}。
+     *
+     * @return 定义列表
+     */
+    default List<JobDefinition> listAllDefinitions() {
+        return List.of();
+    }
 }

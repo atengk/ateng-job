@@ -1,0 +1,318 @@
+package io.github.atengk.job.spring.autoconfigure;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
+import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.clock.DatabaseSyncedClock;
+import io.github.atengk.job.core.spi.CompositeJobObservationListener;
+import io.github.atengk.job.core.spi.ConnectionProvider;
+import io.github.atengk.job.core.spi.ExecutionEventSink;
+import io.github.atengk.job.core.spi.ExecutionTransport;
+import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.JobObservationListener;
+import io.github.atengk.job.core.spi.JobSchemaGenerator;
+import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.TraceContextProvider;
+import io.github.atengk.job.core.store.JobDefinitionStore;
+import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.core.store.RetentionStore;
+import io.github.atengk.job.core.store.WorkerNodeStore;
+import io.github.atengk.job.engine.JobEngine;
+import io.github.atengk.job.engine.JobEngineConfig;
+import io.github.atengk.job.spring.handler.AtengJobHandlerRegistrar;
+import io.github.atengk.job.spring.json.JacksonJobJsonCodec;
+import io.github.atengk.job.spring.observability.W3cTraceContextSupport;
+import io.github.atengk.job.spring.tx.SpringDataSourceConnectionProvider;
+import io.github.atengk.job.storage.jdbc.clock.JdbcDatabaseTimeSource;
+import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
+import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
+import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
+import io.github.atengk.job.storage.jdbc.wakeup.PostgresListenWakeupNotifier;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
+
+import javax.sql.DataSource;
+import java.time.Clock;
+import java.util.List;
+
+/**
+ * {@code ateng-job} Spring Boot 3.5 嵌入式核心自动装配类。
+ *
+ * <p>复用宿主 {@link DataSource}、Spring {@code @Transactional} 连接与 Jackson 2 {@link ObjectMapper}，
+ * 装配 {@code victools} Draft 2020-12 Schema 推导器、四大插件接缝默认实现与三正交角色开关。
+ * 所有 {@code Micrometer} / {@code Logback} 软依赖严格隔离在各自独立的自动配置类中。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
+        "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
+})
+@ConditionalOnBean(DataSource.class)
+@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@EnableConfigurationProperties(AtengJobProperties.class)
+public class AtengJobAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectionProvider atengJobConnectionProvider(DataSource dataSource) {
+        return new SpringDataSourceConnectionProvider(dataSource);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SqlDialect atengJobSqlDialect(ConnectionProvider connectionProvider) {
+        return DialectDetector.detect(connectionProvider);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SchemaMigrationConfig atengJobSchemaMigrationConfig(AtengJobProperties properties) {
+        return new SchemaMigrationConfig(properties.getSchema().isAutoMigrate());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JdbcSchemaMigrator atengJobSchemaMigrator(ConnectionProvider connectionProvider,
+                                                     SqlDialect sqlDialect,
+                                                     Clock clock,
+                                                     SchemaMigrationConfig migrationConfig) {
+        return new JdbcSchemaMigrator(connectionProvider, sqlDialect, clock, migrationConfig);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobJsonCodec atengJobJsonCodec(ObjectProvider<ObjectMapper> objectMapperProvider) {
+        ObjectMapper mapper = objectMapperProvider.getIfAvailable(() -> new ObjectMapper().findAndRegisterModules());
+        return new JacksonJobJsonCodec(mapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobSchemaGenerator atengJobSchemaGenerator(ObjectProvider<ObjectMapper> objectMapperProvider) {
+        ObjectMapper mapper = objectMapperProvider.getIfAvailable(() -> new ObjectMapper().findAndRegisterModules());
+        return new VictoolsJobSchemaGenerator(mapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public Clock atengJobClock(ConnectionProvider connectionProvider,
+                              SqlDialect sqlDialect,
+                              AtengJobProperties properties) {
+        if (!properties.getClock().isDbSynced()) {
+            return Clock.systemUTC();
+        }
+        return DatabaseSyncedClock.builder(new JdbcDatabaseTimeSource(connectionProvider, sqlDialect))
+                .syncInterval(properties.getClock().getRefreshInterval())
+                .maxJumpThreshold(properties.getClock().getMaxJumpThreshold())
+                .build();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobDefinitionStore atengJobDefinitionStore(ConnectionProvider connectionProvider,
+                                                      SqlDialect sqlDialect,
+                                                      JobJsonCodec jsonCodec) {
+        return new JdbcJobDefinitionStore(connectionProvider, sqlDialect, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobExecutionStore atengJobExecutionStore(ConnectionProvider connectionProvider,
+                                                    SqlDialect sqlDialect,
+                                                    JobJsonCodec jsonCodec) {
+        return new JdbcJobExecutionStore(connectionProvider, sqlDialect, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobLogStore atengJobLogStore(ConnectionProvider connectionProvider,
+                                        SqlDialect sqlDialect,
+                                        AtengJobProperties properties) {
+        return new JdbcJobLogStore(connectionProvider, sqlDialect, properties.getLog().getMaxLinesPerExecution());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public WorkerNodeStore atengJobWorkerNodeStore(ConnectionProvider connectionProvider,
+                                                   JobJsonCodec jsonCodec) {
+        return new JdbcWorkerNodeStore(connectionProvider, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RetentionStore atengJobRetentionStore(ConnectionProvider connectionProvider,
+                                                 SqlDialect sqlDialect) {
+        return new JdbcRetentionStore(connectionProvider, sqlDialect);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ExecutionTransport atengJobExecutionTransport(ConnectionProvider connectionProvider,
+                                                         SqlDialect sqlDialect,
+                                                         JobLogStore logStore,
+                                                         JobJsonCodec jsonCodec) {
+        return new DirectJdbcTransport(connectionProvider, sqlDialect, logStore, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ScheduleWakeupNotifier atengJobScheduleWakeupNotifier(DataSource dataSource,
+                                                                 SqlDialect sqlDialect,
+                                                                 AtengJobProperties properties) {
+        if (properties.getWakeup().isPostgresListenEnabled() && "postgresql".equals(sqlDialect.name())) {
+            return PostgresListenWakeupNotifier.builder(dataSource)
+                    .channel(properties.getWakeup().getPostgresChannel())
+                    .build();
+        }
+        return new InMemoryScheduleWakeupNotifier();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ExecutionEventSink atengJobExecutionEventSink() {
+        return ExecutionEventSink.noop();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public TraceContextProvider atengJobTraceContextProvider() {
+        return W3cTraceContextSupport::extractFromMdc;
+    }
+
+    /**
+     * 独立于 {@code Micrometer} 的轻量 W3C {@code trace_parent} 执行线程 MDC 透传监听器，
+     * 确保类路径移除 {@code micrometer-core} 或关闭指标时仍能恢复跨线程追踪上下文。
+     */
+    @Bean
+    @ConditionalOnMissingBean(name = "atengJobTraceMdcObservationListener")
+    public JobObservationListener atengJobTraceMdcObservationListener() {
+        return new JobObservationListener() {
+            @Override
+            public ExecutionScope beforeExecute(io.github.atengk.job.core.handler.JobContext context) {
+                return W3cTraceContextSupport.bindMdc(context.traceParent());
+            }
+        };
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobEngineConfig atengJobEngineConfig(AtengJobProperties properties) {
+        AtengJobProperties.Scheduler sched = properties.getScheduler();
+        AtengJobProperties.Worker worker = properties.getWorker();
+        AtengJobProperties.Retention ret = properties.getRetention();
+        AtengJobProperties.Log logProps = properties.getLog();
+        JobEngineConfig.Builder builder = JobEngineConfig.builder()
+                .nodeId(properties.getNodeId())
+                .workerGroup(properties.getWorkerGroup())
+                .schedulerEnabled(sched.isEnabled())
+                .workerEnabled(worker.isEnabled())
+                .consoleEnabled(properties.getConsole().isEnabled())
+                .schedulerScanInterval(sched.getScanInterval())
+                .schedulerBatchSize(sched.getBatchSize())
+                .leaseSweepInterval(sched.getLeaseSweepInterval())
+                .leaseSweepBatchSize(sched.getLeaseSweepBatchSize())
+                .workerOfflineThreshold(sched.getWorkerOfflineThreshold())
+                .maxConcurrency(worker.getMaxConcurrency())
+                .claimBatchSize(worker.getClaimBatchSize())
+                .leaseDuration(worker.getLeaseDuration())
+                .heartbeatInterval(worker.getHeartbeatInterval())
+                .timeoutGracePeriod(worker.getTimeoutGracePeriod())
+                .pollMinBackoff(worker.getPollMinBackoff())
+                .pollMaxBackoff(worker.getPollMaxBackoff())
+                .shutdownTimeout(worker.getShutdownTimeout())
+                .virtualThreads(properties.isVirtualThreads())
+                .retentionEnabled(ret.isEnabled())
+                .retentionInterval(ret.getInterval())
+                .executionRetention(ret.getExecutionRetention())
+                .logRetention(ret.getLogRetention())
+                .offlineNodeRetention(ret.getOfflineNodeRetention())
+                .retentionBatchSize(ret.getBatchSize())
+                .retentionBatchPause(ret.getBatchPause())
+                .logBatchSize(logProps.getBatchSize())
+                .logFlushInterval(logProps.getFlushInterval())
+                .logMaxLinesPerExecution(logProps.getMaxLinesPerExecution());
+        if (!worker.getFatalExceptions().isEmpty()) {
+            builder.fatalExceptions(worker.getFatalExceptions());
+        }
+        return builder.build();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobEngine atengJobEngine(Clock clock,
+                                    JobEngineConfig config,
+                                    ConnectionProvider connectionProvider,
+                                    JobDefinitionStore definitionStore,
+                                    JobExecutionStore executionStore,
+                                    WorkerNodeStore workerNodeStore,
+                                    RetentionStore retentionStore,
+                                    ExecutionTransport executionTransport,
+                                    ScheduleWakeupNotifier wakeupNotifier,
+                                    JobLogStore logStore,
+                                    ExecutionEventSink eventSink,
+                                    JobJsonCodec jsonCodec,
+                                    JobSchemaGenerator schemaGenerator,
+                                    TraceContextProvider traceContextProvider,
+                                    ObjectProvider<JobObservationListener> observationListeners) {
+        List<JobObservationListener> listeners = observationListeners.orderedStream().toList();
+        return JobEngine.builder()
+                .clock(clock)
+                .config(config)
+                .definitionStore(definitionStore)
+                .executionStore(executionStore)
+                .workerNodeStore(workerNodeStore)
+                .retentionStore(retentionStore)
+                .executionTransport(executionTransport)
+                .wakeupNotifier(wakeupNotifier)
+                .transactionHookRegistry(connectionProvider)
+                .logStore(logStore)
+                .eventSink(eventSink)
+                .jsonCodec(jsonCodec)
+                .schemaGenerator(schemaGenerator)
+                .traceContextProvider(traceContextProvider)
+                .observationListener(CompositeJobObservationListener.of(listeners))
+                .build();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JobClient atengJobClient(JobEngine jobEngine) {
+        return jobEngine.client();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AtengJobHandlerRegistrar atengJobHandlerRegistrar(ApplicationContext applicationContext,
+                                                             Environment environment,
+                                                             JobJsonCodec jsonCodec) {
+        return new AtengJobHandlerRegistrar(applicationContext, environment, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AtengJobLifecycle atengJobLifecycle(JdbcSchemaMigrator schemaMigrator,
+                                               AtengJobHandlerRegistrar handlerRegistrar,
+                                               JobEngine jobEngine,
+                                               Clock clock,
+                                               ScheduleWakeupNotifier wakeupNotifier) {
+        return new AtengJobLifecycle(schemaMigrator, handlerRegistrar, jobEngine, clock, wakeupNotifier);
+    }
+}
