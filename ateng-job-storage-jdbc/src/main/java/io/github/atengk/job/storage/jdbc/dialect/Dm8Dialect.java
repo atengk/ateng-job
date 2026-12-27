@@ -22,6 +22,16 @@ public final class Dm8Dialect implements SqlDialect {
     }
 
     @Override
+    public String pageClause() {
+        return "LIMIT ? OFFSET ?";
+    }
+
+    @Override
+    public boolean isLimitBeforeOffset() {
+        return true;
+    }
+
+    @Override
     public String currentTimestampSql() {
         return "SELECT SYS_EXTRACT_UTC(SYSTIMESTAMP) FROM DUAL";
     }

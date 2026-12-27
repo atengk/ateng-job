@@ -1,5 +1,7 @@
 package io.github.atengk.job.spring.autoconfigure;
 
+import io.github.atengk.job.admin.web.AdminPathHelper;
+
 /**
  * 控制台角色启用标记 Bean，仅在 {@code ateng.job.console.enabled=true} 时注册。
  *
@@ -11,4 +13,8 @@ package io.github.atengk.job.spring.autoconfigure;
  * @since 2026-12-27
  */
 public record AtengJobConsoleRoleMarker(String basePath) {
+
+    public AtengJobConsoleRoleMarker {
+        basePath = AdminPathHelper.normalizeBasePath(basePath);
+    }
 }

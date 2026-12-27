@@ -1,8 +1,10 @@
 package io.github.atengk.job.core.store;
 
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
+import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.PageResult;
 
 import java.util.List;
 import java.util.Optional;
@@ -110,6 +112,88 @@ public interface JobDefinitionStore {
      * @return 定义列表
      */
     default List<JobDefinition> findAllByTenant(String tenantId) {
+        return List.of();
+    }
+
+    /**
+     * 按多维条件与可选 {@code allowedWorkerGroups} 数据域分页查询 {@code JobDefinition}。
+     *
+     * @param query 查询与分页参数
+     * @return 标准分页结果
+     */
+    default PageResult<JobDefinition> query(DefinitionQuery query) {
+        return PageResult.empty(query.page(), query.size());
+    }
+
+    /**
+     * 使用乐观锁版本更新受管 {@code JobDefinition} 的运行态配置，并记录操作人归因。
+     *
+     * @param updated         更新后的定义快照（需保留原 {@code id}/{@code tenantId}/{@code definitionKey}）
+     * @param expectedVersion 预期乐观锁版本
+     * @return 更新成功返回 {@code true}；记录不存在或版本冲突返回 {@code false}
+     */
+    default boolean update(JobDefinition updated, long expectedVersion) {
+        throw new UnsupportedOperationException("当前 JobDefinitionStore 未实现 update");
+    }
+
+    /**
+     * 原子切换 {@code JobDefinition} 启停状态并同步更新 {@code next_fire_at} 与 {@code updated_by}。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @param enabled       目标启停状态
+     * @param nextFireAt    启用后重算的下次触发时刻（停用时传 {@code null}）
+     * @param updatedBy     操作人标识
+     * @param updatedAt     更新 UTC 毫秒时间戳
+     * @return 更新成功返回 {@code true}；定义不存在返回 {@code false}
+     */
+    default boolean setEnabled(String tenantId,
+                               String definitionKey,
+                               boolean enabled,
+                               Long nextFireAt,
+                               String updatedBy,
+                               long updatedAt) {
+        throw new UnsupportedOperationException("当前 JobDefinitionStore 未实现 setEnabled");
+    }
+
+    /**
+     * 统计指定定义在活跃热表中的 {@code PENDING}/{@code RUNNING} 执行实例数量。
+     *
+     * @param definitionId 定义 ID
+     * @return 活跃执行实例数
+     */
+    default long countActiveExecutions(String definitionId) {
+        return 0L;
+    }
+
+    /**
+     * 按租户域与定义键删除 {@code JobDefinition}（调用方应先校验无活跃执行实例）。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @return 删除成功返回 {@code true}；不存在返回 {@code false}
+     */
+    default boolean deleteByKey(String tenantId, String definitionKey) {
+        throw new UnsupportedOperationException("当前 JobDefinitionStore 未实现 deleteByKey");
+    }
+
+    /**
+     * 单条 SQL 原子校验无活跃执行实例并删除 {@code JobDefinition}，避免检查与删除间的 TOCTOU 竞态。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @return 成功删除返回 {@code true}；记录不存在或仍存在活跃执行实例返回 {@code false}
+     */
+    default boolean deleteByKeyIfNoActive(String tenantId, String definitionKey) {
+        throw new UnsupportedOperationException("当前 JobDefinitionStore 未实现 deleteByKeyIfNoActive");
+    }
+
+    /**
+     * 查询定义表中已存在的全部去重租户标识列表（升序）。
+     *
+     * @return 租户标识列表
+     */
+    default List<String> findDistinctTenants() {
         return List.of();
     }
 }

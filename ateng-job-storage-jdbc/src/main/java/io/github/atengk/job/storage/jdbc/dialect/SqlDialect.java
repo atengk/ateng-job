@@ -116,6 +116,24 @@ public interface SqlDialect {
     }
 
     /**
+     * 返回双占位符标准分页子句（用于 {@code LIMIT ? OFFSET ?} 或 ANSI {@code OFFSET ? ROWS FETCH NEXT ? ROWS ONLY}）。
+     *
+     * @return 分页 SQL 片段
+     */
+    default String pageClause() {
+        return "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
+    }
+
+    /**
+     * 指示 {@link #pageClause()} 的占位符绑定顺序是否为 {@code (limit, offset)}。
+     *
+     * @return {@code LIMIT ? OFFSET ?} 方言返回 {@code true}；ANSI {@code OFFSET ? ROWS FETCH NEXT ? ROWS ONLY} 返回 {@code false}
+     */
+    default boolean isLimitBeforeOffset() {
+        return false;
+    }
+
+    /**
      * 当前数据库是否支持标准行锁 {@code SELECT ... FOR UPDATE}。
      *
      * @return 支持返回 {@code true}；SQLite 等库级锁数据库返回 {@code false}

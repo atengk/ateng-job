@@ -20,6 +20,10 @@
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-core</artifactId>
     </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-engine</artifactId>
+    </dependency>
     <!-- 适配层引入 victools 4.x（Apache-2.0），隔离纯 Java 内核零第三方依赖 -->
     <dependency>
       <groupId>com.github.victools</groupId>
@@ -33,6 +37,22 @@
       <groupId>com.github.victools</groupId>
       <artifactId>jsonschema-module-jakarta-validation</artifactId>
     </dependency>
+    <!-- 全部按需软依赖（optional），隔离非 Web 或无 Security 宿主 -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-webmvc</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>jakarta.servlet</groupId>
+      <artifactId>jakarta.servlet-api</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-core</artifactId>
+      <optional>true</optional>
+    </dependency>
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
@@ -44,6 +64,31 @@
       <optional>true</optional>
     </dependency>
 
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-storage-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>

@@ -27,6 +27,16 @@ public final class SqliteDialect implements SqlDialect {
     }
 
     @Override
+    public String pageClause() {
+        return "LIMIT ? OFFSET ?";
+    }
+
+    @Override
+    public boolean isLimitBeforeOffset() {
+        return true;
+    }
+
+    @Override
     public boolean supportsSelectForUpdate() {
         return false;
     }

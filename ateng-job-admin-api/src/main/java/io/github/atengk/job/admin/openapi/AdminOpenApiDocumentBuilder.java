@@ -1,0 +1,365 @@
+package io.github.atengk.job.admin.openapi;
+
+import com.fasterxml.jackson.core.util.DefaultIndenter;
+import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import io.github.atengk.job.admin.dto.BootstrapResponse;
+import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
+import io.github.atengk.job.admin.dto.CronPreviewRequest;
+import io.github.atengk.job.admin.dto.CronPreviewResponse;
+import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
+import io.github.atengk.job.admin.dto.JobDefinitionResponse;
+import io.github.atengk.job.admin.dto.JobExecutionResponse;
+import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
+import io.github.atengk.job.admin.dto.RerunExecutionRequest;
+import io.github.atengk.job.admin.dto.RerunExecutionResponse;
+import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
+import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
+import io.github.atengk.job.admin.dto.WorkerNodeResponse;
+import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
+import io.github.atengk.job.admin.security.JobPermission;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 零 {@code springdoc} 依赖的 OpenAPI 3.1.0 文档构建器。
+ *
+ * <p>复用 {@link VictoolsJobSchemaGenerator} 为全部控制面 DTO 生成 JSON Schema Draft 2020-12，
+ * 避免引入重型第三方 Swagger/OpenAPI 传递依赖树。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+public final class AdminOpenApiDocumentBuilder {
+
+    private final ObjectMapper objectMapper;
+    private final DefaultPrettyPrinter prettyPrinter;
+    private final VictoolsJobSchemaGenerator schemaGenerator;
+    private final String version;
+
+    public AdminOpenApiDocumentBuilder(ObjectMapper objectMapper, String version) {
+        this.objectMapper = (objectMapper == null ? new ObjectMapper().findAndRegisterModules() : objectMapper.copy())
+                .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY);
+        // 显式固定 LF 换行缩进，确保 Windows 与 Linux 导出及契约对拍逐字节一致
+        DefaultIndenter lfIndenter = new DefaultIndenter("  ", "\n");
+        this.prettyPrinter = new DefaultPrettyPrinter()
+                .withObjectIndenter(lfIndenter)
+                .withArrayIndenter(lfIndenter);
+        this.schemaGenerator = new VictoolsJobSchemaGenerator(this.objectMapper);
+        this.version = (version == null || version.isBlank()) ? "0.1.0-SNAPSHOT" : version;
+    }
+
+    /**
+     * 构建确定性排序、无时间戳抖动的 OpenAPI 3.1.0 JSON 文本（供运行时端点与静态契约校验共用）。
+     */
+    public String buildJson() {
+        Map<String, Object> doc = new LinkedHashMap<>();
+        doc.put("openapi", "3.1.0");
+        doc.put("jsonSchemaDialect", "https://json-schema.org/draft/2020-12/schema");
+        doc.put("info", Map.of(
+                "title", "ateng-job Admin Control Plane API",
+                "version", version,
+                "description", "零表权限委派、TenantScope 数据域隔离与控制面 REST API 契约",
+                "license", Map.of("name", "Apache-2.0", "url", "https://www.apache.org/licenses/LICENSE-2.0")
+        ));
+        doc.put("servers", List.of(Map.of("url", "/ateng-job/api/v1", "description", "默认控制面 API 前缀")));
+        doc.put("x-permissions", buildPermissionDictionary());
+        doc.put("paths", buildPaths());
+        doc.put("components", buildComponents());
+        doc.put("security", List.of(Map.of("bearerAuth", List.of())));
+        try {
+            return objectMapper.writer(prettyPrinter).writeValueAsString(doc) + "\n";
+        } catch (Exception ex) {
+            throw new IllegalStateException("序列化 OpenAPI 3.1 文档失败", ex);
+        }
+    }
+
+    private static Map<String, String> buildPermissionDictionary() {
+        Map<String, String> perms = new LinkedHashMap<>();
+        perms.put(JobPermission.READ.code(), "只读查看定义、执行历史、处理器、节点与大盘指标");
+        perms.put(JobPermission.LOG_READ.code(), "读取任务执行结构化日志与实时 SSE 日志流");
+        perms.put(JobPermission.DEFINITION_WRITE.code(), "创建、修改、启停与删除 JobDefinition");
+        perms.put(JobPermission.EXECUTION_TRIGGER.code(), "手动触发任务或人工重跑派生新 JobExecution");
+        perms.put(JobPermission.EXECUTION_CANCEL.code(), "取消活跃 PENDING/RUNNING 状态执行实例");
+        perms.put(JobPermission.TENANT_ADMIN.code(), "跨租户切换与管理平台级 global 定义域");
+        return perms;
+    }
+
+    private Map<String, Object> buildPaths() {
+        Map<String, Object> paths = new LinkedHashMap<>();
+
+        paths.put("/bootstrap", Map.of(
+                "get", op("bootstrap", "获取运行时引导配置、主体权限与租户域", "authenticated", null, false,
+                        ref("BootstrapResponse"), "200",
+                        withTenantHeader(List.of(queryParam("embed", "boolean", false))),
+                        List.of("401", "403"))
+        ));
+        paths.put("/overview/metrics", Map.of(
+                "get", op("overviewMetrics", "查询大盘聚合 KPI 与时序桶趋势", JobPermission.READ.code(), null, false,
+                        ref("OverviewMetricsResponse"), "200",
+                        withTenantHeader(List.of(queryParam("from", "string", false),
+                                queryParam("to", "string", false),
+                                queryParam("buckets", "integer", false))),
+                        List.of("400", "401", "403"))
+        ));
+        paths.put("/handlers", Map.of(
+                "get", op("listHandlers", "列出本地与在线节点注册的 JobHandler", JobPermission.READ.code(), null, false,
+                        arrayOf(ref("HandlerSummaryResponse")), "200",
+                        withTenantHeader(List.of()),
+                        List.of("401", "403"))
+        ));
+        paths.put("/nodes", Map.of(
+                "get", op("listNodes", "分页查询集群 WorkerNode 存活与容量", JobPermission.READ.code(), null, false,
+                        pageOf("WorkerNodeResponse"), "200",
+                        withTenantHeader(List.of(queryParam("workerGroup", "string", false),
+                                queryParam("status", "string", false),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403"))
+        ));
+        paths.put("/openapi.json", Map.of(
+                "get", op("openApi", "导出 OpenAPI 3.1.0 文档", JobPermission.READ.code(), null, false,
+                        Map.of("type", "object"), "200", List.of(),
+                        List.of("401", "403", "404"))
+        ));
+
+        Map<String, Object> definitionsOps = new LinkedHashMap<>();
+        definitionsOps.put("get", op("listDefinitions", "分页查询 JobDefinition", JobPermission.READ.code(), null, false,
+                pageOf("JobDefinitionResponse"), "200",
+                withTenantHeader(List.of(queryParam("workerGroup", "string", false),
+                        queryParam("keyword", "string", false),
+                        queryParam("triggerType", "string", false),
+                        queryParam("enabled", "boolean", false),
+                        queryParam("page", "integer", false),
+                        queryParam("size", "integer", false))),
+                List.of("400", "401", "403")));
+        definitionsOps.put("post", op("createDefinition", "新建 JobDefinition", JobPermission.DEFINITION_WRITE.code(),
+                ref("CreateDefinitionRequest"), true, ref("JobDefinitionResponse"), "201",
+                withTenantHeader(List.of()),
+                List.of("400", "401", "403", "409")));
+        paths.put("/definitions", definitionsOps);
+
+        Map<String, Object> defItemOps = new LinkedHashMap<>();
+        defItemOps.put("get", op("getDefinition", "查询单个 JobDefinition", JobPermission.READ.code(), null, false,
+                ref("JobDefinitionResponse"), "200",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("401", "403", "404")));
+        defItemOps.put("put", op("updateDefinition", "乐观锁更新 JobDefinition", JobPermission.DEFINITION_WRITE.code(),
+                ref("UpdateDefinitionRequest"), true, ref("JobDefinitionResponse"), "200",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("400", "401", "403", "404", "409")));
+        defItemOps.put("delete", op("deleteDefinition", "删除无活跃执行的 JobDefinition", JobPermission.DEFINITION_WRITE.code(),
+                null, false, null, "204",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("401", "403", "404", "409")));
+        paths.put("/definitions/{key}", defItemOps);
+
+        paths.put("/definitions/{key}/enable", Map.of(
+                "post", op("enableDefinition", "启用 JobDefinition 并重算下次触发时刻", JobPermission.DEFINITION_WRITE.code(),
+                        null, false, ref("JobDefinitionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("401", "403", "404"))
+        ));
+        paths.put("/definitions/{key}/disable", Map.of(
+                "post", op("disableDefinition", "停用 JobDefinition", JobPermission.DEFINITION_WRITE.code(),
+                        null, false, ref("JobDefinitionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("401", "403", "404"))
+        ));
+        paths.put("/definitions/{key}/trigger", Map.of(
+                "post", op("triggerDefinition", "手动触发一次 JobExecution", JobPermission.EXECUTION_TRIGGER.code(),
+                        ref("TriggerDefinitionRequest"), false, ref("JobExecutionResponse"), "201",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
+        paths.put("/definitions/{key}/schema", Map.of(
+                "get", op("getDefinitionSchema", "获取定义入参 JSON Schema", JobPermission.READ.code(),
+                        null, false, ref("DefinitionSchemaResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("401", "403", "404"))
+        ));
+        paths.put("/cron/preview", Map.of(
+                "post", op("previewCron", "按指定时区预演 6 位 Cron 未来 N 次触发时刻", JobPermission.READ.code(),
+                        ref("CronPreviewRequest"), true, ref("CronPreviewResponse"), "200",
+                        List.of(),
+                        List.of("400", "401", "403"))
+        ));
+
+        paths.put("/executions", Map.of(
+                "get", op("listExecutions", "按多维条件与精确到秒时间窗分页查询执行历史", JobPermission.READ.code(), null, false,
+                        pageOf("JobExecutionResponse"), "200",
+                        withTenantHeader(List.of(queryParam("definitionKey", "string", false),
+                                queryParam("workerGroup", "string", false),
+                                queryParam("status", "string", false),
+                                queryParam("triggerSource", "string", false),
+                                queryParam("bizKey", "string", false),
+                                queryParam("traceParent", "string", false),
+                                queryParam("from", "string", false),
+                                queryParam("to", "string", false),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403"))
+        ));
+        paths.put("/executions/{id}", Map.of(
+                "get", op("getExecution", "查询单个 JobExecution 详情", JobPermission.READ.code(), null, false,
+                        ref("JobExecutionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("id"))),
+                        List.of("401", "403", "404"))
+        ));
+        paths.put("/executions/{id}/cancel", Map.of(
+                "post", op("cancelExecution", "取消活跃 JobExecution", JobPermission.EXECUTION_CANCEL.code(), null, false,
+                        ref("CancelExecutionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("id"))),
+                        List.of("401", "403", "404"))
+        ));
+        paths.put("/executions/{id}/rerun", Map.of(
+                "post", op("rerunExecution", "人工重跑并派生全新不可变 JobExecution", JobPermission.EXECUTION_TRIGGER.code(),
+                        ref("RerunExecutionRequest"), false, ref("RerunExecutionResponse"), "201",
+                        withTenantHeader(List.of(pathParam("id"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
+
+        return paths;
+    }
+
+    private Map<String, Object> buildComponents() {
+        Map<String, Object> schemas = new LinkedHashMap<>();
+        schemas.put("BootstrapResponse", schemaOf(BootstrapResponse.class));
+        schemas.put("OverviewMetricsResponse", schemaOf(OverviewMetricsResponse.class));
+        schemas.put("HandlerSummaryResponse", schemaOf(HandlerSummaryResponse.class));
+        schemas.put("JobDefinitionResponse", schemaOf(JobDefinitionResponse.class));
+        schemas.put("CreateDefinitionRequest", schemaOf(CreateDefinitionRequest.class));
+        schemas.put("UpdateDefinitionRequest", schemaOf(UpdateDefinitionRequest.class));
+        schemas.put("JobExecutionResponse", schemaOf(JobExecutionResponse.class));
+        schemas.put("TriggerDefinitionRequest", schemaOf(TriggerDefinitionRequest.class));
+        schemas.put("RerunExecutionRequest", schemaOf(RerunExecutionRequest.class));
+        schemas.put("RerunExecutionResponse", schemaOf(RerunExecutionResponse.class));
+        schemas.put("CancelExecutionResponse", schemaOf(CancelExecutionResponse.class));
+        schemas.put("DefinitionSchemaResponse", schemaOf(DefinitionSchemaResponse.class));
+        schemas.put("CronPreviewRequest", schemaOf(CronPreviewRequest.class));
+        schemas.put("CronPreviewResponse", schemaOf(CronPreviewResponse.class));
+        schemas.put("WorkerNodeResponse", schemaOf(WorkerNodeResponse.class));
+        schemas.put("ProblemDetail", problemDetailSchema());
+
+        Map<String, Object> securitySchemes = new LinkedHashMap<>();
+        securitySchemes.put("bearerAuth", Map.of("type", "http", "scheme", "bearer"));
+        securitySchemes.put("tenantHeader", Map.of("type", "apiKey", "in", "header", "name", "X-Tenant-Id"));
+
+        Map<String, Object> components = new LinkedHashMap<>();
+        components.put("schemas", schemas);
+        components.put("securitySchemes", securitySchemes);
+        return components;
+    }
+
+    private Object schemaOf(Class<?> type) {
+        try {
+            String raw = schemaGenerator.generateSchema(type);
+            JsonNode node = objectMapper.readTree(raw);
+            return objectMapper.convertValue(node, Map.class);
+        } catch (Exception ex) {
+            throw new IllegalStateException("推导 OpenAPI Schema 失败: " + type.getName(), ex);
+        }
+    }
+
+    private static Map<String, Object> problemDetailSchema() {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("type", Map.of("type", "string"));
+        props.put("title", Map.of("type", "string"));
+        props.put("status", Map.of("type", "integer"));
+        props.put("detail", Map.of("type", "string"));
+        props.put("instance", Map.of("type", "string"));
+        props.put("code", Map.of("type", "string"));
+        props.put("requiredPermission", Map.of("type", "string"));
+        props.put("workerGroup", Map.of("type", "string"));
+        return Map.of("type", "object", "properties", props);
+    }
+
+    private static Map<String, Object> op(String operationId,
+                                          String summary,
+                                          String requiredPermission,
+                                          Map<String, Object> requestSchema,
+                                          boolean requestRequired,
+                                          Map<String, Object> responseSchema,
+                                          String successStatus,
+                                          List<Map<String, Object>> parameters,
+                                          List<String> errorStatuses) {
+        Map<String, Object> op = new LinkedHashMap<>();
+        op.put("operationId", operationId);
+        op.put("summary", summary);
+        op.put("x-required-permission", requiredPermission);
+        if (!parameters.isEmpty()) {
+            op.put("parameters", parameters);
+        }
+        if (requestSchema != null) {
+            op.put("requestBody", Map.of(
+                    "required", requestRequired,
+                    "content", Map.of("application/json", Map.of("schema", requestSchema))
+            ));
+        }
+        Map<String, Object> responses = new LinkedHashMap<>();
+        if (responseSchema == null) {
+            responses.put(successStatus, Map.of("description", "操作成功"));
+        } else {
+            responses.put(successStatus, Map.of(
+                    "description", "操作成功",
+                    "content", Map.of("application/json", Map.of("schema", responseSchema))
+            ));
+        }
+        Map<String, Object> problemRef = Map.of(
+                "description", "RFC 9457 Problem Details",
+                "content", Map.of("application/problem+json", Map.of("schema", ref("ProblemDetail")))
+        );
+        for (String status : errorStatuses) {
+            responses.put(status, problemRef);
+        }
+        op.put("responses", responses);
+        return op;
+    }
+
+    private static List<Map<String, Object>> withTenantHeader(List<Map<String, Object>> params) {
+        List<Map<String, Object>> result = new ArrayList<>(params.size() + 1);
+        result.addAll(params);
+        result.add(Map.of(
+                "name", "X-Tenant-Id",
+                "in", "header",
+                "required", false,
+                "description", "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+                "schema", Map.of("type", "string")
+        ));
+        return result;
+    }
+
+    private static Map<String, Object> ref(String name) {
+        return Map.of("$ref", "#/components/schemas/" + name);
+    }
+
+    private static Map<String, Object> arrayOf(Map<String, Object> itemSchema) {
+        return Map.of("type", "array", "items", itemSchema);
+    }
+
+    private static Map<String, Object> pageOf(String itemSchemaName) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("page", Map.of("type", "integer"));
+        props.put("size", Map.of("type", "integer"));
+        props.put("total", Map.of("type", "integer"));
+        props.put("items", arrayOf(ref(itemSchemaName)));
+        return Map.of("type", "object", "properties", props);
+    }
+
+    private static Map<String, Object> pathParam(String name) {
+        return Map.of("name", name, "in", "path", "required", true, "schema", Map.of("type", "string"));
+    }
+
+    private static Map<String, Object> queryParam(String name, String type, boolean required) {
+        return Map.of("name", name, "in", "query", "required", required, "schema", Map.of("type", type));
+    }
+}

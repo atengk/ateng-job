@@ -1,0 +1,118 @@
+package io.github.atengk.job.admin.openapi;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.atengk.job.admin.security.JobPermission;
+import io.github.atengk.job.admin.web.AdminDefinitionController;
+import io.github.atengk.job.admin.web.AdminExecutionController;
+import io.github.atengk.job.admin.web.AdminSystemController;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * OpenAPI 3.1.0 契约零漂移守门测试：校验导出文件与构建器逐字节一致且覆盖全部控制器端点。
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+class AdminOpenApiContractTest {
+
+    private static final List<Class<?>> CONTROLLERS = List.of(
+            AdminSystemController.class,
+            AdminDefinitionController.class,
+            AdminExecutionController.class
+    );
+
+    @Test
+    void matchesCommittedOpenApiSpecAndCoversAllControllerEndpoints() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        String generated = new AdminOpenApiDocumentBuilder(mapper, "0.1.0-SNAPSHOT").buildJson();
+        assertThat(generated).doesNotContain("\r");
+
+        JsonNode root = mapper.readTree(generated);
+        assertThat(root.path("openapi").asText()).isEqualTo("3.1.0");
+        assertThat(root.path("jsonSchemaDialect").asText())
+                .isEqualTo("https://json-schema.org/draft/2020-12/schema");
+        assertThat(root.path("components").path("schemas").has("ProblemDetail")).isTrue();
+        assertThat(root.path("components").path("securitySchemes").has("bearerAuth")).isTrue();
+        JsonNode permsNode = root.path("x-permissions");
+        for (JobPermission permission : JobPermission.values()) {
+            assertThat(permsNode.has(permission.code()))
+                    .as("OpenAPI x-permissions 缺少权限码: %s", permission.code())
+                    .isTrue();
+        }
+
+        Set<String> documentedOps = new LinkedHashSet<>();
+        JsonNode paths = root.path("paths");
+        paths.fields().forEachRemaining(entry -> {
+            String path = entry.getKey();
+            entry.getValue().fieldNames().forEachRemaining(httpMethod ->
+                    documentedOps.add(httpMethod.toUpperCase() + " " + path));
+        });
+
+        Set<String> controllerOps = collectControllerOperations();
+        assertThat(controllerOps).hasSize(19);
+        assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+
+        Path specPath = resolveSpecPath();
+        assertThat(Files.exists(specPath))
+                .as("缺少静态契约文件: %s", specPath.toAbsolutePath())
+                .isTrue();
+        String committed = Files.readString(specPath, StandardCharsets.UTF_8);
+        assertThat(committed).doesNotContain("\r");
+        assertThat(generated).isEqualTo(committed);
+    }
+
+    private static Set<String> collectControllerOperations() {
+        Set<String> ops = new LinkedHashSet<>();
+        for (Class<?> controller : CONTROLLERS) {
+            for (Method method : controller.getDeclaredMethods()) {
+                GetMapping get = method.getAnnotation(GetMapping.class);
+                if (get != null) {
+                    addPaths(ops, "GET", get.value(), get.path());
+                }
+                PostMapping post = method.getAnnotation(PostMapping.class);
+                if (post != null) {
+                    addPaths(ops, "POST", post.value(), post.path());
+                }
+                PutMapping put = method.getAnnotation(PutMapping.class);
+                if (put != null) {
+                    addPaths(ops, "PUT", put.value(), put.path());
+                }
+                DeleteMapping del = method.getAnnotation(DeleteMapping.class);
+                if (del != null) {
+                    addPaths(ops, "DELETE", del.value(), del.path());
+                }
+            }
+        }
+        return ops;
+    }
+
+    private static void addPaths(Set<String> ops, String verb, String[] value, String[] path) {
+        String[] targets = value.length > 0 ? value : path;
+        for (String target : targets) {
+            ops.add(verb + " " + target);
+        }
+    }
+
+    private static Path resolveSpecPath() {
+        Path direct = Path.of("docs/openapi/ateng-job-admin-v1.json");
+        if (Files.exists(direct)) {
+            return direct;
+        }
+        return Path.of("../docs/openapi/ateng-job-admin-v1.json");
+    }
+}

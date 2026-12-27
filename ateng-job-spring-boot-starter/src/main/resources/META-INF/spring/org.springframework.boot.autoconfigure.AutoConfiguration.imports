@@ -3,3 +3,5 @@ io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerTracingAutoConfigura
 io.github.atengk.job.spring.autoconfigure.AtengJobLogbackMdcAutoConfiguration
 io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration
 io.github.atengk.job.spring.autoconfigure.AtengJobConsoleAutoConfiguration
+io.github.atengk.job.spring.autoconfigure.AtengJobSecurityBridgeAutoConfiguration
+io.github.atengk.job.spring.autoconfigure.AtengJobAdminWebAutoConfiguration

@@ -1,0 +1,150 @@
+package io.github.atengk.job.spring.autoconfigure;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.atengk.job.admin.openapi.AdminOpenApiDocumentBuilder;
+import io.github.atengk.job.admin.security.AdminContextResolver;
+import io.github.atengk.job.admin.security.AllowAllAtengJobAuthProvider;
+import io.github.atengk.job.admin.security.AtengJobAuthProvider;
+import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
+import io.github.atengk.job.admin.security.TenantScopeResolver;
+import io.github.atengk.job.admin.service.AdminControlPlaneService;
+import io.github.atengk.job.admin.web.AdminDefinitionController;
+import io.github.atengk.job.admin.web.AdminExceptionHandler;
+import io.github.atengk.job.admin.web.AdminExecutionController;
+import io.github.atengk.job.admin.web.AdminSystemController;
+import io.github.atengk.job.engine.JobEngine;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
+
+/**
+ * 控制面 REST API、RFC 9457 全局异常处理、零表权限委派与 {@code CSP: frame-ancestors}
+ * 安全响应头自动装配类。
+ *
+ * <p>严格受限于 Servlet Web 应用且 {@code ateng.job.console.enabled=true}；不引用任何
+ * {@code spring-security-core} 类型，确保无 Security 宿主零报错运行。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+@AutoConfiguration(after = {AtengJobAutoConfiguration.class, AtengJobConsoleAutoConfiguration.class})
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+@ConditionalOnClass(name = {
+        "org.springframework.web.servlet.DispatcherServlet",
+        "jakarta.servlet.http.HttpServletRequest"
+})
+@ConditionalOnBean(JobEngine.class)
+@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)
+@EnableConfigurationProperties(AtengJobProperties.class)
+public class AtengJobAdminWebAutoConfiguration {
+
+    private static final String DEFAULT_VERSION = "0.1.0-SNAPSHOT";
+
+    @Bean
+    @ConditionalOnMissingBean(AtengJobAuthProvider.class)
+    public AtengJobAuthProvider atengJobAllowAllAuthProvider() {
+        return new AllowAllAtengJobAuthProvider();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminContextResolver atengJobAdminContextResolver(
+            AtengJobAuthProvider authProvider,
+            ObjectProvider<TenantScopeResolver> tenantScopeResolverProvider,
+            JobEngine jobEngine) {
+        return new AdminContextResolver(
+                authProvider,
+                tenantScopeResolverProvider.getIfAvailable(),
+                jobEngine.definitionStore()
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminControlPlaneService atengJobAdminControlPlaneService(
+            JobEngine jobEngine,
+            AdminContextResolver contextResolver,
+            AtengJobConsoleRoleMarker roleMarker) {
+        String version = AdminControlPlaneService.class.getPackage().getImplementationVersion();
+        return new AdminControlPlaneService(
+                jobEngine,
+                contextResolver,
+                roleMarker.basePath(),
+                version == null || version.isBlank() ? DEFAULT_VERSION : version
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminOpenApiDocumentBuilder atengJobAdminOpenApiDocumentBuilder(
+            ObjectProvider<ObjectMapper> objectMapperProvider) {
+        ObjectMapper mapper = objectMapperProvider.getIfAvailable(() -> new ObjectMapper().findAndRegisterModules());
+        String version = AdminOpenApiDocumentBuilder.class.getPackage().getImplementationVersion();
+        return new AdminOpenApiDocumentBuilder(
+                mapper,
+                version == null || version.isBlank() ? DEFAULT_VERSION : version
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminSystemController atengJobAdminSystemController(
+            AdminControlPlaneService service,
+            AdminContextResolver contextResolver,
+            AdminOpenApiDocumentBuilder openApiBuilder,
+            AtengJobProperties properties) {
+        return new AdminSystemController(
+                service,
+                contextResolver,
+                openApiBuilder,
+                properties.getConsole().isOpenapiEnabled()
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminDefinitionController atengJobAdminDefinitionController(
+            AdminControlPlaneService service,
+            AdminContextResolver contextResolver) {
+        return new AdminDefinitionController(service, contextResolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminExecutionController atengJobAdminExecutionController(
+            AdminControlPlaneService service,
+            AdminContextResolver contextResolver) {
+        return new AdminExecutionController(service, contextResolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminExceptionHandler atengJobAdminExceptionHandler() {
+        return new AdminExceptionHandler();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(name = "atengJobConsoleSecurityFilterRegistration")
+    public FilterRegistrationBean<AtengJobConsoleSecurityFilter> atengJobConsoleSecurityFilterRegistration(
+            AtengJobConsoleRoleMarker roleMarker,
+            AtengJobProperties properties) {
+        AtengJobConsoleSecurityFilter filter = new AtengJobConsoleSecurityFilter(
+                roleMarker.basePath(),
+                properties.getConsole().getFrameAncestors()
+        );
+        FilterRegistrationBean<AtengJobConsoleSecurityFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setName("atengJobConsoleSecurityFilter");
+        registration.addUrlPatterns("/*");
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
+        return registration;
+    }
+}

@@ -2,6 +2,7 @@ package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
+import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
@@ -10,6 +11,7 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ConnectionProvider;
@@ -24,6 +26,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -57,58 +60,63 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             )
             """;
 
-    private static final String SELECT_BY_KEY_SQL = """
-            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
-                   trigger_type, trigger_config, default_params, params_schema,
-                   overlapping_policy, misfire_policy, misfire_threshold_ms,
-                   max_concurrency, max_queue_size, running_count,
-                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
-                   enabled, next_fire_at, last_fire_at,
-                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-                   calendar_key, source, updated_by, version, created_at, updated_at
-            FROM ateng_job_definition
+    private static final String SELECT_COLUMNS = """
+            id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
+            trigger_type, trigger_config, default_params, params_schema,
+            overlapping_policy, misfire_policy, misfire_threshold_ms,
+            max_concurrency, max_queue_size, running_count,
+            max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
+            enabled, next_fire_at, last_fire_at,
+            consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+            calendar_key, source, updated_by, version, created_at, updated_at
+            """;
+
+    private static final String SELECT_BY_KEY_SQL = "SELECT " + SELECT_COLUMNS
+            + " FROM ateng_job_definition WHERE tenant_id = ? AND definition_key = ?";
+
+    private static final String SELECT_ALL_SQL = "SELECT " + SELECT_COLUMNS
+            + " FROM ateng_job_definition ORDER BY tenant_id ASC, definition_key ASC";
+
+    private static final String SELECT_ALL_BY_TENANT_SQL = "SELECT " + SELECT_COLUMNS
+            + " FROM ateng_job_definition WHERE tenant_id = ? ORDER BY definition_key ASC";
+
+    private static final String SELECT_DUE_BASE_SQL = "SELECT " + SELECT_COLUMNS
+            + " FROM ateng_job_definition WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ? "
+            + "ORDER BY next_fire_at ASC, id ASC ";
+
+    private static final String UPDATE_DEFINITION_CAS_SQL = """
+            UPDATE ateng_job_definition
+            SET worker_group = ?, handler_name = ?, display_name = ?, description = ?,
+                trigger_type = ?, trigger_config = ?, default_params = ?, params_schema = ?,
+                overlapping_policy = ?, misfire_policy = ?, misfire_threshold_ms = ?,
+                max_concurrency = ?, max_queue_size = ?,
+                max_retries = ?, retry_backoff_ms = ?, failover_max_retries = ?, timeout_ms = ?,
+                enabled = ?, next_fire_at = ?,
+                alert_failure_threshold = ?, alert_cooldown_ms = ?, calendar_key = ?,
+                updated_by = ?, version = version + 1, updated_at = ?
+            WHERE tenant_id = ? AND definition_key = ? AND version = ?
+            """;
+
+    private static final String UPDATE_ENABLED_SQL = """
+            UPDATE ateng_job_definition
+            SET enabled = ?, next_fire_at = ?, updated_by = ?, version = version + 1, updated_at = ?
             WHERE tenant_id = ? AND definition_key = ?
             """;
 
-    private static final String SELECT_ALL_SQL = """
-            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
-                   trigger_type, trigger_config, default_params, params_schema,
-                   overlapping_policy, misfire_policy, misfire_threshold_ms,
-                   max_concurrency, max_queue_size, running_count,
-                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
-                   enabled, next_fire_at, last_fire_at,
-                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-                   calendar_key, source, updated_by, version, created_at, updated_at
-            FROM ateng_job_definition
-            ORDER BY tenant_id ASC, definition_key ASC
+    private static final String DELETE_BY_KEY_SQL = """
+            DELETE FROM ateng_job_definition WHERE tenant_id = ? AND definition_key = ?
             """;
 
-    private static final String SELECT_ALL_BY_TENANT_SQL = """
-            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
-                   trigger_type, trigger_config, default_params, params_schema,
-                   overlapping_policy, misfire_policy, misfire_threshold_ms,
-                   max_concurrency, max_queue_size, running_count,
-                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
-                   enabled, next_fire_at, last_fire_at,
-                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-                   calendar_key, source, updated_by, version, created_at, updated_at
-            FROM ateng_job_definition
-            WHERE tenant_id = ?
-            ORDER BY definition_key ASC
+    private static final String DELETE_BY_KEY_IF_NO_ACTIVE_SQL = """
+            DELETE FROM ateng_job_definition
+            WHERE tenant_id = ? AND definition_key = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM ateng_job_execution_active a WHERE a.definition_id = ateng_job_definition.id
+              )
             """;
 
-    private static final String SELECT_DUE_BASE_SQL = """
-            SELECT id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
-                   trigger_type, trigger_config, default_params, params_schema,
-                   overlapping_policy, misfire_policy, misfire_threshold_ms,
-                   max_concurrency, max_queue_size, running_count,
-                   max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
-                   enabled, next_fire_at, last_fire_at,
-                   consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-                   calendar_key, source, updated_by, version, created_at, updated_at
-            FROM ateng_job_definition
-            WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ?
-            ORDER BY next_fire_at ASC, id ASC
+    private static final String SELECT_DISTINCT_TENANTS_SQL = """
+            SELECT DISTINCT tenant_id FROM ateng_job_definition ORDER BY tenant_id ASC
             """;
 
     private static final String ADVANCE_SCHEDULE_CAS_SQL = """
@@ -456,6 +464,285 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         } finally {
             connectionProvider.releaseConnection(conn);
         }
+    }
+
+    @Override
+    public PageResult<JobDefinition> query(DefinitionQuery query) {
+        Objects.requireNonNull(query, "query 不能为空");
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<Object> params = new ArrayList<>();
+        if (query.tenantId() != null && !query.tenantId().isBlank()) {
+            where.append(" AND tenant_id = ?");
+            params.add(query.tenantId());
+        }
+        if (!query.allowedWorkerGroups().isEmpty()) {
+            JdbcSupport.appendInClause(where, "worker_group", query.allowedWorkerGroups(), params);
+        }
+        if (query.workerGroup() != null && !query.workerGroup().isBlank()) {
+            where.append(" AND worker_group = ?");
+            params.add(query.workerGroup());
+        }
+        if (query.keyword() != null && !query.keyword().isBlank()) {
+            // 统一使用非反斜杠 ANSI 转义符 '!'，规避 MySQL/MariaDB 默认关闭 NO_BACKSLASH_ESCAPES 时的语法错误
+            String escaped = "%" + escapeLike(query.keyword().trim().toLowerCase(Locale.ROOT)) + "%";
+            where.append(" AND (LOWER(definition_key) LIKE ? ESCAPE '!' ")
+                    .append("OR LOWER(display_name) LIKE ? ESCAPE '!' ")
+                    .append("OR LOWER(handler_name) LIKE ? ESCAPE '!')");
+            params.add(escaped);
+            params.add(escaped);
+            params.add(escaped);
+        }
+        if (query.triggerType() != null) {
+            where.append(" AND trigger_type = ?");
+            params.add(query.triggerType().name());
+        }
+        if (query.enabled() != null) {
+            where.append(" AND enabled = ?");
+            params.add(query.enabled() ? 1 : 0);
+        }
+
+        String countSql = "SELECT COUNT(*) FROM ateng_job_definition" + where;
+        String selectSql = "SELECT " + SELECT_COLUMNS + " FROM ateng_job_definition" + where
+                + " ORDER BY tenant_id ASC, definition_key ASC " + dialect.pageClause();
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            long total;
+            try (PreparedStatement ps = conn.prepareStatement(countSql)) {
+                JdbcSupport.bindParams(ps, params);
+                try (ResultSet rs = ps.executeQuery()) {
+                    total = rs.next() ? rs.getLong(1) : 0L;
+                }
+            }
+            if (total == 0L || query.offset() >= total) {
+                return new PageResult<>(query.page(), query.size(), total, List.of());
+            }
+            List<JobDefinition> items = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(selectSql)) {
+                int nextIdx = JdbcSupport.bindParams(ps, params);
+                JdbcSupport.bindPageParams(ps, nextIdx, dialect, query.size(), query.offset());
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        items.add(mapDefinition(rs));
+                    }
+                }
+            }
+            return new PageResult<>(query.page(), query.size(), total, items);
+        } catch (SQLException e) {
+            throw new AtengJobException("分页查询 JobDefinition 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public boolean update(JobDefinition updated, long expectedVersion) {
+        Objects.requireNonNull(updated, "updated 不能为空");
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try (PreparedStatement ps = conn.prepareStatement(UPDATE_DEFINITION_CAS_SQL)) {
+                int clobType = dialect.clobSqlType();
+                ps.setString(1, updated.workerGroup());
+                ps.setString(2, updated.handlerName());
+                ps.setString(3, updated.displayName());
+                JdbcSupport.setNullableString(ps, 4, updated.description());
+                ps.setString(5, updated.triggerType().name());
+                JdbcSupport.setNullableClob(ps, 6, updated.triggerConfig(), clobType);
+                JdbcSupport.setNullableClob(ps, 7, updated.defaultParams(), clobType);
+                JdbcSupport.setNullableClob(ps, 8, updated.paramsSchema(), clobType);
+                ps.setString(9, updated.overlappingPolicy().name());
+                ps.setString(10, updated.misfirePolicy().name());
+                ps.setLong(11, updated.misfireThresholdMs());
+                ps.setInt(12, updated.maxConcurrency());
+                ps.setInt(13, updated.maxQueueSize());
+                ps.setInt(14, updated.maxRetries());
+                ps.setLong(15, updated.retryBackoffMs());
+                ps.setInt(16, updated.failoverMaxRetries());
+                ps.setLong(17, updated.timeoutMs());
+                ps.setInt(18, updated.enabled() ? 1 : 0);
+                JdbcSupport.setNullableLong(ps, 19, updated.nextFireAt());
+                ps.setInt(20, updated.alertFailureThreshold());
+                ps.setLong(21, updated.alertCooldownMs());
+                JdbcSupport.setNullableString(ps, 22, updated.calendarKey());
+                JdbcSupport.setNullableString(ps, 23, updated.updatedBy());
+                ps.setLong(24, updated.updatedAt());
+                ps.setString(25, updated.tenantId());
+                ps.setString(26, updated.definitionKey());
+                ps.setLong(27, expectedVersion);
+                int rows = ps.executeUpdate();
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return rows == 1;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("更新 JobDefinition 失败: " + updated.definitionKey(), e);
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public boolean setEnabled(String tenantId,
+                              String definitionKey,
+                              boolean enabled,
+                              Long nextFireAt,
+                              String updatedBy,
+                              long updatedAt) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try (PreparedStatement ps = conn.prepareStatement(UPDATE_ENABLED_SQL)) {
+                ps.setInt(1, enabled ? 1 : 0);
+                JdbcSupport.setNullableLong(ps, 2, nextFireAt);
+                JdbcSupport.setNullableString(ps, 3, updatedBy);
+                ps.setLong(4, updatedAt);
+                ps.setString(5, tenantId);
+                ps.setString(6, definitionKey);
+                int rows = ps.executeUpdate();
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return rows == 1;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("切换 JobDefinition 启停状态失败: " + definitionKey, e);
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public long countActiveExecutions(String definitionId) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(COUNT_ACTIVE_BY_DEF_SQL)) {
+                ps.setString(1, definitionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong(1) : 0L;
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("统计定义活跃执行数失败: " + definitionId, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public boolean deleteByKeyIfNoActive(String tenantId, String definitionKey) {
+        return executeDelete(DELETE_BY_KEY_IF_NO_ACTIVE_SQL, tenantId, definitionKey);
+    }
+
+    @Override
+    public boolean deleteByKey(String tenantId, String definitionKey) {
+        return executeDelete(DELETE_BY_KEY_SQL, tenantId, definitionKey);
+    }
+
+    private boolean executeDelete(String sql, String tenantId, String definitionKey) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, tenantId);
+                ps.setString(2, definitionKey);
+                int rows = ps.executeUpdate();
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return rows == 1;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("删除 JobDefinition 失败: " + definitionKey, e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public List<String> findDistinctTenants() {
+        List<String> tenants = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_DISTINCT_TENANTS_SQL);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String tenantId = rs.getString(1);
+                    if (tenantId != null && !tenantId.isBlank()) {
+                        tenants.add(tenantId);
+                    }
+                }
+            }
+            return tenants;
+        } catch (SQLException e) {
+            throw new AtengJobException("查询已存在租户列表失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private static String escapeLike(String raw) {
+        return raw.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     private List<ExecutionEvent> cancelPreviousExecutions(Connection conn, String definitionId, long nowMs)

@@ -51,6 +51,16 @@ public interface JobClient {
     }
 
     /**
+     * 按执行实例 ID 原子取消活跃任务。
+     *
+     * @param executionId 执行实例 ID
+     * @return 取消结果分类
+     */
+    default CancelResult cancelById(String executionId) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 cancelById");
+    }
+
+    /**
      * 按执行实例 ID 查询不可变冷表状态与结果快照。
      *
      * @param executionId 执行实例 ID

@@ -32,6 +32,16 @@ public final class PostgresDialect implements SqlDialect {
     }
 
     @Override
+    public String pageClause() {
+        return "LIMIT ? OFFSET ?";
+    }
+
+    @Override
+    public boolean isLimitBeforeOffset() {
+        return true;
+    }
+
+    @Override
     public String currentTimestampSql() {
         return "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS BIGINT)";
     }

@@ -1,0 +1,52 @@
+package io.github.atengk.job.spring.autoconfigure;
+
+import io.github.atengk.job.admin.security.AtengJobAuthProvider;
+import io.github.atengk.job.admin.security.springsecurity.SpringSecurityAtengJobAuthProvider;
+import io.github.atengk.job.admin.security.springsecurity.SpringSecurityBridgeProperties;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+
+/**
+ * 可选零代码 Spring Security {@code GrantedAuthority} 权限软桥接自动装配类。
+ *
+ * <p>物理隔离于 {@link AtengJobAdminWebAutoConfiguration} 之前：仅在 Servlet Web 应用、
+ * 类路径存在 {@code spring-security-core} 且显式开启
+ * {@code ateng.job.console.auth.spring-security.enabled=true} 时注册；
+ * 缺省或未引入 Spring Security 时零类加载错误。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-27
+ */
+@AutoConfiguration(
+        after = AtengJobConsoleAutoConfiguration.class,
+        before = AtengJobAdminWebAutoConfiguration.class
+)
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+@ConditionalOnClass(name = {
+        "org.springframework.security.core.context.SecurityContextHolder",
+        "jakarta.servlet.http.HttpServletRequest"
+})
+@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ateng.job.console.auth.spring-security", name = "enabled", havingValue = "true")
+@EnableConfigurationProperties(AtengJobProperties.class)
+public class AtengJobSecurityBridgeAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean(AtengJobAuthProvider.class)
+    public AtengJobAuthProvider atengJobSpringSecurityAuthProvider(AtengJobProperties properties) {
+        AtengJobProperties.Console.Auth.SpringSecurity cfg = properties.getConsole().getAuth().getSpringSecurity();
+        SpringSecurityBridgeProperties bridgeProps = new SpringSecurityBridgeProperties(
+                cfg.getAuthorityPrefix(),
+                cfg.getWorkerGroupAuthorityPrefix(),
+                cfg.isAllowAnonymous(),
+                cfg.getAuthorityMappings()
+        );
+        return new SpringSecurityAtengJobAuthProvider(bridgeProps);
+    }
+}
