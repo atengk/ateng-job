@@ -5,7 +5,7 @@ date: 2026-12-27
 
 # ADR-0005：前端核心技术栈、单 Jar 静态 SPA 与免登 `iframe` 交付形态
 
-为兑现 [ADR-0001](./0001-product-positioning-and-embedded-first-baseline.md) 确立的“嵌入式极简起步 + 旗舰云原生调度控制台”定位并严守零杂牌工具包与单人 + AI Agent 长期可持续维护红线，基于两项一手前端技术调研（[embedded-console-frontend.md](https://github.com/atengk/ateng-job/blob/research/embedded-console-frontend/docs/research/embedded-console-frontend.md) 与 [frontend-vue-vs-react.md](https://github.com/atengk/ateng-job/blob/research/frontend-vue-vs-react/docs/research/frontend-vue-vs-react.md)），我们正式确立以下前端架构与三方宿主交付方案：
+为兑现 [ADR-0001](./0001-product-positioning-and-embedded-first-baseline.md) 确立的“嵌入式极简起步 + 旗舰云原生调度控制台”定位并严守零杂牌工具包与单人 + AI Agent 长期可持续维护红线，基于两项一手前端技术调研（[embedded-console-frontend.md](../research/embedded-console-frontend.md) 与 [frontend-vue-vs-react.md](../research/frontend-vue-vs-react.md)），我们正式确立以下前端架构与三方宿主交付方案：
 
 - **三方系统控制台主交付形态（一套代码两用）**：采用 **单 Jar 内置静态 SPA**（Vite `base: './'` + Hash 路由打包至 `classpath:/META-INF/resources/ateng-job/`，零 Nginx 开箱即用，且天然支持独立前后端分离托管）+ **轻薄免登通信 `iframe` 桥接 SDK**（<150 行 TypeScript）。宿主无论使用 Vue、React、Angular 或传统服务端渲染，均可零依赖冲突嵌入内容区，且控制台升级随后端 JAR 原子生效、宿主零发版耦合。
 - **前端核心框架与 UI 底座**：采用 **React 19 + TypeScript（严格模式）+ Vite + pnpm**；UI 底座采用 **Tailwind CSS v4 + `shadcn/ui`（单包 `@base-ui/react` 无头原语，源码落仓完全受控）+ `lucide-react` + TanStack Table / TanStack Virtual / TanStack Query + React Router + 按需 Apache ECharts 6**；M3 可视化 DAG 画布采用 **`@xyflow/react`** 并通过动态 `import()` 按需懒加载隔离首屏包体。

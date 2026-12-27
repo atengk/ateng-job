@@ -14,7 +14,7 @@ date: 2026-12-27
 ## Considered Options
 
 - **Go / Rust 独立后端内核**：已被否决。虽然适合纯独立中心，但无法以进程内库方式零额外进程嵌入 Java / Spring Boot 宿主，更无法共享宿主 JDBC 连接实现业务同事务原子入队（`TransactionalEnqueue`）。
-- **基于 `db-scheduler` 作为底层内核薄封装**：已被否决。`db-scheduler` 采用单表活体队列模型（完成即删/覆写，无历史/日志/在线定义管理与多租户位），与本项目的 `JobHandler → JobDefinition（DB-Wins）→ JobExecution` 三层解耦模型及未来三大插件接缝存在根本阻抗，强行外挂会引发双状态同步泥潭（详见 [scheduler-frameworks-landscape.md](https://github.com/atengk/ateng-job/blob/research/scheduler-frameworks-landscape/docs/research/scheduler-frameworks-landscape.md)）。
+- **基于 `db-scheduler` 作为底层内核薄封装**：已被否决。`db-scheduler` 采用单表活体队列模型（完成即删/覆写，无历史/日志/在线定义管理与多租户位），与本项目的 `JobHandler → JobDefinition（DB-Wins）→ JobExecution` 三层解耦模型及未来三大插件接缝存在根本阻抗，强行外挂会引发双状态同步泥潭（详见 [scheduler-frameworks-landscape.md](../research/scheduler-frameworks-landscape.md)）。
 - **内核层直接绑定 Spring Framework 6（`spring-jdbc`）与 Jackson 2**：已被否决。会使内核永久锁死在 Spring 6 与 `com.fasterxml.jackson` 上，跨 Spring Boot 4（`tools.jackson`）时需重构或双线维护内核。
 - **引入第三方 Cron / 通用杂牌工具包（如 `cron-utils`、Hutool、Guava、Lombok、MyBatis-Plus）**：已被否决。零散工具包与重量级 ORM 会污染三方宿主依赖树并埋下传递冲突与 CVE 风险；Java 17 原生 `record` 与标准库足以支撑内核编解码与建模。
 
