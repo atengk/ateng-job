@@ -15,6 +15,7 @@ package io.github.atengk.job.core.model;
  * @param paramsSnapshot   入参 JSON 快照，可为空
  * @param timeoutMs        硬超时阈值（毫秒），{@code 0} 表示不限
  * @param maxRetries       业务异常重试上限
+ * @param retryBackoffMs   业务异常退避基准毫秒数
  * @param failoverAttempts 已发生的宕机自愈次数
  * @param traceParent      W3C 链路上下文，可为空
  * @param scheduledAt      计划触发 UTC 毫秒时间戳
@@ -35,9 +36,34 @@ public record ClaimedExecution(
         String paramsSnapshot,
         long timeoutMs,
         int maxRetries,
+        long retryBackoffMs,
         int failoverAttempts,
         String traceParent,
         long scheduledAt,
         long startedAt
 ) {
+
+    /**
+     * 兼容历史 16 参构造器（缺省 {@code retryBackoffMs = 5_000L}，与 {@code JobHandler} 默认值对齐）。
+     */
+    public ClaimedExecution(String id,
+                            String tenantId,
+                            String definitionId,
+                            String definitionKey,
+                            String workerGroup,
+                            String handlerName,
+                            int attempt,
+                            String leaseOwner,
+                            long leaseUntil,
+                            String paramsSnapshot,
+                            long timeoutMs,
+                            int maxRetries,
+                            int failoverAttempts,
+                            String traceParent,
+                            long scheduledAt,
+                            long startedAt) {
+        this(id, tenantId, definitionId, definitionKey, workerGroup, handlerName, attempt, leaseOwner,
+                leaseUntil, paramsSnapshot, timeoutMs, maxRetries, 5_000L, failoverAttempts, traceParent,
+                scheduledAt, startedAt);
+    }
 }

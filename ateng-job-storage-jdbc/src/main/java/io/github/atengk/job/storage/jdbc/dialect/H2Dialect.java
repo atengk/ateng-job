@@ -16,6 +16,11 @@ public final class H2Dialect implements SqlDialect {
     }
 
     @Override
+    public String currentTimestampSql() {
+        return "SELECT CURRENT_TIMESTAMP(3)";
+    }
+
+    @Override
     public boolean isUniqueConstraintViolation(SQLException ex) {
         SQLException current = ex;
         while (current != null) {

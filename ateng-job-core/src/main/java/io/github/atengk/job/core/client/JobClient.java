@@ -6,6 +6,7 @@ import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.TenantScope;
+import io.github.atengk.job.core.model.WorkerNodeInfo;
 
 import java.util.List;
 import java.util.Optional;
@@ -93,4 +94,23 @@ public interface JobClient {
      * @return 按 {@code created_at ASC, id ASC} 升序排列的执行实例列表
      */
     List<JobExecution> findExecutionsByDefinition(String tenantId, String definitionKey, int limit);
+
+    /**
+     * 按节点 ID 查询已登记 {@code WorkerNode} 快照。
+     *
+     * @param nodeId 节点唯一标识
+     * @return 命中时返回节点存活信息
+     */
+    default Optional<WorkerNodeInfo> findWorkerNode(String nodeId) {
+        return Optional.empty();
+    }
+
+    /**
+     * 查询当前集群全部已登记 {@code WorkerNode} 快照。
+     *
+     * @return 节点列表
+     */
+    default List<WorkerNodeInfo> listWorkerNodes() {
+        return List.of();
+    }
 }

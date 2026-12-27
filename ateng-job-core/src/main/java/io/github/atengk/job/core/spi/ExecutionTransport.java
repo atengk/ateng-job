@@ -3,6 +3,7 @@ package io.github.atengk.job.core.spi;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
@@ -61,6 +62,15 @@ public interface ExecutionTransport {
      * @return 实际完成结算返回 {@code true}；租约已失权被拒写时返回 {@code false}
      */
     boolean complete(ExecutionCompletion completion);
+
+    /**
+     * 上报业务异常退避重试；必须校验 {@code (leaseOwner, attempt)} Fencing 条件，
+     * 仅在租约仍有效时回拨为 {@code PENDING} 并递增 {@code attempt}。
+     *
+     * @param request 退避重试请求载荷
+     * @return 实际回拨成功返回 {@code true}；租约已失权被拒写时返回 {@code false}
+     */
+    boolean retry(ExecutionRetryRequest request);
 
     /**
      * 上报工作节点在线存活心跳。

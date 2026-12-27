@@ -11,12 +11,14 @@ import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.TenantScope;
+import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.core.store.WorkerNodeStore;
 
 import java.time.Clock;
 import java.util.List;
@@ -39,6 +41,7 @@ final class DefaultJobClient implements JobClient {
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final JobJsonCodec jsonCodec;
     private final TransactionHookRegistry transactionHookRegistry;
+    private final WorkerNodeStore workerNodeStore;
 
     DefaultJobClient(Clock clock,
                      UuidV7Generator idGenerator,
@@ -47,6 +50,7 @@ final class DefaultJobClient implements JobClient {
                      JobLogStore logStore,
                      ScheduleWakeupNotifier wakeupNotifier,
                      TransactionHookRegistry transactionHookRegistry,
+                     WorkerNodeStore workerNodeStore,
                      JobJsonCodec jsonCodec) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
@@ -56,6 +60,7 @@ final class DefaultJobClient implements JobClient {
         this.wakeupNotifier = Objects.requireNonNull(wakeupNotifier, "wakeupNotifier 不能为空");
         this.transactionHookRegistry = Objects.requireNonNull(
                 transactionHookRegistry, "transactionHookRegistry 不能为空");
+        this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
     }
 
@@ -162,5 +167,15 @@ final class DefaultJobClient implements JobClient {
     @Override
     public List<JobExecution> findExecutionsByDefinition(String tenantId, String definitionKey, int limit) {
         return executionStore.findByDefinition(tenantId, definitionKey, limit);
+    }
+
+    @Override
+    public Optional<WorkerNodeInfo> findWorkerNode(String nodeId) {
+        return workerNodeStore.findByNodeId(nodeId);
+    }
+
+    @Override
+    public List<WorkerNodeInfo> listWorkerNodes() {
+        return workerNodeStore.findAll();
     }
 }
