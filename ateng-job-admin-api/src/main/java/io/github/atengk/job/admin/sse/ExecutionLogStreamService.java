@@ -1,5 +1,6 @@
 package io.github.atengk.job.admin.sse;
 
+import io.github.atengk.job.admin.exception.AdminServiceUnavailableException;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
@@ -20,6 +21,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -61,6 +63,11 @@ public final class ExecutionLogStreamService implements AutoCloseable {
      */
     public static final Duration DEFAULT_STREAM_TIMEOUT = Duration.ZERO;
 
+    /**
+     * 默认单节点最大同时活跃 SSE 实时日志流连接数上限（{@code 0} 表示不限制）。
+     */
+    public static final int DEFAULT_MAX_ACTIVE_STREAMS = 100;
+
     private static final Logger log = LoggerFactory.getLogger(ExecutionLogStreamService.class);
     // 使用 text/plain;charset=UTF-8 直传预编码 SSE 文本，规避 SseEmitter 默认 JSON 转换器二次序列化
     private static final MediaType TEXT_PLAIN_UTF8 = new MediaType("text", "plain", StandardCharsets.UTF_8);
@@ -71,15 +78,25 @@ public final class ExecutionLogStreamService implements AutoCloseable {
     private final SseLogFrameEncoder encoder;
     private final Duration heartbeatInterval;
     private final Duration streamTimeout;
+    private final int maxActiveStreams;
     private final ScheduledExecutorService heartbeatScheduler;
     private final ExecutorService heartbeatSenderExecutor;
     private final ConcurrentHashMap<String, SseSession> activeSessions = new ConcurrentHashMap<>();
+    private final AtomicInteger activeStreamSlots = new AtomicInteger(0);
     private final AtomicBoolean shutdown = new AtomicBoolean(false);
 
     public ExecutionLogStreamService(JobEngine jobEngine,
                                      Duration heartbeatInterval,
                                      Duration streamTimeout,
                                      boolean virtualThreads) {
+        this(jobEngine, heartbeatInterval, streamTimeout, virtualThreads, DEFAULT_MAX_ACTIVE_STREAMS);
+    }
+
+    public ExecutionLogStreamService(JobEngine jobEngine,
+                                     Duration heartbeatInterval,
+                                     Duration streamTimeout,
+                                     boolean virtualThreads,
+                                     int maxActiveStreams) {
         Objects.requireNonNull(jobEngine, "jobEngine 不能为空");
         this.heartbeatInterval = heartbeatInterval == null ? DEFAULT_HEARTBEAT_INTERVAL : heartbeatInterval;
         if (this.heartbeatInterval.toMillis() < 10L) {
@@ -89,6 +106,10 @@ public final class ExecutionLogStreamService implements AutoCloseable {
         if (this.streamTimeout.isNegative()) {
             throw new IllegalArgumentException("sseStreamTimeout 不能为负数");
         }
+        if (maxActiveStreams < 0) {
+            throw new IllegalArgumentException("sseMaxActiveStreams 不能为负数");
+        }
+        this.maxActiveStreams = maxActiveStreams;
         this.logStore = jobEngine.logStore();
         this.executionStore = jobEngine.executionStore();
         this.clock = jobEngine.clock();
@@ -114,11 +135,24 @@ public final class ExecutionLogStreamService implements AutoCloseable {
         if (shutdown.get()) {
             throw new IllegalStateException("SSE 日志流服务已关闭");
         }
+        if (!tryAcquireStreamSlot()) {
+            throw new AdminServiceUnavailableException(
+                    "SSE_CAPACITY_EXCEEDED",
+                    "当前节点活跃 SSE 实时日志流已达上限 (" + maxActiveStreams + ")，请稍后重试",
+                    Map.of("maxActiveStreams", maxActiveStreams));
+        }
 
         long emitterTimeoutMs = streamTimeout.isZero() ? 0L : Math.max(1L, streamTimeout.toMillis());
-        SseEmitter emitter = new SseEmitter(emitterTimeoutMs);
+        SseEmitter emitter;
+        SseSession session;
         String sessionId = UUID.randomUUID().toString();
-        SseSession session = new SseSession(sessionId, execution.id(), safeCursor, emitter);
+        try {
+            emitter = new SseEmitter(emitterTimeoutMs);
+            session = new SseSession(sessionId, execution.id(), safeCursor, emitter);
+        } catch (RuntimeException | Error ex) {
+            activeStreamSlots.decrementAndGet();
+            throw ex;
+        }
         activeSessions.put(sessionId, session);
 
         emitter.onCompletion(session::close);
@@ -172,6 +206,29 @@ public final class ExecutionLogStreamService implements AutoCloseable {
         return heartbeatInterval;
     }
 
+    /**
+     * 返回当前配置的活跃 SSE 流最大并发上限（{@code 0} 表示不限制）。
+     */
+    public int maxActiveStreams() {
+        return maxActiveStreams;
+    }
+
+    private boolean tryAcquireStreamSlot() {
+        if (maxActiveStreams <= 0) {
+            activeStreamSlots.incrementAndGet();
+            return true;
+        }
+        while (true) {
+            int current = activeStreamSlots.get();
+            if (current >= maxActiveStreams) {
+                return false;
+            }
+            if (activeStreamSlots.compareAndSet(current, current + 1)) {
+                return true;
+            }
+        }
+    }
+
     @Override
     public void close() {
         if (!shutdown.compareAndSet(false, true)) {
@@ -212,6 +269,7 @@ public final class ExecutionLogStreamService implements AutoCloseable {
         private final ReentrantLock sendLock = new ReentrantLock();
         private final ReentrantLock resourceLock = new ReentrantLock();
         private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final AtomicBoolean slotReleased = new AtomicBoolean(false);
         private final AtomicBoolean heartbeatInFlight = new AtomicBoolean(false);
 
         private volatile int lastAttempt;
@@ -382,9 +440,16 @@ public final class ExecutionLogStreamService implements AutoCloseable {
             }
         }
 
+        private void releaseSlotOnce() {
+            if (slotReleased.compareAndSet(false, true)) {
+                activeStreamSlots.decrementAndGet();
+            }
+        }
+
         private void markClosedWithoutCompleting() {
             closed.set(true);
             activeSessions.remove(sessionId);
+            releaseSlotOnce();
         }
 
         private void close() {
@@ -392,6 +457,7 @@ public final class ExecutionLogStreamService implements AutoCloseable {
                 return;
             }
             activeSessions.remove(sessionId);
+            releaseSlotOnce();
 
             AutoCloseable tailToClose;
             ScheduledFuture<?> hbToCancel;

@@ -38,8 +38,12 @@ ateng:
     node-id: ${ATENG_JOB_NODE_ID:}
     worker-group: ${ATENG_JOB_WORKER_GROUP:default}
     virtual-threads: ${ATENG_JOB_VIRTUAL_THREADS:false}
+    storage:
+      dialect: ${ATENG_JOB_STORAGE_DIALECT:auto}
     schema:
       auto-migrate: ${ATENG_JOB_SCHEMA_AUTO_MIGRATE:true}
+    alert:
+      log-enabled: ${ATENG_JOB_ALERT_LOG_ENABLED:true}
     scheduler:
       enabled: ${ATENG_JOB_SCHEDULER_ENABLED:true}
     worker:
@@ -52,6 +56,7 @@ ateng:
       base-path: ${ATENG_JOB_CONSOLE_BASE_PATH:/ateng-job}
       openapi-enabled: ${ATENG_JOB_CONSOLE_OPENAPI_ENABLED:true}
       frame-ancestors: ${ATENG_JOB_CONSOLE_FRAME_ANCESTORS:'self'}
+      sse-max-active-streams: ${ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS:100}
     server:
       auth:
         mode: ${ATENG_JOB_SERVER_AUTH_MODE:NONE}
@@ -68,3 +73,4 @@ ateng:
           shared-secret: ${ATENG_JOB_SERVER_TRUSTED_SECRET:}
       multi-tenant:
         enabled: ${ATENG_JOB_SERVER_MULTI_TENANT_ENABLED:false}
+        available-tenants: ${ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS:}

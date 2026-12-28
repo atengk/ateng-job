@@ -520,7 +520,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                                long nowMs,
                                                int limit) {
         String placeholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
-        String sql = "SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name, "
+        String baseSql = "SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name, "
                 + "a.scheduled_at, a.attempt, a.version "
                 + "FROM ateng_job_execution_active a "
                 + "LEFT JOIN ateng_job_definition d ON d.id = a.definition_id "
@@ -530,8 +530,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 + "AND (d.id IS NULL "
                 + "OR (d.overlapping_policy = 'CONCURRENT' AND (d.max_concurrency <= 0 OR d.running_count < d.max_concurrency)) "
                 + "OR (d.overlapping_policy <> 'CONCURRENT' AND d.running_count < 1)) "
-                + "ORDER BY a.scheduled_at ASC, a.id ASC "
-                + dialect.limitClause();
+                + "ORDER BY a.scheduled_at ASC, a.id ASC";
+        String sql = dialect.applyLimit(baseSql);
 
         List<CandidateRow> result = new ArrayList<>();
         Connection conn = null;

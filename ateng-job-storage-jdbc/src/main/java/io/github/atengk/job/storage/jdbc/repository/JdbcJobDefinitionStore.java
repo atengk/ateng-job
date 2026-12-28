@@ -185,7 +185,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     public JdbcJobDefinitionStore(ConnectionProvider connectionProvider, SqlDialect dialect, JobJsonCodec jsonCodec) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
-        this.selectDueSql = SELECT_DUE_BASE_SQL + dialect.limitClause();
+        this.selectDueSql = dialect.applyLimit(SELECT_DUE_BASE_SQL);
         this.scheduleCalculator = new TriggerScheduleCalculator(
                 Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空"));
     }
@@ -502,8 +502,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         }
 
         String countSql = "SELECT COUNT(*) FROM ateng_job_definition" + where;
-        String selectSql = "SELECT " + SELECT_COLUMNS + " FROM ateng_job_definition" + where
-                + " ORDER BY tenant_id ASC, definition_key ASC " + dialect.pageClause();
+        String selectSql = dialect.applyPage(
+                "SELECT " + SELECT_COLUMNS + " FROM ateng_job_definition" + where
+                        + " ORDER BY tenant_id ASC, definition_key ASC");
 
         Connection conn = null;
         try {

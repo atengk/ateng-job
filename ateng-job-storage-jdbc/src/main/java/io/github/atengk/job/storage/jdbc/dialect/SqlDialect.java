@@ -1,7 +1,9 @@
 package io.github.atengk.job.storage.jdbc.dialect;
 
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.Optional;
 
 /**
  * 关系数据库方言适配器接口，隔离 DDL 类型、分页语法、并发抢占策略与异常码差异。
@@ -134,6 +136,57 @@ public interface SqlDialect {
     }
 
     /**
+     * 将单占位符行上限语法应用到基础查询 SQL 上。
+     *
+     * <p>默认在基础查询末尾拼接 {@link #limitClause()}；不支持尾部限流语法的旧版数据库
+     * （如 Oracle 11g {@code ROWNUM} 或旧版 SQL Server）可覆写此方法重写整段包装 SQL。</p>
+     *
+     * @param baseSql 已包含 {@code ORDER BY} 的基础查询 SQL
+     * @return 带单个行上限占位符 {@code ?} 的完整 SQL
+     */
+    default String applyLimit(String baseSql) {
+        return baseSql.stripTrailing() + " " + limitClause();
+    }
+
+    /**
+     * 将双占位符标准分页语法应用到基础查询 SQL 上（参数绑定委托给 {@link #bindPageParams}）。
+     *
+     * <p>默认在基础查询末尾拼接 {@link #pageClause()}；不支持尾部分页语法的数据库（如 Oracle 11g {@code ROWNUM}）
+     * 可联合覆写本方法与 {@link #bindPageParams} 完成任意分页形态适配。</p>
+     *
+     * @param baseSql 已包含 {@code ORDER BY} 的基础查询 SQL
+     * @return 带分页占位符 {@code ?} 的完整 SQL
+     */
+    default String applyPage(String baseSql) {
+        return baseSql.stripTrailing() + " " + pageClause();
+    }
+
+    /**
+     * 绑定 {@link #applyPage(String)} 所需的分页参数（缺省按 {@link #isLimitBeforeOffset()} 绑定
+     * {@code (limit, offset)} 或 {@code (offset, limit)}）。
+     *
+     * <p>需使用上下界行号（如 {@code ROWNUM <= offset + limit} 与 {@code rn > offset}）的旧版数据库
+     * 可覆写此方法自定义参数绑定顺序与计算值。</p>
+     *
+     * @param ps         预编译语句
+     * @param startIndex 起始 1-based 参数位置
+     * @param limit      单页返回上限
+     * @param offset     跳过行数
+     * @return 下一个可用 1-based 参数位置
+     * @throws SQLException 参数绑定失败时抛出
+     */
+    default int bindPageParams(PreparedStatement ps, int startIndex, int limit, long offset) throws SQLException {
+        if (isLimitBeforeOffset()) {
+            ps.setInt(startIndex, limit);
+            ps.setLong(startIndex + 1, offset);
+        } else {
+            ps.setLong(startIndex, offset);
+            ps.setInt(startIndex + 1, limit);
+        }
+        return startIndex + 2;
+    }
+
+    /**
      * 当前数据库是否支持标准行锁 {@code SELECT ... FOR UPDATE}。
      *
      * @return 支持返回 {@code true}；SQLite 等库级锁数据库返回 {@code false}
@@ -162,6 +215,19 @@ public interface SqlDialect {
      */
     default String ddlResourcePath(String version) {
         return "io/github/atengk/job/storage/jdbc/migration/" + name() + "/" + version + "__init_ateng_job_schema.sql";
+    }
+
+    /**
+     * 可选直接提供指定版本的 DDL 脚本文本（内联/外部自定义来源口子）。
+     *
+     * <p>返回非空 {@link Optional} 时，{@code JdbcSchemaMigrator} 与 {@code SchemaDdlExporter}
+     * 优先使用该脚本内容而不再查找类路径文件。</p>
+     *
+     * @param version 迁移版本号，如 {@code V001}
+     * @return 自定义 DDL 脚本文本；为空表示回退类路径资源加载
+     */
+    default Optional<String> loadDdlScript(String version) {
+        return Optional.empty();
     }
 
     /**

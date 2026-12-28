@@ -100,14 +100,7 @@ public final class JdbcSupport {
                                      SqlDialect dialect,
                                      int limit,
                                      long offset) throws SQLException {
-        if (dialect.isLimitBeforeOffset()) {
-            ps.setInt(startIndex, limit);
-            ps.setLong(startIndex + 1, offset);
-        } else {
-            ps.setLong(startIndex, offset);
-            ps.setInt(startIndex + 1, limit);
-        }
-        return startIndex + 2;
+        return dialect.bindPageParams(ps, startIndex, limit, offset);
     }
 
     /**

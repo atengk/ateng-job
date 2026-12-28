@@ -44,6 +44,7 @@ public class AtengJobProperties {
      */
     private boolean virtualThreads = Boolean.getBoolean("ateng.job.virtual-threads");
 
+    private final Storage storage = new Storage();
     private final Schema schema = new Schema();
     private final Scheduler scheduler = new Scheduler();
     private final Worker worker = new Worker();
@@ -52,6 +53,7 @@ public class AtengJobProperties {
     private final Wakeup wakeup = new Wakeup();
     private final Retention retention = new Retention();
     private final Log log = new Log();
+    private final Alert alert = new Alert();
     private final Metrics metrics = new Metrics();
 
     public boolean isEnabled() {
@@ -86,6 +88,10 @@ public class AtengJobProperties {
         this.virtualThreads = virtualThreads;
     }
 
+    public Storage getStorage() {
+        return storage;
+    }
+
     public Schema getSchema() {
         return schema;
     }
@@ -118,8 +124,32 @@ public class AtengJobProperties {
         return log;
     }
 
+    public Alert getAlert() {
+        return alert;
+    }
+
     public Metrics getMetrics() {
         return metrics;
+    }
+
+    /**
+     * 关系数据库存储与方言扩展配置。
+     */
+    public static class Storage {
+
+        /**
+         * 目标数据库方言：{@code auto} 表示按 JDBC 元数据与 {@code SqlDialectProvider} SPI 自动识别；
+         * 也可显式指定 8 套内置名、{@code ansi} 通用方言或外部自定义方言名。
+         */
+        private String dialect = "auto";
+
+        public String getDialect() {
+            return dialect;
+        }
+
+        public void setDialect(String dialect) {
+            this.dialect = (dialect == null || dialect.isBlank()) ? "auto" : dialect.trim();
+        }
     }
 
     /**
@@ -316,6 +346,10 @@ public class AtengJobProperties {
          * SSE 实时日志流异步超时时间（{@link Duration#ZERO} 表示不设强杀超时，由终态或断连收口）。
          */
         private Duration sseStreamTimeout = Duration.ZERO;
+        /**
+         * 单节点同时允许的最大活跃 SSE 实时日志流连接数（默认 100；设为 {@code 0} 表示不限制）。
+         */
+        private int sseMaxActiveStreams = 100;
         private final Auth auth = new Auth();
 
         public boolean isEnabled() {
@@ -366,6 +400,14 @@ public class AtengJobProperties {
 
         public void setSseStreamTimeout(Duration sseStreamTimeout) {
             this.sseStreamTimeout = sseStreamTimeout;
+        }
+
+        public int getSseMaxActiveStreams() {
+            return sseMaxActiveStreams;
+        }
+
+        public void setSseMaxActiveStreams(int sseMaxActiveStreams) {
+            this.sseMaxActiveStreams = sseMaxActiveStreams;
         }
 
         public Auth getAuth() {
@@ -632,6 +674,25 @@ public class AtengJobProperties {
 
         public void setMdcBridgeEnabled(boolean mdcBridgeEnabled) {
             this.mdcBridgeEnabled = mdcBridgeEnabled;
+        }
+    }
+
+    /**
+     * 三阶防风暴告警默认日志留痕配置。
+     */
+    public static class Alert {
+
+        /**
+         * 是否启用默认 SLF4J 告警/恢复事件日志留痕（默认开启，可与自定义 {@code ExecutionEventSink} 并存）。
+         */
+        private boolean logEnabled = true;
+
+        public boolean isLogEnabled() {
+            return logEnabled;
+        }
+
+        public void setLogEnabled(boolean logEnabled) {
+            this.logEnabled = logEnabled;
         }
     }
 

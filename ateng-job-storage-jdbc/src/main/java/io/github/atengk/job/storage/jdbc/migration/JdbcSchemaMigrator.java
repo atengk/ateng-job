@@ -21,8 +21,11 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * 轻量幂等纯 JDBC 表结构迁移器，零 Flyway/Liquibase 依赖。
@@ -114,15 +117,21 @@ public final class JdbcSchemaMigrator {
     /**
      * 读取指定方言与版本号对应的原始 DDL 脚本文本（UTF-8）。
      *
+     * <p>加载优先级：{@link SqlDialect#loadDdlScript(String)} 内联口子 → 方言实现类 {@link ClassLoader}
+     * → 线程上下文 {@link ClassLoader} → 迁移器 {@link ClassLoader}，兼容外部驱动 JAR 打包脚本。</p>
+     *
      * @param dialect 数据库方言
      * @param version 版本号，如 {@code V001}
      * @return DDL 脚本全文
      */
     public static String loadScript(SqlDialect dialect, String version) {
         Objects.requireNonNull(dialect, "dialect 不能为空");
+        Optional<String> inlineScript = dialect.loadDdlScript(version);
+        if (inlineScript != null && inlineScript.isPresent() && !inlineScript.get().isBlank()) {
+            return inlineScript.get();
+        }
         String resourcePath = dialect.ddlResourcePath(version);
-        ClassLoader cl = JdbcSchemaMigrator.class.getClassLoader();
-        try (InputStream in = cl.getResourceAsStream(resourcePath)) {
+        try (InputStream in = openScriptStream(dialect, resourcePath)) {
             if (in == null) {
                 throw new SchemaMigrationException("未找到方言迁移脚本资源: " + resourcePath);
             }
@@ -130,6 +139,29 @@ public final class JdbcSchemaMigrator {
         } catch (IOException e) {
             throw new SchemaMigrationException("读取迁移脚本失败: " + resourcePath, e);
         }
+    }
+
+    private static InputStream openScriptStream(SqlDialect dialect, String resourcePath) {
+        Set<ClassLoader> candidates = new LinkedHashSet<>();
+        ClassLoader dialectCl = dialect.getClass().getClassLoader();
+        if (dialectCl != null) {
+            candidates.add(dialectCl);
+        }
+        ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+        if (tccl != null) {
+            candidates.add(tccl);
+        }
+        ClassLoader migratorCl = JdbcSchemaMigrator.class.getClassLoader();
+        if (migratorCl != null) {
+            candidates.add(migratorCl);
+        }
+        for (ClassLoader cl : candidates) {
+            InputStream in = cl.getResourceAsStream(resourcePath);
+            if (in != null) {
+                return in;
+            }
+        }
+        return null;
     }
 
     /**

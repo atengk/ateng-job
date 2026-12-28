@@ -60,6 +60,15 @@ public class AtengJobAdminWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public AtengJobAuthDiagnostic atengJobAuthDiagnostic(AtengJobAuthProvider authProvider) {
+        return new AtengJobAuthDiagnostic(
+                authProvider.mode(),
+                authProvider instanceof AllowAllAtengJobAuthProvider
+        );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public AdminContextResolver atengJobAdminContextResolver(
             AtengJobAuthProvider authProvider,
             ObjectProvider<TenantScopeResolver> tenantScopeResolverProvider,
@@ -130,7 +139,8 @@ public class AtengJobAdminWebAutoConfiguration {
                 jobEngine,
                 properties.getConsole().getSseHeartbeatInterval(),
                 properties.getConsole().getSseStreamTimeout(),
-                properties.isVirtualThreads()
+                properties.isVirtualThreads(),
+                properties.getConsole().getSseMaxActiveStreams()
         );
     }
 

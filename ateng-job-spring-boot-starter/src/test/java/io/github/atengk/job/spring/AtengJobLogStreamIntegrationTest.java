@@ -574,6 +574,71 @@ class AtengJobLogStreamIntegrationTest {
         }
     }
 
+    @Test
+    void rejectsExcessSseStreamsWith503AndRecoversCapacityAfterDisconnect() throws Exception {
+        String dbUrl = "jdbc:h2:mem:log_stream_cap_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+        try (ConfigurableApplicationContext ctx = new SpringApplication(LogStreamHostApp.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.scheduler.enabled=false",
+                "--ateng.job.worker.enabled=true",
+                "--ateng.job.worker.max-concurrency=2",
+                "--ateng.job.worker.poll-min-backoff=20ms",
+                "--ateng.job.worker.poll-max-backoff=50ms",
+                "--ateng.job.retention.enabled=false",
+                "--ateng.job.log.flush-interval=20ms",
+                "--ateng.job.log.tail-poll-interval=30ms",
+                "--ateng.job.console.enabled=true",
+                "--ateng.job.console.sse-heartbeat-interval=150ms",
+                "--ateng.job.console.sse-max-active-streams=1"
+        )) {
+            StreamJobs jobs = ctx.getBean(StreamJobs.class);
+            ExecutionLogStreamService streamService = ctx.getBean(ExecutionLogStreamService.class);
+            int port = Integer.parseInt(ctx.getBean(Environment.class).getProperty("local.server.port"));
+            String base = "http://127.0.0.1:" + port + "/ateng-job/api/v1";
+
+            try {
+                String execId = trigger(http, base, "blocking-log-job", "token-orders-log");
+                HttpResponse<InputStream> firstStream = openSse(http,
+                        base + "/executions/" + execId + "/logs/stream",
+                        Map.of("Authorization", "Bearer token-orders-log"));
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(firstStream.body(), StandardCharsets.UTF_8))) {
+                    assertThat(firstStream.statusCode()).isEqualTo(200);
+                    SseEvent firstEvent = readNextLogEvent(reader);
+                    assertThat(firstEvent).isNotNull();
+                    assertThat(streamService.activeStreamCount()).isEqualTo(1);
+
+                    // 并发第 2 条连接超限 -> 503 RFC 9457 SSE_CAPACITY_EXCEEDED
+                    HttpResponse<String> rejected = send(http,
+                            base + "/executions/" + execId + "/logs/stream",
+                            Map.of("Authorization", "Bearer token-orders-log", "Accept", "text/event-stream"));
+                    assertThat(rejected.statusCode()).isEqualTo(503);
+                    assertThat(rejected.headers().firstValue("Content-Type").orElse(""))
+                            .contains("application/problem+json");
+                    JsonNode problem = MAPPER.readTree(rejected.body());
+                    assertThat(problem.path("code").asText()).isEqualTo("SSE_CAPACITY_EXCEEDED");
+                    assertThat(problem.path("maxActiveStreams").asInt()).isEqualTo(1);
+                }
+
+                // 首个客户端断开后自动回收配额，后续建连恢复 200
+                awaitCondition(() -> streamService.activeStreamCount() == 0,
+                        Duration.ofSeconds(5),
+                        "首个 SSE 断连后未及时释放并发上限配额");
+
+                HttpResponse<InputStream> recoveredStream = openSse(http,
+                        base + "/executions/" + execId + "/logs/stream",
+                        Map.of("Authorization", "Bearer token-orders-log"));
+                assertThat(recoveredStream.statusCode()).isEqualTo(200);
+                recoveredStream.body().close();
+            } finally {
+                jobs.blockingRelease.countDown();
+            }
+        }
+    }
+
     private static List<SseEvent> readAllSseEvents(HttpClient http,
                                                    String url,
                                                    Map<String, String> headers) throws Exception {

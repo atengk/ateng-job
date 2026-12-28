@@ -184,8 +184,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     public JdbcJobExecutionStore(ConnectionProvider connectionProvider, SqlDialect dialect, JobJsonCodec jsonCodec) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
-        this.selectColdByDefSql = SELECT_COLD_BY_DEF_BASE_SQL + dialect.limitClause();
-        this.selectExpiredLeasesSql = SELECT_EXPIRED_LEASES_BASE_SQL + dialect.limitClause();
+        this.selectColdByDefSql = dialect.applyLimit(SELECT_COLD_BY_DEF_BASE_SQL);
+        this.selectExpiredLeasesSql = dialect.applyLimit(SELECT_EXPIRED_LEASES_BASE_SQL);
         this.selectActiveByHashSql = dialect.supportsSelectForUpdate()
                 ? SELECT_ACTIVE_BY_HASH_SQL + " FOR UPDATE"
                 : SELECT_ACTIVE_BY_HASH_SQL;
@@ -390,8 +390,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
 
         String countSql = "SELECT COUNT(*) FROM ateng_job_execution" + where;
-        String selectSql = "SELECT " + COLD_COLUMNS + " FROM ateng_job_execution" + where
-                + " ORDER BY created_at DESC, id DESC " + dialect.pageClause();
+        String selectSql = dialect.applyPage(
+                "SELECT " + COLD_COLUMNS + " FROM ateng_job_execution" + where
+                        + " ORDER BY created_at DESC, id DESC");
 
         Connection conn = null;
         try {

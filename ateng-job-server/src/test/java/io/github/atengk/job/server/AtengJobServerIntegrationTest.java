@@ -169,6 +169,40 @@ class AtengJobServerIntegrationTest {
         }
     }
 
+    @Test
+    void bindsStorageDialectAndMultiTenantAvailableTenantsEnvVars() throws Exception {
+        String dbUrl = "jdbc:h2:mem:server_env_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext ctx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ATENG_JOB_STORAGE_DIALECT=ansi",
+                "--ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS=25",
+                "--ATENG_JOB_SERVER_AUTH_MODE=TRUSTED_HEADER",
+                "--ATENG_JOB_SERVER_TRUSTED_SECRET=YOUR_ENV_SECRET_12345",
+                "--ATENG_JOB_SERVER_MULTI_TENANT_ENABLED=true",
+                "--ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS=tenant-alpha,tenant-beta"
+        )) {
+            assertThat(ctx.getBean(io.github.atengk.job.storage.jdbc.dialect.SqlDialect.class).name())
+                    .isEqualTo("ansi");
+            assertThat(ctx.getBean(io.github.atengk.job.admin.sse.ExecutionLogStreamService.class).maxActiveStreams())
+                    .isEqualTo(25);
+
+            int port = Integer.parseInt(ctx.getBean(Environment.class).getProperty("local.server.port"));
+            HttpResponse<String> bootResp = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/bootstrap"))
+                            .header("X-Ateng-Job-Proxy-Secret", "YOUR_ENV_SECRET_12345")
+                            .header("X-Forwarded-User", "ops-admin")
+                            .header("X-Forwarded-Permissions", "*")
+                            .header("X-Forwarded-Tenant", "tenant-alpha")
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(bootResp.statusCode()).isEqualTo(200);
+            assertThat(bootResp.body())
+                    .contains("\"tenant-alpha\"")
+                    .contains("\"tenant-beta\"");
+        }
+    }
+
     @TestConfiguration
     static class GracefulDrainTestConfig {
 
