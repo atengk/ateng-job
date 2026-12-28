@@ -1,163 +1,585 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-density="default">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>模拟三方宿主门户 — ateng-job 免登 iframe 集成示例</title>
-    <style>
-      :root {
-        --bg: #0f172a;
-        --panel: #1e293b;
-        --border: #334155;
-        --text: #f8fafc;
-        --muted: #94a3b8;
-        --accent: #22d3ee;
-      }
-      * { box-sizing: border-box; }
-      html, body { height: 100%; margin: 0; font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
-      .layout { display: flex; flex-direction: column; height: 100vh; }
-      .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 13px; }
-      .brand { font-weight: 600; color: var(--accent); margin-right: 8px; }
-      label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
-      select, button { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
-      button:hover { border-color: var(--accent); }
-      .badge { padding: 2px 8px; border-radius: 999px; background: #0c4a6e; color: #bae6fd; font-size: 11px; }
-      .frame-wrap { flex: 1; min-height: 0; width: 100%; }
-      .status { margin-left: auto; color: var(--muted); font-size: 11px; }
-    </style>
-  </head>
-  <body>
-    <div class="layout">
-      <header class="topbar">
-        <span class="brand">企业宿主门户（模拟）</span>
-        <span id="auth-mode-badge" class="badge">加载中...</span>
-        <label>
-          当前账号
-          <select id="user-select"></select>
-        </label>
-        <label>
-          主题
-          <select id="theme-select">
-            <option value="dark">深色</option>
-            <option value="light">浅色</option>
-          </select>
-        </label>
-        <label>
-          主色
-          <select id="color-select">
-            <option value="#22d3ee">青蓝</option>
-            <option value="#e11d48">玫红</option>
-            <option value="#10b981">翠绿</option>
-          </select>
-        </label>
-        <label>
-          密度
-          <select id="density-select">
-            <option value="default">标准</option>
-            <option value="compact">紧凑</option>
-          </select>
-        </label>
-        <label>
-          租户
-          <select id="tenant-select">
-            <option value="tenant-alpha">tenant-alpha</option>
-            <option value="tenant-beta">tenant-beta</option>
-            <option value="global">global</option>
-          </select>
-        </label>
-        <button id="btn-revoke" type="button">吊销当前 Token 演示静默续期</button>
-        <button id="btn-nav-nodes" type="button">直达节点页</button>
-        <span id="status-text" class="status">准备就绪</span>
-      </header>
-      <main id="job-frame-container" class="frame-wrap"></main>
-    </div>
-
-    <script src="/ateng-job/embed-sdk.js"></script>
+    <meta name="color-scheme" content="dark" />
     <script>
-      (async () => {
-        const statusEl = document.getElementById('status-text');
-        const userSelect = document.getElementById('user-select');
-        const themeSelect = document.getElementById('theme-select');
-        const colorSelect = document.getElementById('color-select');
-        const densitySelect = document.getElementById('density-select');
-        const tenantSelect = document.getElementById('tenant-select');
-        const badgeEl = document.getElementById('auth-mode-badge');
-        let currentToken = '';
-        let currentUserId = 'platform-admin';
-
-        const setStatus = (text) => {
-          statusEl.textContent = text;
-        };
-
-        const usersResp = await fetch('/host/api/auth/users');
-        const usersData = await usersResp.json();
-        badgeEl.textContent = `模式: ${usersData.authMode}`;
-        for (const u of usersData.users) {
-          const opt = document.createElement('option');
-          opt.value = u.userId;
-          opt.textContent = `${u.displayName} (${u.tenantId})`;
-          userSelect.appendChild(opt);
-        }
-        userSelect.value = currentUserId;
-
-        const issueToken = async (userId) => {
-          const resp = await fetch('/host/api/auth/token', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, ttlSeconds: 120 }),
-          });
-          const data = await resp.json();
-          currentToken = data.accessToken;
-          return data;
-        };
-
-        const bridge = window.AtengJobEmbed.mount({
-          container: document.getElementById('job-frame-container'),
-          consoleUrl: '/ateng-job/',
-          theme: themeSelect.value,
-          primaryColor: colorSelect.value,
-          density: densitySelect.value,
-          tenantId: tenantSelect.value,
-          getAccessToken: async (reason) => {
-            setStatus(reason === 'refresh' ? '正在静默续期 Token...' : '正在完成 INIT 握手...');
-            const issued = await issueToken(currentUserId);
-            setStatus(reason === 'refresh' ? '已完成静默续期' : '已握手连接');
-            return { accessToken: issued.accessToken, expiresAt: issued.expiresAt };
-          },
-          onReady: () => setStatus('控制台已就绪'),
-          onRouteChange: (path) => setStatus(`路由同步: ${path}`),
-        });
-
-        userSelect.addEventListener('change', async () => {
-          currentUserId = userSelect.value;
-          const issued = await issueToken(currentUserId);
-          bridge.setToken(issued.accessToken, issued.expiresAt);
-          setStatus(`已切换账号: ${currentUserId}`);
-        });
-        const pushTheme = () => {
-          bridge.setTheme({
-            theme: themeSelect.value,
-            primaryColor: colorSelect.value,
-            density: densitySelect.value,
-          });
-        };
-        themeSelect.addEventListener('change', pushTheme);
-        colorSelect.addEventListener('change', pushTheme);
-        densitySelect.addEventListener('change', pushTheme);
-        tenantSelect.addEventListener('change', () => {
-          bridge.setTenant(tenantSelect.value);
-          setStatus(`已切换租户: ${tenantSelect.value}`);
-        });
-        document.getElementById('btn-revoke').addEventListener('click', async () => {
-          await fetch('/host/api/auth/revoke', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: currentToken }),
-          });
-          setStatus('已吊销旧 Token，控制台下次请求将触发静默续期');
-        });
-        document.getElementById('btn-nav-nodes').addEventListener('click', () => bridge.navigate('/nodes'));
+      /* 仅用于首屏防闪白：同步读取本地偏好并在样式表解析前写入 color-scheme 与 data-theme */
+      (function () {
+        var stored = null;
+        try {
+          stored = localStorage.getItem('ateng-host-theme');
+        } catch (e) {}
+        var theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.setAttribute('content', theme);
+        document.documentElement.dataset.theme = theme;
       })();
     </script>
+    <title>云雀企业门户 — AtengJob 免登 iframe 宿主集成示例</title>
+    <link rel="icon" type="image/svg+xml" href="/ateng-job/favicon.svg" />
+    <link rel="stylesheet" href="./host.css" />
+  </head>
+  <body>
+    <div id="portal-shell" class="portal-shell" data-view="console" data-sidebar="expanded" data-inspector="closed">
+      <!-- 左侧企业门户导航栏 -->
+      <aside id="portal-sidebar" class="sidebar" aria-label="企业门户导航">
+        <div class="sidebar-brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M4 16.5L10.5 6l4.2 6.8L20 7.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="10.5" cy="6" r="1.9" fill="currentColor" />
+              <circle cx="20" cy="7.5" r="1.9" fill="currentColor" />
+              <path d="M4 20h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.45" />
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <span class="brand-name">云雀企业门户</span>
+            <span class="brand-sub">LarkOps Host Portal</span>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav">
+          <div class="nav-group">
+            <p class="nav-group-label">宿主业务域</p>
+            <button type="button" class="nav-item" data-view-target="overview-host" title="门户概览与权限矩阵">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span class="nav-label">门户概览</span>
+            </button>
+            <button type="button" class="nav-item" data-view-target="orders-host" title="订单中心（orders 工作组）">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <path d="M16 10a4 4 0 0 1-8 0" />
+              </svg>
+              <span class="nav-label">订单中心</span>
+              <span class="nav-chip">orders</span>
+            </button>
+            <button type="button" class="nav-item" data-view-target="billing-host" title="账单中心（billing 工作组）">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <line x1="2" y1="10" x2="22" y2="10" />
+                <line x1="6" y1="15" x2="10" y2="15" />
+              </svg>
+              <span class="nav-label">账单中心</span>
+              <span class="nav-chip">billing</span>
+            </button>
+          </div>
+
+          <div class="nav-group">
+            <p class="nav-group-label">任务调度中心（嵌入）</p>
+            <button type="button" class="nav-item is-active" data-job-route="/overview" title="调度总览">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3v18h18" />
+                <path d="M7 15l4-4 4 3 5-6" />
+              </svg>
+              <span class="nav-label">调度总览</span>
+            </button>
+            <button type="button" class="nav-item" data-job-route="/definitions" title="任务定义">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M7 9h10M7 13h6M7 17h4" />
+              </svg>
+              <span class="nav-label">任务定义</span>
+            </button>
+            <button type="button" class="nav-item" data-job-route="/executions" title="执行记录">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span class="nav-label">执行记录</span>
+            </button>
+            <button type="button" class="nav-item" data-job-route="/nodes" title="集群节点">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="6" rx="1.5" />
+                <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                <circle cx="7" cy="7" r="0.8" fill="currentColor" />
+                <circle cx="7" cy="17" r="0.8" fill="currentColor" />
+              </svg>
+              <span class="nav-label">集群节点</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="user-card">
+            <div id="user-avatar" class="user-avatar" aria-hidden="true">管</div>
+            <div class="user-meta">
+              <div id="user-display-name" class="user-name">加载中...</div>
+              <div class="user-sub-row">
+                <span id="auth-mode-badge" class="mode-badge">加载中...</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+      <!-- 主工作区 -->
+      <div class="main-column">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button id="btn-sidebar-toggle" type="button" class="icon-btn" aria-label="折叠或展开导航栏" title="折叠或展开导航栏">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <line x1="9" y1="4" x2="9" y2="20" />
+              </svg>
+            </button>
+            <nav class="breadcrumb" aria-label="当前位置">
+              <span id="breadcrumb-group" class="breadcrumb-group">任务调度中心</span>
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
+              <span id="breadcrumb-page" class="breadcrumb-page">调度总览</span>
+            </nav>
+            <span class="embed-tag" title="当前由 /ateng-job/embed-sdk.js 以免登 iframe 模式嵌入">免登 iframe</span>
+          </div>
+
+          <div class="topbar-right">
+            <div class="compact-control" title="切换当前宿主登录账号（即时换发 Token 并同步默认租户）">
+              <label class="sr-only" for="user-select">当前账号</label>
+              <svg class="ctrl-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M5 20a7 7 0 0 1 14 0" />
+              </svg>
+              <select id="user-select" class="ctrl-select"></select>
+            </div>
+
+            <div class="compact-control" title="切换 TenantScope 租户域（可主动选跨租户验证 403 拦截）">
+              <label class="sr-only" for="tenant-select">租户域</label>
+              <svg class="ctrl-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 21h18M5 21V7l7-4 7 4v14" />
+                <path d="M9 11h.01M15 11h.01M9 15h.01M15 15h.01" />
+              </svg>
+              <select id="tenant-select" class="ctrl-select">
+                <option value="tenant-alpha">tenant-alpha</option>
+                <option value="tenant-beta">tenant-beta</option>
+                <option value="global">global</option>
+              </select>
+            </div>
+
+            <div id="status-pill" class="status-pill" data-state="pending" title="iframe 桥接与鉴权状态">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="status-text" class="status-text">正在初始化</span>
+            </div>
+
+            <button id="btn-theme-quick" type="button" class="icon-btn" aria-label="切换深浅色主题" title="快速切换深色 / 浅色">
+              <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+              </svg>
+              <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+              </svg>
+            </button>
+
+            <button id="btn-appearance" type="button" class="icon-btn" aria-label="外观与主题变量同步" aria-expanded="false" aria-controls="appearance-popover" popovertarget="appearance-popover" title="主色、主题与密度同步">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="13.5" cy="6.5" r="0.9" fill="currentColor" />
+                <circle cx="17.5" cy="10.5" r="0.9" fill="currentColor" />
+                <circle cx="8.5" cy="7.5" r="0.9" fill="currentColor" />
+                <circle cx="6.5" cy="12.5" r="0.9" fill="currentColor" />
+                <path d="M12 2a10 10 0 0 0 0 20 1.8 1.8 0 0 0 1.7-2.4c-.3-.8-.1-1.7.7-2.2a2 2 0 0 1 1-.3H17a5 5 0 0 0 5-5A10 10 0 0 0 12 2z" />
+              </svg>
+            </button>
+
+            <button id="btn-fullscreen" type="button" class="icon-btn" aria-label="进入沉浸全屏" title="全屏沉浸模式（Esc 退出）">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4" />
+              </svg>
+            </button>
+
+            <button id="btn-inspector-toggle" type="button" class="toolbar-btn" aria-expanded="false" aria-controls="inspector-panel">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 9l-3 3 3 3M16 9l3 3-3 3M13 6l-2 12" />
+              </svg>
+              <span>联调面板</span>
+              <span id="event-count-badge" class="count-badge">0</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- 外观同步弹出层（原生 Popover Top Layer，兼容非 Popover 环境回退） -->
+        <div id="appearance-popover" class="appearance-popover" popover="auto" aria-label="外观同步设置">
+          <div class="popover-head">
+            <span class="popover-title">宿主与控制台视觉同步</span>
+            <span class="popover-hint">THEME_CHANGE</span>
+          </div>
+          <div class="popover-field">
+            <label for="theme-select">界面主题</label>
+            <select id="theme-select" class="field-select">
+              <option value="dark">深色（Dark）</option>
+              <option value="light">浅色（Light）</option>
+            </select>
+          </div>
+          <div class="popover-field">
+            <label for="color-select">主题主色</label>
+            <div class="swatch-row" role="group" aria-label="主色预设">
+              <button type="button" class="swatch is-active" data-color="#22d3ee" style="--swatch:#22d3ee" title="青蓝 #22d3ee" aria-label="青蓝"></button>
+              <button type="button" class="swatch" data-color="#0284c7" style="--swatch:#0284c7" title="海天蓝 #0284c7" aria-label="海天蓝"></button>
+              <button type="button" class="swatch" data-color="#10b981" style="--swatch:#10b981" title="翠绿 #10b981" aria-label="翠绿"></button>
+              <button type="button" class="swatch" data-color="#6366f1" style="--swatch:#6366f1" title="靛蓝 #6366f1" aria-label="靛蓝"></button>
+              <button type="button" class="swatch" data-color="#e11d48" style="--swatch:#e11d48" title="玫红 #e11d48" aria-label="玫红"></button>
+              <button type="button" class="swatch" data-color="#d97706" style="--swatch:#d97706" title="琥珀 #d97706" aria-label="琥珀"></button>
+            </div>
+            <select id="color-select" class="field-select">
+              <option value="#22d3ee">青蓝（#22d3ee）</option>
+              <option value="#0284c7">海天蓝（#0284c7）</option>
+              <option value="#10b981">翠绿（#10b981）</option>
+              <option value="#6366f1">靛蓝（#6366f1）</option>
+              <option value="#e11d48">玫红（#e11d48）</option>
+              <option value="#d97706">琥珀（#d97706）</option>
+            </select>
+          </div>
+          <div class="popover-field">
+            <label for="density-select">布局密度</label>
+            <select id="density-select" class="field-select">
+              <option value="default">标准（Default）</option>
+              <option value="compact">紧凑（Compact）</option>
+            </select>
+          </div>
+          <div class="popover-field">
+            <label for="sidebar-select">控制台左侧菜单</label>
+            <select id="sidebar-select" class="field-select">
+              <option value="hidden" selected>隐藏（由宿主接管导航）</option>
+              <option value="collapsed">折叠（图标栏）</option>
+              <option value="expanded">展开（双侧栏）</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 主体区域：左侧内容（iframe 或宿主业务页） + 右侧非阻塞联调 Dock -->
+        <div class="workspace">
+          <div class="stage">
+            <!-- 嵌入控制台容器（切换宿主业务视图时仅隐藏，绝不销毁 iframe 会话） -->
+            <section id="view-console" class="console-stage" aria-label="嵌入的 AtengJob 调度控制台">
+              <div id="frame-loading" class="frame-loading" aria-live="polite">
+                <div class="loading-spinner" aria-hidden="true"></div>
+                <p class="loading-title">正在连接 AtengJob 调度控制台</p>
+                <p class="loading-desc">等待 iframe 发送 READY 并通过 postMessage 注入内存态短期令牌…</p>
+              </div>
+              <main id="job-frame-container" class="frame-wrap"></main>
+              <button id="btn-exit-fullscreen" type="button" class="exit-fullscreen-btn" hidden>
+                退出全屏（Esc）
+              </button>
+            </section>
+
+            <!-- 模拟宿主业务页：门户概览 -->
+            <section id="view-overview-host" class="host-page" hidden aria-label="企业门户概览">
+              <div class="host-page-inner">
+                <div class="hero-card">
+                  <div>
+                    <span class="eyebrow">零自建 RBAC 表 · 二维租户与工作组隔离</span>
+                    <h1 class="hero-title">模拟三方企业宿主门户</h1>
+                    <p class="hero-desc">
+                      当前页面模拟业务系统（Vue / React / 传统模板均可）通过
+                      <code>/ateng-job/embed-sdk.js</code>
+                      以<strong>免登 iframe</strong>方式接入任务调度台：零第三方 Cookie、Token 仅存控制台内存、
+                      过期静默续期并双向同步深链 <code>?jobPath=</code>。
+                    </p>
+                  </div>
+                  <div class="hero-actions">
+                    <button type="button" class="btn-primary" data-jump-route="/definitions">进入任务定义</button>
+                    <button type="button" class="btn-secondary" data-jump-route="/executions">查看执行记录</button>
+                  </div>
+                </div>
+
+                <div class="kpi-grid">
+                  <article class="metric-card">
+                    <span class="metric-label">当前鉴权方式</span>
+                    <strong id="kpi-auth-mode" class="metric-value">—</strong>
+                    <span class="metric-note">复用宿主安全上下文</span>
+                  </article>
+                  <article class="metric-card">
+                    <span class="metric-label">当前租户域</span>
+                    <strong id="kpi-tenant" class="metric-value mono">—</strong>
+                    <span class="metric-note">X-Tenant-Id 隔离校验</span>
+                  </article>
+                  <article class="metric-card">
+                    <span class="metric-label">授权工作组</span>
+                    <strong id="kpi-groups" class="metric-value">—</strong>
+                    <span class="metric-note">allowedWorkerGroups</span>
+                  </article>
+                  <article class="metric-card">
+                    <span class="metric-label">令牌剩余有效期</span>
+                    <strong id="kpi-ttl" class="metric-value mono">—</strong>
+                    <span class="metric-note">仅驻留内存态</span>
+                  </article>
+                </div>
+
+                <div class="panel-card">
+                  <div class="panel-card-head">
+                    <div>
+                      <h2 class="panel-title">内置演示账号与权限矩阵</h2>
+                      <p class="panel-sub">点击任一账号卡片即可无缝换发短期令牌并同步控制台按钮可见性与数据域</p>
+                    </div>
+                  </div>
+                  <div id="user-matrix-grid" class="account-grid"></div>
+                </div>
+
+                <div class="panel-card">
+                  <div class="panel-card-head">
+                    <h2 class="panel-title">多租户与工作组种子定义分布</h2>
+                    <span class="panel-sub">来自 SampleHostJobs 初始化数据</span>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>任务定义 Key</th>
+                          <th>租户域（tenant_id）</th>
+                          <th>工作组（worker_group）</th>
+                          <th>处理器</th>
+                          <th>说明</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td class="mono">alpha-orders-sync</td>
+                          <td><span class="pill-tag">tenant-alpha</span></td>
+                          <td><span class="pill-tag pill-accent">orders</span></td>
+                          <td class="mono">orders-sync</td>
+                          <td>Alpha 租户订单同步</td>
+                        </tr>
+                        <tr>
+                          <td class="mono">alpha-billing-reconcile</td>
+                          <td><span class="pill-tag">tenant-alpha</span></td>
+                          <td><span class="pill-tag">billing</span></td>
+                          <td class="mono">billing-reconcile</td>
+                          <td>Alpha 租户账单对账（演示跨组越权拦截）</td>
+                        </tr>
+                        <tr>
+                          <td class="mono">beta-billing-reconcile</td>
+                          <td><span class="pill-tag">tenant-beta</span></td>
+                          <td><span class="pill-tag">billing</span></td>
+                          <td class="mono">billing-reconcile</td>
+                          <td>Beta 租户账单对账</td>
+                        </tr>
+                        <tr>
+                          <td class="mono">global-platform-audit</td>
+                          <td><span class="pill-tag">global</span></td>
+                          <td><span class="pill-tag pill-accent">orders</span></td>
+                          <td class="mono">orders-sync</td>
+                          <td>平台全局审计任务（仅 platform-admin 可切入）</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 模拟宿主业务页：订单中心 -->
+            <section id="view-orders-host" class="host-page" hidden aria-label="订单中心">
+              <div class="host-page-inner">
+                <div class="hero-card">
+                  <div>
+                    <span class="eyebrow">业务系统占位视图 · 工作组 orders</span>
+                    <h1 class="hero-title">订单中心</h1>
+                    <p class="hero-desc">
+                      演示业务模块与任务调度台共存于同一企业门户。<code>orders-operator</code> 登录时仅能管理
+                      <code>tenant-alpha</code> 下的 <code>orders</code> 工作组任务，无法触碰 <code>billing</code> 组定义或新建任务。
+                    </p>
+                  </div>
+                  <div class="hero-actions">
+                    <button type="button" class="btn-primary" data-jump-route="/definitions">查看订单同步任务</button>
+                    <button type="button" class="btn-secondary" data-jump-route="/executions">追踪执行历史</button>
+                  </div>
+                </div>
+                <div class="info-grid">
+                  <article class="panel-card">
+                    <h2 class="panel-title">关联处理器</h2>
+                    <p class="mono big-code">orders-sync</p>
+                    <p class="muted-text">由宿主 Spring Bean 方法标注 <code>@AtengJob(workerGroup = "orders")</code> 自动发现登记。</p>
+                  </article>
+                  <article class="panel-card">
+                    <h2 class="panel-title">推荐联调验证</h2>
+                    <ul class="check-list">
+                      <li>切换账号为 <strong>orders-operator</strong>，切到任务定义仅见 <code>alpha-orders-sync</code>。</li>
+                      <li>在联调面板中吊销当前 Token，再点控制台刷新可观察无感静默续期。</li>
+                      <li>尝试在顶栏将租户切至 <code>tenant-beta</code>，验证后端 <code>403</code> 越权隔离。</li>
+                    </ul>
+                  </article>
+                </div>
+              </div>
+            </section>
+
+            <!-- 模拟宿主业务页：账单中心 -->
+            <section id="view-billing-host" class="host-page" hidden aria-label="账单中心">
+              <div class="host-page-inner">
+                <div class="hero-card">
+                  <div>
+                    <span class="eyebrow">业务系统占位视图 · 工作组 billing</span>
+                    <h1 class="hero-title">账单中心</h1>
+                    <p class="hero-desc">
+                      展示只读访客 <code>billing-viewer</code> 在 <code>tenant-beta</code> 租户域下仅具备
+                      <code>ateng-job:read</code> 权限时，控制台会自动隐藏新建、编辑、删除、触发、取消与重跑按钮。
+                    </p>
+                  </div>
+                  <div class="hero-actions">
+                    <button type="button" class="btn-primary" data-jump-route="/definitions">打开账单任务定义</button>
+                    <button type="button" class="btn-secondary" data-jump-route="/nodes">检查集群节点</button>
+                  </div>
+                </div>
+                <div class="info-grid">
+                  <article class="panel-card">
+                    <h2 class="panel-title">关联处理器</h2>
+                    <p class="mono big-code">billing-reconcile</p>
+                    <p class="muted-text">归属 <code>billing</code> 工作组，演示与 <code>orders</code> 组之间的双向隔离。</p>
+                  </article>
+                  <article class="panel-card">
+                    <h2 class="panel-title">推荐联调验证</h2>
+                    <ul class="check-list">
+                      <li>切换账号为 <strong>billing-viewer</strong>（自动同步租户至 <code>tenant-beta</code>）。</li>
+                      <li>确认任务定义仅返回 <code>beta-billing-reconcile</code>，且无任何写操作按钮。</li>
+                      <li>切换至 <strong>platform-admin</strong> 即可跨 <code>alpha / beta / global</code> 三域自由查看。</li>
+                    </ul>
+                  </article>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- 右侧非阻塞集成联调面板（窄屏自动覆盖显示，宽屏并排显示便于同时操作 iframe） -->
+          <aside id="inspector-panel" class="inspector" aria-label="集成联调面板" hidden>
+            <div class="inspector-header">
+              <span class="inspector-title">集成联调面板</span>
+              <button id="btn-inspector-close" type="button" class="icon-btn icon-btn-sm" aria-label="关闭联调面板" title="关闭">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="tab-bar" role="tablist" aria-label="联调面板标签页">
+              <button type="button" role="tab" id="tab-session" class="tab-btn is-active" aria-selected="true" aria-controls="panel-session" tabindex="0">会话与鉴权</button>
+              <button type="button" role="tab" id="tab-events" class="tab-btn" aria-selected="false" aria-controls="panel-events" tabindex="-1">桥接事件</button>
+              <button type="button" role="tab" id="tab-snippet" class="tab-btn" aria-selected="false" aria-controls="panel-snippet" tabindex="-1">集成代码</button>
+            </div>
+
+            <div class="inspector-body">
+              <!-- Tab 1: 会话与鉴权 -->
+              <div id="panel-session" role="tabpanel" aria-labelledby="tab-session" class="tab-panel">
+                <section class="insp-section">
+                  <div class="section-head">
+                    <h3>当前短期令牌</h3>
+                    <span id="token-state-chip" class="state-chip" data-state="active">有效</span>
+                  </div>
+                  <div class="token-box">
+                    <code id="token-masked" class="token-value">尚未签发</code>
+                    <div class="ttl-meta">
+                      <span>TTL 剩余</span>
+                      <span id="token-ttl-text" class="mono">—</span>
+                    </div>
+                    <div class="ttl-bar" role="progressbar" aria-label="令牌剩余有效期" aria-valuemin="0" aria-valuemax="120" aria-valuenow="0">
+                      <div id="token-ttl-fill" class="ttl-fill"></div>
+                    </div>
+                  </div>
+                  <div class="btn-stack">
+                    <button id="btn-revoke" type="button" class="action-btn action-danger">
+                      吊销当前 Token 演示静默续期
+                    </button>
+                    <button id="btn-reissue" type="button" class="action-btn">
+                      主动换发新 Token 并推送
+                    </button>
+                  </div>
+                  <label id="cookie-option-row" class="checkbox-row" hidden>
+                    <input id="chk-write-cookie" type="checkbox" />
+                    <span>Sa-Token 签发时同步写入同源 HttpOnly Cookie</span>
+                  </label>
+                </section>
+
+                <section class="insp-section">
+                  <div class="section-head">
+                    <h3>当前账号权限档案</h3>
+                    <span id="profile-tenant-chip" class="pill-tag">—</span>
+                  </div>
+                  <dl class="kv-list">
+                    <div>
+                      <dt>用户 ID</dt>
+                      <dd id="profile-user-id" class="mono">—</dd>
+                    </div>
+                    <div>
+                      <dt>鉴权模式</dt>
+                      <dd id="profile-auth-mode" class="mono">—</dd>
+                    </div>
+                    <div>
+                      <dt>授权工作组</dt>
+                      <dd id="profile-groups">—</dd>
+                    </div>
+                    <div>
+                      <dt>宿主权限</dt>
+                      <dd id="profile-authorities" class="chip-wrap">—</dd>
+                    </div>
+                  </dl>
+                  <p id="profile-expectation" class="hint-box">正在加载账号说明…</p>
+                </section>
+
+                <section class="insp-section">
+                  <div class="section-head">
+                    <h3>深链路由直达</h3>
+                    <span class="mono muted-xs">NAVIGATE</span>
+                  </div>
+                  <div class="route-grid">
+                    <button type="button" class="route-chip" data-job-route="/overview">/overview</button>
+                    <button type="button" class="route-chip" data-job-route="/definitions">/definitions</button>
+                    <button type="button" class="route-chip" data-job-route="/executions">/executions</button>
+                    <button id="btn-nav-nodes" type="button" class="route-chip" data-job-route="/nodes">直达节点页</button>
+                  </div>
+                </section>
+
+                <details class="insp-details">
+                  <summary>安全嵌入要点（frame-ancestors 与起源校验）</summary>
+                  <ul class="detail-list">
+                    <li>Spring Security 默认发送 <code>X-Frame-Options: DENY</code>，宿主必须显式禁用并交由 <code>CSP: frame-ancestors</code> 白名单管控。</li>
+                    <li>所有 Token 仅通过 <code>postMessage</code> 注入控制台内存变量，绝不写入 <code>localStorage</code>。</li>
+                    <li>切换账号默认同步租户至该账号所属域；可手动改租户下拉框测试 <code>403</code> 越权隔离。</li>
+                  </ul>
+                </details>
+              </div>
+
+              <!-- Tab 2: 桥接事件流 -->
+              <div id="panel-events" role="tabpanel" aria-labelledby="tab-events" class="tab-panel" hidden>
+                <div class="events-toolbar">
+                  <div class="filter-pills" role="group" aria-label="事件方向筛选">
+                    <button type="button" class="filter-pill is-active" data-dir-filter="all">全部</button>
+                    <button type="button" class="filter-pill" data-dir-filter="in">← 控制台</button>
+                    <button type="button" class="filter-pill" data-dir-filter="out">→ 宿主发</button>
+                  </div>
+                  <button id="btn-clear-events" type="button" class="link-btn">清空</button>
+                </div>
+                <p class="events-note">自动对 <code>accessToken</code> 字段做前后缀掩码，防止令牌明文滞留日志视图。</p>
+                <ol id="event-log-list" class="event-list" aria-live="polite"></ol>
+                <div id="event-empty" class="empty-state">尚未捕获桥接消息</div>
+              </div>
+
+              <!-- Tab 3: 集成代码 -->
+              <div id="panel-snippet" role="tabpanel" aria-labelledby="tab-snippet" class="tab-panel" hidden>
+                <div class="snippet-head">
+                  <span class="snippet-label">动态生成（随当前主题/租户/主色实时更新）</span>
+                  <button id="btn-copy-snippet" type="button" class="action-btn action-btn-sm">复制代码</button>
+                </div>
+                <pre class="code-block"><code id="snippet-code"></code></pre>
+                <details class="insp-details" open>
+                  <summary>Spring Security 关键配置</summary>
+                  <pre class="code-block code-block-sm"><code>http.headers(headers -&gt;
+  headers.frameOptions(frame -&gt; frame.disable()));</code></pre>
+                </details>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+    <script src="/ateng-job/embed-sdk.js"></script>
+    <script type="module" src="./host.js"></script>
   </body>
 </html>

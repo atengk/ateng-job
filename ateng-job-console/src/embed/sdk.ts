@@ -8,9 +8,9 @@ import { extractOriginFromUrl, isOriginAllowed, normalizeTrustedOrigin } from '.
 import {
   EMBED_NAMESPACE, EMBED_VERSION, createEmbedMessage, parseEmbedMessage,
   sanitizeDensity, sanitizeExpiresAt, sanitizePrimaryColor, sanitizeRoutePath,
-  sanitizeTenantId, sanitizeTheme, sanitizeToken,
+  sanitizeSidebarMode, sanitizeTenantId, sanitizeTheme, sanitizeToken,
   type EmbedAuthMode, type EmbedDensity, type EmbedMessageType,
-  type EmbedPayloadMap, type EmbedTheme, type ThemeChangePayload,
+  type EmbedPayloadMap, type EmbedSidebarMode, type EmbedTheme, type ThemeChangePayload,
 } from './protocol';
 
 export const PROTOCOL_NAMESPACE = EMBED_NAMESPACE;
@@ -31,6 +31,8 @@ export interface EmbedMountOptions {
   theme?: EmbedTheme;
   primaryColor?: string;
   density?: EmbedDensity;
+  /** 控制台左侧菜单展示模式：expanded（默认完整）/ collapsed（图标栏）/ hidden（隐藏由宿主接管）。 */
+  sidebar?: EmbedSidebarMode;
   initialPath?: string;
   syncHostQuery?: boolean | string;
   getAccessToken?: TokenProvider;
@@ -41,8 +43,9 @@ export interface EmbedMountOptions {
 
 export interface EmbedBridgeHandle {
   readonly iframe: HTMLIFrameElement;
-  setToken(accessToken: string, expiresAt?: number): void;
+  setToken(accessToken: string, expiresAt?: number, tenantId?: string): void;
   setTheme(options: ThemeChangePayload): void;
+  setSidebar(mode: EmbedSidebarMode): void;
   setTenant(tenantId: string): void;
   navigate(path: string): void;
   destroy(): void;
@@ -73,6 +76,7 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   const initTheme = sanitizeTheme(options.theme);
   const initPrimary = sanitizePrimaryColor(options.primaryColor);
   const initDensity = sanitizeDensity(options.density);
+  const initSidebar = sanitizeSidebarMode(options.sidebar);
   const initTenant = sanitizeTenantId(options.tenantId);
 
   targetUrl.searchParams.set('embed', '1');
@@ -80,6 +84,7 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   if (initTheme) targetUrl.searchParams.set('theme', initTheme);
   if (initPrimary) targetUrl.searchParams.set('primaryColor', initPrimary);
   if (initDensity) targetUrl.searchParams.set('density', initDensity);
+  if (initSidebar) targetUrl.searchParams.set('sidebar', initSidebar);
   const hostOrigin = normalizeTrustedOrigin(window.location.origin);
   if (hostOrigin) targetUrl.searchParams.set('parentOrigin', hostOrigin);
   if (initialPath) targetUrl.hash = `#${initialPath}`;
@@ -115,6 +120,7 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
         ...(initTheme ? { theme: initTheme } : {}),
         ...(initPrimary ? { primaryColor: initPrimary } : {}),
         ...(initDensity ? { density: initDensity } : {}),
+        ...(initSidebar ? { sidebar: initSidebar } : {}),
         ...(initialPath ? { initialPath } : {}),
       });
       options.onReady?.();
@@ -140,8 +146,23 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   window.addEventListener('popstate', onPopState);
   return {
     iframe,
-    setToken(accessToken, expiresAt) { const t = sanitizeToken(accessToken); const e = sanitizeExpiresAt(expiresAt); if (t) post('AUTH_TOKEN', { accessToken: t, ...(e ? { expiresAt: e } : {}) }); },
-    setTheme(t) { const th = sanitizeTheme(t.theme); const p = sanitizePrimaryColor(t.primaryColor); const d = sanitizeDensity(t.density); post('THEME_CHANGE', { ...(th ? { theme: th } : {}), ...(p ? { primaryColor: p } : {}), ...(d ? { density: d } : {}) }); },
+    setToken(accessToken, expiresAt, tenantId) {
+      const t = sanitizeToken(accessToken);
+      const e = sanitizeExpiresAt(expiresAt);
+      const tn = sanitizeTenantId(tenantId);
+      if (t) post('AUTH_TOKEN', { accessToken: t, ...(e ? { expiresAt: e } : {}), ...(tn ? { tenantId: tn } : {}) });
+    },
+    setTheme(t) {
+      const th = sanitizeTheme(t.theme);
+      const p = sanitizePrimaryColor(t.primaryColor);
+      const d = sanitizeDensity(t.density);
+      const s = sanitizeSidebarMode(t.sidebar);
+      post('THEME_CHANGE', { ...(th ? { theme: th } : {}), ...(p ? { primaryColor: p } : {}), ...(d ? { density: d } : {}), ...(s ? { sidebar: s } : {}) });
+    },
+    setSidebar(mode) {
+      const safe = sanitizeSidebarMode(mode);
+      if (safe) post('THEME_CHANGE', { sidebar: safe });
+    },
     setTenant(tenantId) { const safe = sanitizeTenantId(tenantId); if (safe) post('TENANT_CHANGE', { tenantId: safe }); },
     navigate(path) { const safe = sanitizeRoutePath(path); if (safe) { syncQuery(safe); post('NAVIGATE', { path: safe }); } },
     destroy() { window.removeEventListener('message', onMessage); window.removeEventListener('popstate', onPopState); },

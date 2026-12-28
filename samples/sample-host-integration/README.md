@@ -9,17 +9,17 @@
 本示例内置 **Spring Security 零代码软桥接**与 **Sa-Token 自定义 `AtengJobAuthProvider`** 两套完整实现（纯内存账号目录，严守零自建账号表红线），默认端口 `8081`：
 
 ```bash
-# 1. 先联编单 Jar 控制台静态资源（含 /ateng-job/embed-sdk.js）
+# 1. 先联编单 Jar 控制台静态资源（含 /ateng-job/embed-sdk.js）并打包示例
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-host-integration -am package -DskipTests
 
 # 2. Spring Security 零代码软桥接模式（默认）
-./mvnw -pl samples/sample-host-integration spring-boot:run
+java -jar samples/sample-host-integration/target/sample-host-integration-0.1.0-SNAPSHOT.jar
 
 # 3. Sa-Token 自定义 SPI 委派模式（含 Bearer + 同源 Cookie 兼容）
-./mvnw -pl samples/sample-host-integration spring-boot:run -Dspring-boot.run.profiles=sa-token
+java -jar samples/sample-host-integration/target/sample-host-integration-0.1.0-SNAPSHOT.jar --spring.profiles.active=sa-token
 ```
 
-启动后打开 `http://localhost:8081/host/index.html`，即可在模拟宿主门户中切换账号（`platform-admin`、`orders-operator`、`billing-viewer`）、租户（`tenant-alpha`、`tenant-beta`、`global`）、主题/主色/密度、触发 Token 吊销静默续期与 `?jobPath=` 深链同步。
+启动后打开 `http://localhost:8081/host/index.html`，即可在模拟宿主门户中切换账号（`platform-admin`、`orders-operator`、`billing-viewer`）、租户（`tenant-alpha`、`tenant-beta`、`global`）、主题/主色/密度/控制台侧栏模式（`hidden` / `collapsed` / `expanded`）、触发 Token 吊销静默续期与 `?jobPath=` 深链同步。
 
 ## 关键集成配置（Spring Security）
 

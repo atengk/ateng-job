@@ -44,6 +44,7 @@ describe('embed/sdk 宿主桥接控制器', () => {
       theme: 'light',
       primaryColor: '#e11d48',
       density: 'compact',
+      sidebar: 'hidden',
       getAccessToken: async (reason) => {
         tokenCalls.push(reason);
         return reason === 'init'
@@ -60,6 +61,7 @@ describe('embed/sdk 宿主桥接控制器', () => {
     expect(parsedSrc.searchParams.get('theme')).toBe('light');
     expect(parsedSrc.searchParams.get('primaryColor')).toBe('#e11d48');
     expect(parsedSrc.searchParams.get('density')).toBe('compact');
+    expect(parsedSrc.searchParams.get('sidebar')).toBe('hidden');
     expect(parsedSrc.searchParams.get('parentOrigin')).toBe(window.location.origin);
     expect(parsedSrc.hash).toBe('#/executions');
 
@@ -107,6 +109,7 @@ describe('embed/sdk 宿主桥接控制器', () => {
           theme: 'light',
           primaryColor: '#e11d48',
           density: 'compact',
+          sidebar: 'hidden',
           initialPath: '/executions',
         },
       },
@@ -148,13 +151,14 @@ describe('embed/sdk 宿主桥接控制器', () => {
     expect(window.location.search).toContain('jobPath=%2Fnodes');
     expect(onRouteChange).toHaveBeenCalledWith('/nodes', '');
 
-    // 5. 句柄主动下发 THEME_CHANGE / TENANT_CHANGE / NAVIGATE / AUTH_TOKEN
+    // 5. 句柄主动下发 THEME_CHANGE / setSidebar / TENANT_CHANGE / NAVIGATE / 原子 AUTH_TOKEN
     handle.setTheme({ theme: 'dark', primaryColor: '#10b981', density: 'default' });
+    handle.setSidebar('collapsed');
     handle.setTenant('tenant-beta');
     handle.navigate('/overview');
     expect(window.location.search).toContain('tab=jobs');
     expect(window.location.search).toContain('jobPath=%2Foverview');
-    handle.setToken('tok-manual', 1800000010000);
+    handle.setToken('tok-manual', 1800000010000, 'tenant-gamma');
     expect(postSpy).toHaveBeenNthCalledWith(
       3,
       expect.objectContaining({ type: 'THEME_CHANGE', payload: { theme: 'dark', primaryColor: '#10b981', density: 'default' } }),
@@ -162,17 +166,25 @@ describe('embed/sdk 宿主桥接控制器', () => {
     );
     expect(postSpy).toHaveBeenNthCalledWith(
       4,
-      expect.objectContaining({ type: 'TENANT_CHANGE', payload: { tenantId: 'tenant-beta' } }),
+      expect.objectContaining({ type: 'THEME_CHANGE', payload: { sidebar: 'collapsed' } }),
       'https://jobs.example.com',
     );
     expect(postSpy).toHaveBeenNthCalledWith(
       5,
-      expect.objectContaining({ type: 'NAVIGATE', payload: { path: '/overview' } }),
+      expect.objectContaining({ type: 'TENANT_CHANGE', payload: { tenantId: 'tenant-beta' } }),
       'https://jobs.example.com',
     );
     expect(postSpy).toHaveBeenNthCalledWith(
       6,
-      expect.objectContaining({ type: 'AUTH_TOKEN', payload: { accessToken: 'tok-manual', expiresAt: 1800000010000 } }),
+      expect.objectContaining({ type: 'NAVIGATE', payload: { path: '/overview' } }),
+      'https://jobs.example.com',
+    );
+    expect(postSpy).toHaveBeenNthCalledWith(
+      7,
+      expect.objectContaining({
+        type: 'AUTH_TOKEN',
+        payload: { accessToken: 'tok-manual', expiresAt: 1800000010000, tenantId: 'tenant-gamma' },
+      }),
       'https://jobs.example.com',
     );
 

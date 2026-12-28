@@ -13,6 +13,8 @@ import {
   LogOut,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Server,
   ShieldCheck,
   Sun,
@@ -63,11 +65,15 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     themePreference,
     systemTheme,
     setThemePreference,
+    sidebarMode,
+    setSidebarMode,
     switchTenant,
     embedMode,
     standaloneTokenActive,
     logoutStandaloneToken,
   } = useConsole();
+  const isSidebarHidden = sidebarMode === 'hidden';
+  const isSidebarCollapsed = sidebarMode === 'collapsed';
   const location = useLocation();
   const meta = PAGE_META[location.pathname] ?? PAGE_META['/definitions'];
   const tenantScope = bootstrap?.tenantScope;
@@ -99,13 +105,36 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     },
   ];
 
+  const sidebarWidthClass = isSidebarHidden
+    ? 'w-0 border-r-0 opacity-0 pointer-events-none'
+    : isSidebarCollapsed
+      ? 'w-16 opacity-100'
+      : 'w-60 opacity-100';
+  const showTextClass =
+    isSidebarCollapsed || isSidebarHidden
+      ? 'opacity-0 -translate-x-1 pointer-events-none'
+      : 'opacity-100 translate-x-0';
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--surface-canvas)] text-[var(--text-primary)]">
-      {/* 左侧品牌与精密导航栏 */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-sidebar)]">
-        <div className="flex h-14 items-center gap-2.5 border-b border-[var(--border-subtle)] px-4">
+      {/* 左侧品牌与精密导航栏：锁死图标中轴线（x=32px），全文字仅做 opacity/位移过渡避免卸载硬切与跳变 */}
+      <aside
+        data-sidebar-mode={sidebarMode}
+        aria-hidden={isSidebarHidden || undefined}
+        {...(isSidebarHidden ? { inert: true } : {})}
+        className={cn(
+          'flex shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--surface-sidebar)] transition-[width,opacity,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+          sidebarWidthClass,
+        )}
+      >
+        <div className="flex h-14 shrink-0 items-center gap-2.5 overflow-hidden border-b border-[var(--border-subtle)] px-4">
           <BrandMark className="size-8 shrink-0 drop-shadow-xs" />
-          <div className="min-w-0 flex-1">
+          <div
+            className={cn(
+              'min-w-0 flex-1 whitespace-nowrap transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none',
+              showTextClass,
+            )}
+          >
             <div className="flex items-center gap-1.5">
               <p className="truncate text-[15px] font-bold tracking-tight text-[var(--text-primary)]">
                 AtengJob
@@ -120,21 +149,35 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <nav aria-label="控制台主导航" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <nav
+          aria-label="控制台主导航"
+          className="flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-2.5 py-4"
+        >
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="space-y-1">
-              <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-                {group.label}
-              </p>
+              <div
+                className={cn(
+                  'overflow-hidden transition-[max-height,opacity,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                  isSidebarCollapsed || isSidebarHidden
+                    ? 'mb-0 max-h-0 opacity-0'
+                    : 'mb-1 max-h-6 opacity-100',
+                )}
+              >
+                <p className="whitespace-nowrap px-3.5 pb-0.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+                  {group.label}
+                </p>
+              </div>
               {group.items.map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
                     key={item.to}
                     to={item.to}
+                    title={item.label}
+                    aria-label={item.label}
                     className={({ isActive }) =>
                       cn(
-                        'group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-all focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
+                        'group relative flex items-center gap-3 overflow-hidden rounded-lg px-3.5 py-2 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
                         isActive
                           ? 'bg-[var(--brand-soft)] text-[var(--brand)] font-semibold'
                           : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
@@ -158,7 +201,14 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                           )}
                           aria-hidden="true"
                         />
-                        <span>{item.label}</span>
+                        <span
+                          className={cn(
+                            'whitespace-nowrap transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none',
+                            showTextClass,
+                          )}
+                        >
+                          {item.label}
+                        </span>
                       </>
                     )}
                   </NavLink>
@@ -168,43 +218,78 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        {/* 底部节点运行角色卡片 */}
-        <div className="border-t border-[var(--border-subtle)] p-3">
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                节点角色
-              </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
-                运行中
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {roles?.scheduler && <Badge tone="info">SCHED</Badge>}
-              {roles?.worker && <Badge tone="ok">WORKER</Badge>}
-              {roles?.console && <Badge tone="neutral">CONSOLE</Badge>}
+        {/* 底部节点运行角色（grid-template-rows 平滑收起）与折叠/展开控制 */}
+        <div className="shrink-0 overflow-hidden border-t border-[var(--border-subtle)] p-2.5">
+          <div
+            className={cn(
+              'grid transition-[grid-template-rows,opacity,margin] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              isSidebarCollapsed || isSidebarHidden
+                ? 'mb-0 grid-rows-[0fr] opacity-0'
+                : 'mb-2 grid-rows-[1fr] opacity-100',
+            )}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 whitespace-nowrap">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    节点角色
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                    运行中
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {roles?.scheduler && <Badge tone="info">SCHED</Badge>}
+                  {roles?.worker && <Badge tone="ok">WORKER</Badge>}
+                  {roles?.console && <Badge tone="neutral">CONSOLE</Badge>}
+                </div>
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setSidebarMode(isSidebarCollapsed ? 'expanded' : 'collapsed')}
+            aria-label={isSidebarCollapsed ? '展开左侧菜单' : '折叠左侧菜单'}
+            title={isSidebarCollapsed ? '展开左侧菜单' : '折叠左侧菜单'}
+            className="flex h-8 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-lg border border-transparent px-3.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-subtle)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+          >
+            {isSidebarCollapsed ? (
+              <PanelLeftOpen className="size-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <PanelLeftClose className="size-4 shrink-0" aria-hidden="true" />
+            )}
+            <span
+              className={cn(
+                'whitespace-nowrap transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none',
+                showTextClass,
+              )}
+            >
+              折叠菜单
+            </span>
+          </button>
         </div>
       </aside>
 
       {/* 右侧主内容区 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-6 backdrop-blur-md">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-4 backdrop-blur-md sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="min-w-0">
-              <h1 className="truncate text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="truncate whitespace-nowrap text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
                 {meta.title}
               </h1>
-              <p className="hidden truncate text-[11px] text-[var(--text-muted)] md:block">
+              <p className="hidden truncate text-[11px] text-[var(--text-muted)] lg:block">
                 {meta.subtitle}
               </p>
             </div>
 
             {tenantScope?.multiTenantEnabled && (
-              <div className="ml-2 flex items-center gap-1.5 border-l border-[var(--border-subtle)] pl-3">
-                <label htmlFor="tenant-switcher" className="text-[11px] font-medium text-[var(--text-muted)]">
+              <div className="ml-1 flex shrink-0 items-center gap-1.5 border-l border-[var(--border-subtle)] pl-2.5 sm:ml-2 sm:pl-3">
+                <label
+                  htmlFor="tenant-switcher"
+                  className="hidden shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)] sm:inline"
+                >
                   租户域
                 </label>
                 {tenantScope.globalSupported ? (
@@ -212,7 +297,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                     id="tenant-switcher"
                     value={tenantScope.current ?? 'default'}
                     onChange={(e) => switchTenant(e.target.value)}
-                    className="console-field-input h-8 min-w-32 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 text-xs font-mono-tabular text-[var(--text-primary)]"
+                    className="console-field-input h-8 min-w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 text-xs font-mono-tabular text-[var(--text-primary)] sm:min-w-32"
                   >
                     {(tenantScope.availableTenants && tenantScope.availableTenants.length > 0
                       ? tenantScope.availableTenants
@@ -224,7 +309,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                     ))}
                   </select>
                 ) : (
-                  <Badge tone="neutral" className="font-mono-tabular">
+                  <Badge tone="neutral" className="shrink-0 whitespace-nowrap font-mono-tabular">
                     {tenantScope.current ?? 'default'}
                   </Badge>
                 )}
@@ -232,13 +317,13 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             {/* 三态外观主题分段控制器（嵌入态默认服从宿主，独立态可随时自由切换） */}
             {!embedMode && (
               <div
                 role="group"
                 aria-label="外观主题模式"
-                className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-0.5"
+                className="inline-flex shrink-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-0.5"
               >
                 {themeOptions.map((opt) => {
                   const Icon = opt.icon;
@@ -267,12 +352,12 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             )}
 
             {/* 当前操作主体与权限徽标 */}
-            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 py-1.5 text-xs">
+            <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 py-1.5 text-xs">
               <ShieldCheck className="size-3.5 shrink-0 text-[var(--brand)]" aria-hidden="true" />
-              <span className="max-w-32 truncate font-medium text-[var(--text-primary)]">
+              <span className="max-w-28 truncate whitespace-nowrap font-medium text-[var(--text-primary)] sm:max-w-36">
                 {bootstrap?.principal?.displayName ?? bootstrap?.principal?.id ?? '匿名'}
               </span>
-              <span className="hidden rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)] sm:inline">
+              <span className="hidden shrink-0 whitespace-nowrap rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)] md:inline">
                 {bootstrap?.principal?.permissions?.length ?? 0} 权限
               </span>
             </div>
@@ -292,7 +377,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">{children}</main>
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</main>
       </div>
     </div>
   );

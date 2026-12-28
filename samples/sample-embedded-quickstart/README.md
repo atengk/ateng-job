@@ -9,7 +9,8 @@
 在仓库根目录执行：
 
 ```bash
-./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run
+./mvnw -B -pl samples/sample-embedded-quickstart -am package -DskipTests
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.1.0-SNAPSHOT.jar
 ```
 
 示例启动后自动：
@@ -56,4 +57,11 @@ curl "http://localhost:8080/demo/orders/ORD-1001"
 curl "http://localhost:8080/demo/orders/job-schema"
 ```
 
-预期返回包含 `"$schema": "https://json-schema.org/draft/2020-12/schema"` 与 `"业务订单号"` 描述字段的 JSON 对象。
+预期返回包含 `"definitionKey": "quickstart-order-timeout"` 与转义 JSON 字符串 `"paramsSchema"`（其内部含 `"$schema": "https://json-schema.org/draft/2020-12/schema"` 与 `"业务订单号"` 描述字段）的响应：
+
+```json
+{
+  "definitionKey": "quickstart-order-timeout",
+  "paramsSchema": "{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"type\":\"object\",\"properties\":{\"orderId\":{\"type\":\"string\",\"description\":\"业务订单号\",\"minLength\":1,\"maxLength\":64},\"reason\":{\"type\":\"string\",\"description\":\"关闭原因\",\"minLength\":1}},\"required\":[\"orderId\",\"reason\"]}"
+}
+```
