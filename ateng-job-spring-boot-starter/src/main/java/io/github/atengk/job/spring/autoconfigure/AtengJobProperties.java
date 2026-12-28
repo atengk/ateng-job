@@ -3,6 +3,7 @@ package io.github.atengk.job.spring.autoconfigure;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
@@ -307,6 +308,14 @@ public class AtengJobProperties {
         private String basePath = "/ateng-job";
         private boolean openapiEnabled = true;
         private List<String> frameAncestors = new ArrayList<>(List.of("'self'"));
+        /**
+         * SSE 实时日志流保活心跳间隔（默认 15s，防网关与反向代理闲置断开）。
+         */
+        private Duration sseHeartbeatInterval = Duration.ofSeconds(15);
+        /**
+         * SSE 实时日志流异步超时时间（{@link Duration#ZERO} 表示不设强杀超时，由终态或断连收口）。
+         */
+        private Duration sseStreamTimeout = Duration.ZERO;
         private final Auth auth = new Auth();
 
         public boolean isEnabled() {
@@ -341,6 +350,22 @@ public class AtengJobProperties {
             this.frameAncestors = frameAncestors == null || frameAncestors.isEmpty()
                     ? new ArrayList<>(List.of("'self'"))
                     : new ArrayList<>(frameAncestors);
+        }
+
+        public Duration getSseHeartbeatInterval() {
+            return sseHeartbeatInterval;
+        }
+
+        public void setSseHeartbeatInterval(Duration sseHeartbeatInterval) {
+            this.sseHeartbeatInterval = sseHeartbeatInterval;
+        }
+
+        public Duration getSseStreamTimeout() {
+            return sseStreamTimeout;
+        }
+
+        public void setSseStreamTimeout(Duration sseStreamTimeout) {
+            this.sseStreamTimeout = sseStreamTimeout;
         }
 
         public Auth getAuth() {
@@ -551,6 +576,10 @@ public class AtengJobProperties {
         private int batchSize = 100;
         private Duration flushInterval = Duration.ofMillis(250);
         private int maxLinesPerExecution = JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION;
+        /**
+         * 实时日志尾随订阅轮询间隔（默认 500ms，支撑 SSE 实时追尾）。
+         */
+        private Duration tailPollInterval = JdbcJobLogStore.DEFAULT_TAIL_POLL_INTERVAL;
         private boolean mdcBridgeEnabled = false;
 
         public int getBatchSize() {
@@ -575,6 +604,14 @@ public class AtengJobProperties {
 
         public void setMaxLinesPerExecution(int maxLinesPerExecution) {
             this.maxLinesPerExecution = maxLinesPerExecution;
+        }
+
+        public Duration getTailPollInterval() {
+            return tailPollInterval;
+        }
+
+        public void setTailPollInterval(Duration tailPollInterval) {
+            this.tailPollInterval = tailPollInterval;
         }
 
         public boolean isMdcBridgeEnabled() {

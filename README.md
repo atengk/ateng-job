@@ -435,7 +435,7 @@ public JobResult closeOrder(JobContext ctx, OrderTimeoutParam param) {
 ./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run
 ```
 
-预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① Servlet Web 宿主且 `console.enabled=true` 时自动挂载 `${contextPath}/ateng-job/api/v1` 控制面 REST API 与安全响应头（SSE 日志流与静态 SPA 界面将在后续工单交付）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
+预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① Servlet Web 宿主且 `console.enabled=true` 时自动挂载 `${contextPath}/ateng-job/api/v1` 控制面 REST API、SSE 实时日志流端点与安全响应头（静态 SPA 界面将在后续工单交付）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
 
 ### 10. 控制面 REST API、零表 6 项权限委派、多租户数据域隔离与 OpenAPI 3.1
 
@@ -505,6 +505,62 @@ curl -X POST -H "Content-Type: application/json" \
   }
 }
 ```
+
+### 11. 执行日志游标分页与原生鉴权 SSE 实时日志流
+
+> **场景痛点**：原生浏览器 `EventSource` 无法携带 `Authorization: Bearer` 与多租户 `X-Tenant-Id` 请求头，且在任务重试或弱网断线时容易出现日志重复、漏行、网关超时断连或客户端断开后服务端句柄泄露。
+
+最小配置示例（均沿用生产安全默认值，按需覆写）：
+
+```yaml
+ateng:
+  job:
+    log:
+      tail-poll-interval: 500ms # 实时尾随轮询间隔
+    console:
+      sse-heartbeat-interval: 15s # 保活心跳间隔（防反向代理闲置断开）
+      sse-stream-timeout: 0s      # 0 表示不设强杀超时，由终态或断连收口
+```
+
+最小调用示例（均强制校验 `ateng-job:log:read`、`TenantScope` 与 `allowedWorkerGroups` 数据域）：
+
+```bash
+# 1. 按 (attempt, seq) 游标分页查询执行日志（缺省 attempt 自动指向最新尝试）
+curl -H "Authorization: Bearer YOUR_API_TOKEN" \
+     -H "X-Tenant-Id: tenant-a" \
+     "http://localhost:8080/biz-app/ateng-job/api/v1/executions/EXECUTION_ID/logs?attempt=1&afterSeq=0&limit=200"
+
+# 2. 原生鉴权 SSE 实时追尾与断线续传（携带 Last-Event-ID: <attempt>:<seq>）
+curl -N \
+     -H "Accept: text/event-stream" \
+     -H "Authorization: Bearer YOUR_API_TOKEN" \
+     -H "X-Tenant-Id: tenant-a" \
+     -H "Last-Event-ID: 1:2" \
+     "http://localhost:8080/biz-app/ateng-job/api/v1/executions/EXECUTION_ID/logs/stream"
+```
+
+预期响应形态：
+
+- 游标分页 `GET /executions/{id}/logs` 返回 `{ executionId, attempt, latestAttempt, executionStatus, afterSeq, limit, nextAfterSeq, hasMore, truncated, items }`（超单次执行软上限时 `truncated=true` 且末行包含 `SYSTEM` 截断提示）。
+- 实时流 `GET /executions/{id}/logs/stream` 返回 `Content-Type: text/event-stream;charset=UTF-8`、`Cache-Control: no-cache, no-store, no-transform` 与 `X-Accel-Buffering: no`，仅包含 `log`、`heartbeat`、`end` 三类事件（仅 `event: log` 携带 `id: <attempt>:<seq>`，防止心跳覆盖客户端断点），跨 `attempt` 重试连续推送并在终态排空后发送 `end` 自动关闭：
+
+```text
+id: 1:3
+event: log
+data: {"attempt":1,"seq":3,"ts":1735286400123,"level":"INFO","message":"处理完成"}
+
+event: heartbeat
+data: {"ts":1735286415000}
+
+id: 2:1
+event: log
+data: {"attempt":2,"seq":1,"ts":1735286416050,"level":"WARN","message":"重试执行开始"}
+
+event: end
+data: {"executionId":"EXECUTION_ID","status":"SUCCEEDED","lastAttempt":2,"lastSeq":1}
+```
+
+权限不足（`403`）、跨租户（`404`）、工作组越权（`403 WORKER_GROUP_FORBIDDEN`）或非法 `Last-Event-ID`（`400 INVALID_LAST_EVENT_ID`）即使请求头含 `Accept: text/event-stream`，仍统一返回 RFC 9457 `application/problem+json`。
 
 ---
 

@@ -4,6 +4,7 @@ import io.github.atengk.job.admin.exception.AdminApiException;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -16,7 +17,10 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.net.URI;
@@ -104,6 +108,30 @@ public final class AdminExceptionHandler {
         return buildProblem(400, "Bad Request", "VALIDATION_FAILED", detail, request, Map.of());
     }
 
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public ResponseEntity<Void> handleAsyncClientDisconnect(AsyncRequestNotUsableException ex,
+                                                            HttpServletRequest request) {
+        log.debug("控制面异步流客户端已断开: uri={}", request == null ? "" : request.getRequestURI());
+        return null;
+    }
+
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public ResponseEntity<Map<String, Object>> handleAsyncTimeout(AsyncRequestTimeoutException ex,
+                                                                  HttpServletRequest request,
+                                                                  HttpServletResponse response) {
+        if (response != null && response.isCommitted()) {
+            log.debug("控制面异步流已提交响应后触发超时收口: uri={}", request == null ? "" : request.getRequestURI());
+            return null;
+        }
+        return buildProblem(503, "Service Unavailable", "STREAM_TIMEOUT", "异步日志流响应超时", request, Map.of());
+    }
+
+    @ExceptionHandler(UnsupportedOperationException.class)
+    public ResponseEntity<Map<String, Object>> handleUnsupportedOperation(UnsupportedOperationException ex,
+                                                                          HttpServletRequest request) {
+        return buildProblem(501, "Not Implemented", "NOT_IMPLEMENTED", ex.getMessage(), request, Map.of());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex, HttpServletRequest request) {
         log.error("控制面 REST 请求发生未预期异常: uri={}", request == null ? "" : request.getRequestURI(), ex);
@@ -129,6 +157,8 @@ public final class AdminExceptionHandler {
         body.put("status", status);
         body.put("detail", detail == null ? title : detail);
         if (request != null) {
+            // 清除控制器可能设置的 produces 约束，确保 Problem Details 始终按 application/problem+json 写出
+            request.removeAttribute(HandlerMapping.PRODUCIBLE_MEDIA_TYPES_ATTRIBUTE);
             body.put("instance", request.getRequestURI());
         }
         body.put("code", code);

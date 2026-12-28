@@ -8,6 +8,7 @@ import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
+import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExceptionHandler;
 import io.github.atengk.job.admin.web.AdminExecutionController;
@@ -118,12 +119,26 @@ public class AtengJobAdminWebAutoConfiguration {
         return new AdminDefinitionController(service, contextResolver);
     }
 
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean
+    public ExecutionLogStreamService atengJobExecutionLogStreamService(
+            JobEngine jobEngine,
+            AtengJobProperties properties) {
+        return new ExecutionLogStreamService(
+                jobEngine,
+                properties.getConsole().getSseHeartbeatInterval(),
+                properties.getConsole().getSseStreamTimeout(),
+                properties.isVirtualThreads()
+        );
+    }
+
     @Bean
     @ConditionalOnMissingBean
     public AdminExecutionController atengJobAdminExecutionController(
             AdminControlPlaneService service,
-            AdminContextResolver contextResolver) {
-        return new AdminExecutionController(service, contextResolver);
+            AdminContextResolver contextResolver,
+            ExecutionLogStreamService logStreamService) {
+        return new AdminExecutionController(service, contextResolver, logStreamService);
     }
 
     @Bean
