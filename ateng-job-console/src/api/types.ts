@@ -10,6 +10,7 @@ type Schemas = components['schemas'];
 
 export type BootstrapResponse = Schemas['BootstrapResponse'];
 export type OverviewMetricsResponse = Schemas['OverviewMetricsResponse'];
+export type ExecutionMetricBucket = NonNullable<OverviewMetricsResponse['trend']>[number];
 export type HandlerSummaryResponse = Schemas['HandlerSummaryResponse'];
 export type JobDefinitionResponse = Schemas['JobDefinitionResponse'];
 export type CreateDefinitionRequest = Schemas['CreateDefinitionRequest'];
@@ -19,6 +20,13 @@ export type DefinitionSchemaResponse = Schemas['DefinitionSchemaResponse'];
 export type CronPreviewRequest = Schemas['CronPreviewRequest'];
 export type CronPreviewResponse = Schemas['CronPreviewResponse'];
 export type JobExecutionResponse = Schemas['JobExecutionResponse'];
+export type CancelExecutionResponse = Schemas['CancelExecutionResponse'];
+export type RerunExecutionRequest = Schemas['RerunExecutionRequest'];
+export type RerunExecutionResponse = Schemas['RerunExecutionResponse'];
+export type ExecutionLogItemResponse = Schemas['ExecutionLogItemResponse'];
+export type ExecutionLogPageResponse = Schemas['ExecutionLogPageResponse'];
+export type ExecutionLogHeartbeatEvent = Schemas['ExecutionLogHeartbeatEvent'];
+export type ExecutionLogEndEvent = Schemas['ExecutionLogEndEvent'];
 export type WorkerNodeResponse = Schemas['WorkerNodeResponse'];
 export type ProblemDetail = Schemas['ProblemDetail'];
 
@@ -26,6 +34,10 @@ export type TriggerType = NonNullable<JobDefinitionResponse['triggerType']>;
 export type OverlappingPolicy = NonNullable<JobDefinitionResponse['overlappingPolicy']>;
 export type MisfirePolicy = NonNullable<JobDefinitionResponse['misfirePolicy']>;
 export type BizKeyConflictPolicy = NonNullable<TriggerDefinitionRequest['conflictPolicy']>;
+export type JobExecutionStatus = NonNullable<JobExecutionResponse['status']>;
+export type TriggerSource = NonNullable<JobExecutionResponse['triggerSource']>;
+export type LogLevel = NonNullable<ExecutionLogItemResponse['level']>;
+export type WorkerNodeStatus = NonNullable<WorkerNodeResponse['status']>;
 
 export interface PageResult<T> {
   page: number;

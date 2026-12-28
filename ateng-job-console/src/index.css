@@ -17,7 +17,7 @@
   --border-strong: #334155;
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-muted: #8b9bb0;
   --brand: #22d3ee;
   --brand-hover: #06b6d4;
   --brand-foreground: #06212b;
@@ -44,9 +44,9 @@ html:not(.dark) {
   --border-strong: #cbd5e1;
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
-  --brand: #0284c7;
-  --brand-hover: #0369a1;
+  --text-muted: #8b9bb0;
+  --brand: #0369a1;
+  --brand-hover: #075985;
   --brand-foreground: #ffffff;
   --status-ok: #059669;
   --status-warn: #d97706;
