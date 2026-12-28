@@ -10,6 +10,7 @@ export const EMBED_VERSION = 1 as const;
 
 export type EmbedTheme = 'dark' | 'light';
 export type EmbedDensity = 'default' | 'compact';
+export type EmbedSidebarMode = 'expanded' | 'collapsed' | 'hidden';
 export type EmbedAuthMode = 'token' | 'cookie';
 
 export interface ReadyPayload {
@@ -35,12 +36,15 @@ export interface InitPayload {
   theme?: EmbedTheme;
   primaryColor?: string;
   density?: EmbedDensity;
+  sidebar?: EmbedSidebarMode;
   initialPath?: string;
 }
 
 export interface AuthTokenPayload {
   accessToken: string;
   expiresAt?: number;
+  /** 可选随令牌切换同步更新租户域，消除切账号时新 Token 配旧租户头的瞬态 403。 */
+  tenantId?: string;
   requestId?: string;
 }
 
@@ -48,6 +52,7 @@ export interface ThemeChangePayload {
   theme?: EmbedTheme;
   primaryColor?: string;
   density?: EmbedDensity;
+  sidebar?: EmbedSidebarMode;
 }
 
 export interface TenantChangePayload {
@@ -142,6 +147,10 @@ export function sanitizeTheme(value: unknown): EmbedTheme | undefined {
 
 export function sanitizeDensity(value: unknown): EmbedDensity | undefined {
   return value === 'default' || value === 'compact' ? value : undefined;
+}
+
+export function sanitizeSidebarMode(value: unknown): EmbedSidebarMode | undefined {
+  return value === 'expanded' || value === 'collapsed' || value === 'hidden' ? value : undefined;
 }
 
 /**

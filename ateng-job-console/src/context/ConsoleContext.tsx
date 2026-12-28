@@ -39,10 +39,12 @@ import {
   sanitizeExpiresAt,
   sanitizePrimaryColor,
   sanitizeRoutePath,
+  sanitizeSidebarMode,
   sanitizeTenantId,
   sanitizeTheme,
   sanitizeToken,
   type EmbedAuthMode,
+  type EmbedSidebarMode,
 } from '../embed/protocol';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
@@ -55,6 +57,11 @@ function readEmbedConfig(): { embedMode: boolean; embedAuthMode: EmbedAuthMode }
   const embedMode = params.get('embed') === '1' || params.get('embed') === 'true';
   const embedAuthMode: EmbedAuthMode = params.get('auth') === 'cookie' ? 'cookie' : 'token';
   return { embedMode, embedAuthMode };
+}
+
+function readInitialSidebarMode(): EmbedSidebarMode {
+  const params = new URLSearchParams(window.location.search);
+  return sanitizeSidebarMode(params.get('sidebar')) ?? 'expanded';
 }
 
 function readInitialThemePreference(embedMode: boolean): ThemePreference {
@@ -113,6 +120,8 @@ export interface ConsoleContextValue {
   effectiveTheme: 'dark' | 'light';
   systemTheme: 'dark' | 'light';
   setThemePreference: (pref: ThemePreference) => void;
+  sidebarMode: EmbedSidebarMode;
+  setSidebarMode: (mode: EmbedSidebarMode) => void;
   notify: (tone: ToastMessage['tone'], text: string) => void;
   embedMode: boolean;
   embedAuthMode: EmbedAuthMode;
@@ -142,6 +151,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [effectiveTheme, setEffectiveTheme] = useState<'dark' | 'light'>(() =>
     resolveEffectiveTheme(readInitialThemePreference(embedMode)),
   );
+  const [sidebarMode, setSidebarMode] = useState<EmbedSidebarMode>(readInitialSidebarMode);
   const [handshakeState, setHandshakeState] = useState<EmbedHandshakeState>(() => {
     if (!embedMode) return 'standalone';
     // 同源 ?embed=1&auth=cookie 允许直接通过 Cookie 放行 /bootstrap
@@ -252,7 +262,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applyEmbedAppearance = useCallback(
-    (payload: { theme?: unknown; primaryColor?: unknown; density?: unknown }) => {
+    (payload: { theme?: unknown; primaryColor?: unknown; density?: unknown; sidebar?: unknown }) => {
       const nextTheme = sanitizeTheme(payload.theme);
       if (nextTheme) {
         setThemePrefState(nextTheme);
@@ -266,6 +276,10 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       const nextDensity = sanitizeDensity(payload.density);
       if (nextDensity) {
         applyDensityToDocument(nextDensity);
+      }
+      const nextSidebar = sanitizeSidebarMode(payload.sidebar);
+      if (nextSidebar) {
+        setSidebarMode(nextSidebar);
       }
     },
     [],
@@ -334,6 +348,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
         const expiresAt = sanitizeExpiresAt(msg.payload.expiresAt);
         setMemoryAccessToken(token, expiresAt ?? null);
         scheduleExpiryRefresh(expiresAt);
+        // 切账号时允许随 AUTH_TOKEN 原子更新租户域，防止新令牌配旧 X-Tenant-Id 产生瞬态 403
+        const nextTenantId = sanitizeTenantId(msg.payload.tenantId);
+        if (nextTenantId) {
+          setTenantOverride(nextTenantId);
+        }
         const reqId = typeof msg.payload.requestId === 'string' ? msg.payload.requestId : undefined;
         let hadPending = false;
         if (reqId) {
@@ -624,6 +643,8 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     effectiveTheme,
     systemTheme,
     setThemePreference,
+    sidebarMode,
+    setSidebarMode,
     notify,
     embedMode,
     embedAuthMode,

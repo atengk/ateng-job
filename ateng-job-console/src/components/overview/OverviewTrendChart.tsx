@@ -70,12 +70,22 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
     const instance = echarts.init(el, undefined, { renderer: 'canvas' });
     chartRef.current = instance;
 
+    let resizeRaf = 0;
     const ro = new ResizeObserver(() => {
-      instance.resize();
+      if (resizeRaf) {
+        return;
+      }
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = 0;
+        instance.resize();
+      });
     });
     ro.observe(el);
 
     return () => {
+      if (resizeRaf) {
+        window.cancelAnimationFrame(resizeRaf);
+      }
       ro.disconnect();
       instance.dispose();
       chartRef.current = null;
@@ -240,7 +250,7 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
         role="img"
         aria-label="执行吞吐堆叠柱状图与成功率折线图"
         data-testid="overview-echarts-container"
-        className="h-80 w-full flex-1"
+        className="h-80 min-h-80 w-full"
       />
 
       <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2 text-xs">

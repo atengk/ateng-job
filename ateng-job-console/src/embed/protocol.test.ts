@@ -14,6 +14,7 @@ import {
   sanitizeExpiresAt,
   sanitizePrimaryColor,
   sanitizeRoutePath,
+  sanitizeSidebarMode,
   sanitizeTenantId,
   sanitizeTheme,
 } from './protocol';
@@ -31,10 +32,11 @@ describe('embed/protocol 8 消息封套与净化校验', () => {
         theme: 'light',
         primaryColor: '#e11d48',
         density: 'compact',
+        sidebar: 'hidden',
         initialPath: '/overview',
       }),
-      createEmbedMessage('AUTH_TOKEN', { accessToken: 'tok-456', expiresAt: 1800000005000, requestId: 'req-1' }),
-      createEmbedMessage('THEME_CHANGE', { theme: 'dark', primaryColor: '#10b981', density: 'default' }),
+      createEmbedMessage('AUTH_TOKEN', { accessToken: 'tok-456', expiresAt: 1800000005000, tenantId: 'tenant-beta', requestId: 'req-1' }),
+      createEmbedMessage('THEME_CHANGE', { theme: 'dark', primaryColor: '#10b981', density: 'default', sidebar: 'collapsed' }),
       createEmbedMessage('TENANT_CHANGE', { tenantId: 'tenant-beta' }),
       createEmbedMessage('NAVIGATE', { path: '/nodes' }),
     ];
@@ -63,6 +65,11 @@ describe('embed/protocol 8 消息封套与净化校验', () => {
     expect(sanitizeDensity('default')).toBe('default');
     expect(sanitizeDensity('compact')).toBe('compact');
     expect(sanitizeDensity('tiny')).toBeUndefined();
+
+    expect(sanitizeSidebarMode('expanded')).toBe('expanded');
+    expect(sanitizeSidebarMode('collapsed')).toBe('collapsed');
+    expect(sanitizeSidebarMode('hidden')).toBe('hidden');
+    expect(sanitizeSidebarMode('drawer')).toBeUndefined();
 
     expect(sanitizePrimaryColor('#e11d48')).toBe('#e11d48');
     expect(sanitizePrimaryColor('#09f')).toBe('#09f');
