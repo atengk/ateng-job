@@ -144,7 +144,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
               </span>
             </div>
             <p className="truncate text-[10px] font-mono-tabular text-[var(--text-muted)]">
-              v{bootstrap?.version ?? '0.1.0'}
+              v{bootstrap?.version ?? (import.meta.env.VITE_APP_VERSION || '0.1.0')}
             </p>
           </div>
         </div>

@@ -71,6 +71,7 @@
 
     <!-- Maven 插件版本 -->
     <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
+    <maven-jar-plugin.version>3.4.2</maven-jar-plugin.version>
     <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
     <maven-failsafe-plugin.version>3.5.2</maven-failsafe-plugin.version>
     <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
@@ -213,6 +214,19 @@
             <release>${maven.compiler.release}</release>
             <encoding>${project.build.sourceEncoding}</encoding>
             <parameters>true</parameters>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>${maven-jar-plugin.version}</version>
+          <configuration>
+            <archive>
+              <manifest>
+                <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+                <addDefaultSpecificationEntries>true</addDefaultSpecificationEntries>
+              </manifest>
+            </archive>
           </configuration>
         </plugin>
         <plugin>
@@ -454,7 +468,7 @@
             <configuration>
               <doclint>none</doclint>
               <encoding>${project.build.sourceEncoding}</encoding>
-              <failOnError>false</failOnError>
+              <failOnError>true</failOnError>
             </configuration>
             <executions>
               <execution>

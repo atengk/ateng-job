@@ -8,10 +8,10 @@
 
 ```bash
 # GitHub Container Registry（海外与 CI 环境推荐）
-docker pull ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT
+docker pull ghcr.io/atengk/ateng-job-server:0.1.0
 
 # 阿里云容器镜像服务 ACR（国内网络加速推荐）
-docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0-SNAPSHOT
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0
 ```
 
 镜像默认以非 root 用户 `10001` 运行，内置 `/app/drivers` 外置扩展目录（对应 `-Dloader.path=/app/drivers`），容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动以及自定义 `SqlDialectProvider` SPI JAR。
@@ -36,8 +36,8 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.clu
 以下 6 项变量由官方 `docker-compose.yml` 与 `docker-compose.cluster.yml` 原生引用（内置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN`）：
 
 ```bash
-# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0-SNAPSHOT）
-ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT
+# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0）
+ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.1.0
 POSTGRES_DB=ateng_job
 POSTGRES_USER=ateng_job
 POSTGRES_PASSWORD=YOUR_DB_PASSWORD
@@ -45,7 +45,7 @@ ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS
 ATENG_JOB_SERVER_HOST_PORT=8080
 ```
 
-> 如需覆写数据库方言（`ATENG_JOB_STORAGE_DIALECT`）、关闭自动建表（`ATENG_JOB_SCHEMA_AUTO_MIGRATE=false`）、切换为 `TRUSTED_HEADER` 鉴权，或调整 `ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` / `ATENG_JOB_ALERT_LOG_ENABLED`，请在 Compose 服务的 `environment:`（或 `docker-compose.override.yml`）中显式追加对应服务端环境变量。
+> 双副本集群内置 [`deploy/docker/nginx.cluster.conf`](https://github.com/atengk/ateng-job/blob/main/deploy/docker/nginx.cluster.conf)，已为 `/ateng-job/api/v1/` 关闭响应缓冲（`proxy_buffering off` / `proxy_cache off`）并将读超时设为 `3600s` 以护航 SSE 实时日志流。如需覆写方言、关闭自动建表、切换为 `TRUSTED_HEADER` 鉴权或调整任意引擎/日志/清理参数，请在 Compose 服务的 `environment:` 中按 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表) 追加对应环境变量。
 
 ### 挂载外置 JDBC 驱动或自定义方言 JAR
 

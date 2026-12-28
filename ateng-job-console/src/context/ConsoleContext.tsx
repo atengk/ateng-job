@@ -405,7 +405,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     // 发送 READY（严格定向到经服务端白名单核准的起源，绝不传 '*'）
     if (window.parent !== window) {
       const readyPayload = createEmbedMessage('READY', {
-        version: '0.1.0',
+        version: import.meta.env.VITE_APP_VERSION || '0.1.0',
         currentPath: extractCurrentRoutePath(),
         authMode: embedAuthMode,
       });

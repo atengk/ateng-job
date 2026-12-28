@@ -1,6 +1,6 @@
 # RFC 9457 错误码速查与 FAQ
 
-> **场景痛点**：控制面 API 返回非 2xx 错误、未知数据库启动报错、独立控制台弹出令牌解锁页、免登 `iframe` 握手超时、反向代理下 SSE 日志流卡顿或重启后在线修改貌似“没生效”时，需要一眼定位根因与标准解药。
+> **场景痛点**：控制面 API 返回非 2xx 错误、未知数据库启动报错、独立控制台弹出令牌解锁页、免登 `iframe` 握手超时、反向代理下 SSE 日志流卡顿、日志担心双打或重启后在线修改貌似“没生效”时，需要一眼定位根因与标准解药。
 
 ## RFC 9457 `application/problem+json` 错误体形态
 
@@ -65,7 +65,26 @@
 - 输入令牌解锁后默认仅驻留页面内存闭包，若希望刷新当前标签页不重复输入可勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
 - 若希望对接企业 SSO 实现浏览器完全免登，请切换为 `TRUSTED_HEADER` 模式并前置 Nginx / OAuth2 Proxy（详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)）。
 
-### 3. 为什么 AtengJob 没有 `Namespace` 概念？多环境和多应用怎么隔离？
+### 3. 嵌入式启动看到 `[AtengJob][SECURITY ADVISORY]` 告警是什么意思？
+
+这表示当前启用了嵌入式控制台（`ateng.job.console.enabled=true`），但既未开启 Spring Security 软桥接、也没有注册自定义的 `AtengJobAuthProvider` Bean，因此控制面暂时回落到开发友好的 `allow-all` 模式。生产上线前请二选一收口：① 开启 `ateng.job.console.auth.spring-security.enabled=true` 或注册 `AtengJobAuthProvider`；② 在外层认证网关/拦截器保护 `${basePath}/api/v1/**`。
+
+### 4. 同时开启 `mirror-to-slf4j: true` 与 `mdc-bridge-enabled: true` 会把同一条日志打两遍或死循环吗？
+
+不会。框架内部做了三重防双打/防回环护栏：`AtengJobMdcAppender` 会忽略全部 `io.github.atengk.job.*` 内部包前缀（`ctx.log()` 镜像到 SLF4J 时使用的就是 `io.github.atengk.job.engine.execution.*`），并通过轻量重入标志与 `JobContext.appendExternalLog(...)` 单向写入持久化日志通道。详见 [可观测性、双通道日志与告警 SPI](../guide/observability-and-alerts.md)。
+
+### 5. 多数据源宿主声明了 `atengJobDataSource` 后，还能用 `TransactionalEnqueue` 吗？
+
+- 如果 `atengJobDataSource` **指向与业务 `@Transactional` 相同的物理数据源与事务管理器**（例如业务表在 `public` Schema、调度表在 `ateng_job` Schema），`TransactionalEnqueue` 完全生效，业务写库与延迟任务原子同提交/同回滚；
+- 如果将 `atengJobDataSource` 指向了物理分离的另一套独立调度库，则业务事务与调度写库分属不同 JDBC 连接，此时 `enqueue(...)` 仅以独立短事务落盘，无法跨库回滚。
+
+### 6. 免登嵌入应该装 npm 包 `@atengk/job-embed` 还是直接引 `/ateng-job/embed-sdk.js`？
+
+两者共用同一份 TypeScript 源码真源、协议与能力 100% 等价：
+- 使用 **Vite / React / Vue / Angular + TypeScript** 的现代前端工程推荐 `pnpm add @atengk/job-embed`，享受完整 TS 类型推导、ESM Tree-shaking 与组件封装体验；
+- 传统服务端渲染页面或希望免构建、永远跟随服务端版本自动升级的宿主，直接 `<script src="/ateng-job/embed-sdk.js"></script>` 即可。
+
+### 7. 为什么 AtengJob 没有 `Namespace` 概念？多环境和多应用怎么隔离？
 
 AtengJob 有意避免把环境、租户和应用分组塞进同一个 `Namespace` 字段：
 - **开发/测试/生产环境**：强隔离在**不同物理数据库或独立 Schema**；
@@ -74,16 +93,16 @@ AtengJob 有意避免把环境、租户和应用分组塞进同一个 `Namespace
 
 详见 [核心概念与架构原理](../guide/concepts.md) 中的竞品概念对照表与 [ADR-0009](https://github.com/atengk/ateng-job/blob/main/docs/adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md)。
 
-### 4. 免登 `iframe` 提示被浏览器拒绝嵌入或一直“等待宿主 INIT 握手超时（5s）”？
+### 8. 免登 `iframe` 提示被浏览器拒绝嵌入或一直“等待宿主 INIT 握手超时（5s）”？
 
 - **Spring Security 默认输出 `X-Frame-Options: DENY`**：请在宿主 `SecurityFilterChain` 中显式禁用：
   ```java
   http.headers(h -> h.frameOptions(f -> f.disable()));
   ```
 - **检查 `frame-ancestors` 白名单**：`ateng.job.console.frame-ancestors` 必须精确匹配宿主的 `(scheme, host, port)`，严禁填写 `*` 或导致 `"null"` 起源的 `sandbox` 属性；
-- **检查 SDK 调用**：确认宿主已引入 `/ateng-job/embed-sdk.js` 并调用 `window.AtengJobEmbed.mount(...)`。
+- **检查 SDK 调用**：确认宿主已通过 `@atengk/job-embed` 或 `/ateng-job/embed-sdk.js` 调用 `mount(...)`。
 
-### 5. Nginx 代理下 SSE 实时日志迟迟不输出或每分钟断连？
+### 9. Nginx 代理下 SSE 实时日志迟迟不输出或每分钟断连？
 
 确保 Nginx 为 `/ateng-job/api/v1/` 显式关闭代理缓冲并调高读超时（仓库 [deploy/docker/nginx.cluster.conf](https://github.com/atengk/ateng-job/blob/main/deploy/docker/nginx.cluster.conf) 已内置正确样板）：
 
@@ -95,19 +114,19 @@ proxy_cache off;
 proxy_read_timeout 3600s;
 ```
 
-### 6. 为什么改了 `@AtengJob(cron = "...")` 重启后，控制台里还是旧的 Cron？
+### 10. 为什么改了 `@AtengJob(cron = "...")` 重启后，控制台里还是旧的 Cron？
 
 这是符合预期的 **DB-Wins（数据库为运行态真源）** 设计：首次发现会自动建档入库，此后重启**不会**覆盖运维在线修改过的计划或启停状态。如需更新已存在任务计划，请在控制台编辑保存、通过 `PUT /definitions/{key}` 或 Java `jobClient.updateDefinition(...)` 携带最新 `version` 更新。
 
-### 7. `@AtengJob` 注解打在带 `@Transactional` / AOP 代理的 Bean 上没被扫描到？
+### 11. `@AtengJob` 注解打在带 `@Transactional` / AOP 代理的 Bean 上没被扫描到？
 
 若项目强制使用 JDK 动态代理（`spring.aop.proxy-target-class=false`），请确保将 `@AtengJob` 声明在接口方法上，或启用 CGLIB 代理（Spring Boot 默认 `true`）。
 
-### 8. PostgreSQL 开启 `postgres-listen-enabled: true` 后经过 PgBouncer 会丢任务吗？
+### 12. PostgreSQL 开启 `postgres-listen-enabled: true` 后经过 PgBouncer 会丢任务吗？
 
 不会。PostgreSQL 原生 `LISTEN/NOTIFY` 需要直连会话或 Session Pooling；处于 PgBouncer Transaction Pooling（事务池）下时，`PostgresListenWakeupNotifier` 会自动降级回自适应退避轮询（`200ms → 2s`），任务触发零丢失。
 
-### 9. 默认 `./mvnw verify` 为什么访问 `/ateng-job/` 返回 404？
+### 13. 默认 `./mvnw verify` 为什么访问 `/ateng-job/` 返回 404？
 
 为了保证纯 Java 后端开发与单测**零 Node/pnpm 依赖**，Maven 默认跳过前端编译。打包内置控制台静态 SPA 时，请显式激活 `-Pbuild-ui`：
 

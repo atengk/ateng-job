@@ -49,11 +49,6 @@
         <artifactId>ateng-job-spring-boot-starter</artifactId>
         <version>${project.version}</version>
       </dependency>
-      <dependency>
-        <groupId>io.github.atengk</groupId>
-        <artifactId>ateng-job-server</artifactId>
-        <version>${project.version}</version>
-      </dependency>
     </dependencies>
   </dependencyManagement>
 </project>

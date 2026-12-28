@@ -89,16 +89,24 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 | 文档栏目 | 核心内容 |
 | :--- | :--- |
 | [**为什么选择 AtengJob**](https://atengk.github.io/ateng-job/guide/why-ateng-job.html) | 对比 XXL-JOB / PowerJob / SnailJob / Quartz / db-scheduler / JobRunr |
-| [**5 分钟快速上手**](https://atengk.github.io/ateng-job/guide/quickstart.html) | Starter 依赖、最小配置、第一个 `@AtengJob` 与控制台亮/暗预览 |
+| [**5 分钟快速上手**](https://atengk.github.io/ateng-job/guide/quickstart.html) | BOM/Starter 坐标、最小配置、第一个 `@AtengJob` 与控制台亮/暗预览 |
+| [**典型业务场景与选型矩阵**](https://atengk.github.io/ateng-job/guide/scenarios.html) | 9 大典型业务场景（同事务延迟、SaaS 动态定时、多数据源、信创、门户嵌入等）速配 |
 | [**核心概念与架构原理**](https://atengk.github.io/ateng-job/guide/concepts.html) | 13 项领域术语、二维隔离模型与竞品 `Namespace` 对照、DB-Wins 与热冷分表 |
-| [**`@AtengJob`、动态管控与同事务入队**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | Java `JobClient` 动态管控、DTO 表单、6 位 Cron 预演、`bizKey` 与 SSE 日志 |
-| [**纯 Java 零 Spring 嵌入**](https://atengk.github.io/ateng-job/guide/pure-java.html) | `JobEngine.builder()` 最小闭环与 JDK 21/25 虚拟线程 |
-| [**宿主权限、独立鉴权与免登 `iframe`**](https://atengk.github.io/ateng-job/guide/host-integration.html) | 独立 vs 嵌入式认证全景图、Spring Security / Sa-Token 委派与 8 消息握手 |
-| [**多库方言、扩展与 DBA 运维**](https://atengk.github.io/ateng-job/guide/databases-and-dba.html) | 8 库矩阵、协议兼容映射表、自定义方言 SPI、独立 Schema 与最小 DML 权限 |
+| [**`@AtengJob` 注解与任务模型**](https://atengk.github.io/ateng-job/guide/job-annotations.html) | 22 项注解属性、4 种触发模式、DTO 动态表单、`JobContext` / `JobResult` |
+| [**动态管控与同事务延迟**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | `JobClient` 22 个方法动态管控、`TransactionalEnqueue` 与活跃态 `bizKey` |
+| [**并发控制、重试超时与自愈**](https://atengk.github.io/ateng-job/guide/resilience-and-concurrency.html) | `OverlappingPolicy`、`MisfirePolicy`、退避重试、租约 Failover 与时钟校准 |
+| [**可视化控制台使用指南**](https://atengk.github.io/ateng-job/guide/console-guide.html) | 4 大视图、多选批量启停、50k SSE 终端与 `.log` 导出、侧栏三态与独立 401 解锁 |
+| [**宿主权限、独立鉴权与多租户**](https://atengk.github.io/ateng-job/guide/host-integration.html) | 独立 vs 嵌入式认证全景、6 项权限原子、Spring Security / Sa-Token 与 `TenantScopeResolver` |
+| [**免登 `iframe` 与 `@atengk/job-embed` SDK**](https://atengk.github.io/ateng-job/guide/embed-sdk.html) | 单 Jar IIFE 与 npm `@atengk/job-embed` 双形态、16 项挂载参数、7 项句柄方法与 React/Vue 范例 |
+| [**可观测性、双通道日志与告警 SPI**](https://atengk.github.io/ateng-job/guide/observability-and-alerts.html) | 双通道日志与 Logback MDC 桥接、Micrometer 9 项指标、W3C `traceparent` 与三阶告警 |
+| [**纯 Java 零 Spring 嵌入**](https://atengk.github.io/ateng-job/guide/pure-java.html) | `JobEngine.builder()` 16 组件、`ThreadBoundConnectionProvider` 与 JDK 21/25 虚拟线程 |
+| [**多库方言、扩展与 DBA 运维**](https://atengk.github.io/ateng-job/guide/databases-and-dba.html) | 8 库矩阵、协议兼容映射、自定义方言 SPI、独立 Schema、PG `LISTEN/NOTIFY` 与 Retention |
+| [**核心 SPI 扩展与工程工具箱**](https://atengk.github.io/ateng-job/guide/spi-and-tooling.html) | 全部开放 SPI 清单、3 个官方示例工程与 `scripts/` 全套提效脚本 |
+| [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **6 套场景完整配置模板**、`ateng.job.*` / 33 项显式服务端环境变量与 `JobEngineConfig` 全表 |
 | [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、嵌入式集群 |
 | [**15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | 从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入与灰度双跑清单 |
 | [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 24 个 REST / SSE 端点自动同步文档与原始 JSON 下载 |
-| [**全量配置与错误码 FAQ**](https://atengk.github.io/ateng-job/reference/configuration.html) | `ateng.job.*` / `ateng.job.server.*` 配置表、RFC 9457 错误码与高频排错 |
+| [**RFC 9457 错误码与 FAQ**](https://atengk.github.io/ateng-job/reference/error-codes-and-faq.html) | 26 项错误码速查与 13 条生产高频排错解答 |
 
 ---
 
@@ -110,6 +118,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 | `ateng-job-admin-api` / `ui` / `spring-boot-starter` | Spring Boot 3.5 适配层、REST/SSE、静态资源壳与 `victools` Schema |
 | `ateng-job-server` | 现成可执行独立服务端（M1 共享库多副本壳 → M2 跨库中心） |
 | `ateng-job-console` | React 19 + TS + Vite + Tailwind v4 + `shadcn/ui` 管理控制台 |
+| `ateng-job-embed-sdk` | 零依赖免登 `iframe` 桥接 SDK（npm `@atengk/job-embed` 与单 Jar `/ateng-job/embed-sdk.js` 单一真源） |
 | `website` | 独立 `VitePress` 官方文档站（自动同步 OpenAPI 3.1.0 并发布 GitHub Pages） |
 | `samples/` | `sample-embedded-quickstart` / `sample-embedded-cluster` / `sample-host-integration` |
 | `deploy/` | Docker 多架构镜像、单机/集群 Compose、Helm Chart 与原生 K8s YAML |

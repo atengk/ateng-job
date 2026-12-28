@@ -56,7 +56,7 @@ ateng:
 
 ### 步骤 A：继承 `AbstractAnsiSqlDialect` 实现方言
 
-`AbstractAnsiSqlDialect` 已默认封装 ANSI `OPTIMISTIC_CAS` 抢占、JDBC `Savepoint` 冲突恢复、标准 `FETCH FIRST ? ROWS ONLY` / `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` 分页及常见 SQLState 匹配（`23505`/`23000`、`42S01`/`42P07`、`40001`/`40P01`），仅需覆写差异点：
+`AbstractAnsiSqlDialect` 已默认封装 ANSI `OPTIMISTIC_CAS` 抢占、JDBC `Savepoint` 冲突恢复、标准 `FETCH FIRST ? ROWS ONLY` / `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` 分页及常见 SQLState 匹配（经 `SqlStateMatcher` 识别 `23505`/`23000`、`42S01`/`42P07`、`40001`/`40P01`），仅需覆写差异点：
 
 ```java
 package com.example.job.dialect;
@@ -200,7 +200,7 @@ ateng:
 # 查看当前所有可用方言（含内置 8 套、ansi 与已挂载 SPI）
 bash scripts/export-ddl.sh --list
 
-# 导出全部内置方言 DDL（输出 ateng-job-<dialect>-V001.sql）
+# 导出全部内置方言 DDL（输出 ateng-job-<dialect>-V001.sql；修改源码后可追加 --rebuild 强制重编译）
 bash scripts/export-ddl.sh --dialect all --out ./ddl
 
 # 按需导出单套方言（如 postgresql / dm8 / oracle / ansi）至标准输出交 DBA 审批
@@ -251,22 +251,30 @@ FLUSH PRIVILEGES;
 
 ## 5. 达梦 DM8 / 人大金仓 / Oracle 本地验证剧本
 
-仓库提供无真实凭据、支持环境变量覆写的四阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖建表幂等、并发抢占、双空 `bizKey` 共存及 `Savepoint` 冲突不中止外层事务）：
+仓库提供无真实凭据、支持参数与环境变量覆写的四阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖建表幂等、双空 `bizKey` 共存 + 重复非空拦截、双连接并发 CAS 抢占及 `SAVEPOINT` 冲突不中止外层事务）：
 
 ```bash
-# 1. 预览全部目标执行步骤（零数据库依赖）
+# 1. 预览全部目标执行步骤并导出三套 DDL（零数据库与 Docker 依赖）
 bash scripts/verify-xinchuang.sh --target all --dry-run
 
-# 2. 按目标数据库传入外部 JDBC 连接与占位环境变量实跑（示例：达梦 DM8）
-export DM8_JDBC_URL="jdbc:dm://127.0.0.1:5236"
-export DM8_DB_USER="YOUR_DM8_USER"
-export DM8_DB_PASSWORD="YOUR_DM8_PASSWORD"
-bash scripts/verify-xinchuang.sh --target dm8
+# 2. 直连外部已启动实例实跑（以达梦 DM8 为例；通过 ATENG_JOB_DB_PASS 传入临时测试口令，避免口令留在命令行历史）
+ATENG_JOB_DB_USER="YOUR_DM8_USER" \
+ATENG_JOB_DB_PASS="YOUR_DM8_PASSWORD" \
+bash scripts/verify-xinchuang.sh \
+  --target dm8 \
+  --driver-jar ./drivers/DmJdbcDriver18.jar \
+  --jdbc-url jdbc:dm://127.0.0.1:5236
+
+# 3. 也可不传 --jdbc-url，由脚本按环境变量镜像自动起停临时 Docker 容器（可选 --keep-container 保留容器排障）
+ATENG_JOB_ORACLE_IMAGE="gvenzl/oracle-free:23-slim" \
+ATENG_JOB_DB_USER="system" \
+ATENG_JOB_DB_PASS="YOUR_TEST_PASSWORD" \
+bash scripts/verify-xinchuang.sh --target oracle --driver-jar ./drivers/ojdbc11.jar
 ```
 
 > 自动化多库混沌验证：运行 `./mvnw -B -V verify -pl ateng-job-engine -am -Ptestcontainers -Dateng.job.virtual-threads=true` 可通过 Testcontainers 对 PostgreSQL 16、MySQL 8.0 与 MariaDB 10.11 执行真实并发抢占、宕机 Failover 与同事务回滚回归。
 
-## 6. PostgreSQL `LISTEN/NOTIFY` 与 PgBouncer 事务池提示
+## 6. PostgreSQL `LISTEN/NOTIFY` 与 PgBouncer 事务池护栏
 
 启用 PostgreSQL 原生跨节点秒级唤醒：
 
@@ -278,13 +286,15 @@ ateng:
       postgres-channel: ateng_job_wakeup
 ```
 
-**重要部署约束**：
-- PostgreSQL 原生 `LISTEN/NOTIFY` 要求**直连数据库会话或连接池的 Session Pooling 模式**；
-- 若部署在 **PgBouncer Transaction Pooling（事务池）** 或非 PostgreSQL 数据源下，`PostgresListenWakeupNotifier` 会自动捕获限制并**无感降级回自适应退避轮询（`200ms → 2s`）**，保证零丢任务；连接瞬断时自动退避重连并在恢复后补发补偿唤醒。
+**核心工程约束与韧性机制（`PostgresListenWakeupNotifier`）**：
+- **通道名强制全小写正则 `^[a-z_][a-z0-9_]{0,62}$`**：避免 PostgreSQL 对未引号 `LISTEN` 折小写而 `pg_notify` 区分大小写造成的静默失效；
+- **本 JVM 优先 + 异常严格吞噬**：`notifyDue(workerGroup)` 始终先零延迟唤醒本进程内监听者，再尽力发送 `pg_notify`；发送失败绝不向上抛异常污染外层业务事务；
+- **5 态 `ListenerMode` 自动降级**：`IDLE` → `LISTENING` → 临时网络断连自动切入 `DEGRADED_RETRYING`（先触发补偿唤醒再指数退避重连，默认 `1s..30s`，恢复后补发补偿唤醒）→ 遇到 **PgBouncer Transaction Pooling（事务池）** 或非 PG 数据源时切入 `DEGRADED_FALLBACK_ONLY`，停止无效重连并无感退回自适应轮询（`200ms → 2s`），确保零丢任务；
+- **纯 Java 细调参数**：`PostgresListenWakeupNotifier.builder(dataSource)` 开放 `channel`、`pollTimeout`（默认 `500ms`）、`pingInterval`（默认 `30s`）、`initialReconnectBackoff`（默认 `1s`）与 `maxReconnectBackoff`（默认 `30s`）。
 
 ## 7. 低冲击 Retention 历史自动清理
 
-仅在 `scheduler.enabled=true` 的节点上自动执行分批清理，严格跳过活跃态 `PENDING`/`RUNNING` 记录、活跃执行日志与 `ONLINE` 节点：
+仅在 `scheduler.enabled=true` 的节点上按周期自动执行小批量、带批间停顿的历史清理：
 
 ```yaml
 ateng:
@@ -299,4 +309,7 @@ ateng:
       batch-pause: 100ms
 ```
 
-**预期效果**：每清理 500 条历史数据主动停顿 100ms，避免长事务锁表与 WAL/Binlog 尖峰；对于千万级归档表，建议结合数据库分区或后续 M2 的 `Loki 3.0+` / `S3` 冷归档日志插件进一步降低数据库存储压力。
+**清理顺序与安全保护原理（`JdbcRetentionStore`）**：
+1. 依次清理三类历史数据：**过期终态 `JobExecution`（`execution-retention`） → 非活跃执行日志（`log-retention`） → 过期 `OFFLINE` 节点（`offline-node-retention`）**；
+2. 采用**先查主键（`FETCH FIRST ? ROWS ONLY`）再同事务按主键小批删除**策略（并规避 Oracle 1000-IN 上限与大范围长锁）；
+3. 删除日志与执行行时**二次附加 `NOT EXISTS (SELECT 1 FROM ateng_job_execution_active ...)` 谓词**，严格跳过仍处活跃态的长耗时任务日志与记录；每批最多删除 `500` 条并主动休眠 `100ms`，防止 WAL / Binlog 写放大与主从延迟尖峰。

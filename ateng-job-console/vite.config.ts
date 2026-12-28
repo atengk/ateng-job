@@ -18,6 +18,10 @@ export default defineConfig({
   server: {
     port: Number(process.env.VITE_DEV_PORT ?? '5173'),
     strictPort: true,
+    fs: {
+      // 允许本地热更新解析顶层 ateng-job-embed-sdk 单一真源目录
+      allow: ['..'],
+    },
     proxy: {
       [apiPrefix]: {
         target: backendOrigin,

@@ -1,6 +1,6 @@
-# 宿主权限、独立鉴权与免登 `iframe`
+# 宿主权限、独立鉴权与多租户
 
-> **场景痛点**：将调度台嵌入企业已有管理后台时，既不想另建一套用户/RBAC 表造成双重维护，也不能用第三方 Cookie 或将 Token 存入 `localStorage` 留下泄露风险；而单独部署 `ateng-job-server` 时，团队同样关心无自建账号表下的登录认证、细粒度权限管控与企业 SSO 网关对接方式。
+> **场景痛点**：将调度台嵌入企业已有管理后台时，既不想另建一套用户/RBAC 表造成双重维护，也不想用不安全的本地明文存储；而单独部署 `ateng-job-server` 时，团队同样关心无自建账号表下的登录认证、细粒度权限管控与企业 SSO 网关对接方式。
 
 ## 1. 独立部署 vs 嵌入式：认证与权限接入全景图
 
@@ -16,7 +16,7 @@ flowchart LR
     end
 
     subgraph Embedded["嵌入式 Spring Boot 宿主"]
-        E1["宿主管理后台 / 浏览器"] -->|"单 Jar SPA 或 embed-sdk.js<br/>(?embed=1 内存态 postMessage)"| E2{"宿主鉴权接入方式"}
+        E1["宿主管理后台 / 浏览器"] -->|"单 Jar SPA 或 @atengk/job-embed<br/>(?embed=1 内存态 postMessage)"| E2{"宿主鉴权接入方式"}
         E2 -->|"零代码软桥接"| E3["Spring Security<br/>authority-mappings +<br/>ateng-job:group: 前缀"]
         E2 -->|"自定义 SPI"| E4["AtengJobAuthProvider +<br/>TenantScopeResolver<br/>(Sa-Token / Shiro / 自研 JWT)"]
     end
@@ -35,12 +35,13 @@ flowchart LR
 | :--- | :--- | :--- |
 | **认证由谁完成** | `STATIC_TOKEN`（令牌比对）或前置 SSO 网关（`TRUSTED_HEADER`） | 直接复用宿主业务既有登录态（JWT / Session / Cookie / Sa-Token / Spring Security） |
 | **细粒度接口权限怎么接** | `TRUSTED_HEADER` 由网关下发 `X-Forwarded-Permissions` 与 `X-Forwarded-Worker-Groups` | Spring Security 零代码 `authority-mappings` 配置，或实现 `AtengJobAuthProvider` 返回 `JobPrincipal` |
-| **浏览器控制台怎么登录** | `STATIC_TOKEN` 自动弹出 401 **独立控制台令牌解锁页**（默认仅存内存闭包，可选 `sessionStorage`）；`TRUSTED_HEADER` 由前置 SSO 网关拦截登录 | 直接复用宿主登录页；跨源门户嵌入使用 `embed-sdk.js` 通过 `postMessage` 在内存中静默注入与续期 Token |
+| **浏览器控制台怎么登录** | `STATIC_TOKEN` 自动弹出 401 **独立控制台令牌解锁页**（默认仅存内存闭包，可选 `sessionStorage`）；`TRUSTED_HEADER` 由前置 SSO 网关拦截登录 | 直接复用宿主登录页；跨源或统一门户嵌入使用 `@atengk/job-embed`（或 `/ateng-job/embed-sdk.js`）通过 `postMessage` 内存态注入与续期 |
+| **未配置鉴权时的安全提醒** | `NONE` 模式启动输出 `[SECURITY WARNING]` 横幅 | 回落 `AllowAllAtengJobAuthProvider` 时启动输出 `[AtengJob][SECURITY ADVISORY]` 告警 |
 | **是否需要新建账号/角色表** | **否**（零账号表） | **否**（零账号表，100% 委派宿主 RBAC） |
 
 > 独立部署的 `Nginx + OAuth2 Proxy` 完整生产配置、共享密钥防绕过规则与 `curl` 验证命令，详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
 
-## 2. 零表 6 项固定语义权限原子
+## 2. 零表 6 项固定语义权限原子与数据域隔离
 
 后端控制面统一强制校验以下 6 项权限原子（并通过 `GET /ateng-job/api/v1/bootstrap` 下发至前端驱动按钮显隐）：
 
@@ -53,9 +54,9 @@ flowchart LR
 | `ateng-job:execution:cancel` | 取消 `PENDING` / `RUNNING` 活跃执行实例（含按 `bizKey` 取消） |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 `global` 定义域 |
 
-叠加 `JobPrincipal.allowedWorkerGroups` 即可实现**零额外表结构的多部门/业务线数据域隔离**（越权访问返回 `403 WORKER_GROUP_FORBIDDEN`）。
+叠加 `JobPrincipal.allowedWorkerGroups` 即可实现**零额外表结构的多部门/业务线数据域隔离**（空集合表示不限；非空时越权访问非授权工作组的任务或执行直接返回 `403 WORKER_GROUP_FORBIDDEN`）。
 
-## 3. 嵌入式接入方式 A：Spring Security 零代码软桥接
+## 3. 嵌入式接入：Spring Security 零代码软桥接
 
 无需编写任何认证适配器代码，只需在业务应用的 `application.yml` 中将现有角色/权限码映射为上述 6 项权限原子：
 
@@ -69,7 +70,9 @@ ateng:
       auth:
         spring-security:
           enabled: true
+          authority-prefix: "" # 可选：匹配前统一剥离或附加前缀
           worker-group-authority-prefix: "ateng-job:group:"
+          allow-anonymous: false # 默认严禁未认证访问
           authority-mappings:
             ROLE_JOB_ADMIN:
               - "*"
@@ -82,7 +85,7 @@ ateng:
               - ateng-job:read
 ```
 
-::: warning 重要避坑：禁用 Spring Security 默认 X-Frame-Options
+::: warning 重要避坑：禁用 Spring Security 默认 `X-Frame-Options`
 Spring Security 默认输出 `X-Frame-Options: DENY`，会拦截一切合法 `iframe` 嵌入。请在宿主 `SecurityFilterChain` 中显式禁用，交由 `AtengJobConsoleSecurityFilter` 输出的 `Content-Security-Policy: frame-ancestors` 精确白名单统一管控：
 
 ```java
@@ -90,28 +93,83 @@ http.headers(headers -> headers.frameOptions(frame -> frame.disable()));
 ```
 :::
 
-## 4. 嵌入式接入方式 B：Sa-Token / 自定义 RBAC SPI 委派
+## 4. 嵌入式接入：Sa-Token / Shiro / 自定义 RBAC SPI
 
-非 Spring Security 宿主（Sa-Token、Apache Shiro 或自研拦截器/JWT 体系）只需注册一个 `AtengJobAuthProvider` 与可选的 `TenantScopeResolver` Bean，即可将控制面所有接口的鉴权与租户域解析 100% 委派给业务系统（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
+非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 24 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
 
 ```java
+import io.github.atengk.job.admin.security.AtengJobAuthProvider;
+import io.github.atengk.job.admin.security.JobPrincipal;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.Optional;
+
+@Configuration
+public class HostJobSecurityConfig {
+
+    @Bean
+    AtengJobAuthProvider saTokenAuthProvider(HostUserService users) {
+        return new AtengJobAuthProvider() {
+            @Override
+            public Optional<JobPrincipal> resolve(jakarta.servlet.http.HttpServletRequest request) {
+                if (!StpUtil.isLogin()) {
+                    return Optional.empty(); // 控制面响应 401 UNAUTHORIZED
+                }
+                String userId = StpUtil.getLoginIdAsString();
+                return Optional.of(new JobPrincipal(
+                        userId,
+                        users.findDisplayName(userId),
+                        users.resolveJobPermissions(userId),      // Set<JobPermission>
+                        users.resolveAllowedWorkerGroups(userId)  // 空集合表示不限工作组
+                ));
+            }
+
+            @Override
+            public String mode() {
+                return "sa-token";
+            }
+        };
+    }
+}
+```
+
+## 5. 多租户接入：`TenantScopeResolver` SPI
+
+未注册 `TenantScopeResolver` Bean 时，控制面处于**零感知单租户模式**（固定 `default` 且控制台自动隐藏租户下拉框）。注册该 Bean 后即激活多租户隔离：
+
+```java
+import io.github.atengk.job.admin.security.TenantScopeResolver;
+import io.github.atengk.job.core.model.TenantScope;
+import org.springframework.context.annotation.Bean;
+
+import java.util.Set;
+
 @Bean
-AtengJobAuthProvider saTokenAuthProvider(HostUserService users) {
-    return request -> {
-        String userId = StpUtil.getLoginIdAsString();
-        return Optional.of(new JobPrincipal(
-            userId,
-            users.findDisplayName(userId),
-            users.resolveJobPermissions(userId),      // Set<JobPermission>
-            users.resolveAllowedWorkerGroups(userId)  // 可选数据域，空集合表示不限
-        ));
+TenantScopeResolver tenantScopeResolver(HostTenantService tenantService) {
+    return new TenantScopeResolver() {
+        @Override
+        public TenantScope resolve(jakarta.servlet.http.HttpServletRequest request, JobPrincipal principal) {
+            // 返回当前登录主体所属默认租户（返回 null 时自动回落 TenantScope.DEFAULT）
+            String tenantId = tenantService.findTenantIdByUser(principal.userId());
+            return TenantScope.of(tenantId);
+        }
+
+        @Override
+        public Set<String> availableTenants(jakarta.servlet.http.HttpServletRequest request, JobPrincipal principal) {
+            // 供持 ateng-job:tenant:admin 权限的平台管理员在控制台下拉切换；
+            // 返回空集合时控制面会自动从定义表去重清单补充
+            return tenantService.listManagedTenants(principal.userId());
+        }
     };
 }
 ```
 
-## 5. 独立部署前置网关速览（Nginx / OAuth2 Proxy）
+> **跨租户越权保护**：普通租户用户即使手动伪造请求头 `X-Tenant-Id: other-tenant`，若无 `ateng-job:tenant:admin` 权限，后端也会立即拦截并返回 `403 PERMISSION_DENIED`。
 
-独立运行 `ateng-job-server` 并接入公司 SSO 时，开启 `ATENG_JOB_SERVER_AUTH_MODE=TRUSTED_HEADER` 并在前置 Nginx / OAuth2 Proxy 覆写以下请求头（同时开启共享密钥防绕过与 `proxy_buffering off` 护航 SSE）：
+## 6. 独立部署前置网关速览（Nginx / OAuth2 Proxy）
+
+独立运行 `ateng-job-server` 并接入企业 SSO 时，开启 `ATENG_JOB_SERVER_AUTH_MODE=TRUSTED_HEADER` 并在前置网关覆写可信头与共享密钥（关闭代理缓冲护航 SSE）：
 
 ```nginx
 proxy_set_header X-Forwarded-User $auth_user;
@@ -124,60 +182,8 @@ proxy_buffering off;
 proxy_read_timeout 3600s;
 ```
 
-完整配置范例与校验命令请参见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
+完整部署范例见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
 
-## 6. 免登 `iframe` 桥接 SDK 与 8 消息安全握手
+## 下一步
 
-`embed-sdk.js` 随单 Jar 产物自动导出至 `${contextPath}/ateng-job/embed-sdk.js`（核心逻辑 `<150` 行 TS、零第三方依赖）。无论宿主采用 Vue、React、Angular 还是传统服务端渲染，均可零依赖冲突嵌入：
-
-```html
-<div id="job-console" style="height: 100vh;"></div>
-<script src="https://jobs.example.com/ateng-job/embed-sdk.js"></script>
-<script>
-  const bridge = window.AtengJobEmbed.mount({
-    container: document.getElementById('job-console'),
-    consoleUrl: 'https://jobs.example.com/ateng-job/',
-    theme: 'light',
-    primaryColor: '#0369a1',
-    density: 'compact',
-    tenantId: 'tenant-alpha',
-    getAccessToken: async (reason) => ({
-      accessToken: reason === 'refresh' ? 'YOUR_REFRESHED_TOKEN' : 'YOUR_ACCESS_TOKEN',
-      expiresAt: Date.now() + 120_000,
-    }),
-  });
-</script>
-```
-
-### 8 消息安全握手与内存态静默续期时序
-
-```mermaid
-sequenceDiagram
-    participant Host as 宿主门户 (embed-sdk.js)
-    participant Frame as AtengJob 控制台 (?embed=1)
-    participant API as 控制面 REST / SSE
-
-    Note over Frame: 挂起全部业务请求，防首屏 401 风暴（超时 5s 提示诊断信息）
-    Frame->>Host: 1. READY（namespace=ateng-job, version=1）
-    Host->>Frame: 2. INIT（accessToken、expiresAt、theme、primaryColor、tenantId、initialPath）
-    Note over Frame: 仅驻留内存闭包（绝不写入 localStorage / sessionStorage / Cookie）
-    Frame->>API: 3. 携 Authorization Bearer + X-Tenant-Id 发起请求
-    API-->>Frame: 4. 返回 200 渲染视图（后续切换路由回传 ROUTE_CHANGE）
-    Frame->>Host: 5. ROUTE_CHANGE（宿主同步地址栏 ?jobPath=）
-    Note over Frame: 令牌临期或收到 401 时触发单飞续期
-    Frame->>Host: 6. AUTH_REFRESH_REQUEST
-    Host->>Frame: 7. AUTH_TOKEN（注入新内存态令牌，自动原样重放 REST/SSE）
-    Host->>Frame: 8. THEME_CHANGE / TENANT_CHANGE / NAVIGATE（动态联动）
-```
-
-> 起源校验优先特性检测 `Origin.from(event)` 并回退 `new URL(event.origin)` 精确比对 `(scheme, host, port)`，严拒不透明 `"null"` 起源与通配符 `*`。同源宿主也可通过 `?embed=1&auth=cookie` 复用既有 Cookie。
-
-## 7. 模拟宿主门户实景效果
-
-运行 `sample-host-integration` 示例（默认端口 `8081`）并打开 `http://localhost:8081/host/index.html` 即可切换 `platform-admin` / `orders-operator` / `billing-viewer`、多租户域与暗黑/主色主题：
-
-<DocShot
-  src="/images/screenshots/host-iframe-embed.png"
-  alt="sample-host-integration 免登 iframe 宿主门户"
-  caption="图 1：免登 iframe 嵌入门户实景——顶部宿主控制栏动态切换账号、主题、主色、密度、租户与 Token 吊销续期，下方嵌入式控制台按权限实时裁剪"
-/>
+- 在 Vue / React / 原生企业门户中通过 `@atengk/job-embed` 实现免登 `iframe` 嵌入、隐藏双侧栏与内存态令牌续期 → [免登 `iframe` 与 `@atengk/job-embed` SDK](./embed-sdk.md)
