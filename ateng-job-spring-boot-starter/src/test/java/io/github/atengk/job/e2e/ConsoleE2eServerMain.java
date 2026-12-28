@@ -7,13 +7,16 @@ import io.github.atengk.job.admin.security.JobPrincipal;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.WorkerGroup;
+import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import jakarta.validation.constraints.Email;
@@ -28,6 +31,8 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -39,8 +44,9 @@ import java.util.UUID;
  * {@link SpringBootConfiguration} + {@link EnableAutoConfiguration}，防止被同模块
  * {@code io.github.atengk.job.spring} 下的集成测试组件扫描误载入。挂载在非根
  * {@code context-path=/biz-app} 与自定义 {@code base-path=/ops-job}，内置强类型 DTO 任务
- * {@code order-dispatch} 与数据库孤儿定义 {@code legacy-orphan-report}，并支持通过
- * {@code Authorization: Bearer e2e-readonly} 切换只读权限主体。</p>
+ * {@code order-dispatch}、可协作取消任务 {@code cancellable-wait-job}、50,000 行高频日志压测任务
+ * {@code burst-log-50k-job} 与数据库孤儿定义 {@code legacy-orphan-report}，
+ * 并支持通过 {@code Authorization: Bearer e2e-readonly} 切换只读权限主体。</p>
  *
  * @author Ateng
  * @since 2026-12-28
@@ -48,6 +54,9 @@ import java.util.UUID;
 @SpringBootConfiguration
 @EnableAutoConfiguration
 public class ConsoleE2eServerMain {
+
+    private static final int BURST_TOTAL_LINES = 50_000;
+    private static final int BURST_BATCH_SIZE = 5_000;
 
     public record OrderDispatchParam(
             @NotBlank
@@ -66,6 +75,14 @@ public class ConsoleE2eServerMain {
 
     static class SampleE2eJobs {
 
+        private final JobLogStore logStore;
+        private final Clock clock;
+
+        SampleE2eJobs(JobLogStore logStore, Clock clock) {
+            this.logStore = logStore;
+            this.clock = clock;
+        }
+
         @AtengJob(
                 name = "order-dispatch",
                 displayName = "订单派发任务",
@@ -77,11 +94,58 @@ public class ConsoleE2eServerMain {
             ctx.log().info("E2E 派发订单: orderNo={}", param == null ? "none" : param.orderNo());
             return JobResult.ok("dispatched:" + (param == null ? "empty" : param.orderNo()));
         }
+
+        @AtengJob(
+                name = "cancellable-wait-job",
+                displayName = "可取消长任务",
+                description = "用于 E2E 协作取消与人工重跑闭环验证"
+        )
+        public JobResult waitUntilCancelled(JobContext ctx) throws InterruptedException {
+            ctx.log().info("开始等待协作取消信号");
+            long deadline = System.currentTimeMillis() + 30_000L;
+            while (System.currentTimeMillis() < deadline) {
+                if (ctx.isCancelled()) {
+                    ctx.log().warn("收到协作取消信号，安全收尾退出");
+                    return JobResult.ok("cancelled-by-user");
+                }
+                Thread.sleep(100L);
+            }
+            ctx.log().info("等待窗口结束，正常完成");
+            return JobResult.ok("completed");
+        }
+
+        @AtengJob(
+                name = "burst-log-50k-job",
+                displayName = "五万行高频日志压测任务",
+                description = "用于 E2E 50,000 行原生 SSE 虚拟滚动与内存受控验证"
+        )
+        public JobResult emitBurstLogs(JobContext ctx) throws InterruptedException {
+            String executionId = ctx.executionId();
+            String tenantId = ctx.tenantId();
+            int attempt = ctx.attempt();
+            long seq = 1L;
+            for (int offset = 0; offset < BURST_TOTAL_LINES; offset += BURST_BATCH_SIZE) {
+                if (ctx.isCancelled()) {
+                    return JobResult.ok("aborted-during-burst");
+                }
+                long now = clock.millis();
+                List<ExecutionLogEntry> batch = new ArrayList<>(BURST_BATCH_SIZE);
+                for (int i = 0; i < BURST_BATCH_SIZE; i++) {
+                    long currentSeq = seq++;
+                    LogLevel level = (currentSeq % 1000L == 0L) ? LogLevel.WARN : LogLevel.INFO;
+                    String msg = String.format("BURST-LINE-%05d 高频结构化执行日志载荷", currentSeq);
+                    batch.add(new ExecutionLogEntry(executionId, attempt, currentSeq, tenantId, level, now, msg));
+                }
+                logStore.appendBatch(batch);
+                Thread.sleep(20L);
+            }
+            return JobResult.ok("emitted:" + BURST_TOTAL_LINES);
+        }
     }
 
     @Bean
-    SampleE2eJobs sampleE2eJobs() {
-        return new SampleE2eJobs();
+    SampleE2eJobs sampleE2eJobs(JobLogStore logStore, Clock clock) {
+        return new SampleE2eJobs(logStore, clock);
     }
 
     @Bean
@@ -153,6 +217,8 @@ public class ConsoleE2eServerMain {
                 "--spring.datasource.password=",
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=true",
+                "--ateng.job.worker.max-concurrency=4",
+                "--ateng.job.worker.heartbeat-interval=500ms",
                 "--ateng.job.worker.poll-min-backoff=40ms",
                 "--ateng.job.worker.poll-max-backoff=100ms",
                 "--ateng.job.retention.enabled=false",

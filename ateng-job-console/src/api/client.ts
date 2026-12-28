@@ -6,22 +6,30 @@
  */
 import type {
   BootstrapResponse,
+  CancelExecutionResponse,
   CreateDefinitionRequest,
   CronPreviewRequest,
   CronPreviewResponse,
   DefinitionSchemaResponse,
+  ExecutionLogPageResponse,
   HandlerSummaryResponse,
   JobDefinitionResponse,
   JobExecutionResponse,
+  JobExecutionStatus,
   OverviewMetricsResponse,
   PageResult,
   ProblemDetail,
+  RerunExecutionRequest,
+  RerunExecutionResponse,
   TriggerDefinitionRequest,
+  TriggerSource,
   UpdateDefinitionRequest,
   WorkerNodeResponse,
+  WorkerNodeStatus,
 } from './types';
 
-// 仅驻留内存闭包：严禁将 Access Token 写入 localStorage / sessionStorage / Cookie
+// ===== 内存态会话上下文（严禁写入 localStorage / sessionStorage / Cookie） =====
+
 let memoryAccessToken: string | null = null;
 let memoryTenantOverride: string | null = null;
 let runtimeApiPrefix: string | null = null;
@@ -38,8 +46,33 @@ export function getTenantOverride(): string | null {
   return memoryTenantOverride;
 }
 
+function sanitizeRelativePrefix(raw: string | null): string | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (
+    trimmed.length === 0 ||
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if (parsed.origin !== window.location.origin) {
+      return null;
+    }
+    return parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export function setRuntimeApiPrefix(prefix: string | null): void {
-  runtimeApiPrefix = prefix && prefix.trim().length > 0 ? prefix.replace(/\/+$/, '') : null;
+  runtimeApiPrefix = sanitizeRelativePrefix(prefix);
 }
 
 /**
@@ -57,6 +90,62 @@ export function resolveBootstrapUrl(pathname: string): string {
   }
   return `${baseDir}/api/v1/bootstrap`;
 }
+
+/**
+ * 解析相对控制面 API 路径为完整同源 URL（拒绝绝对外部 URL 以防鉴权头泄漏）。
+ */
+export function resolveApiUrl(path: string): string {
+  const trimmed = path.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    throw new Error('控制面 API 请求仅允许单斜杠开头的同源相对路径，禁止向外部源透传鉴权头');
+  }
+  const basePrefix =
+    runtimeApiPrefix ?? resolveBootstrapUrl(window.location.pathname).replace(/\/bootstrap$/, '');
+  const candidate = `${basePrefix}${trimmed}`;
+  const parsed = new URL(candidate, window.location.origin);
+  if (parsed.origin !== window.location.origin) {
+    throw new Error('控制面 API 请求必须与当前页面同源');
+  }
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+export interface AuthHeaderOptions {
+  accept?: string;
+  hasJsonBody?: boolean;
+  extra?: Record<string, string | undefined>;
+}
+
+/**
+ * 构造统一鉴权与多租户请求头（供普通 REST 请求与原生 fetch SSE 流复用）。
+ */
+export function createAuthHeaders(options: AuthHeaderOptions = {}): Headers {
+  const headers = new Headers();
+  headers.set('Accept', options.accept ?? 'application/json');
+  if (options.hasJsonBody) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (memoryAccessToken) {
+    headers.set('Authorization', `Bearer ${memoryAccessToken}`);
+  }
+  if (memoryTenantOverride) {
+    headers.set('X-Tenant-Id', memoryTenantOverride);
+  }
+  if (options.extra) {
+    for (const [key, value] of Object.entries(options.extra)) {
+      if (value !== undefined && value !== '') {
+        headers.set(key, value);
+      }
+    }
+  }
+  return headers;
+}
+
+// ===== 错误归一化与通用请求器 =====
 
 export class AdminApiError extends Error {
   readonly status: number;
@@ -76,22 +165,7 @@ export class AdminApiError extends Error {
   }
 }
 
-function buildHeaders(hasJsonBody: boolean): Headers {
-  const headers = new Headers();
-  headers.set('Accept', 'application/json');
-  if (hasJsonBody) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (memoryAccessToken) {
-    headers.set('Authorization', `Bearer ${memoryAccessToken}`);
-  }
-  if (memoryTenantOverride) {
-    headers.set('X-Tenant-Id', memoryTenantOverride);
-  }
-  return headers;
-}
-
-async function parseErrorResponse(response: Response): Promise<AdminApiError> {
+export async function parseErrorResponse(response: Response): Promise<AdminApiError> {
   const contentType = response.headers.get('content-type') ?? '';
   if (contentType.includes('json')) {
     try {
@@ -110,13 +184,9 @@ async function parseErrorResponse(response: Response): Promise<AdminApiError> {
 }
 
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const basePrefix = runtimeApiPrefix ?? resolveBootstrapUrl(window.location.pathname).replace(/\/bootstrap$/, '');
-  if (path.startsWith('http://') || path.startsWith('https://')) {
-    throw new Error('控制面 API 请求仅允许相对路径，禁止向外部源透传鉴权头');
-  }
-  const url = `${basePrefix}${path}`;
+  const url = resolveApiUrl(path);
   const hasJsonBody = typeof init.body === 'string' && init.body.length > 0;
-  const headers = buildHeaders(hasJsonBody);
+  const headers = createAuthHeaders({ hasJsonBody });
   if (init.headers) {
     new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   }
@@ -135,7 +205,9 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   return (await response.json()) as T;
 }
 
-function toQueryString(params: Record<string, string | number | boolean | null | undefined>): string {
+function toQueryString(
+  params: Record<string, string | number | boolean | null | undefined>,
+): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '') {
@@ -146,11 +218,45 @@ function toQueryString(params: Record<string, string | number | boolean | null |
   return qs ? `?${qs}` : '';
 }
 
+// ===== 业务参数契约与控制面 API 入口 =====
+
 export interface DefinitionListParams {
   workerGroup?: string;
   keyword?: string;
   triggerType?: string;
   enabled?: boolean | '';
+  page?: number;
+  size?: number;
+}
+
+export interface ExecutionListParams {
+  definitionKey?: string;
+  workerGroup?: string;
+  status?: JobExecutionStatus | '';
+  triggerSource?: TriggerSource | '';
+  bizKey?: string;
+  traceParent?: string;
+  from?: number;
+  to?: number;
+  page?: number;
+  size?: number;
+}
+
+export interface ExecutionLogListParams {
+  attempt?: number;
+  afterSeq?: number;
+  limit?: number;
+}
+
+export interface OverviewMetricsParams {
+  from?: number;
+  to?: number;
+  buckets?: number;
+}
+
+export interface NodeListParams {
+  workerGroup?: string;
+  status?: WorkerNodeStatus | '';
   page?: number;
   size?: number;
 }
@@ -161,7 +267,7 @@ export const adminApi = {
     const url = `${resolveBootstrapUrl(window.location.pathname)}${qs}`;
     const response = await fetch(url, {
       method: 'GET',
-      headers: buildHeaders(false),
+      headers: createAuthHeaders(),
       credentials: 'same-origin',
     });
     if (!response.ok) {
@@ -243,15 +349,86 @@ export const adminApi = {
     });
   },
 
-  getOverviewMetrics(buckets = 12): Promise<OverviewMetricsResponse> {
-    return requestJson(`/overview/metrics${toQueryString({ buckets })}`);
+  getOverviewMetrics(params: OverviewMetricsParams | number = 12): Promise<OverviewMetricsResponse> {
+    const normalized = typeof params === 'number' ? { buckets: params } : params;
+    return requestJson(
+      `/overview/metrics${toQueryString({
+        from: normalized.from,
+        to: normalized.to,
+        buckets: normalized.buckets ?? 12,
+      })}`,
+    );
   },
 
-  listExecutions(page = 1, size = 20): Promise<PageResult<JobExecutionResponse>> {
-    return requestJson(`/executions${toQueryString({ page, size })}`);
+  listExecutions(
+    paramsOrPage: ExecutionListParams | number = {},
+    legacySize?: number,
+  ): Promise<PageResult<JobExecutionResponse>> {
+    const params: ExecutionListParams =
+      typeof paramsOrPage === 'number'
+        ? { page: paramsOrPage, size: legacySize ?? 20 }
+        : paramsOrPage;
+    return requestJson(
+      `/executions${toQueryString({
+        definitionKey: params.definitionKey,
+        workerGroup: params.workerGroup,
+        status: params.status === '' ? undefined : params.status,
+        triggerSource: params.triggerSource === '' ? undefined : params.triggerSource,
+        bizKey: params.bizKey,
+        traceParent: params.traceParent,
+        from: params.from,
+        to: params.to,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
   },
 
-  listNodes(page = 1, size = 50): Promise<PageResult<WorkerNodeResponse>> {
-    return requestJson(`/nodes${toQueryString({ page, size })}`);
+  getExecution(id: string): Promise<JobExecutionResponse> {
+    return requestJson(`/executions/${encodeURIComponent(id)}`);
+  },
+
+  cancelExecution(id: string): Promise<CancelExecutionResponse> {
+    return requestJson(`/executions/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  rerunExecution(id: string, body: RerunExecutionRequest = {}): Promise<RerunExecutionResponse> {
+    return requestJson(`/executions/${encodeURIComponent(id)}/rerun`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listExecutionLogs(
+    id: string,
+    params: ExecutionLogListParams = {},
+  ): Promise<ExecutionLogPageResponse> {
+    return requestJson(
+      `/executions/${encodeURIComponent(id)}/logs${toQueryString({
+        attempt: params.attempt,
+        afterSeq: params.afterSeq,
+        limit: params.limit,
+      })}`,
+    );
+  },
+
+  listNodes(
+    paramsOrPage: NodeListParams | number = {},
+    legacySize?: number,
+  ): Promise<PageResult<WorkerNodeResponse>> {
+    const params: NodeListParams =
+      typeof paramsOrPage === 'number'
+        ? { page: paramsOrPage, size: legacySize ?? 50 }
+        : paramsOrPage;
+    return requestJson(
+      `/nodes${toQueryString({
+        workerGroup: params.workerGroup,
+        status: params.status === '' ? undefined : params.status,
+        page: params.page ?? 1,
+        size: params.size ?? 50,
+      })}`,
+    );
   },
 };

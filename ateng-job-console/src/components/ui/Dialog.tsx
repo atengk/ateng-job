@@ -25,9 +25,10 @@ export function Dialog({
   title,
   description,
   variant = 'modal',
-  maxWidthClass = 'max-w-xl',
+  maxWidthClass,
   children,
 }: DialogProps) {
+  const resolvedMaxWidth = maxWidthClass ?? (variant === 'drawer' ? 'max-w-2xl' : 'max-w-xl');
   return (
     <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
       <BaseDialog.Portal>
@@ -36,10 +37,10 @@ export function Dialog({
           className={cn(
             'console-dialog-surface fixed z-50 flex flex-col border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)] shadow-2xl focus:outline-none',
             variant === 'drawer'
-              ? 'inset-y-0 right-0 w-full max-w-2xl border-l'
+              ? cn('inset-y-0 right-0 w-full border-l', resolvedMaxWidth)
               : cn(
                   'left-1/2 top-1/2 max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border',
-                  maxWidthClass,
+                  resolvedMaxWidth,
                 ),
           )}
         >

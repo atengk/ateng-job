@@ -588,7 +588,7 @@ pnpm --dir ateng-job-console run test
 pnpm --dir ateng-job-console run test:e2e
 ```
 
-预期产物与访问形态：未激活 `-Pbuild-ui` 访问控制台路径时返回引导式 `404` 纯文本提示；激活 `-Pbuild-ui` 后，`ateng-job-ui/target/ateng-job-ui-0.1.0-SNAPSHOT.jar` 内包含 `META-INF/resources/ateng-job/index.html` 与指纹化 `./assets/*`；可通过 `ateng.job.console.base-path`（默认 `/ateng-job`，推荐不带尾斜杠）自定义挂载路径，访问无尾斜杠地址自动 `302` 重定向至带尾斜杠地址，Hash 路由页面刷新恒返回 `200`；控制台按 `/bootstrap` 下发的 `principal.permissions` 自动显隐新建/编辑/启停/触发控件，单租户自动隐藏租户切换器，孤儿 `JobDefinition` 高亮显示「处理器未注册」告警徽标；手动触发基于自研轻薄 JSON Schema Draft 2020-12 递归表单完成字段校验、深度 ≤ 5 `$ref` 展开、超纲降级及「可视化表单 ↔ 原始 JSON」一键双向切换。
+预期产物与访问形态：未激活 `-Pbuild-ui` 访问控制台路径时返回引导式 `404` 纯文本提示；激活 `-Pbuild-ui` 后，`ateng-job-ui/target/ateng-job-ui-0.1.0-SNAPSHOT.jar` 内包含 `META-INF/resources/ateng-job/index.html` 与指纹化 `./assets/*`（`Apache ECharts 6` 趋势图以独立异步 chunk 按需懒加载）；可通过 `ateng.job.console.base-path`（默认 `/ateng-job`，推荐不带尾斜杠）自定义挂载路径，访问无尾斜杠地址自动 `302` 重定向至带尾斜杠地址，Hash 路由页面刷新恒返回 `200`；控制台按 `/bootstrap` 下发的 `principal.permissions` 自动显隐新建/编辑/启停/触发/取消/重跑控件（缺 `ateng-job:log:read` 时在日志面板阻断建流并展示权限提示），单租户自动隐藏租户切换器，孤儿 `JobDefinition` 高亮显示「处理器未注册」告警徽标；手动触发基于自研轻薄 JSON Schema Draft 2020-12 递归表单完成校验与双向切换；执行历史页内置精确到秒的 `DateTimeRangePicker`（近 `15m`/`1h`/`24h`/`7d` 预设与起止顺序校验；大盘页叠加 31 天最大跨度校验）、右侧上下文详情抽屉（入参快照、`attempt` 分段轨迹、协作取消与人工重跑）以及基于原生 `fetch() + ReadableStream` 与 `@tanstack/react-virtual` 的 50,000 行有界环形缓冲实时日志终端（携 `Authorization`/`X-Tenant-Id`/`Last-Event-ID` 断点自动续传）；集群节点页展示在线/离线状态、并发槽位进度与心跳相对耗时，运行大盘页按需懒加载 ECharts 6 双轴吞吐与成功率趋势图（附语义数据明细表）。
 
 ---
 

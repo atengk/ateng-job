@@ -11,7 +11,7 @@ export type BadgeTone = 'neutral' | 'info' | 'ok' | 'warn' | 'danger';
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   neutral: 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-secondary)]',
-  info: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-600 dark:text-cyan-300',
+  info: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
   ok: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   warn: 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300',
   danger: 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300',

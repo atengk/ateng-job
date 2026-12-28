@@ -16,6 +16,25 @@ const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 });
 
+const SHORT_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const TIME_ONLY_MS_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+function pad2(num: number): string {
+  return String(num).padStart(2, '0');
+}
+
 export function formatEpochMs(epochMs?: number | null): string {
   if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
     return '—';
@@ -23,12 +42,80 @@ export function formatEpochMs(epochMs?: number | null): string {
   return DATE_TIME_FORMATTER.format(new Date(epochMs));
 }
 
+export function formatShortBucketTime(epochMs?: number | null): string {
+  if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
+    return '—';
+  }
+  return SHORT_TIME_FORMATTER.format(new Date(epochMs));
+}
+
+export function formatLogTime(epochMs?: number | null): string {
+  if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
+    return '--:--:--.---';
+  }
+  const date = new Date(epochMs);
+  const ms = String(date.getMilliseconds()).padStart(3, '0');
+  return `${TIME_ONLY_MS_FORMATTER.format(date)}.${ms}`;
+}
+
+/**
+ * 将 UTC 纪元毫秒数转为浏览器本地时区的 datetime-local 精确到秒字符串（YYYY-MM-DDTHH:mm:ss）。
+ */
+export function toDateTimeLocalSeconds(epochMs?: number | null): string {
+  if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
+    return '';
+  }
+  const d = new Date(epochMs);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+const LOCAL_DT_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/**
+ * 严格解析本地时区 datetime-local 字符串为 UTC 纪元毫秒数；防止 2026-02-31 类日历溢出。
+ */
+export function parseDateTimeLocalSeconds(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const match = LOCAL_DT_REGEX.exec(trimmed);
+  if (!match) {
+    return Number.NaN;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return Number.NaN;
+  }
+  const d = new Date(year, month - 1, day, hour, minute, second, 0);
+  if (
+    d.getFullYear() !== year ||
+    d.getMonth() !== month - 1 ||
+    d.getDate() !== day ||
+    d.getHours() !== hour ||
+    d.getMinutes() !== minute ||
+    d.getSeconds() !== second
+  ) {
+    return Number.NaN;
+  }
+  return d.getTime();
+}
+
 export function formatDurationMs(durationMs?: number | null): string {
   if (durationMs === undefined || durationMs === null || !Number.isFinite(durationMs)) {
     return '—';
   }
+  if (durationMs < 0) {
+    return '0 ms';
+  }
   if (durationMs < 1000) {
-    return `${durationMs} ms`;
+    return `${Math.round(durationMs)} ms`;
   }
   if (durationMs % 3_600_000 === 0) {
     return `${durationMs / 3_600_000} h`;
@@ -40,6 +127,43 @@ export function formatDurationMs(durationMs?: number | null): string {
     return `${durationMs / 1000} s`;
   }
   return `${(durationMs / 1000).toFixed(2)} s`;
+}
+
+export function formatExecutionDuration(
+  startedAt?: number | null,
+  finishedAt?: number | null,
+  nowMs = Date.now(),
+): string {
+  if (startedAt === undefined || startedAt === null || !Number.isFinite(startedAt)) {
+    return '—';
+  }
+  const end = finishedAt !== undefined && finishedAt !== null && Number.isFinite(finishedAt)
+    ? finishedAt
+    : nowMs;
+  const elapsed = Math.max(0, end - startedAt);
+  return finishedAt ? formatDurationMs(elapsed) : `${formatDurationMs(elapsed)}（运行中）`;
+}
+
+export function formatRelativeAge(epochMs?: number | null, nowMs = Date.now()): string {
+  if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
+    return '—';
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs - epochMs) / 1000));
+  if (diffSec < 5) {
+    return '刚刚';
+  }
+  if (diffSec < 60) {
+    return `${diffSec} 秒前`;
+  }
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return `${diffMin} 分钟前`;
+  }
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) {
+    return `${diffHour} 小时前`;
+  }
+  return `${Math.floor(diffHour / 24)} 天前`;
 }
 
 export function parseTriggerConfig(raw?: string | null): TriggerConfigPayload {
@@ -71,5 +195,16 @@ export function formatTriggerSummary(def: JobDefinitionResponse): string {
     case 'MANUAL':
     default:
       return '仅手动触发';
+  }
+}
+
+export function prettyPrintJson(raw?: string | null): string {
+  if (!raw || raw.trim().length === 0) {
+    return '';
+  }
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
   }
 }

@@ -11,6 +11,8 @@ const ALLOWED_DEPENDENCIES = new Set([
   '@base-ui/react',
   '@tanstack/react-query',
   '@tanstack/react-table',
+  '@tanstack/react-virtual',
+  'echarts',
   'lucide-react',
   'react',
   'react-dom',
