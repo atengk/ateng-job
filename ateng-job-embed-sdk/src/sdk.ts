@@ -89,8 +89,9 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   if (hostOrigin) targetUrl.searchParams.set('parentOrigin', hostOrigin);
   if (initialPath) targetUrl.hash = `#${initialPath}`;
 
+  const createdIframe = !options.iframe;
   const iframe = options.iframe ?? document.createElement('iframe');
-  if (!options.iframe) {
+  if (createdIframe) {
     if (!options.container) throw new Error('ateng-job embed-sdk 必须传入 container 或 iframe');
     iframe.style.cssText = 'width:100%;height:100%;border:0;display:block;';
     iframe.setAttribute('title', 'AtengJob 调度控制台');
@@ -165,6 +166,13 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
     },
     setTenant(tenantId) { const safe = sanitizeTenantId(tenantId); if (safe) post('TENANT_CHANGE', { tenantId: safe }); },
     navigate(path) { const safe = sanitizeRoutePath(path); if (safe) { syncQuery(safe); post('NAVIGATE', { path: safe }); } },
-    destroy() { window.removeEventListener('message', onMessage); window.removeEventListener('popstate', onPopState); },
+    destroy() {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('popstate', onPopState);
+      // 仅移除 SDK 自建 iframe，保留宿主显式传入 iframe 的 DOM 所有权
+      if (createdIframe) {
+        iframe.remove();
+      }
+    },
   };
 }
