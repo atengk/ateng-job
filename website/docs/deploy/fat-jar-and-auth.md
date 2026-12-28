@@ -2,9 +2,43 @@
 
 > **场景痛点**：团队希望无需自建 Spring Boot 宿主工程，即可在物理机或虚拟机上用一条命令拉起带现代控制台的独立调度服务 `ateng-job-server`，同时按需外挂信创/商业 JDBC 驱动或自定义方言 JAR，并解决生产环境无账号表下的安全认证与网关免登问题。
 
-## 1. 打包可执行 Fat Jar 与 SHA-256 校验
+## 1. 获取可执行 Fat Jar 与 SHA-256 校验
 
-`ateng-job-server` 采用 Spring Boot `ZIP`（`PropertiesLauncher`）布局打包，支持在启动期通过 `-Dloader.path` 动态加载外置目录中的 JDBC 驱动与外部 `SqlDialectProvider` SPI 插件 JAR，无需重新打 Fat Jar：
+`ateng-job-server` 采用 Spring Boot `ZIP`（`PropertiesLauncher`）布局打包，内置已完成联编的 React 19 控制台静态 SPA 与 `/ateng-job/embed-sdk.js`，并支持启动期通过 `-Dloader.path` 动态加载外置目录中的 JDBC 驱动与外部 `SqlDialectProvider` SPI 插件 JAR，无需重新打 Fat Jar。
+
+### 直接下载官方预编译制品（推荐）
+
+前往 [GitHub Releases](https://github.com/atengk/ateng-job/releases) 下载目标版本的 `ateng-job-server-<version>.jar` 与 `checksums.txt`（预发版可替换为 `0.1.0-rc.1`），并执行三端 SHA-256 完整性校验：
+
+::: code-group
+
+```bash [Linux (bash)]
+VERSION="0.1.0"
+curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
+curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
+sha256sum -c checksums.txt
+```
+
+```bash [macOS (zsh / bash)]
+VERSION="0.1.0"
+curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
+curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
+shasum -a 256 -c checksums.txt
+```
+
+```powershell [Windows (PowerShell)]
+$Version = "0.1.0"
+Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/ateng-job-server-$Version.jar" -OutFile "ateng-job-server-$Version.jar"
+Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/checksums.txt" -OutFile "checksums.txt"
+$expected = (Get-Content .\checksums.txt | Select-Object -First 1).Split()[0].ToLower()
+$actual = (Get-FileHash ".\ateng-job-server-$Version.jar" -Algorithm SHA256).Hash.ToLower()
+if ($actual -ne $expected) { throw "SHA-256 校验失败: actual=$actual expected=$expected" }
+Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
+```
+
+:::
+
+### 从源码自行构建（定制开发或离线二次打包）
 
 ```bash
 # 打包内置 React 19 控制台静态资源的 Fat Jar，并自动生成 checksums.txt
@@ -13,6 +47,8 @@
 # 校验产物 SHA-256 完整性
 (cd ateng-job-server/target && sha256sum -c checksums.txt)
 ```
+
+> 全部 5 类官方分发仓库总览（含 Maven Central / npm / Docker / Helm OCI）见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ## 2. 外置驱动、自定义方言与生产启动命令
 

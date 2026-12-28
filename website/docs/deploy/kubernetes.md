@@ -22,13 +22,18 @@ kubectl -n ateng-job create secret generic ateng-job-server-secret \
   --from-literal=static-token="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS"
 ```
 
-### 步骤 B：校验并安装 Helm Release（支持本地目录或 GHCR OCI 仓库）
+### 步骤 B：预览、安装、升级或离线导入 Helm Chart
+
+官方 Chart 发布于 GHCR OCI 仓库（`oci://ghcr.io/atengk/charts/ateng-job-server`），无需 `helm repo add`（预发版可将版本号换为 `0.1.0-rc.1`；全量制品总览见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)）：
 
 ```bash
-# 方式 1：直接从 GHCR OCI 仓库安装已发布 Chart（推荐）
-helm install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
+# 1. 导出并查看完整默认 values.yaml
+helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.1.0 > values.yaml
+
+# 2. 直接从 GHCR OCI 仓库幂等安装或滚动升级（推荐）
+helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
   --version 0.1.0 \
-  --namespace ateng-job \
+  --namespace ateng-job --create-namespace \
   --set image.repository="ghcr.io/atengk/ateng-job-server" \
   --set image.tag="0.1.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
@@ -37,10 +42,16 @@ helm install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
   --set secret.existingSecret="ateng-job-server-secret" \
   --set serviceMonitor.enabled=true
 
-# 方式 2：从仓库源码本地校验并安装
+# 3. 内网 / 政企离线环境：先在外网拉取离线 .tgz 包，再拷贝至内网集群安装
+helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.1.0
+helm upgrade --install ateng-job-server ./ateng-job-server-0.1.0.tgz \
+  --namespace ateng-job --create-namespace \
+  -f values-offline.yaml
+
+# 4. 从仓库源码本地校验并安装
 helm lint deploy/helm/ateng-job-server
-helm install ateng-job-server deploy/helm/ateng-job-server \
-  --namespace ateng-job \
+helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
+  --namespace ateng-job --create-namespace \
   --set image.tag="0.1.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
@@ -70,6 +81,19 @@ helm install ateng-job-server deploy/helm/ateng-job-server \
 | `terminationGracePeriodSeconds` | `45` | Pod 终止宽限期（须大于 Spring 与 Worker 停机超时） |
 
 > 若使用国内镜像源，可将 `image.repository` 切换为 `registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server`。若需配合前置网关开启 `TRUSTED_HEADER`，参见 [Fat Jar 与鉴权安全](./fat-jar-and-auth.md) 中的请求头与共享密钥配置，并在 Secret 中注入键 `trusted-secret`（Chart 模板会自动将其映射为容器环境变量 `ATENG_JOB_SERVER_TRUSTED_SECRET`）。
+
+### 在 Kubernetes 中注入外置 JDBC 驱动与自定义方言 JAR
+
+官方镜像已内置 H2 与 PostgreSQL JDBC 驱动，并在 `/app/drivers` 启用 `-Dloader.path=/app/drivers`。如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 或加载自定义 `SqlDialectProvider` SPI 插件，按部署方式任选其一：
+
+- **搭配官方 Helm Chart（推荐不可变衍生镜像）**：通过 3 行 `Dockerfile` 将审批通过的 JDBC 驱动与方言插件打入企业私有镜像，再通过 `--set image.repository=<私仓镜像>` 安装，兼顾只读根文件系统与零模板侵入：
+
+```dockerfile
+FROM ghcr.io/atengk/ateng-job-server:0.1.0
+COPY --chown=10001:10001 drivers/*.jar /app/drivers/
+```
+
+- **搭配原生 K8s YAML（`deploy/k8s/deployment.yaml`）**：直接为容器追加 `volumeMounts`（`mountPath: /app/drivers`，`readOnly: true`），配合只读 PVC 或通过 `initContainers` 从内部制品库拉取驱动 JAR 到共享 `emptyDir` 卷。
 
 ### 步骤 C：Ingress 代理 SSE 实时日志关键注解
 

@@ -31,9 +31,11 @@ bash scripts/dev-stack.sh
 
 ## 2. 接入你自己的 Spring Boot 3.5 工程
 
-### 引入 BOM 与 Starter 依赖
+### 引入 BOM 与 Starter 依赖（Maven / Gradle）
 
-```xml
+::: code-group
+
+```xml [Maven (pom.xml)]
 <dependencyManagement>
   <dependencies>
     <dependency>
@@ -54,7 +56,23 @@ bash scripts/dev-stack.sh
 </dependencies>
 ```
 
-> 如需无 Spring 独立运行，仅引入 `ateng-job-engine` + `ateng-job-storage-jdbc`（见 [纯 Java 零 Spring 嵌入](./pure-java.md)）；如需在现代前端工程免登嵌入控制台，安装 `pnpm add @atengk/job-embed`（见 [免登 iframe 与 SDK](./embed-sdk.md)）。
+```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
+dependencies {
+    implementation(platform("io.github.atengk:ateng-job-bom:0.1.0"))
+    implementation("io.github.atengk:ateng-job-spring-boot-starter")
+}
+```
+
+```groovy [Gradle Groovy (build.gradle)]
+dependencies {
+    implementation platform('io.github.atengk:ateng-job-bom:0.1.0')
+    implementation 'io.github.atengk:ateng-job-spring-boot-starter'
+}
+```
+
+:::
+
+> 查看全部 8 个 Maven Central 发布模块、npm `@atengk/job-embed`、Fat Jar、Docker 镜像、Helm OCI 及 `0.1.0-rc.1` 预发版坐标 → [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需无 Spring 独立运行，仅引入 `ateng-job-engine` + `ateng-job-storage-jdbc`（见 [纯 Java 零 Spring 嵌入](./pure-java.md)）；如需在现代前端工程免登嵌入控制台，安装 `pnpm add @atengk/job-embed`（见 [免登 iframe 与 SDK](./embed-sdk.md)）。
 
 ### 最小配置（`application.yml`）
 

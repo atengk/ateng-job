@@ -16,7 +16,13 @@
     <img src="https://img.shields.io/github/actions/workflow/status/atengk/ateng-job/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status" />
   </a>
   <a href="https://github.com/atengk/ateng-job/releases">
-    <img src="https://img.shields.io/github/v/release/atengk/ateng-job?style=flat-square" alt="Release" />
+    <img src="https://img.shields.io/github/v/release/atengk/ateng-job?include_prereleases&style=flat-square" alt="Release" />
+  </a>
+  <a href="https://central.sonatype.com/namespace/io.github.atengk">
+    <img src="https://img.shields.io/maven-central/v/io.github.atengk/ateng-job-spring-boot-starter?style=flat-square&label=Maven%20Central" alt="Maven Central" />
+  </a>
+  <a href="https://www.npmjs.com/package/@atengk/job-embed">
+    <img src="https://img.shields.io/npm/v/%40atengk%2Fjob-embed/next?style=flat-square&label=npm%20%40atengk%2Fjob-embed" alt="npm @atengk/job-embed" />
   </a>
   <a href="https://github.com/atengk/ateng-job/milestones">
     <img src="https://img.shields.io/badge/Roadmap-M1%20%7C%20M2%20%7C%20M3-blueviolet?style=flat-square" alt="Roadmap" />
@@ -82,6 +88,22 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 
 ---
 
+## 📦 官方制品与安装坐标
+
+AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前已发布预发版 **`0.1.0-rc.1`**，M1 正式目标版为 **`0.1.0`**）：
+
+| 制品类型 | 坐标 / 拉取命令 | 官方仓库 |
+| :--- | :--- | :--- |
+| **Java 后端（8 模块）** | `io.github.atengk:ateng-job-bom` + `ateng-job-spring-boot-starter`（纯 Java 用 `engine` + `storage-jdbc`） | [Maven Central](https://central.sonatype.com/namespace/io.github.atengk) |
+| **前端嵌入 SDK** | `pnpm add @atengk/job-embed`（预发版 `pnpm add @atengk/job-embed@next`） | [npm](https://www.npmjs.com/package/@atengk/job-embed) |
+| **独立服务端 Fat Jar** | `ateng-job-server-<version>.jar` + `checksums.txt` | [GitHub Releases](https://github.com/atengk/ateng-job/releases) |
+| **多架构容器镜像** | `ghcr.io/atengk/ateng-job-server:<version>` / `registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:<version>` | [GHCR](https://github.com/atengk/ateng-job/pkgs/container/ateng-job-server) / 阿里云 ACR |
+| **Helm OCI Chart** | `helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server --version <version>` | [GHCR Helm OCI](https://github.com/atengk/ateng-job/pkgs/container/charts%2Fateng-job-server) |
+
+> 完整 Maven / Gradle 引入、全 8 模块定位、三端 SHA-256 校验、镜像 Tag 规则与 Helm 离线部署详见 [**下载、安装与官方制品仓库**](https://atengk.github.io/ateng-job/reference/packages-and-releases.html)。
+
+---
+
 ## 📚 官方文档站导航
 
 完整教程、真机截图、Draw.io 架构图、Mermaid 时序图与自动同步的 OpenAPI 3.1.0 契约均已上线 [**AtengJob 官方文档站**](https://atengk.github.io/ateng-job/)：
@@ -102,6 +124,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 | [**纯 Java 零 Spring 嵌入**](https://atengk.github.io/ateng-job/guide/pure-java.html) | `JobEngine.builder()` 16 组件、`ThreadBoundConnectionProvider` 与 JDK 21/25 虚拟线程 |
 | [**多库方言、扩展与 DBA 运维**](https://atengk.github.io/ateng-job/guide/databases-and-dba.html) | 8 库矩阵、协议兼容映射、自定义方言 SPI、独立 Schema、PG `LISTEN/NOTIFY` 与 Retention |
 | [**核心 SPI 扩展与工程工具箱**](https://atengk.github.io/ateng-job/guide/spi-and-tooling.html) | 全部开放 SPI 清单、3 个官方示例工程与 `scripts/` 全套提效脚本 |
+| [**下载、安装与官方制品仓库**](https://atengk.github.io/ateng-job/reference/packages-and-releases.html) | Maven Central 8 模块（Maven/Gradle）、npm `@atengk/job-embed`、Fat Jar、GHCR/ACR 镜像与 Helm OCI 全表 |
 | [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **6 套场景完整配置模板**、`ateng.job.*` / 33 项显式服务端环境变量与 `JobEngineConfig` 全表 |
 | [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、嵌入式集群 |
 | [**15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | 从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入与灰度双跑清单 |

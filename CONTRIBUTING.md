@@ -197,28 +197,31 @@ bash scripts/release.sh v1.0.0 -y
 ---
 
 ### ⚙️ 自动化流水线运行
-标签推送后，GitHub Actions 将会自动执行 [`.github/workflows/release.yml`](./.github/workflows/release.yml)：
-- 自动提取自上一版本以来的全部提交与 PR，由 `git-cliff` 关联 PR 链接与新贡献者致谢，格式化为发布日志；
-- 自动创建 GitHub Release 并挂载发布内容；
-- 将打包产物与 `checksums.txt` 挂载至附件（若配置了构建步骤）；
-- **生态分发与镜像扩展**：若后续需自动分发至包管理仓库或构建多架构 Docker 镜像，可在 `.github/workflows/` 中按实际技术栈补充对应发布任务。
+
+标签推送或 `workflow_dispatch` 触发后，GitHub Actions 将自动执行 [`.github/workflows/release.yml`](./.github/workflows/release.yml)，按顺序完成前置门禁与 **5 路多形态制品并发发布**：
+
+1. **前置门禁与制品构建（`gate-test`）**：校验主干谱系、Bash/ShellCheck、前端 `@atengk/job-embed` 与控制台门禁、对齐 Maven 版本号并执行 `-Pbuild-ui verify`、`ateng-job-server` Fat Jar 启动探针 / `STATIC_TOKEN` 鉴权 / `"version"` 断言与优雅停机冒烟、以及 `helm lint` / `helm template`；
+2. **GitHub Release（`github-release`）**：使用 `git-cliff` 提取变更日志并挂载 `ateng-job-server-<version>.jar` 与 `checksums.txt`（含 `-` 预发后缀自动标记 Pre-release）；
+3. **GHCR & 阿里云 ACR 多架构镜像（`publish-docker`）**：构建并推送 `linux/amd64` + `linux/arm64` 双架构镜像（正式版同步打 `:latest`，预发版不更新 `:latest`；已显式配置 `provenance: false` 与 `sbom: false` 以兼容阿里云 ACR）；
+4. **GHCR Helm OCI Chart（`publish-helm`）**：动态注入 `--version` 与 `--app-version` 后推送至 `oci://ghcr.io/<owner>/charts/ateng-job-server`；
+5. **Maven Central（`publish-maven-central`）**：签名发布 8 个对外模块（`parent`/`bom`/`core`/`storage-jdbc`/`engine`/`admin-api`/`ui`/`spring-boot-starter`），自动跳过 `ateng-job-server` 与 `samples/*`；
+6. **npm 官方仓库（`publish-npm`）**：对齐版本、校验构建后公开推送 `@atengk/job-embed`（正式版使用 `--tag latest`，预发版使用 `--tag next`）。
 
 > 💡 **安全校验和 (SHA-256 Checksums) 验证指引**：
 > 下游用户或测试者下载产物与 `checksums.txt` 后，可在终端通过原生命令一键验证文件完整性：
-> - **Linux**：`sha256sum -c checksums.txt --ignore-missing`
+> - **Linux**：`sha256sum -c checksums.txt`
 > - **macOS**：`shasum -a 256 -c checksums.txt`
-> - **Windows (PowerShell)**：`Get-FileHash .\your-asset-file.tar.gz -Algorithm SHA256`
+> - **Windows (PowerShell)**：`Get-FileHash .\ateng-job-server-0.1.0.jar -Algorithm SHA256`
 
-### 中心仓库发布凭据 (Secrets) 参考
+### 仓库 Variables 与 Secrets 清单
 
-如需发布至官方包管理仓库，请在仓库的 **Settings -> Secrets and variables -> Actions** 中配置对应凭证：
+在仓库的 **Settings -> Secrets and variables -> Actions** 中配置对应开关与凭据：
 
-- **npm**: 推荐配置 [npm Trusted Publishing (OIDC)](https://docs.npmjs.com/trusted-publishers)，或配置 `NPM_TOKEN`；
-- **Maven Central**: 推荐使用现代化 Sonatype Central Portal，配置 `CENTRAL_USERNAME` 与 `CENTRAL_PASSWORD`（或传统 OSSRH 凭据），以及 `MAVEN_GPG_PRIVATE_KEY` 与 `MAVEN_GPG_PASSPHRASE`；
-- **PyPI**: 推荐使用官方 [PyPI Trusted Publisher (OIDC)](https://docs.pypi.org/trusted-publishers/)，免配静态密钥；
-- **Docker 镜像**:
-  - **GHCR (推荐)**: 默认直接使用系统内置 `GITHUB_TOKEN`，零 Secret 配置；
-  - **Docker Hub**: 配置 `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`；
-- **Go 二进制工具 (GoReleaser)**: 默认直接使用系统内置 `GITHUB_TOKEN` 上传附件至 Release，零 Secret 配置；
-- **GitHub Pages (前端/文档)**: 默认使用官方工作流部署，仅需在仓库 **Settings -> Pages -> Build and deployment -> Source** 切换为 **GitHub Actions** 即可。
+| 分发渠道 | Variables（开关与仓库坐标） | Secrets（凭据） |
+| :--- | :--- | :--- |
+| **GitHub Release & GHCR（镜像 / Helm OCI）** | 无需配置（默认启用） | 自动复用内置短期 `GITHUB_TOKEN` |
+| **Maven Central（Sonatype Central Portal）** | `ENABLE_MAVEN_PUBLISH=true`（设为 `false` 跳过） | `CENTRAL_USERNAME`、`CENTRAL_PASSWORD`、`MAVEN_GPG_PRIVATE_KEY`、`MAVEN_GPG_PASSPHRASE` |
+| **npm（`@atengk/job-embed`）** | `ENABLE_NPM_PUBLISH=true` | `NPM_TOKEN`（或启用 npm Trusted Publishing） |
+| **阿里云 ACR 多架构镜像同步** | `ENABLE_ALIYUN_REGISTRY_SYNC=true`、`ALIYUN_REGISTRY`、`ALIYUN_NAMESPACE` | `ALIYUN_REGISTRY_USERNAME`、`ALIYUN_REGISTRY_PASSWORD` |
+| **GitHub Pages（官网文档站）** | Pages Source 切换为 **GitHub Actions** | 自动复用内置 `GITHUB_TOKEN` |
 

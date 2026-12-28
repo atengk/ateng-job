@@ -4,9 +4,11 @@
 
 AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-job-engine`）仅依赖 **JDK 17 标准库 + `slf4j-api`**，可脱离 Spring 独立运行，并原生兼容 **JDK 21 / JDK 25 虚拟线程**。
 
-## 1. 最小 Maven 依赖
+## 1. 最小内核依赖（Maven / Gradle）
 
-```xml
+::: code-group
+
+```xml [Maven (pom.xml)]
 <dependencyManagement>
   <dependencies>
     <dependency>
@@ -31,6 +33,28 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
   <!-- 按需引入 JDBC 驱动（例如 H2 / PostgreSQL / MySQL / 达梦 DM8） -->
 </dependencies>
 ```
+
+```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
+dependencies {
+    implementation(platform("io.github.atengk:ateng-job-bom:0.1.0"))
+    implementation("io.github.atengk:ateng-job-engine")
+    implementation("io.github.atengk:ateng-job-storage-jdbc")
+    // 按需引入目标数据库 JDBC 驱动
+}
+```
+
+```groovy [Gradle Groovy (build.gradle)]
+dependencies {
+    implementation platform('io.github.atengk:ateng-job-bom:0.1.0')
+    implementation 'io.github.atengk:ateng-job-engine'
+    implementation 'io.github.atengk:ateng-job-storage-jdbc'
+    // 按需引入目标数据库 JDBC 驱动
+}
+```
+
+:::
+
+> 全量 8 个 Maven Central 发布模块职责与预发版 `0.1.0-rc.1` 坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ## 2. 复制即用的纯 Java 最小闭环
 
