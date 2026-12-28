@@ -1,0 +1,45 @@
+# 单机快速体验编排：PostgreSQL 16 + 单副本 ateng-job-server（STATIC_TOKEN 轻鉴权）
+name: ateng-job-standalone
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ateng_job}
+      POSTGRES_USER: ${POSTGRES_USER:-ateng_job}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请通过 .env 或环境变量设置 POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ateng_job} -d $${POSTGRES_DB:-ateng_job}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ateng-job-server:
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?请通过 .env 或环境变量设置 POSTGRES_PASSWORD}
+      ATENG_JOB_NODE_ID: server-standalone-1
+      ATENG_JOB_SCHEDULER_ENABLED: "true"
+      ATENG_JOB_WORKER_ENABLED: "false"
+      ATENG_JOB_CONSOLE_ENABLED: "true"
+      ATENG_JOB_SERVER_AUTH_MODE: STATIC_TOKEN
+      ATENG_JOB_SERVER_STATIC_TOKEN: ${ATENG_JOB_SERVER_STATIC_TOKEN:?请通过 .env 或环境变量设置高熵 ATENG_JOB_SERVER_STATIC_TOKEN}
+    ports:
+      - "${ATENG_JOB_SERVER_HOST_PORT:-8080}:8080"
+    stop_grace_period: 35s
+
+volumes:
+  pg_data:

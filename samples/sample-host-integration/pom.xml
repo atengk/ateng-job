@@ -15,6 +15,11 @@
   <name>ateng-job Sample Host Integration</name>
   <description>企业宿主集成标杆示例：Spring Security 与 Sa-Token 权限映射、allowedWorkerGroups、TenantScope 与免登 iframe</description>
 
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <ateng.job.publish.skip>true</ateng.job.publish.skip>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.github.atengk</groupId>

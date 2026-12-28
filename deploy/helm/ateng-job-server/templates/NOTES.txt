@@ -1,0 +1,19 @@
+ateng-job-server 已部署至命名空间 {{ .Release.Namespace }}！
+
+1. 验证服务状态与探针：
+   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "ateng-job-server.fullname" . }}
+
+2. 本地端口转发体验控制台：
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ateng-job-server.fullname" . }} 8080:{{ .Values.service.port }}
+   访问 http://127.0.0.1:8080{{ .Values.config.consoleBasePath }}/
+
+3. 安全提示：
+   当前鉴权模式：{{ .Values.config.authMode }}
+   如在生产环境部署，请确认已通过 existingSecret 注入强 database 密码与 STATIC_TOKEN / trusted-secret。
+{{- if .Values.ingress.enabled }}
+
+4. Ingress 入口：
+   {{- range .Values.ingress.hosts }}
+   http://{{ .host }}{{ $.Values.config.consoleBasePath }}/
+   {{- end }}
+{{- end }}

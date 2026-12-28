@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ateng-job-server-config
+  namespace: ateng-job
+  labels:
+    app.kubernetes.io/name: ateng-job-server
+data:
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres.ateng-job.svc.cluster.local:5432/ateng_job"
+  SPRING_DATASOURCE_USERNAME: "ateng_job"
+  ATENG_JOB_WORKER_GROUP: "default"
+  ATENG_JOB_SCHEDULER_ENABLED: "true"
+  ATENG_JOB_WORKER_ENABLED: "false"
+  ATENG_JOB_CONSOLE_ENABLED: "true"
+  ATENG_JOB_CONSOLE_BASE_PATH: "/ateng-job"
+  ATENG_JOB_CONSOLE_FRAME_ANCESTORS: "'self'"
+  ATENG_JOB_SERVER_AUTH_MODE: "STATIC_TOKEN"
+  JAVA_OPTS: "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"

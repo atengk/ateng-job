@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ateng-job-server.fullname" . }}
+  labels:
+    {{- include "ateng-job-server.labels" . | nindent 4 }}
+data:
+  SPRING_DATASOURCE_URL: {{ .Values.config.datasourceUrl | quote }}
+  SPRING_DATASOURCE_USERNAME: {{ .Values.config.datasourceUsername | quote }}
+  ATENG_JOB_WORKER_GROUP: {{ .Values.config.workerGroup | quote }}
+  ATENG_JOB_VIRTUAL_THREADS: {{ .Values.config.virtualThreads | quote }}
+  ATENG_JOB_SCHEMA_AUTO_MIGRATE: {{ .Values.config.schemaAutoMigrate | quote }}
+  ATENG_JOB_SCHEDULER_ENABLED: {{ .Values.config.schedulerEnabled | quote }}
+  ATENG_JOB_WORKER_ENABLED: {{ .Values.config.workerEnabled | quote }}
+  ATENG_JOB_CONSOLE_ENABLED: {{ .Values.config.consoleEnabled | quote }}
+  ATENG_JOB_CONSOLE_BASE_PATH: {{ .Values.config.consoleBasePath | quote }}
+  ATENG_JOB_CONSOLE_FRAME_ANCESTORS: {{ .Values.config.consoleFrameAncestors | quote }}
+  ATENG_JOB_SERVER_AUTH_MODE: {{ .Values.config.authMode | quote }}
+  ATENG_JOB_SERVER_TRUSTED_USER_HEADER: {{ .Values.config.trustedUserHeader | quote }}
+  ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER: {{ .Values.config.trustedPermissionsHeader | quote }}
+  ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER: {{ .Values.config.trustedWorkerGroupsHeader | quote }}
+  ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER: {{ .Values.config.trustedTenantHeader | quote }}
+  ATENG_JOB_SERVER_MULTI_TENANT_ENABLED: {{ .Values.config.multiTenantEnabled | quote }}
+  JAVA_OPTS: {{ .Values.config.javaOpts | quote }}

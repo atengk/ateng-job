@@ -636,6 +636,38 @@ ateng:
 - 起源校验优先特性检测 `Origin.from(event)` 并回退 `new URL(event.origin)` 精确比对 `(scheme, host, port)`，严拒 `"null"` 与 `*`；
 - 完整 Spring Security 零代码软桥接与 Sa-Token 自定义 `AtengJobAuthProvider` + `TenantScopeResolver` + `allowedWorkerGroups` 样板见 [samples/sample-host-integration/README.md](./samples/sample-host-integration/README.md)。
 
+### 14. `ateng-job-server` 多形态发行物与 3 副本嵌入式集群示例
+
+> **场景痛点**：脱离宿主独立部署控制台或验证多副本 Active-Active 高可用时，既需要零用户表的轻鉴权与探针/优雅停机保障，又需要开箱即用的 Fat Jar、多架构 Docker、Helm Chart、原生 K8s YAML 及共享库宕机自动接管演练。
+
+最小构建、启动与验证命令：
+
+```bash
+# 1. 打包内置控制台静态资源的 Fat Jar 并同步生成 SHA-256 checksums.txt（ZIP 布局支持外置 /app/drivers）
+./mvnw -B -Pbuild-ui -pl ateng-job-ui,ateng-job-server -am package -DskipTests
+(cd ateng-job-server/target && sha256sum -c checksums.txt)
+
+# 2. 单命令启动独立服务端（三态无表轻鉴权：NONE / STATIC_TOKEN / TRUSTED_HEADER）
+ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STATIC_TOKEN_MIN_32_CHARS \
+java -jar ateng-job-server/target/ateng-job-server-0.1.0-SNAPSHOT.jar
+
+# 3. Docker Compose 单机 / 双副本 + Nginx SSE 集群，或 Helm / K8s 部署（详情见 deploy/README.md）
+cp deploy/docker/.env.example deploy/docker/.env
+docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml up -d
+helm lint deploy/helm/ateng-job-server
+
+# 4. 3 副本共享库嵌入式集群（均衡抢占 + 强杀 RUNNING 节点租约自动故障转移）
+bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
+```
+
+预期输出与运行契约：
+
+- 访问 `http://127.0.0.1:8080/` 自动 `302` 跳转 `/ateng-job/`；`/actuator/health/liveness` 与 `/actuator/health/readiness`（纳入 `atengJobEngine` 指示器）返回 `UP`；`/actuator/prometheus` 暴露指标；
+- `NONE` 模式启动打印显眼生产安全警告横幅，`STATIC_TOKEN` 缺失值即快速失败、`Bearer` 恒定时间校验（未认证请求 `/ateng-job/api/v1/bootstrap` 返回 `401`），`TRUSTED_HEADER` 支持反向代理共享密钥、`X-Forwarded-Permissions`（显式空/非法值不回退默认权限）、`X-Forwarded-Worker-Groups` 与 `X-Forwarded-Tenant`；
+- `samples/sample-embedded-cluster` 通过 3 个独立子 JVM（共享 H2 TCP 或 PostgreSQL 16）验证 `18` 个任务均衡跨节点抢占（至少分布于 2 个节点），强杀正在执行任务的节点后由存活节点自动接管并完成（`SUCCEEDED`、`attempt=2`、`failoverAttempts=1`、宕机节点心跳超期转 `OFFLINE`）；
+- 容器与编排详情见 [deploy/README.md](./deploy/README.md)，集群演示说明见 [samples/sample-embedded-cluster/README.md](./samples/sample-embedded-cluster/README.md)。
+
 ---
 
 ## 🛠️ 本地协作与开发规范
@@ -689,9 +721,15 @@ git config core.hooksPath .githooks
 ├── ateng-job-admin-api/            # [适配层] victools 4.x Schema 推导与 REST / SSE 控制面
 ├── ateng-job-ui/                   # [静态壳] 单 Jar 控制台静态资源壳（-Pbuild-ui 条件联编位）
 ├── ateng-job-spring-boot-starter/  # [适配层] Spring Boot 3.5 WebMVC 嵌入式 Starter
-├── ateng-job-server/               # [发行壳] 共享库多副本独立调度控制台服务端骨架
+├── ateng-job-server/               # [发行壳] 共享库多副本独立调度控制台服务端（Fat Jar / 3 态轻鉴权）
+├── deploy/
+│   ├── docker/                     # 多架构 Dockerfile、单机与双副本 Nginx SSE Compose 编排
+│   ├── helm/ateng-job-server/      # Helm Chart（含探针、PDB、ServiceMonitor 与非 root 安全上下文）
+│   ├── k8s/                        # 原生 Kubernetes YAML 清单
+│   └── README.md                   # 多形态部署与外置 JDBC 驱动挂载说明
 ├── samples/
 │   ├── sample-embedded-quickstart/ # [示例] 30 秒零依赖 H2 嵌入式快速体验工程
+│   ├── sample-embedded-cluster/    # [示例] 3 副本共享库均衡抢占与租约故障转移集群工程
 │   └── sample-host-integration/    # [示例] Spring Security / Sa-Token + 多租户 + 免登 iframe 宿主集成工程
 ├── docs/
 │   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
@@ -703,6 +741,7 @@ git config core.hooksPath .githooks
 │   ├── commit.sh                   # Conventional Commits 规范化提交助手
 │   ├── export-ddl.sh               # 全方言幂等 DDL 导出脚本
 │   ├── release.sh                  # 版本发版前置自检与防呆脚本
+│   ├── sha256sum.java              # 跨平台纯 JDK 17 SHA-256 校验和生成器
 │   └── verify-xinchuang.sh         # DM8 / KingbaseES / Oracle 四阶段验证剧本
 ├── mvnw / mvnw.cmd                 # 跨平台 Maven Wrapper 启动脚本
 ├── pom.xml                         # 多模块父 POM（含 Enforcer 依赖红线与许可证门禁）

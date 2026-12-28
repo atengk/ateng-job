@@ -45,6 +45,7 @@
     <module>ateng-job-spring-boot-starter</module>
     <module>ateng-job-server</module>
     <module>samples/sample-embedded-quickstart</module>
+    <module>samples/sample-embedded-cluster</module>
     <module>samples/sample-host-integration</module>
   </modules>
 
@@ -53,6 +54,7 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <maven.compiler.release>17</maven.compiler.release>
     <ateng.job.virtual-threads>false</ateng.job.virtual-threads>
+    <ateng.job.publish.skip>false</ateng.job.publish.skip>
 
     <!-- 经批准的核心、适配层与测试依赖版本 -->
     <slf4j.version>2.0.17</slf4j.version>
@@ -73,6 +75,10 @@
     <maven-failsafe-plugin.version>3.5.2</maven-failsafe-plugin.version>
     <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
     <license-maven-plugin.version>2.5.0</license-maven-plugin.version>
+    <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
+    <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+    <maven-gpg-plugin.version>3.2.7</maven-gpg-plugin.version>
+    <central-publishing-maven-plugin.version>0.12.0</central-publishing-maven-plugin.version>
   </properties>
 
   <dependencyManagement>
@@ -167,7 +173,6 @@
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
         <version>${postgresql.version}</version>
-        <scope>test</scope>
       </dependency>
       <dependency>
         <groupId>com.mysql</groupId>
@@ -293,10 +298,7 @@
                     <exclude>org.apache.commons:*:*:*:compile</exclude>
                     <exclude>org.apache.commons:*:*:*:runtime</exclude>
                     <exclude>org.apache.commons:*:*:*:provided</exclude>
-                    <!-- 非 test scope 严禁引入数据库驱动与 Testcontainers 测试设施（com.h2database 与 com.zaxxer 仅在库模块专属规则中禁用，放行示例与服务端发行壳） -->
-                    <exclude>org.postgresql:*:*:*:compile</exclude>
-                    <exclude>org.postgresql:*:*:*:runtime</exclude>
-                    <exclude>org.postgresql:*:*:*:provided</exclude>
+                    <!-- 非 test scope 严禁引入 GPL/LGPL 数据库驱动、SQLite 与 Testcontainers（PostgreSQL 为 BSD-2-Clause，仅在发行壳与示例允许 runtime，库模块自身仍严格禁止） -->
                     <exclude>com.mysql:*:*:*:compile</exclude>
                     <exclude>com.mysql:*:*:*:runtime</exclude>
                     <exclude>com.mysql:*:*:*:provided</exclude>
@@ -416,6 +418,76 @@
                 </goals>
               </execution>
             </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>${maven-source-plugin.version}</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>${maven-javadoc-plugin.version}</version>
+            <configuration>
+              <doclint>none</doclint>
+              <encoding>${project.build.sourceEncoding}</encoding>
+              <failOnError>false</failOnError>
+            </configuration>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>${maven-gpg-plugin.version}</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <gpgArguments>
+                    <arg>--pinentry-mode</arg>
+                    <arg>loopback</arg>
+                  </gpgArguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>${central-publishing-maven-plugin.version}</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <skipPublishing>${ateng.job.publish.skip}</skipPublishing>
+            </configuration>
           </plugin>
         </plugins>
       </build>

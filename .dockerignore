@@ -54,8 +54,14 @@ npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
-# Java
-target/
+# Java（仅精确放行 ateng-job-server 可执行 Fat Jar 供多架构镜像构建）
+**/target
+!ateng-job-server/target
+ateng-job-server/target/*
+!ateng-job-server/target/ateng-job-server-*.jar
+ateng-job-server/target/*.original
+ateng-job-server/target/*-sources.jar
+ateng-job-server/target/*-javadoc.jar
 .gradle/
 build/
 bin/

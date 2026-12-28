@@ -1,0 +1,70 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: ateng-job-server
+  lifecycle:
+    timeout-per-shutdown-phase: ${ATENG_JOB_SHUTDOWN_PHASE_TIMEOUT:30s}
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:mem:ateng_job_server;DB_CLOSE_DELAY=-1}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,atengJobEngine
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
+ateng:
+  job:
+    node-id: ${ATENG_JOB_NODE_ID:}
+    worker-group: ${ATENG_JOB_WORKER_GROUP:default}
+    virtual-threads: ${ATENG_JOB_VIRTUAL_THREADS:false}
+    schema:
+      auto-migrate: ${ATENG_JOB_SCHEMA_AUTO_MIGRATE:true}
+    scheduler:
+      enabled: ${ATENG_JOB_SCHEDULER_ENABLED:true}
+    worker:
+      # 独立调度/控制台壳默认关闭本地执行角色（M1 支持按需开启；M2 原位升维跨库中心）
+      enabled: ${ATENG_JOB_WORKER_ENABLED:false}
+      max-concurrency: ${ATENG_JOB_WORKER_MAX_CONCURRENCY:8}
+      shutdown-timeout: ${ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT:20s}
+    console:
+      enabled: ${ATENG_JOB_CONSOLE_ENABLED:true}
+      base-path: ${ATENG_JOB_CONSOLE_BASE_PATH:/ateng-job}
+      openapi-enabled: ${ATENG_JOB_CONSOLE_OPENAPI_ENABLED:true}
+      frame-ancestors: ${ATENG_JOB_CONSOLE_FRAME_ANCESTORS:'self'}
+    server:
+      auth:
+        mode: ${ATENG_JOB_SERVER_AUTH_MODE:NONE}
+        static-token: ${ATENG_JOB_SERVER_STATIC_TOKEN:}
+        static-token-principal-id: ${ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID:server-admin}
+        static-token-display-name: ${ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME:Server Admin}
+        trusted-header:
+          user-header: ${ATENG_JOB_SERVER_TRUSTED_USER_HEADER:X-Forwarded-User}
+          display-name-header: ${ATENG_JOB_SERVER_TRUSTED_DISPLAY_NAME_HEADER:X-Forwarded-User-Name}
+          permissions-header: ${ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER:X-Forwarded-Permissions}
+          worker-groups-header: ${ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER:X-Forwarded-Worker-Groups}
+          tenant-header: ${ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER:X-Forwarded-Tenant}
+          shared-secret-header: ${ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER:X-Ateng-Job-Proxy-Secret}
+          shared-secret: ${ATENG_JOB_SERVER_TRUSTED_SECRET:}
+      multi-tenant:
+        enabled: ${ATENG_JOB_SERVER_MULTI_TENANT_ENABLED:false}

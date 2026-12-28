@@ -102,6 +102,10 @@ jobs:
             bash -n scripts/*.sh
             shellcheck --severity=warning scripts/*.sh
           fi
+          if [ -f samples/sample-embedded-cluster/run-cluster.sh ]; then
+            bash -n samples/sample-embedded-cluster/run-cluster.sh
+            shellcheck --severity=warning samples/sample-embedded-cluster/run-cluster.sh
+          fi
           if [ -d .githooks ]; then
             # 过滤仅对包含 Shell Shebang 的实际钩子脚本执行静态校验（自动跳过文档与占位文件）
             HOOK_FILES=$(grep -l '^#!' .githooks/* 2>/dev/null || true)
@@ -274,12 +278,149 @@ jobs:
           if-no-files-found: ignore
 
   # ----------------------------------------------------------------------------
+  # Job 5d: 多形态发行物冒烟校验 (Fat Jar / Docker / Compose / Helm / K8s / 集群脚本)
+  # ----------------------------------------------------------------------------
+  distribution-smoke:
+    name: 多形态发行物冒烟校验
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.code_changed != 'false'
+    timeout-minutes: 20
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ateng-job-console/package.json
+
+      - name: 安装 Node 22 并启用 pnpm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: ateng-job-console/pnpm-lock.yaml
+
+      - name: 安装 Temurin JDK 21 并启用 Maven 缓存
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: 安装 Helm
+        uses: azure/setup-helm@v4
+
+      - name: 构建带内置控制台的 ateng-job-server Fat Jar 并核验 checksums.txt
+        run: |
+          chmod +x mvnw samples/sample-embedded-cluster/run-cluster.sh
+          pnpm --dir ateng-job-console install --frozen-lockfile
+          ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true -pl ateng-job-ui,ateng-job-server -am package -DskipTests
+          (cd ateng-job-server/target && sha256sum -c checksums.txt)
+
+      - name: Fat Jar 探针、控制台静态资源、STATIC_TOKEN 鉴权与优雅停机冒烟
+        run: |
+          JAR_FILE=$(find ateng-job-server/target -maxdepth 1 -name 'ateng-job-server-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)
+          test -n "$JAR_FILE"
+          SMOKE_TOKEN="$(openssl rand -hex 24)"
+          SERVER_PORT=18080 \
+          ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+          ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
+          java -Xms128m -Xmx512m -jar "$JAR_FILE" > /tmp/ci-server-smoke.log 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            if kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill -TERM "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          READY=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/actuator/health/readiness >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            echo "::error::ateng-job-server Fat Jar 启动超时或 readiness 探针未就绪！"
+            cat /tmp/ci-server-smoke.log
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:18080/actuator/health/liveness >/dev/null
+          curl -fsS http://127.0.0.1:18080/ateng-job/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:18080/ateng-job/embed-sdk.js | grep -q 'AtengJobEmbed'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "401"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "200"
+          kill -TERM "$SERVER_PID"
+          WAIT_RC=0
+          wait "$SERVER_PID" || WAIT_RC=$?
+          test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
+          trap - EXIT
+
+      - name: Docker 镜像构建与容器 readiness 探针冒烟
+        run: |
+          SMOKE_TOKEN="$(openssl rand -hex 24)"
+          docker build -f deploy/docker/Dockerfile -t ateng-job-server:ci-smoke .
+          docker run -d --name ateng-job-smoke \
+            -p 18081:8080 \
+            -e ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+            -e ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
+            ateng-job-server:ci-smoke
+          cleanup_docker() {
+            docker rm -f ateng-job-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup_docker EXIT
+          READY=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18081/actuator/health/readiness >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            echo "::error::Docker 容器 readiness 探针未就绪！"
+            docker logs ateng-job-smoke || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:18081/ateng-job/ | grep -q '<div id="root">'
+          docker stop -t 20 ateng-job-smoke >/dev/null
+          docker rm -f ateng-job-smoke >/dev/null 2>&1 || true
+          trap - EXIT
+
+      - name: 校验 Compose 编排、Helm Chart、K8s YAML 与 3 副本集群脚本 dry-run
+        run: |
+          POSTGRES_PASSWORD=ci-check-placeholder ATENG_JOB_SERVER_STATIC_TOKEN=ci-check-placeholder-token \
+            docker compose -f deploy/docker/docker-compose.yml config -q
+          POSTGRES_PASSWORD=ci-check-placeholder ATENG_JOB_SERVER_STATIC_TOKEN=ci-check-placeholder-token \
+            docker compose -f deploy/docker/docker-compose.cluster.yml config -q
+          POSTGRES_PASSWORD=ci-check-placeholder \
+            docker compose -f samples/sample-embedded-cluster/docker-compose.yml config -q
+          helm lint deploy/helm/ateng-job-server
+          helm template ateng-job deploy/helm/ateng-job-server >/dev/null
+          python3 -c "
+          import glob, sys, yaml
+          files = sorted(glob.glob('deploy/k8s/*.yaml') + glob.glob('deploy/k8s/*.example'))
+          assert files, '未找到 deploy/k8s 清单文件'
+          for f in files:
+              with open(f, encoding='utf-8') as fh:
+                  docs = list(yaml.safe_load_all(fh))
+              assert docs and any(d is not None for d in docs), f'空清单: {f}'
+          print(f'已校验 {len(files)} 个 K8s YAML 文件')
+          "
+          bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
+
+  # ----------------------------------------------------------------------------
   # Job 6: 质量门禁终审盖戳 (分支保护规则唯一指定强绑门禁)
   # ----------------------------------------------------------------------------
   all-checks-passed:
     name: 质量门禁终审 (All Checks Passed)
     runs-on: ubuntu-latest
-    needs: [detect-changes, validate-pr-title, build-and-test, lint-workflows, java-build-and-test, testcontainers-chaos, frontend-and-e2e]
+    needs: [detect-changes, validate-pr-title, build-and-test, lint-workflows, java-build-and-test, testcontainers-chaos, frontend-and-e2e, distribution-smoke]
     if: always()
     timeout-minutes: 5
 
@@ -293,8 +434,9 @@ jobs:
           JAVA_RESULT="${{ needs.java-build-and-test.result }}"
           CHAOS_RESULT="${{ needs.testcontainers-chaos.result }}"
           FRONTEND_RESULT="${{ needs.frontend-and-e2e.result }}"
+          DIST_RESULT="${{ needs.distribution-smoke.result }}"
 
-          echo "任务状态汇总: PR标题=[$TITLE_RESULT], 变更探测=[$DETECT_RESULT], 脚本测试=[$TEST_RESULT], 工作流扫描=[$LINT_WF_RESULT], Java矩阵=[$JAVA_RESULT], 多库混沌=[$CHAOS_RESULT], 前端与E2E=[$FRONTEND_RESULT]"
+          echo "任务状态汇总: PR标题=[$TITLE_RESULT], 变更探测=[$DETECT_RESULT], 脚本测试=[$TEST_RESULT], 工作流扫描=[$LINT_WF_RESULT], Java矩阵=[$JAVA_RESULT], 多库混沌=[$CHAOS_RESULT], 前端与E2E=[$FRONTEND_RESULT], 发行物冒烟=[$DIST_RESULT]"
 
           # 校验是否有任何必要任务失败或被取消
           if [ "$TITLE_RESULT" = "failure" ] || [ "$TITLE_RESULT" = "cancelled" ]; then
@@ -332,6 +474,11 @@ jobs:
             exit 1
           fi
 
+          if [ "$DIST_RESULT" = "failure" ] || [ "$DIST_RESULT" = "cancelled" ]; then
+            echo "::error::多形态发行物冒烟校验（Fat Jar / Docker / Compose / Helm / K8s / 集群脚本）失败！"
+            exit 1
+          fi
+
           echo "✅ 全部必要质量门禁已全部通过！"
 
       - name: 生成门禁看板摘要报告
@@ -354,6 +501,7 @@ jobs:
               echo "| **Java 多代矩阵** | ${{ needs.java-build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | JDK 17/21/25（含虚拟线程）、Enforcer 红线与许可证校验 |"
               echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB Testcontainers + 8 套 DDL 导出 + 信创剧本 dry-run |"
               echo "| **前端控制台与 E2E** | ${{ needs.frontend-and-e2e.result == 'success' && '✅ 通过' || '❌ 失败' }} | 依赖红线 + OpenAPI 零漂移 + Vitest + \`-Pbuild-ui\` 联编 + Playwright E2E |"
+              echo "| **多形态发行物冒烟** | ${{ needs.distribution-smoke.result == 'success' && '✅ 通过' || '❌ 失败' }} | Fat Jar + SHA-256 + Docker 镜像 + Compose + Helm + K8s YAML + 集群脚本 dry-run |"
             fi
             echo ""
             echo "> 💡 **分支保护规则建议**：请在 GitHub 仓库设置中将 \`质量门禁终审 (All Checks Passed)\` 设为唯一 Required Status Check。"
