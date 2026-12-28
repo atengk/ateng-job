@@ -502,6 +502,9 @@ class AtengJobLogStreamIntegrationTest {
                 silentResp.body().close();
                 jobs.silentRelease.countDown();
                 awaitStatus(http, base, silentExecId, "SUCCEEDED");
+                awaitCondition(() -> streamService.activeStreamCount() == 0 && trackingStore.activeTailCount() == 0,
+                        Duration.ofSeconds(5),
+                        "静默 SSE 断开后会话与 JobLogStore.tail 订阅未及时释放");
 
                 // 8. 客户端主动断开连接后的即时资源释放（不释放 blocking-log-job）
                 String blockingExecId = trigger(http, base, "blocking-log-job", "token-orders-log");
