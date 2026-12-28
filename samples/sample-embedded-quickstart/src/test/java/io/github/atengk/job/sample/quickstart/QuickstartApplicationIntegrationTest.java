@@ -24,7 +24,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * @author Ateng
  * @since 2026-12-27
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "quickstart.heartbeat.cron=*/1 * * * * *"
+)
 class QuickstartApplicationIntegrationTest {
 
     @Autowired

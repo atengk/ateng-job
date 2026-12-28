@@ -1,22 +1,35 @@
 /**
- * 手动触发任务弹窗：加载参数 JSON Schema 并复用 SchemaDynamicForm 完成校验、切换与入队。
+ * 手动触发任务弹窗：加载参数 JSON Schema 并复用 SchemaDynamicForm 完成校验与入队，
+ * 触发成功后实时轮询追踪至终态，并提供一键直达 SSE 实时日志抽屉的闭环入口。
  *
  * @author Ateng
  * @since 2026-12-28
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, Copy } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Check,
+  Loader2,
+  Terminal,
+  XCircle,
+} from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import type { BizKeyConflictPolicy, JobDefinitionResponse, JobExecutionResponse } from '../../api/types';
+import { formatExecutionDuration } from '../../utils/format';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
 import { SchemaDynamicForm } from '../schema-form/SchemaDynamicForm';
 
 export interface TriggerDefinitionDialogProps {
   target: JobDefinitionResponse | null;
   onOpenChange: (open: boolean) => void;
   onTriggered: (execution: JobExecutionResponse) => void;
+  onInspectLogs?: (executionId: string) => void;
 }
 
 const INPUT_CLASS =
@@ -26,6 +39,7 @@ export function TriggerDefinitionDialog({
   target,
   onOpenChange,
   onTriggered,
+  onInspectLogs,
 }: TriggerDefinitionDialogProps) {
   const open = target !== null;
   const definitionKey = target?.definitionKey ?? '';
@@ -42,6 +56,7 @@ export function TriggerDefinitionDialog({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdExecution, setCreatedExecution] = useState<JobExecutionResponse | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -50,8 +65,22 @@ export function TriggerDefinitionDialog({
       setConflictPolicy('IGNORE_EXISTING');
       setSubmitError(null);
       setCreatedExecution(null);
+      setCopied(false);
     }
   }, [open, definitionKey]);
+
+  // 触发成功后实时轮询追踪当前执行实例直至进入终态（让用户立刻感知是否执行完成）
+  const liveExecutionQuery = useQuery({
+    queryKey: ['triggered-execution-live', createdExecution?.id],
+    queryFn: () => adminApi.getExecution(createdExecution!.id!),
+    enabled: open && Boolean(createdExecution?.id),
+    refetchInterval: (query) => {
+      const st = query.state.data?.status ?? createdExecution?.status;
+      return st === 'PENDING' || st === 'RUNNING' ? 600 : false;
+    },
+  });
+
+  const trackedExecution = liveExecutionQuery.data ?? createdExecution;
 
   const handleSubmit = async (params: Record<string, unknown> | undefined) => {
     if (!target?.definitionKey) return;
@@ -84,12 +113,56 @@ export function TriggerDefinitionDialog({
   };
 
   const copyExecutionId = async () => {
-    if (!createdExecution?.id || !navigator.clipboard) return;
+    if (!trackedExecution?.id || !navigator.clipboard) return;
     try {
-      await navigator.clipboard.writeText(createdExecution.id);
+      await navigator.clipboard.writeText(trackedExecution.id);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
     } catch {
       // 忽略无剪贴板权限环境
     }
+  };
+
+  const renderTrackingStatus = (exec: JobExecutionResponse) => {
+    const status = exec.status ?? 'PENDING';
+    if (status === 'SUCCEEDED') {
+      return {
+        tone: 'ok' as const,
+        title: '任务已执行成功',
+        boxClass: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+        icon: <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-500" aria-hidden="true" />,
+      };
+    }
+    if (status === 'FAILED') {
+      return {
+        tone: 'danger' as const,
+        title: '任务执行失败',
+        boxClass: 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+        icon: <XCircle className="mt-0.5 size-5 shrink-0 text-rose-500" aria-hidden="true" />,
+      };
+    }
+    if (status === 'CANCELLED' || status === 'DISCARDED') {
+      return {
+        tone: 'warn' as const,
+        title: status === 'CANCELLED' ? '任务已取消' : '任务已被并发策略丢弃',
+        boxClass: 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+        icon: <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber-500" aria-hidden="true" />,
+      };
+    }
+    if (status === 'RUNNING') {
+      return {
+        tone: 'info' as const,
+        title: '工作节点正在执行中...',
+        boxClass: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+        icon: <Loader2 className="mt-0.5 size-5 shrink-0 animate-spin text-sky-500" aria-hidden="true" />,
+      };
+    }
+    return {
+      tone: 'info' as const,
+      title: '执行实例已入队，等待工作节点认领...',
+      boxClass: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+      icon: <Clock className="mt-0.5 size-5 shrink-0 text-sky-500" aria-hidden="true" />,
+    };
   };
 
   return (
@@ -100,37 +173,85 @@ export function TriggerDefinitionDialog({
       description={`定义键 ${definitionKey} · 工作组 ${target?.workerGroup ?? 'default'}`}
       maxWidthClass="max-w-xl"
     >
-      {createdExecution ? (
-        <div className="space-y-4 py-2">
-          <div
-            role="status"
-            className="flex items-start gap-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-sm text-emerald-700 dark:text-emerald-300"
-          >
-            <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="font-medium">执行实例已成功入队</p>
-              <p className="font-mono-tabular break-all text-xs">
-                executionId: <span data-testid="triggered-execution-id">{createdExecution.id}</span>
-              </p>
-              <p className="text-xs opacity-90">
-                状态：{createdExecution.status} · 来源：{createdExecution.triggerSource}
-              </p>
+      {trackedExecution ? (
+        (() => {
+          const ui = renderTrackingStatus(trackedExecution);
+          return (
+            <div className="space-y-4 py-1">
+              <div role="status" className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${ui.boxClass}`}>
+                {ui.icon}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold">{ui.title}</p>
+                    <Badge tone={ui.tone}>{trackedExecution.status}</Badge>
+                  </div>
+                  <p className="font-mono-tabular break-all text-xs opacity-90">
+                    executionId:{' '}
+                    <span data-testid="triggered-execution-id" className="font-semibold">
+                      {trackedExecution.id}
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs opacity-85 font-mono-tabular">
+                    <span>来源：{trackedExecution.triggerSource ?? 'MANUAL'}</span>
+                    <span>尝试：#{trackedExecution.attempt ?? 1}</span>
+                    {trackedExecution.startedAt && (
+                      <span>
+                        耗时：{formatExecutionDuration(trackedExecution.startedAt, trackedExecution.finishedAt)}
+                      </span>
+                    )}
+                    {trackedExecution.leaseOwner && <span>节点：{trackedExecution.leaseOwner}</span>}
+                  </div>
+                  {trackedExecution.resultSummary && (
+                    <p className="rounded-lg bg-black/5 px-2.5 py-1.5 font-mono-tabular text-xs dark:bg-white/5">
+                      结果摘要：{trackedExecution.resultSummary}
+                    </p>
+                  )}
+                  {trackedExecution.errorMessage && (
+                    <p className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 font-mono-tabular text-xs">
+                      {trackedExecution.errorCode ? `[${trackedExecution.errorCode}] ` : ''}
+                      {trackedExecution.errorMessage}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <Button type="button" variant="secondary" size="sm" onClick={copyExecutionId}>
+                  {copied ? (
+                    <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3.5" aria-hidden="true" />
+                  )}
+                  {copied ? '已复制' : '复制 ID'}
+                </Button>
+
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+                    完成
+                  </Button>
+                  {onInspectLogs && trackedExecution.id && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => {
+                        const execId = trackedExecution.id!;
+                        onOpenChange(false);
+                        onInspectLogs(execId);
+                      }}
+                    >
+                      <Terminal className="size-3.5" aria-hidden="true" />
+                      查看实时日志
+                    </Button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={copyExecutionId}>
-              <Copy className="size-3.5" aria-hidden="true" />
-              复制 ID
-            </Button>
-            <Button type="button" variant="primary" onClick={() => onOpenChange(false)}>
-              完成
-            </Button>
-          </div>
-        </div>
+          );
+        })()
       ) : schemaQuery.isLoading ? (
-        <p className="py-8 text-center text-sm text-[var(--text-secondary)]">正在加载参数 Schema...</p>
+        <p className="py-10 text-center text-sm text-[var(--text-muted)]">正在加载参数 Schema...</p>
       ) : schemaQuery.isError ? (
-        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+        <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
           加载参数 Schema 失败：{schemaQuery.error instanceof Error ? schemaQuery.error.message : '未知错误'}
         </div>
       ) : (
@@ -138,7 +259,7 @@ export function TriggerDefinitionDialog({
           {submitError && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span>{submitError}</span>
@@ -154,7 +275,7 @@ export function TriggerDefinitionDialog({
             onCancel={() => onOpenChange(false)}
             onSubmit={handleSubmit}
             extraFields={
-              <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
+              <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2.5">
                 <summary className="cursor-pointer text-xs font-medium text-[var(--text-secondary)]">
                   高级选项（bizKey 幂等与延迟触发）
                 </summary>

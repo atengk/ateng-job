@@ -3,61 +3,103 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * 主题色彩与浏览器原生 UI 自适应：默认暗黑优先，遵循 Modern Web Guidance
- * 使用 meta[name="color-scheme"] 驱动根级 color-scheme 并兼容 Tailwind .dark。
+ * AtengJob 现代云原生精密控制台视觉体系：
+ * - 默认严格跟随系统偏好（color-scheme: light dark），通过 meta[name="color-scheme"] 与 .dark 双向联动
+ * - 浅色模式：冷石板灰画布 + 纯净浮层白卡 + 细微阴影分层
+ * - 深色模式：深炭曜石画布 + 内高光微质感卡片 + 高对比语义状态色
  */
 :root {
-  color-scheme: dark light;
+  color-scheme: light dark;
+  interpolate-size: allow-keywords;
 
-  --surface-canvas: #0b0f17;
-  --surface-panel: #111827;
-  --surface-elevated: #172033;
-  --surface-hover: #1e293b;
-  --border-subtle: #243044;
-  --border-strong: #334155;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #8b9bb0;
-  --brand: #22d3ee;
-  --brand-hover: #06b6d4;
-  --brand-foreground: #06212b;
-  --status-ok: #34d399;
-  --status-warn: #fbbf24;
-  --status-danger: #f87171;
-  --scrollbar-track: #0f172a;
-  --scrollbar-thumb: #475569;
-
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
-
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
-
-:root:has(> head > meta[name="color-scheme"][content="light"]),
-html:not(.dark) {
-  color-scheme: light;
-  --surface-canvas: #f8fafc;
+  --surface-canvas: #f4f6fa;
+  --surface-sidebar: #f8fafc;
   --surface-panel: #ffffff;
   --surface-elevated: #f1f5f9;
-  --surface-hover: #e2e8f0;
+  --surface-hover: #e9eff7;
   --border-subtle: #e2e8f0;
   --border-strong: #cbd5e1;
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #8b9bb0;
-  --brand: #0369a1;
-  --brand-hover: #075985;
+  --text-muted: #64748b;
+  --brand: #0284c7;
+  --brand-hover: #0369a1;
+  --brand-soft: rgba(2, 132, 199, 0.1);
   --brand-foreground: #ffffff;
   --status-ok: #059669;
   --status-warn: #d97706;
   --status-danger: #dc2626;
-  --scrollbar-track: #f1f5f9;
-  --scrollbar-thumb: #94a3b8;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px -6px rgba(15, 23, 42, 0.06);
+  --shadow-panel: 0 8px 28px -12px rgba(15, 23, 42, 0.14);
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(100, 116, 139, 0.35);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+
+  accent-color: var(--brand);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-:root:has(> head > meta[name="color-scheme"][content="dark"]),
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --surface-canvas: #090c12;
+    --surface-sidebar: #0c1018;
+    --surface-panel: #111622;
+    --surface-elevated: #171e2e;
+    --surface-hover: #1d2638;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.24);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #7c8da6;
+    --brand: #38bdf8;
+    --brand-hover: #0ea5e9;
+    --brand-soft: rgba(56, 189, 248, 0.14);
+    --brand-foreground: #06212b;
+    --status-ok: #34d399;
+    --status-warn: #fbbf24;
+    --status-danger: #f87171;
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 26px -14px rgba(0, 0, 0, 0.65);
+    --shadow-panel: 0 14px 40px -16px rgba(0, 0, 0, 0.72);
+    --scrollbar-thumb: rgba(148, 163, 184, 0.32);
+  }
+}
+
 html.dark {
   color-scheme: dark;
+  --surface-canvas: #090c12;
+  --surface-sidebar: #0c1018;
+  --surface-panel: #111622;
+  --surface-elevated: #171e2e;
+  --surface-hover: #1d2638;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.24);
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #7c8da6;
+  --brand: #38bdf8;
+  --brand-hover: #0ea5e9;
+  --brand-soft: rgba(56, 189, 248, 0.14);
+  --brand-foreground: #06212b;
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-danger: #f87171;
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 26px -14px rgba(0, 0, 0, 0.65);
+  --shadow-panel: 0 14px 40px -16px rgba(0, 0, 0, 0.72);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.32);
+}
+
+html:not(.dark) {
+  color-scheme: light;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -65,15 +107,15 @@ html.dark {
     scrollbar-width: auto;
   }
   *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
   }
   *::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
-    border-radius: 6px;
+    border-radius: 999px;
   }
   *::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
+    background: transparent;
   }
 }
 
@@ -82,10 +124,12 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
   font-family: var(--font-sans);
   background-color: var(--surface-canvas);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .font-mono-tabular {
@@ -93,9 +137,26 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* 现代精密表面卡片质感 */
+.console-card {
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+/* 沉浸式深炭日志终端表面（在浅色与深色页面下均保持专业终端对比度） */
+.console-log-terminal {
+  color-scheme: only dark;
+  background-color: #0b101b;
+  color: #e2e8f0;
+  border: 1px solid #1e293b;
+  scrollbar-color: rgba(148, 163, 184, 0.34) #0b101b;
+}
+
 /* 弹窗内部与遮罩层防止滚动链穿透背景页面 */
 .console-dialog-surface {
   overscroll-behavior: contain;
+  box-shadow: var(--shadow-panel);
 }
 
 .console-dialog-backdrop {
@@ -104,14 +165,163 @@ body,
 }
 
 /* 交互后校验反馈（避免未编辑前过早标红） */
+.console-field-input {
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
 .console-field-input:user-invalid,
 .console-field-input[aria-invalid="true"] {
   border-color: var(--status-danger);
 }
 
 .console-field-input:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+/* ============================================================================
+ * 现代品牌化自定义下拉选择框（CSS Customizable Select API: appearance: base-select）
+ * - 零 JS 保持原生语义/键盘导航/表单校验/E2E 100% 兼容
+ * - 现代 Chromium 135+/Edge 135+/Safari 27+ 升级为顶层圆角柔和下拉弹层 + 丝滑旋转箭头 + 选中对勾
+ * - 不支持浏览器优雅降级为现代精细触发框
+ * ============================================================================ */
+select.console-field-input {
+  cursor: pointer;
+}
+
+@supports (appearance: base-select) {
+  select.console-field-input,
+  select.console-field-input::picker(select) {
+    appearance: base-select;
+  }
+
+  select.console-field-input {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-inline: 0.625rem 0.5rem;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  select.console-field-input:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background-color: var(--surface-panel);
+  }
+
+  select.console-field-input::picker-icon {
+    color: var(--text-muted);
+    font-size: 0.68rem;
+    margin-inline-start: auto;
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms ease;
+  }
+
+  select.console-field-input:open {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+  }
+
+  select.console-field-input:open::picker-icon {
+    transform: rotate(180deg);
+    color: var(--brand);
+  }
+
+  select.console-field-input::picker(select) {
+    margin-block: 6px;
+    padding: 4px;
+    min-width: anchor-size(width);
+    max-height: min(280px, 45dvh);
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background-color: var(--surface-panel);
+    color: var(--text-primary);
+    box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.04);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+    opacity: 0;
+    transition:
+      display 140ms ease-out,
+      overlay 140ms ease-out,
+      opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  html.dark select.console-field-input::picker(select) {
+    box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(148, 163, 184, 0.16);
+  }
+
+  select.console-field-input:open::picker(select) {
+    opacity: 1;
+  }
+
+  @starting-style {
+    select.console-field-input:open::picker(select) {
+      opacity: 0;
+    }
+  }
+
+  select.console-field-input option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.625rem;
+    border-radius: 8px;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+
+  select.console-field-input option:hover,
+  select.console-field-input option:focus-visible {
+    background-color: var(--surface-hover);
+    outline: none;
+  }
+
+  select.console-field-input option:checked {
+    background-color: var(--brand-soft);
+    color: var(--brand);
+    font-weight: 600;
+  }
+
+  select.console-field-input option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--brand);
+    font-size: 0.75rem;
+  }
+}
+
+/* 定制日历选择浮层柔和进出场动效与层级阴影 */
+.console-calendar-popup {
+  box-shadow: 0 18px 46px -12px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  transform-origin: var(--transform-origin, top left);
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html.dark .console-calendar-popup {
+  box-shadow: 0 22px 54px -14px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(148, 163, 184, 0.16);
+}
+
+.console-calendar-popup[data-starting-style],
+.console-calendar-popup[data-ending-style] {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+}
+
+/* 列表固定视口滚动容器细滚动条 */
+.console-table-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  overscroll-behavior: contain;
+}
+
+@supports not (scrollbar-color: auto) {
+  .console-table-scroll {
+    scrollbar-width: auto;
+  }
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {
@@ -128,16 +338,28 @@ body,
 
 /* 紧凑密度模式（由 ?density=compact 或宿主 THEME_CHANGE 驱动） */
 html[data-density="compact"] header {
-  height: 2.75rem;
+  height: 3rem;
   padding-inline: 1rem;
 }
 
 html[data-density="compact"] main {
-  padding: 0.75rem 1rem;
+  padding: 0.875rem 1rem;
 }
 
 html[data-density="compact"] table th,
 html[data-density="compact"] table td {
-  padding-top: 0.375rem;
-  padding-bottom: 0.375rem;
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  select.console-field-input::picker(select),
+  select.console-field-input::picker-icon {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

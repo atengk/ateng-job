@@ -1,4 +1,8 @@
-# AtengJob
+<p align="center">
+  <img src="./website/docs/public/logo.svg" alt="AtengJob Logo" width="84" height="84" />
+</p>
+
+<h1 align="center">AtengJob</h1>
 
 <p align="center">
   <strong>嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台</strong>

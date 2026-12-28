@@ -72,7 +72,7 @@ public class HeartbeatReportJob {
     @AtengJob(
         name = "quickstart-heartbeat",
         displayName = "心跳健康报表",
-        cron = "*/2 * * * * *",
+        cron = "0/30 * * * * *",
         zoneId = "Asia/Shanghai"
     )
     public JobResult report(JobContext ctx) {
@@ -85,7 +85,7 @@ public class HeartbeatReportJob {
 ## 3. 验证结果与预期落库形态
 
 1. **数据库自动初始化**：`ateng_job_schema_version` 写入 `V001` 的 64 位 SHA-256 校验和与 `success = 1`，自动创建 6 张 `ateng_job_*` 表；
-2. **DB-Wins 自动建档**：`ateng_job_definition` 新增 `quickstart-heartbeat` 定义（以后重启不会覆盖你在控制台修改过的 Cron 或启停状态）；
+2. **DB-Wins 自动建档与双通道日志**：`ateng_job_definition` 新增 `quickstart-heartbeat`（默认每 30 秒触发，避免终端刷屏），在控制台手动点击触发后不仅可实时追踪状态并一键直达 SSE 实时日志抽屉，宿主后台终端也会同步输出 `[AtengJob]` 生命周期与 `ctx.log()` 镜像日志；
 3. **测试延迟订单接口**：
 
 ```bash

@@ -64,7 +64,8 @@
 | `ateng.job.log.flush-interval` | `250ms` | 结构化日志攒批刷盘时间阈值 |
 | `ateng.job.log.max-lines-per-execution` | `50000` | 单次执行日志软上限（超限自动写入 `SYSTEM` 截断提示） |
 | `ateng.job.log.tail-poll-interval` | `500ms` | SSE 实时日志尾随数据库轮询间隔 |
-| `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 SLF4J 日志（内置重入护栏） |
+| `ateng.job.log.mirror-to-slf4j` | `true` | 是否将 `ctx.log()` 同步镜像输出至宿主 SLF4J 控制台（带 `[AtengJob]` 前缀，自动规避 MDC 回环） |
+| `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 SLF4J 日志（内置重入与防双打护栏） |
 | `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
 | `ateng.job.retention.execution-retention` | `30d` | 终态执行记录保留时长 |

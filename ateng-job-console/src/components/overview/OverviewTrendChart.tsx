@@ -1,5 +1,5 @@
 /**
- * 按需懒加载的 Apache ECharts 6 大盘趋势图组件（执行吞吐堆叠柱状 + 成功率折线双轴图）。
+ * 按需懒加载的 Apache ECharts 6 大盘趋势图组件（圆角堆叠吞吐柱状 + 柔光面积成功率折线双轴图）。
  *
  * <p>严格通过 echarts/core 模块化按需引入（避免打入全量包），跟随深/浅主题自动换色，
  * 通过 ResizeObserver 适配容器尺寸，并附带可展开语义数据表满足图表无障碍替代要求。</p>
@@ -88,50 +88,66 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
       return;
     }
     const isDark = theme === 'dark';
-    const textColor = isDark ? '#94a3b8' : '#475569';
-    const splitLineColor = isDark ? '#243044' : '#e2e8f0';
-    const tooltipBg = isDark ? '#172033' : '#ffffff';
-    const tooltipBorder = isDark ? '#334155' : '#cbd5e1';
+    const textColor = isDark ? '#94a3b8' : '#64748b';
+    const splitLineColor = isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(148, 163, 184, 0.22)';
+    const tooltipBg = isDark ? 'rgba(17, 22, 34, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? 'rgba(148, 163, 184, 0.22)' : '#e2e8f0';
     const tooltipText = isDark ? '#f1f5f9' : '#0f172a';
+    const rateColor = isDark ? '#38bdf8' : '#0284c7';
 
     instance.setOption({
-      animationDuration: 300,
+      animationDuration: 360,
+      animationEasing: 'cubicOut',
       tooltip: {
         trigger: 'axis',
-        axisPointer: { type: 'shadow' },
+        axisPointer: {
+          type: 'shadow',
+          shadowStyle: {
+            color: isDark ? 'rgba(56, 189, 248, 0.06)' : 'rgba(2, 132, 199, 0.05)',
+          },
+        },
         backgroundColor: tooltipBg,
         borderColor: tooltipBorder,
+        borderWidth: 1,
+        padding: [10, 12],
         textStyle: { color: tooltipText, fontSize: 12 },
+        extraCssText: 'border-radius: 10px; box-shadow: 0 12px 30px -10px rgba(0,0,0,0.28);',
       },
       legend: {
         top: 0,
+        left: 'center',
+        icon: 'roundRect',
+        itemWidth: 10,
+        itemHeight: 10,
+        itemGap: 16,
         textStyle: { color: textColor, fontSize: 12 },
       },
       grid: {
-        top: 40,
-        left: 48,
-        right: 52,
-        bottom: 28,
+        top: 50,
+        left: 44,
+        right: 50,
+        bottom: 26,
       },
       xAxis: {
         type: 'category',
         data: seriesData.labels,
         axisLine: { lineStyle: { color: splitLineColor } },
-        axisLabel: { color: textColor, fontSize: 11 },
+        axisTick: { show: false },
+        axisLabel: { color: textColor, fontSize: 11, margin: 10 },
       },
       yAxis: [
         {
           type: 'value',
           name: '次数',
-          nameTextStyle: { color: textColor, fontSize: 11 },
+          nameTextStyle: { color: textColor, fontSize: 11, padding: [0, 20, 4, 0] },
           minInterval: 1,
           axisLabel: { color: textColor, fontSize: 11 },
-          splitLine: { lineStyle: { color: splitLineColor } },
+          splitLine: { lineStyle: { color: splitLineColor, type: 'dashed' } },
         },
         {
           type: 'value',
-          name: '成功率 %',
-          nameTextStyle: { color: textColor, fontSize: 11 },
+          name: '成功率',
+          nameTextStyle: { color: textColor, fontSize: 11, padding: [0, 0, 4, 16] },
           min: 0,
           max: 100,
           axisLabel: { color: textColor, fontSize: 11, formatter: '{value}%' },
@@ -143,52 +159,79 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
           name: '成功',
           type: 'bar',
           stack: 'throughput',
+          barMaxWidth: 26,
           data: seriesData.succeeded,
-          itemStyle: { color: isDark ? '#34d399' : '#059669' },
+          itemStyle: {
+            color: isDark ? '#10b981' : '#059669',
+            borderRadius: [0, 0, 2, 2],
+          },
         },
         {
           name: '失败',
           type: 'bar',
           stack: 'throughput',
+          barMaxWidth: 26,
           data: seriesData.failed,
-          itemStyle: { color: isDark ? '#f87171' : '#dc2626' },
+          itemStyle: { color: isDark ? '#f43f5e' : '#e11d48' },
         },
         {
           name: '取消',
           type: 'bar',
           stack: 'throughput',
+          barMaxWidth: 26,
           data: seriesData.cancelled,
-          itemStyle: { color: isDark ? '#fbbf24' : '#d97706' },
+          itemStyle: { color: isDark ? '#f59e0b' : '#d97706' },
         },
         {
           name: '丢弃',
           type: 'bar',
           stack: 'throughput',
+          barMaxWidth: 26,
           data: seriesData.discarded,
-          itemStyle: { color: '#64748b' },
+          itemStyle: {
+            color: isDark ? '#64748b' : '#94a3b8',
+            borderRadius: [3, 3, 0, 0],
+          },
         },
         {
           name: '成功率',
           type: 'line',
           yAxisIndex: 1,
-          smooth: true,
+          smooth: 0.35,
+          symbol: 'circle',
           symbolSize: 6,
+          showSymbol: seriesData.labels.length <= 24,
           data: seriesData.successRates,
-          itemStyle: { color: isDark ? '#22d3ee' : '#0284c7' },
-          lineStyle: { width: 2, color: isDark ? '#22d3ee' : '#0284c7' },
+          itemStyle: {
+            color: rateColor,
+            borderColor: isDark ? '#111622' : '#ffffff',
+            borderWidth: 2,
+          },
+          lineStyle: { width: 2.2, color: rateColor },
+          areaStyle: {
+            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: isDark ? 'rgba(56, 189, 248, 0.16)' : 'rgba(2, 132, 199, 0.12)' },
+              { offset: 1, color: 'rgba(56, 189, 248, 0.0)' },
+            ]),
+          },
         },
       ],
     });
   }, [seriesData, theme]);
 
   return (
-    <figure className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4">
+    <figure className="console-card flex h-full flex-col space-y-3 rounded-2xl p-5">
       <figcaption className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm font-semibold text-[var(--text-primary)]">
-          执行吞吐与成功率趋势
-        </span>
-        <span className="text-xs text-[var(--text-muted)]">
-          左轴为各状态执行次数堆叠，右轴为终态成功率百分比（Apache ECharts 6 按需加载）
+        <div>
+          <h2 className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            执行吞吐与成功率趋势
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+            左轴为各终态执行次数堆叠，右轴为时间窗成功率曲线
+          </p>
+        </div>
+        <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)]">
+          Apache ECharts 6
         </span>
       </figcaption>
 
@@ -197,36 +240,36 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
         role="img"
         aria-label="执行吞吐堆叠柱状图与成功率折线图"
         data-testid="overview-echarts-container"
-        className="h-80 w-full"
+        className="h-80 w-full flex-1"
       />
 
-      <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-xs">
+      <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2 text-xs">
         <summary className="cursor-pointer font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
           查看趋势数据明细表（共 {trend.length} 个时间桶）
         </summary>
-        <div className="mt-2 overflow-auto">
+        <div className="mt-2.5 max-h-56 overflow-auto">
           <table className="w-full border-separate border-spacing-0 text-left font-mono-tabular text-xs">
-            <thead>
-              <tr className="text-[var(--text-secondary)]">
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">起始时间</th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">总计</th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">成功</th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">失败</th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">取消</th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">丢弃</th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5">成功率</th>
+            <thead className="sticky top-0 bg-[var(--surface-canvas)]">
+              <tr className="text-[var(--text-muted)]">
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">起始时间</th>
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">总计</th>
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">成功</th>
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">失败</th>
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">取消</th>
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">丢弃</th>
+                <th scope="col" className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-medium">成功率</th>
               </tr>
             </thead>
             <tbody>
               {trend.map((b, idx) => (
-                <tr key={`${b.bucketStartMs}-${idx}`}>
+                <tr key={`${b.bucketStartMs}-${idx}`} className="hover:bg-[var(--surface-hover)]/40">
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{formatEpochMs(b.bucketStartMs)}</td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{b.total ?? 0}</td>
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{b.succeeded ?? 0}</td>
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{b.failed ?? 0}</td>
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{b.cancelled ?? 0}</td>
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{b.discarded ?? 0}</td>
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{seriesData.successRates[idx]}%</td>
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-emerald-600 dark:text-emerald-400">{b.succeeded ?? 0}</td>
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-rose-600 dark:text-rose-400">{b.failed ?? 0}</td>
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-amber-600 dark:text-amber-400">{b.cancelled ?? 0}</td>
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-[var(--text-muted)]">{b.discarded ?? 0}</td>
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-semibold">{seriesData.successRates[idx]}%</td>
                 </tr>
               ))}
             </tbody>

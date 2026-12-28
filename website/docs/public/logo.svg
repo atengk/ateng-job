@@ -1,12 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="ateng-job Logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="AtengJob Logo">
   <defs>
-    <linearGradient id="ag-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0284c7"/>
-      <stop offset="100%" stop-color="#0369a1"/>
+    <linearGradient id="ateng-vortex-c1" x1="20" y1="80" x2="110" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0d9488"/>
+      <stop offset="50%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="ateng-vortex-c2" x1="20" y1="80" x2="110" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="ateng-vortex-core" x1="52" y1="52" x2="76" y2="76" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#f97316"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#ag-grad)"/>
-  <circle cx="32" cy="32" r="18" stroke="#e0f2fe" stroke-width="3.2" stroke-dasharray="84 22" stroke-linecap="round"/>
-  <path d="M32 21v11l8 5" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="48" cy="21" r="4.2" fill="#38bdf8" stroke="#ffffff" stroke-width="2"/>
+  <path d="M 22 72 C 16 42, 38 16, 70 16 C 90 16, 106 27, 112 43 C 103 34, 88 29, 73 30 C 50 31.5, 34 48, 36 70 C 36.6 76.5, 33 82, 27.5 81.5 C 24 81, 22.8 76.5, 22 72 Z" fill="url(#ateng-vortex-c1)"/>
+  <path d="M 27 65 C 24 44, 42 23, 69 22 C 83 21.5, 95 26, 103 33 C 92 27.5, 81 26, 70 26.8 C 48 28.5, 33 45, 33 65 C 33 69, 27.6 69, 27 65 Z" fill="#ffffff" fill-opacity="0.24"/>
+  <g transform="rotate(180 64 64)">
+    <path d="M 22 72 C 16 42, 38 16, 70 16 C 90 16, 106 27, 112 43 C 103 34, 88 29, 73 30 C 50 31.5, 34 48, 36 70 C 36.6 76.5, 33 82, 27.5 81.5 C 24 81, 22.8 76.5, 22 72 Z" fill="url(#ateng-vortex-c2)"/>
+    <path d="M 27 65 C 24 44, 42 23, 69 22 C 83 21.5, 95 26, 103 33 C 92 27.5, 81 26, 70 26.8 C 48 28.5, 33 45, 33 65 C 33 69, 27.6 69, 27 65 Z" fill="#ffffff" fill-opacity="0.2"/>
+  </g>
+  <circle cx="29" cy="73" r="5" fill="#2dd4bf"/>
+  <circle cx="29" cy="73" r="2" fill="#ffffff"/>
+  <circle cx="99" cy="55" r="5" fill="#38bdf8"/>
+  <circle cx="99" cy="55" r="2" fill="#ffffff"/>
+  <path d="M 64 46 L 74 64 L 64 82 L 54 64 Z" fill="url(#ateng-vortex-core)"/>
+  <path d="M 64 46 L 74 64 L 64 64 Z" fill="#ffffff" fill-opacity="0.35"/>
 </svg>

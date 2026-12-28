@@ -41,8 +41,9 @@ import java.util.UUID;
  * @param retentionBatchSize     Retention 单批删除上限，默认 {@code 500}，必须 > 0
  * @param retentionBatchPause    Retention 批间休眠间隔，默认 {@code 100ms}，不能为负
  * @param logBatchSize           结构化日志攒批大小阈值，默认 {@code 100}，必须 > 0
- * @param logFlushInterval       结构化日志定时刷写周期，默认 {@code 250ms}，必须为正数
+ * @param logFlushInterval        结构化日志定时刷写周期，默认 {@code 250ms}，必须为正数
  * @param logMaxLinesPerExecution 单次执行日志软上限，默认 {@code 50,000}，必须 > 0
+ * @param mirrorLogToSlf4j        是否将 {@code ctx.log()} 同步镜像输出到宿主 SLF4J（默认 {@code true}）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -76,7 +77,8 @@ public record JobEngineConfig(
         Duration retentionBatchPause,
         int logBatchSize,
         Duration logFlushInterval,
-        int logMaxLinesPerExecution
+        int logMaxLinesPerExecution,
+        boolean mirrorLogToSlf4j
 ) {
 
     public JobEngineConfig {
@@ -176,6 +178,7 @@ public record JobEngineConfig(
         private int logBatchSize = 100;
         private Duration logFlushInterval = Duration.ofMillis(250);
         private int logMaxLinesPerExecution = JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION;
+        private boolean mirrorLogToSlf4j = true;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -335,6 +338,11 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder mirrorLogToSlf4j(boolean mirrorLogToSlf4j) {
+            this.mirrorLogToSlf4j = mirrorLogToSlf4j;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -344,7 +352,7 @@ public record JobEngineConfig(
                     shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
                     retentionInterval, executionRetention, logRetention, offlineNodeRetention,
                     retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
-                    logMaxLinesPerExecution);
+                    logMaxLinesPerExecution, mirrorLogToSlf4j);
         }
     }
 }

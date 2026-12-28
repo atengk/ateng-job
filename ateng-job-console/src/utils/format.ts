@@ -69,7 +69,7 @@ export function toDateTimeLocalSeconds(epochMs?: number | null): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-const LOCAL_DT_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+const LOCAL_DT_REGEX = /^(\d{4})[-/](\d{2})[-/](\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 /**
  * 严格解析本地时区 datetime-local 字符串为 UTC 纪元毫秒数；防止 2026-02-31 类日历溢出。
@@ -207,4 +207,42 @@ export function prettyPrintJson(raw?: string | null): string {
   } catch {
     return raw;
   }
+}
+
+/**
+ * 将长 UUIDv7 执行 ID 折叠为高辨识度紧凑格式（如 019b2a4f…8c2e），保留头尾便于人工核对。
+ */
+export function formatShortId(id?: string | null): string {
+  if (!id) {
+    return '—';
+  }
+  if (id.length <= 16) {
+    return id;
+  }
+  return `${id.slice(0, 8)}…${id.slice(-4)}`;
+}
+
+/**
+ * 将未来触发时间戳格式化为直观中文倒计时（如「12 秒后」「5 分钟后」）。
+ */
+export function formatFutureCountdown(epochMs?: number | null, nowMs = Date.now()): string {
+  if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
+    return '';
+  }
+  const diffSec = Math.round((epochMs - nowMs) / 1000);
+  if (diffSec <= 0) {
+    return '即将触发';
+  }
+  if (diffSec < 60) {
+    return `${diffSec} 秒后`;
+  }
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) {
+    return `${diffMin} 分钟后`;
+  }
+  const diffHour = Math.round(diffMin / 60);
+  if (diffHour < 24) {
+    return `${diffHour} 小时后`;
+  }
+  return `${Math.round(diffHour / 24)} 天后`;
 }

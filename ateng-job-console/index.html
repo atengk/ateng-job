@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="ateng-job-allowed-origins" content="" />
-    <title>ateng-job 调度控制台</title>
+    <title>AtengJob 调度控制台</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script>
       (() => {
@@ -17,6 +17,7 @@
           const root = document.documentElement;
           root.style.setProperty('--brand', color);
           root.style.setProperty('--brand-hover', `color-mix(in srgb, ${color} 86%, black)`);
+          root.style.setProperty('--brand-soft', `color-mix(in srgb, ${color} 13%, transparent)`);
           if (!isHex) {
             root.style.setProperty('--brand-foreground', '#ffffff');
             return;
@@ -36,13 +37,20 @@
           const isEmbed = params.get('embed') === '1' || params.get('embed') === 'true';
           const urlTheme = params.get('theme');
           const stored = isEmbed ? null : window.localStorage.getItem('ateng-job-theme');
-          const pref = urlTheme === 'light' || urlTheme === 'dark' ? urlTheme : (stored === 'light' || stored === 'dark' ? stored : 'dark');
+          const pref =
+            urlTheme === 'light' || urlTheme === 'dark'
+              ? urlTheme
+              : stored === 'light' || stored === 'dark'
+                ? stored
+                : 'system';
+          const systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const effective = pref === 'system' ? (systemDark ? 'dark' : 'light') : pref;
           const meta = document.querySelector('meta[name="color-scheme"]');
           if (meta) {
-            meta.setAttribute('content', pref);
+            meta.setAttribute('content', pref === 'system' ? 'light dark' : pref);
           }
-          document.documentElement.classList.toggle('dark', pref === 'dark');
-          document.documentElement.style.colorScheme = pref;
+          document.documentElement.classList.toggle('dark', effective === 'dark');
+          document.documentElement.style.colorScheme = effective;
           const primaryColor = params.get('primaryColor');
           if (primaryColor) {
             applyBrandColor(primaryColor);
@@ -52,7 +60,7 @@
             document.documentElement.dataset.density = density;
           }
         } catch {
-          document.documentElement.classList.add('dark');
+          // 忽略受限存储或媒体查询异常，默认跟随根级 CSS color-scheme
         }
       })();
     </script>

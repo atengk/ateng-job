@@ -73,6 +73,7 @@ const child = spawn(
   javaExe,
   [
     `-De2e.port=${port}`,
+    '-Dateng.job.log.mirror-to-slf4j=false',
     '-cp',
     fullCp,
     'io.github.atengk.job.e2e.ConsoleE2eServerMain',

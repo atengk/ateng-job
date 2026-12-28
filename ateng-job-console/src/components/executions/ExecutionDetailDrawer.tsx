@@ -38,12 +38,14 @@ export const EXECUTION_STATUS_META: Record<JobExecutionStatus, { label: string; 
 
 export interface ExecutionDetailDrawerProps {
   executionId: string | null;
+  initialTab?: 'context' | 'logs';
   onOpenChange: (open: boolean) => void;
   onSelectExecution: (nextExecutionId: string) => void;
 }
 
 export function ExecutionDetailDrawer({
   executionId,
+  initialTab = 'context',
   onOpenChange,
   onSelectExecution,
 }: ExecutionDetailDrawerProps) {
@@ -55,7 +57,7 @@ export function ExecutionDetailDrawer({
   const canTrigger = hasPermission(JOB_PERMISSIONS.EXECUTION_TRIGGER);
   const canReadLog = hasPermission(JOB_PERMISSIONS.LOG_READ);
 
-  const [activeTab, setActiveTab] = useState<'context' | 'logs'>('context');
+  const [activeTab, setActiveTab] = useState<'context' | 'logs'>(initialTab);
   const [logAttemptFilter, setLogAttemptFilter] = useState<number | 'ALL'>('ALL');
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [rerunFormOpen, setRerunFormOpen] = useState(false);
@@ -70,7 +72,7 @@ export function ExecutionDetailDrawer({
 
   useEffect(() => {
     executionIdRef.current = executionId;
-    setActiveTab('context');
+    setActiveTab(initialTab);
     setLogAttemptFilter('ALL');
     setConfirmingCancel(false);
     setRerunFormOpen(false);
@@ -79,7 +81,7 @@ export function ExecutionDetailDrawer({
     setRerunParamsText('');
     setRerunFieldErrors({});
     setActionError(null);
-  }, [executionId]);
+  }, [executionId, initialTab]);
 
   useEffect(() => {
     return () => {

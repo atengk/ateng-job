@@ -256,7 +256,8 @@ public class AtengJobAutoConfiguration {
                 .retentionBatchPause(ret.getBatchPause())
                 .logBatchSize(logProps.getBatchSize())
                 .logFlushInterval(logProps.getFlushInterval())
-                .logMaxLinesPerExecution(logProps.getMaxLinesPerExecution());
+                .logMaxLinesPerExecution(logProps.getMaxLinesPerExecution())
+                .mirrorLogToSlf4j(logProps.isMirrorToSlf4j());
         if (!worker.getFatalExceptions().isEmpty()) {
             builder.fatalExceptions(worker.getFatalExceptions());
         }

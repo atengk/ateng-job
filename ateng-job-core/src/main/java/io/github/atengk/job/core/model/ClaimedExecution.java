@@ -20,6 +20,7 @@ package io.github.atengk.job.core.model;
  * @param traceParent      W3C 链路上下文，可为空
  * @param scheduledAt      计划触发 UTC 毫秒时间戳
  * @param startedAt        本次认领开始 UTC 毫秒时间戳
+ * @param triggerSource    触发来源（如 {@code MANUAL}/{@code SCHEDULED}/{@code ONE_SHOT}/{@code RERUN}），可为空
  * @author Ateng
  * @since 2026-12-27
  */
@@ -40,8 +41,34 @@ public record ClaimedExecution(
         int failoverAttempts,
         String traceParent,
         long scheduledAt,
-        long startedAt
+        long startedAt,
+        TriggerSource triggerSource
 ) {
+
+    /**
+     * 兼容 17 参构造器（缺省 {@code triggerSource = null}）。
+     */
+    public ClaimedExecution(String id,
+                            String tenantId,
+                            String definitionId,
+                            String definitionKey,
+                            String workerGroup,
+                            String handlerName,
+                            int attempt,
+                            String leaseOwner,
+                            long leaseUntil,
+                            String paramsSnapshot,
+                            long timeoutMs,
+                            int maxRetries,
+                            long retryBackoffMs,
+                            int failoverAttempts,
+                            String traceParent,
+                            long scheduledAt,
+                            long startedAt) {
+        this(id, tenantId, definitionId, definitionKey, workerGroup, handlerName, attempt, leaseOwner,
+                leaseUntil, paramsSnapshot, timeoutMs, maxRetries, retryBackoffMs, failoverAttempts, traceParent,
+                scheduledAt, startedAt, null);
+    }
 
     /**
      * 兼容历史 16 参构造器（缺省 {@code retryBackoffMs = 5_000L}，与 {@code JobHandler} 默认值对齐）。
@@ -64,6 +91,6 @@ public record ClaimedExecution(
                             long startedAt) {
         this(id, tenantId, definitionId, definitionKey, workerGroup, handlerName, attempt, leaseOwner,
                 leaseUntil, paramsSnapshot, timeoutMs, maxRetries, 5_000L, failoverAttempts, traceParent,
-                scheduledAt, startedAt);
+                scheduledAt, startedAt, null);
     }
 }

@@ -580,6 +580,10 @@ public class AtengJobProperties {
          * 实时日志尾随订阅轮询间隔（默认 500ms，支撑 SSE 实时追尾）。
          */
         private Duration tailPollInterval = JdbcJobLogStore.DEFAULT_TAIL_POLL_INTERVAL;
+        /**
+         * 是否将 {@code ctx.log()} 同步镜像输出到宿主 SLF4J（默认开启，便于本地终端与容器日志实时观测）。
+         */
+        private boolean mirrorToSlf4j = true;
         private boolean mdcBridgeEnabled = false;
 
         public int getBatchSize() {
@@ -612,6 +616,14 @@ public class AtengJobProperties {
 
         public void setTailPollInterval(Duration tailPollInterval) {
             this.tailPollInterval = tailPollInterval;
+        }
+
+        public boolean isMirrorToSlf4j() {
+            return mirrorToSlf4j;
+        }
+
+        public void setMirrorToSlf4j(boolean mirrorToSlf4j) {
+            this.mirrorToSlf4j = mirrorToSlf4j;
         }
 
         public boolean isMdcBridgeEnabled() {

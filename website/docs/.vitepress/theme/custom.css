@@ -1,22 +1,25 @@
 /**
- * ateng-job 官方文档站自定义样式：
- * - 天青蓝品牌色与控制台视觉对齐
+ * AtengJob 官方文档站自定义样式：
+ * - 跟随系统 color-scheme 与品牌电光天青色对齐
  * - .light-only / .dark-only 实现双主题真实截图无闪切换
- * - Draw.io SVG / Mermaid 容器与截图卡片美化
+ * - 统一交互式工程矢量画板（点阵底纹 + 顶栏工具条 + 原地缩放/平移/源码切换）
+ * - 零依赖原生 <dialog> Top Layer 全屏灯箱动效
  *
  * @author Ateng
  * @since 2026-12-28
  */
 :root {
+  color-scheme: light dark;
   --vp-c-brand-1: #0284c7;
   --vp-c-brand-2: #0369a1;
   --vp-c-brand-3: #075985;
   --vp-c-brand-soft: rgba(2, 132, 199, 0.14);
   --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: linear-gradient(120deg, #0284c7 15%, #06b6d4 85%);
+  --vp-home-hero-name-background: linear-gradient(120deg, #0284c7 12%, #06b6d4 58%, #2dd4bf 100%);
 }
 
 .dark {
+  color-scheme: dark;
   --vp-c-brand-1: #38bdf8;
   --vp-c-brand-2: #0ea5e9;
   --vp-c-brand-3: #0284c7;
@@ -32,10 +35,55 @@ html:not(.dark) .dark-only {
   display: none !important;
 }
 
+/* 可点击放大的截图卡片交互基类 */
+.doc-zoomable {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  cursor: zoom-in;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.doc-zoomable:hover {
+  border-color: var(--vp-c-brand-1);
+}
+
+.doc-zoomable:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
+
+.doc-zoom-pill {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 160ms ease, transform 160ms ease;
+  pointer-events: none;
+}
+
+.doc-zoomable:hover .doc-zoom-pill,
+.doc-zoomable:focus-visible .doc-zoom-pill {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 /* 真实控制台截图卡片 */
 .doc-shot {
   margin: 18px 0 8px;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--vp-c-divider);
   box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.18);
@@ -48,29 +96,15 @@ html:not(.dark) .dark-only {
   height: auto;
 }
 
+.doc-figure {
+  margin: 20px 0 22px;
+}
+
 .doc-caption {
   text-align: center;
   font-size: 0.85rem;
   color: var(--vp-c-text-2);
-  margin: 6px 0 22px;
-}
-
-/* Draw.io 正式架构图在亮/暗双主题下均保持白底高对比可读 */
-.doc-diagram {
-  margin: 20px 0 8px;
-  padding: 16px;
-  border-radius: 12px;
-  border: 1px solid var(--vp-c-divider);
-  background: #ffffff;
-  overflow-x: auto;
-  box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.14);
-}
-
-.doc-diagram img {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin: 0 auto;
+  margin: 8px 0 0;
 }
 
 /* 首页主预览区域 */
@@ -85,6 +119,7 @@ html:not(.dark) .dark-only {
   overflow: hidden;
   border: 1px solid var(--vp-c-divider);
   box-shadow: 0 24px 60px -24px rgba(2, 132, 199, 0.25);
+  background: var(--vp-c-bg-soft);
 }
 
 .hero-showcase-frame img {
@@ -93,12 +128,453 @@ html:not(.dark) .dark-only {
   height: auto;
 }
 
-.mermaid-diagram {
-  margin: 20px 0;
-  padding: 16px;
-  border-radius: 12px;
+/* ============================================================================
+ * 统一交互式工程矢量画板（Mermaid 矢量画板 + Draw.io 架构画板）
+ * ============================================================================ */
+.vp-diagram-board {
+  border-radius: 14px;
   border: 1px solid var(--vp-c-divider);
-  background: #ffffff;
-  overflow-x: auto;
+  background: var(--vp-c-bg-soft);
+  overflow: hidden;
+  box-shadow: 0 10px 28px -14px rgba(15, 23, 42, 0.16);
+}
+
+.vp-board-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+}
+
+.vp-board-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vp-board-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  white-space: nowrap;
+}
+
+.vp-board-title {
+  font-size: 12px;
+  color: var(--vp-c-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-board-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.vp-board-zoom {
+  min-width: 40px;
   text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--vp-c-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-board-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.vp-board-btn:hover,
+.vp-board-btn.is-active {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+}
+
+.vp-board-btn-primary {
+  border-color: transparent;
+  background: var(--vp-c-brand-1);
+  color: #ffffff !important;
+}
+
+.vp-board-btn-primary:hover {
+  background: var(--vp-c-brand-2);
+  color: #ffffff !important;
+}
+
+.vp-board-viewport {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 18px 38px;
+  background-color: #fbfcfe;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.34) 1px, transparent 1px);
+  background-size: 18px 18px;
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html.dark .vp-diagram-board:not(.is-force-light) .vp-board-viewport {
+  background-color: #0b101b;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.2) 1px, transparent 1px);
+}
+
+.vp-board-viewport.is-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.vp-board-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.vp-board-stage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  transition: transform 110ms ease-out;
+  will-change: transform;
+}
+
+.vp-board-viewport.is-dragging .vp-board-stage {
+  transition: none;
+}
+
+.vp-board-footnote {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: #64748b;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+html.dark .vp-diagram-board:not(.is-force-light) .vp-board-footnote {
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.vp-drawio-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.vp-mermaid-svg {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.vp-mermaid-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.vp-board-source {
+  margin: 0;
+  padding: 16px;
+  background: #0b101b;
+  color: #e2e8f0;
+  overflow-x: auto;
+}
+
+.vp-board-source pre {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.vp-board-loading,
+.vp-board-error {
+  padding: 36px 16px;
+  font-size: 12px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-board-error {
+  color: #e11d48;
+}
+
+/* ============================================================================
+ * 零依赖原生 <dialog> Top Layer 全屏画板与图片灯箱
+ * ============================================================================ */
+dialog.vp-image-lightbox {
+  margin: auto;
+  padding: 0;
+  width: min(96vw, 1520px);
+  height: min(94dvh, 960px);
+  max-width: 96vw;
+  max-height: 94dvh;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 16px;
+  background: #0b101b;
+  color: #f1f5f9;
+  color-scheme: only dark;
+  box-shadow: 0 32px 80px -20px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 200ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.vp-image-lightbox {
+    transform: scale(0.96);
+  }
+}
+
+dialog.vp-image-lightbox[open] {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.vp-image-lightbox[open] {
+    transform: scale(1);
+  }
+}
+
+@starting-style {
+  dialog.vp-image-lightbox[open] {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.vp-image-lightbox[open] {
+      transform: scale(0.96);
+    }
+  }
+}
+
+dialog.vp-image-lightbox::backdrop {
+  background: rgba(2, 6, 23, 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 200ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.vp-image-lightbox[open]::backdrop {
+  background: rgba(2, 6, 23, 0.76);
+  backdrop-filter: blur(6px);
+}
+
+@starting-style {
+  dialog.vp-image-lightbox[open]::backdrop {
+    background: rgba(2, 6, 23, 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.vp-image-lightbox,
+  dialog.vp-image-lightbox::backdrop {
+    transition-duration: 80ms;
+  }
+}
+
+.vp-lightbox-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.vp-lightbox-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  background: #0f1624;
+  flex-shrink: 0;
+}
+
+.vp-lightbox-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.vp-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vp-lightbox-zoom-label {
+  min-width: 44px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-lightbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.vp-lightbox-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #ffffff;
+}
+
+.vp-lightbox-close:hover {
+  background: rgba(244, 63, 94, 0.24);
+  border-color: rgba(244, 63, 94, 0.5);
+}
+
+.vp-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 20px;
+  user-select: none;
+  touch-action: none;
+  cursor: zoom-in;
+}
+
+.vp-lightbox-stage.is-board-stage {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.vp-lightbox-stage.is-draggable {
+  cursor: grab;
+}
+
+.vp-lightbox-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.vp-lightbox-media-frame {
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  transform-origin: center center;
+  transition: transform 110ms ease-out;
+  will-change: transform;
+}
+
+.vp-lightbox-stage.is-dragging .vp-lightbox-media-frame {
+  transition: none;
+}
+
+.vp-lightbox-media-frame.is-light-canvas {
+  background: #ffffff;
+  padding: 20px;
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.45);
+}
+
+.vp-lightbox-media-frame.is-svg-canvas {
+  padding: 20px;
+  width: min(88vw, 1360px);
+}
+
+.vp-lightbox-inline-svg {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.vp-lightbox-inline-svg svg {
+  width: 100%;
+  max-height: calc(94dvh - 160px);
+  height: auto;
+}
+
+.vp-lightbox-media-frame img {
+  display: block;
+  max-width: min(88vw, 1400px);
+  max-height: calc(94dvh - 140px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.vp-lightbox-hint {
+  padding: 8px 16px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  background: #0f1624;
+  text-align: center;
+  font-size: 11px;
+  color: #94a3b8;
+  flex-shrink: 0;
 }

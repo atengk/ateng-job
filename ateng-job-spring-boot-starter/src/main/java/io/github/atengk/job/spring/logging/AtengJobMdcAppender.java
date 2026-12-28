@@ -72,7 +72,7 @@ final class AtengJobMdcAppender extends UnsynchronizedAppenderBase<ILoggingEvent
                 String stack = ThrowableProxyUtil.asString(throwable);
                 message = (message == null ? "" : message + "\n") + stack;
             }
-            context.log(mapLevel(event.getLevel()), message);
+            context.appendExternalLog(mapLevel(event.getLevel()), message);
         } finally {
             IN_APPEND.remove();
         }

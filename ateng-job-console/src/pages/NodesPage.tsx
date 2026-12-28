@@ -1,10 +1,10 @@
 /**
- * 集群 WorkerNode 健康状态、并发槽位负载与心跳观测页。
+ * 集群 WorkerNode 健康状态、并发槽位负载与心跳观测页（现代云原生精密风）。
  *
  * @author Ateng
  * @since 2026-12-28
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   createColumnHelper,
@@ -12,12 +12,13 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import { RefreshCw } from 'lucide-react';
+import { Cpu, Gauge, RefreshCw, Server, ServerOff } from 'lucide-react';
 import { adminApi } from '../api/client';
 import type { WorkerNodeResponse, WorkerNodeStatus } from '../api/types';
 import { formatEpochMs, formatRelativeAge } from '../utils/format';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { cn } from '../components/ui/cn';
 
 const columnHelper = createColumnHelper<WorkerNodeResponse>();
 
@@ -64,14 +65,26 @@ export function NodesPage() {
         header: '节点 ID / 主机',
         cell: (info) => {
           const row = info.row.original;
+          const isOnline = row.status === 'ONLINE';
           return (
-            <div className="min-w-0">
-              <p className="font-mono-tabular text-xs font-medium text-[var(--text-primary)]">
-                {row.nodeId}
-              </p>
-              <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                {row.hostName ?? '—'} · {row.ipAddress ?? '—'}
-              </p>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'mt-1.5 size-2 shrink-0 rounded-full',
+                  isOnline
+                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]'
+                    : 'bg-rose-500/80',
+                )}
+              />
+              <div className="min-w-0">
+                <p className="truncate font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                  {row.nodeId}
+                </p>
+                <p className="truncate font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                  {row.hostName ?? '—'} · {row.ipAddress ?? '—'}
+                </p>
+              </div>
             </div>
           );
         },
@@ -79,9 +92,9 @@ export function NodesPage() {
       columnHelper.accessor('workerGroup', {
         header: '工作组',
         cell: (info) => (
-          <span className="font-mono-tabular text-xs text-[var(--text-primary)]">
+          <Badge tone="neutral" className="font-mono-tabular">
             {info.getValue() ?? 'default'}
-          </span>
+          </Badge>
         ),
       }),
       columnHelper.accessor('roles', {
@@ -103,7 +116,18 @@ export function NodesPage() {
         header: '状态',
         cell: (info) => {
           const st = info.getValue();
-          return <Badge tone={st === 'ONLINE' ? 'ok' : 'danger'}>{st ?? 'UNKNOWN'}</Badge>;
+          return (
+            <Badge tone={st === 'ONLINE' ? 'ok' : 'danger'}>
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  st === 'ONLINE' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500',
+                )}
+                aria-hidden="true"
+              />
+              {st ?? 'UNKNOWN'}
+            </Badge>
+          );
         },
       }),
       columnHelper.display({
@@ -114,20 +138,29 @@ export function NodesPage() {
           const active = row.activeCount ?? 0;
           const max = row.maxConcurrency ?? 0;
           const pct = max > 0 ? Math.min(100, Math.round((active / max) * 100)) : 0;
+          const barTone =
+            pct >= 85 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-500' : 'bg-[var(--brand)]';
           return (
-            <div className="min-w-32 space-y-1">
+            <div className="min-w-28 space-y-1.5">
               <div className="flex items-center justify-between font-mono-tabular text-[11px]">
-                <span className="text-[var(--text-primary)]">
+                <span className="font-medium text-[var(--text-primary)]">
                   {active} / {max}
                 </span>
                 <span className="text-[var(--text-muted)]">{pct}%</span>
               </div>
-              <progress
+              <div
+                role="progressbar"
                 aria-label={`节点 ${row.nodeId} 并发槽位占用率`}
-                value={pct}
-                max={100}
-                className="h-1.5 w-full overflow-hidden rounded-full accent-[var(--brand)]"
-              />
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]"
+              >
+                <div
+                  className={cn('h-full rounded-full transition-all duration-300', barTone)}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
             </div>
           );
         },
@@ -140,15 +173,19 @@ export function NodesPage() {
             return <span className="text-xs text-[var(--text-muted)]">无</span>;
           }
           return (
-            <div className="flex max-w-64 flex-wrap gap-1">
-              {handlers.slice(0, 4).map((name) => (
-                <Badge key={name} tone="neutral" className="font-mono-tabular text-[10px]">
+            <div className="flex max-w-52 flex-wrap gap-1">
+              {handlers.slice(0, 3).map((name) => (
+                <Badge
+                  key={name}
+                  tone="neutral"
+                  className="max-w-48 truncate font-mono-tabular text-[10px]"
+                >
                   {name}
                 </Badge>
               ))}
-              {handlers.length > 4 && (
-                <Badge tone="neutral" className="text-[10px]">
-                  +{handlers.length - 4}
+              {handlers.length > 3 && (
+                <Badge tone="info" className="font-mono-tabular text-[10px]">
+                  +{handlers.length - 3}
                 </Badge>
               )}
             </div>
@@ -156,24 +193,19 @@ export function NodesPage() {
         },
       }),
       columnHelper.accessor('lastHeartbeatAt', {
-        header: '最后心跳',
+        header: '心跳 / 启动',
         cell: (info) => {
           const ts = info.getValue();
+          const startedAt = info.row.original.startedAt;
           return (
             <div className="whitespace-nowrap font-mono-tabular">
-              <p className="text-xs text-[var(--text-primary)]">{formatRelativeAge(ts)}</p>
-              <p className="text-[11px] text-[var(--text-muted)]">{formatEpochMs(ts)}</p>
+              <p className="text-xs font-medium text-[var(--text-primary)]">{formatRelativeAge(ts)}</p>
+              <p className="text-[11px] text-[var(--text-muted)]" title={`最近心跳：${formatEpochMs(ts)}`}>
+                启于 {formatEpochMs(startedAt)}
+              </p>
             </div>
           );
         },
-      }),
-      columnHelper.accessor('startedAt', {
-        header: '启动时间',
-        cell: (info) => (
-          <span className="whitespace-nowrap font-mono-tabular text-xs text-[var(--text-secondary)]">
-            {formatEpochMs(info.getValue())}
-          </span>
-        ),
       }),
     ],
     [],
@@ -186,31 +218,64 @@ export function NodesPage() {
   });
 
   return (
-    <div className="space-y-4">
-      {/* 汇总 KPI 卡片 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <SummaryCard label="在线节点" value={summary.online} tone="ok" />
-        <SummaryCard label="离线节点" value={summary.offline} tone={summary.offline > 0 ? 'danger' : 'neutral'} />
-        <SummaryCard label="在线活跃 / 总槽位" value={`${summary.active} / ${summary.capacity}`} />
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4">
-          <p className="text-xs text-[var(--text-secondary)]">集群整体负载率</p>
-          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-[var(--text-primary)]">
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+      {/* 顶部集群健康摘要卡片 */}
+      <div className="grid shrink-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <SummaryCard
+          label="在线节点"
+          value={summary.online}
+          tone="ok"
+          icon={<Server className="size-4" aria-hidden="true" />}
+        />
+        <SummaryCard
+          label="离线节点"
+          value={summary.offline}
+          tone={summary.offline > 0 ? 'danger' : 'neutral'}
+          icon={<ServerOff className="size-4" aria-hidden="true" />}
+        />
+        <SummaryCard
+          label="在线活跃 / 总槽位"
+          value={`${summary.active} / ${summary.capacity}`}
+          icon={<Cpu className="size-4" aria-hidden="true" />}
+        />
+        <div className="console-card flex flex-col justify-between rounded-2xl p-4">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs font-medium text-[var(--text-secondary)]">集群整体负载率</p>
+            <div className="flex size-8 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand)]">
+              <Gauge className="size-4" aria-hidden="true" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono-tabular text-[26px] font-bold leading-8 text-[var(--text-primary)]">
             {summary.loadPct}%
           </p>
-          <progress
+          <div
+            role="progressbar"
             aria-label="集群整体负载率"
-            value={summary.loadPct}
-            max={100}
-            className="mt-2 h-1.5 w-full overflow-hidden rounded-full accent-[var(--brand)]"
-          />
+            aria-valuenow={summary.loadPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)]"
+          >
+            <div
+              className={cn(
+                'h-full rounded-full transition-all duration-300',
+                summary.loadPct >= 85
+                  ? 'bg-rose-500'
+                  : summary.loadPct >= 60
+                    ? 'bg-amber-500'
+                    : 'bg-[var(--brand)]',
+              )}
+              style={{ width: `${summary.loadPct}%` }}
+            />
+          </div>
         </div>
       </div>
 
       {/* 筛选与刷新条 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
+      <div className="console-card flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <label htmlFor="node-filter-group" className="text-xs text-[var(--text-secondary)]">
+            <label htmlFor="node-filter-group" className="text-xs text-[var(--text-muted)]">
               工作组
             </label>
             <input
@@ -219,19 +284,19 @@ export function NodesPage() {
               value={workerGroup}
               onChange={(e) => setWorkerGroup(e.target.value)}
               placeholder="全部工作组"
-              className="h-8 w-36 rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+              className="console-field-input h-8 w-36 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
             />
           </div>
 
           <div className="flex items-center gap-1.5">
-            <label htmlFor="node-filter-status" className="text-xs text-[var(--text-secondary)]">
+            <label htmlFor="node-filter-status" className="text-xs text-[var(--text-muted)]">
               状态
             </label>
             <select
               id="node-filter-status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as WorkerNodeStatus | '')}
-              className="h-8 rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2 text-xs text-[var(--text-primary)]"
+              className="console-field-input h-8 min-w-32 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
             >
               <option value="">全部</option>
               <option value="ONLINE">ONLINE（在线）</option>
@@ -257,7 +322,10 @@ export function NodesPage() {
             onClick={() => void nodesQuery.refetch()}
             disabled={nodesQuery.isFetching}
           >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <RefreshCw
+              className={cn('size-3.5', nodesQuery.isFetching && 'animate-spin')}
+              aria-hidden="true"
+            />
             刷新
           </Button>
         </div>
@@ -266,27 +334,28 @@ export function NodesPage() {
       {nodesQuery.isError && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+          className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300"
         >
           加载节点列表失败：{nodesQuery.error instanceof Error ? nodesQuery.error.message : '未知错误'}
         </div>
       )}
 
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label="集群节点列表"
-        className="overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]"
-      >
-        <table className="w-full border-separate border-spacing-0 text-left text-sm">
-          <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-xs font-medium text-[var(--text-secondary)]">
+      <div className="console-card flex min-h-[240px] flex-1 flex-col overflow-hidden rounded-2xl">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="集群节点列表"
+          className="console-table-scroll min-h-0 flex-1 overflow-auto"
+        >
+          <table className="w-full border-separate border-spacing-0 text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
                 {hg.headers.map((header) => (
                   <th
                     key={header.id}
                     scope="col"
-                    className="border-b border-[var(--border-subtle)] px-4 py-3 whitespace-nowrap"
+                    className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap"
                   >
                     {header.isPlaceholder
                       ? null
@@ -299,23 +368,23 @@ export function NodesPage() {
           <tbody>
             {nodesQuery.isLoading ? (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-12 text-center text-sm text-[var(--text-secondary)]">
+                <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
                   正在加载集群节点...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-12 text-center text-sm text-[var(--text-muted)]">
+                <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
                   暂无匹配的 WorkerNode 记录
                 </td>
               </tr>
             ) : (
               table.getRowModel().rows.map((row) => (
-                <tr key={row.original.nodeId} className="hover:bg-[var(--surface-hover)]/45">
+                <tr key={row.original.nodeId} className="transition-colors hover:bg-[var(--surface-hover)]/45">
                   {row.getVisibleCells().map((cell) => (
                     <td
                       key={cell.id}
-                      className="border-b border-[var(--border-subtle)] px-4 py-3 align-middle"
+                      className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle"
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
@@ -323,8 +392,9 @@ export function NodesPage() {
                 </tr>
               ))
             )}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -334,21 +404,32 @@ function SummaryCard({
   label,
   value,
   tone,
+  icon,
 }: {
   label: string;
   value: string | number;
   tone?: 'ok' | 'danger' | 'neutral';
+  icon: ReactNode;
 }) {
   const valueClass =
     tone === 'ok'
-      ? 'text-emerald-700 dark:text-emerald-300'
+      ? 'text-emerald-600 dark:text-emerald-400'
       : tone === 'danger'
-        ? 'text-rose-700 dark:text-rose-300'
+        ? 'text-rose-600 dark:text-rose-400'
         : 'text-[var(--text-primary)]';
+  const iconClass =
+    tone === 'ok'
+      ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+      : tone === 'danger'
+        ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+        : 'bg-[var(--surface-elevated)] text-[var(--text-secondary)]';
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4">
-      <p className="text-xs text-[var(--text-secondary)]">{label}</p>
-      <p className={`mt-1.5 font-mono-tabular text-2xl font-semibold ${valueClass}`}>{value}</p>
+    <div className="console-card flex flex-col justify-between rounded-2xl p-4">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-xs font-medium text-[var(--text-secondary)]">{label}</p>
+        <div className={cn('flex size-8 items-center justify-center rounded-xl', iconClass)}>{icon}</div>
+      </div>
+      <p className={cn('mt-2.5 font-mono-tabular text-[26px] font-bold leading-8', valueClass)}>{value}</p>
     </div>
   );
 }
