@@ -123,7 +123,7 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
       try {
         const tok = await resolveToken('refresh');
         if (tok) post('AUTH_TOKEN', { accessToken: tok.accessToken, ...(tok.expiresAt ? { expiresAt: tok.expiresAt } : {}), ...(reqId ? { requestId: reqId } : {}) });
-      } catch (err) { options.onAuthRefreshError?.(err); }
+      } catch (err) { options.onAuthRefreshError?.(err); } // 失败时不发空 Token，控制台 5s 超时兜底
     } else if (msg.type === 'ROUTE_CHANGE') {
       const safePath = sanitizeRoutePath(`${msg.payload.path ?? ''}${typeof msg.payload.search === 'string' ? msg.payload.search : ''}`);
       if (!safePath) return;
@@ -140,8 +140,8 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   window.addEventListener('popstate', onPopState);
   return {
     iframe,
-    setToken(accessToken, expiresAt) { const safe = sanitizeToken(accessToken); if (safe) post('AUTH_TOKEN', { accessToken: safe, ...(sanitizeExpiresAt(expiresAt) ? { expiresAt: sanitizeExpiresAt(expiresAt) } : {}) }); },
-    setTheme(t) { post('THEME_CHANGE', { ...(sanitizeTheme(t.theme) ? { theme: t.theme } : {}), ...(sanitizePrimaryColor(t.primaryColor) ? { primaryColor: sanitizePrimaryColor(t.primaryColor) } : {}), ...(sanitizeDensity(t.density) ? { density: t.density } : {}) }); },
+    setToken(accessToken, expiresAt) { const t = sanitizeToken(accessToken); const e = sanitizeExpiresAt(expiresAt); if (t) post('AUTH_TOKEN', { accessToken: t, ...(e ? { expiresAt: e } : {}) }); },
+    setTheme(t) { const th = sanitizeTheme(t.theme); const p = sanitizePrimaryColor(t.primaryColor); const d = sanitizeDensity(t.density); post('THEME_CHANGE', { ...(th ? { theme: th } : {}), ...(p ? { primaryColor: p } : {}), ...(d ? { density: d } : {}) }); },
     setTenant(tenantId) { const safe = sanitizeTenantId(tenantId); if (safe) post('TENANT_CHANGE', { tenantId: safe }); },
     navigate(path) { const safe = sanitizeRoutePath(path); if (safe) { syncQuery(safe); post('NAVIGATE', { path: safe }); } },
     destroy() { window.removeEventListener('message', onMessage); window.removeEventListener('popstate', onPopState); },

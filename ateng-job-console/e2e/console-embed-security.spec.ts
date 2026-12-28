@@ -350,7 +350,7 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('同源 ?embed=1&auth=cookie 模式免 Authorization 头透传 Cookie 鉴权', async ({ context, page }) => {
+  test('同源 ?embed=1&auth=cookie 模式在 iframe 内免 Authorization 头透传 Cookie 鉴权', async ({ context, page }) => {
     await context.addCookies([
       {
         name: 'ateng_e2e_session',
@@ -369,10 +369,21 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
       }
     });
 
-    await page.goto(`${CONSOLE_URL}?embed=1&auth=cookie&theme=dark`);
-    await expect(page.getByRole('heading', { name: '任务定义' })).toBeVisible();
-    await expect(page.locator('header')).toContainText('同源Cookie操作员');
+    // 通过同源 18088 虚拟宿主 HTML 页面挂载真实同源 iframe，验证无 Authorization 头下 Cookie 透传鉴权
+    const sameOriginHostUrl = `${BACKEND_ORIGIN}/biz-app/ops-job/__e2e_cookie_host`;
+    await page.route(sameOriginHostUrl, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html;charset=UTF-8',
+        body: `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"/></head><body style="margin:0;height:100vh;"><iframe id="same-origin-cookie-frame" src="${CONSOLE_URL}?embed=1&auth=cookie&theme=dark" style="width:100%;height:100%;border:0;"></iframe></body></html>`,
+      }),
+    );
+    await page.goto(sameOriginHostUrl);
+    const frame = page.frameLocator('#same-origin-cookie-frame');
+    await expect(frame.getByRole('heading', { name: '任务定义' })).toBeVisible();
+    await expect(frame.locator('header')).toContainText('同源Cookie操作员');
     expect(authHeaders.length).toBeGreaterThan(0);
     expect(authHeaders.every((h) => !h)).toBe(true);
+    await page.unroute(sameOriginHostUrl);
   });
 });

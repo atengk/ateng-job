@@ -9,7 +9,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   adminApi,
-  getMemoryTokenExpiresAt,
   refreshAccessTokenSingleFlight,
   setAuthRefreshHandler,
   setMemoryAccessToken,
@@ -141,10 +140,6 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const expiryTimerRef = useRef<number | null>(null);
   const handshakeTimerRef = useRef<number | null>(null);
   const pendingRefreshResolversRef = useRef<Map<string, (token: string | null) => void>>(new Map());
-  const latestRouteRef = useRef<{ path: string; search: string }>({
-    path: extractCurrentRoutePath(),
-    search: '',
-  });
 
   // 1. 初始化 URL 参数驱动的视觉主色与布局密度（避免首帧闪烁）
   useEffect(() => {
@@ -233,6 +228,26 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     }, 4500);
   }, []);
 
+  const applyEmbedAppearance = useCallback(
+    (payload: { theme?: unknown; primaryColor?: unknown; density?: unknown }) => {
+      const nextTheme = sanitizeTheme(payload.theme);
+      if (nextTheme) {
+        setThemePrefState(nextTheme);
+        applyThemeToDocument(nextTheme);
+        setEffectiveTheme(nextTheme);
+      }
+      const nextPrimary = sanitizePrimaryColor(payload.primaryColor);
+      if (nextPrimary) {
+        applyPrimaryColorToDocument(nextPrimary);
+      }
+      const nextDensity = sanitizeDensity(payload.density);
+      if (nextDensity) {
+        applyDensityToDocument(nextDensity);
+      }
+    },
+    [],
+  );
+
   // 3. 嵌入态跨窗口消息监听与 READY 握手（严守 window.parent + 精确起源白名单）
   useEffect(() => {
     if (!embedMode) {
@@ -254,7 +269,8 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       if (msg.type === 'INIT') {
         activeHostOriginRef.current = verifiedOrigin;
         clearHandshakeTimer();
-        const token = sanitizeToken(msg.payload.accessToken);
+        // 同源 auth=cookie 模式严格依赖浏览器同源 Cookie，不混用 Bearer 令牌
+        const token = embedAuthMode === 'token' ? sanitizeToken(msg.payload.accessToken) : undefined;
         const expiresAt = sanitizeExpiresAt(msg.payload.expiresAt);
         if (token) {
           setMemoryAccessToken(token, expiresAt ?? null);
@@ -264,20 +280,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
         if (tenantId) {
           setTenantOverride(tenantId);
         }
-        const nextTheme = sanitizeTheme(msg.payload.theme);
-        if (nextTheme) {
-          setThemePrefState(nextTheme);
-          applyThemeToDocument(nextTheme);
-          setEffectiveTheme(nextTheme);
-        }
-        const nextPrimary = sanitizePrimaryColor(msg.payload.primaryColor);
-        if (nextPrimary) {
-          applyPrimaryColorToDocument(nextPrimary);
-        }
-        const nextDensity = sanitizeDensity(msg.payload.density);
-        if (nextDensity) {
-          applyDensityToDocument(nextDensity);
-        }
+        applyEmbedAppearance(msg.payload);
         const initialPath = sanitizeRoutePath(msg.payload.initialPath);
         if (initialPath) {
           setPendingNavigatePath(initialPath);
@@ -298,6 +301,9 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.type === 'AUTH_TOKEN') {
+        if (embedAuthMode !== 'token') {
+          return;
+        }
         const token = sanitizeToken(msg.payload.accessToken);
         if (!token) {
           return;
@@ -307,12 +313,15 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
         scheduleExpiryRefresh(expiresAt);
         const reqId = typeof msg.payload.requestId === 'string' ? msg.payload.requestId : undefined;
         let hadPending = false;
-        if (reqId && pendingRefreshResolversRef.current.has(reqId)) {
-          hadPending = true;
+        if (reqId) {
           const resolver = pendingRefreshResolversRef.current.get(reqId);
-          pendingRefreshResolversRef.current.delete(reqId);
-          resolver?.(token);
+          if (resolver) {
+            hadPending = true;
+            pendingRefreshResolversRef.current.delete(reqId);
+            resolver(token);
+          }
         } else if (pendingRefreshResolversRef.current.size > 0) {
+          // 仅在宿主主动推送且未携带 requestId 时唤醒当前挂起续期
           hadPending = true;
           resolveAllPendingRefreshes(token);
         }
@@ -326,14 +335,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.type === 'THEME_CHANGE') {
-        const nextTheme = sanitizeTheme(msg.payload.theme);
-        if (nextTheme) {
-          setThemePrefState(nextTheme);
-          applyThemeToDocument(nextTheme);
-          setEffectiveTheme(nextTheme);
-        }
-        applyPrimaryColorToDocument(sanitizePrimaryColor(msg.payload.primaryColor));
-        applyDensityToDocument(sanitizeDensity(msg.payload.density));
+        applyEmbedAppearance(msg.payload);
         return;
       }
 
@@ -387,6 +389,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     };
   }, [
     allowedOrigins,
+    applyEmbedAppearance,
     clearHandshakeTimer,
     embedAuthMode,
     embedMode,
@@ -413,12 +416,6 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     staleTime: 60_000,
     retry: 1,
   });
-
-  useEffect(() => {
-    if (embedMode) {
-      scheduleExpiryRefresh(getMemoryTokenExpiresAt());
-    }
-  }, [embedMode, scheduleExpiryRefresh]);
 
   useEffect(() => {
     applyThemeToDocument(themePreference);
@@ -484,7 +481,6 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
 
   const reportRouteChange = useCallback(
     (path: string, search: string) => {
-      latestRouteRef.current = { path, search };
       const targetOrigin = activeHostOriginRef.current;
       if (!embedMode || !targetOrigin || window.parent === window) {
         return;

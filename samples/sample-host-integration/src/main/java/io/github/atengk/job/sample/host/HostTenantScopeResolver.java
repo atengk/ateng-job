@@ -1,5 +1,6 @@
 package io.github.atengk.job.sample.host;
 
+import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.admin.security.JobPrincipal;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.core.model.TenantScope;
@@ -33,6 +34,9 @@ public class HostTenantScopeResolver implements TenantScopeResolver {
 
     @Override
     public Set<String> availableTenants(HttpServletRequest request, JobPrincipal principal) {
+        if (!principal.hasPermission(JobPermission.TENANT_ADMIN)) {
+            return Set.of();
+        }
         return Set.of("tenant-alpha", "tenant-beta", TenantScope.GLOBAL_ID);
     }
 }

@@ -9,11 +9,18 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script>
       (() => {
-        const applyHexBrand = (color) => {
-          if (!/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(color)) return;
+        const applyBrandColor = (raw) => {
+          const color = raw.trim();
+          const isHex = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(color);
+          const isFunc = /^(?:rgb|rgba|hsl|hsla|oklch)\(\s*[0-9.%\s,/-]+\s*\)$/i.test(color);
+          if (!isHex && !isFunc) return;
           const root = document.documentElement;
           root.style.setProperty('--brand', color);
           root.style.setProperty('--brand-hover', `color-mix(in srgb, ${color} 86%, black)`);
+          if (!isHex) {
+            root.style.setProperty('--brand-foreground', '#ffffff');
+            return;
+          }
           let hex = color.slice(1);
           if (hex.length === 3 || hex.length === 4) {
             hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
@@ -38,7 +45,7 @@
           document.documentElement.style.colorScheme = pref;
           const primaryColor = params.get('primaryColor');
           if (primaryColor) {
-            applyHexBrand(primaryColor.trim());
+            applyBrandColor(primaryColor);
           }
           const density = params.get('density');
           if (density === 'compact' || density === 'default') {
