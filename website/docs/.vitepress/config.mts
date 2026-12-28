@@ -35,11 +35,12 @@ export default withMermaid(
       siteTitle: 'AtengJob',
 
       nav: [
-        { text: '快速指南', link: '/guide/quickstart', activeMatch: '^/guide/' },
+        { text: '使用指南', link: '/guide/quickstart', activeMatch: '^/guide/' },
+        { text: '配置参考', link: '/reference/configuration', activeMatch: '^/reference/configuration' },
         { text: '生产部署', link: '/deploy/', activeMatch: '^/deploy/' },
         { text: '迁移指南', link: '/migration/', activeMatch: '^/migration/' },
         { text: 'API 契约', link: '/api/', activeMatch: '^/api/' },
-        { text: '参考手册', link: '/reference/configuration', activeMatch: '^/reference/' },
+        { text: '排错与 FAQ', link: '/reference/error-codes-and-faq', activeMatch: '^/reference/error-codes-and-faq' },
       ],
 
       sidebar: {
@@ -49,16 +50,33 @@ export default withMermaid(
             items: [
               { text: '为什么选择 AtengJob', link: '/guide/why-ateng-job' },
               { text: '5 分钟快速上手', link: '/guide/quickstart' },
+              { text: '典型业务场景与选型矩阵', link: '/guide/scenarios' },
               { text: '核心概念与架构原理', link: '/guide/concepts' },
             ],
           },
           {
-            text: '核心实战',
+            text: '任务开发与调度语义',
             items: [
-              { text: '@AtengJob、动态管控与同事务入队', link: '/guide/handlers-and-enqueue' },
+              { text: '@AtengJob 注解与任务模型', link: '/guide/job-annotations' },
+              { text: '动态管控与同事务延迟', link: '/guide/handlers-and-enqueue' },
+              { text: '并发控制、重试超时与自愈', link: '/guide/resilience-and-concurrency' },
+            ],
+          },
+          {
+            text: '控制台、安全与可观测性',
+            items: [
+              { text: '可视化控制台使用指南', link: '/guide/console-guide' },
+              { text: '宿主权限、独立鉴权与多租户', link: '/guide/host-integration' },
+              { text: '免登 iframe 与 @atengk/job-embed SDK', link: '/guide/embed-sdk' },
+              { text: '可观测性、双通道日志与告警 SPI', link: '/guide/observability-and-alerts' },
+            ],
+          },
+          {
+            text: '底层扩展与纯 Java',
+            items: [
               { text: '纯 Java 零 Spring 嵌入', link: '/guide/pure-java' },
-              { text: '宿主权限、独立鉴权与免登 iframe', link: '/guide/host-integration' },
               { text: '多库方言、扩展与 DBA 运维', link: '/guide/databases-and-dba' },
+              { text: '核心 SPI 扩展与工程工具箱', link: '/guide/spi-and-tooling' },
             ],
           },
         ],
@@ -105,9 +123,9 @@ export default withMermaid(
         ],
         '/reference/': [
           {
-            text: '参考与排错',
+            text: '配置、错误码与排错',
             items: [
-              { text: '全量配置参考', link: '/reference/configuration' },
+              { text: '全量配置参考与场景模板', link: '/reference/configuration' },
               { text: 'RFC 9457 错误码与 FAQ', link: '/reference/error-codes-and-faq' },
             ],
           },

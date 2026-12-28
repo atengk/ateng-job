@@ -1,10 +1,219 @@
-# 全量配置参考
+# 全量配置参考与场景模板
 
-> **场景痛点**：在生产调优、排查环境变量映射、核对任务默认策略或配置多数据源与安全加固时，需要一份与后端 `AtengJobProperties`、`ServerAuthProperties`、`JobDefinitionDefaults` 和 `JobInputValidator` 源码完全一致、带默认值与单位说明的配置速查表。
+> **场景痛点**：刚接入时只需要 7 行最小配置，但一进入生产落地，团队立刻会面对「多副本集群怎么配优雅停机与租约」「多数据源宿主怎么指定调度库」「独立服务端有哪些环境变量」「虚拟线程与双通道日志怎么开」「纯 Java 的 `JobEngineConfig` 参数怎么对应」等问题。本页先给出 **6 套复制即用的场景化完整模板**，再提供与源码逐字段一致的全量配置与环境变量速查表。
 
-## 1. 通用、存储方言与角色开关（`ateng.job.*`）
+---
 
-三正交角色开关互不隐式耦合，可任意组合为全能嵌入式节点、纯执行节点（Worker）、纯调度节点或纯控制台节点。
+## 一、6 套典型场景完整配置模板（复制即用）
+
+### 场景 1：本地开发与快速评估（H2 内存库 + 自动建表）
+
+```yaml
+spring:
+  datasource:
+    url: jdbc:h2:mem:ateng_job_dev;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+
+ateng:
+  job:
+    worker-group: dev-local
+    schema:
+      auto-migrate: true
+    scheduler:
+      enabled: true
+    worker:
+      enabled: true
+    console:
+      enabled: true
+      base-path: /ateng-job
+    log:
+      mirror-to-slf4j: true   # 业务 ctx.log() 同步打印到本地终端
+```
+
+### 场景 2：生产嵌入式多副本集群（推荐）
+
+适用于多副本 Spring Boot 微服务直接内嵌调度、复用宿主 Spring Security 鉴权与业务数据库（关闭应用期自动建表，由 DBA 经 `scripts/export-ddl.sh` 预先建表）：
+
+```yaml
+server:
+  shutdown: graceful
+  forward-headers-strategy: framework
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+ateng:
+  job:
+    node-id: ${HOSTNAME:order-svc-1}
+    worker-group: orders
+    storage:
+      dialect: auto               # 已知 8 库自动识别；协议兼容库显式填 mysql / postgresql / oracle / ansi
+    schema:
+      auto-migrate: false         # 生产关闭自动 DDL，仅保留 6 张表最小 DML 权限
+    scheduler:
+      enabled: true
+      scan-interval: 500ms
+      batch-size: 100
+      lease-sweep-interval: 15s
+      worker-offline-threshold: 45s
+    worker:
+      enabled: true
+      max-concurrency: 8
+      lease-duration: 60s
+      heartbeat-interval: 15s     # 建议 <= lease-duration / 3
+      timeout-grace-period: 5s
+      shutdown-timeout: 20s       # 须小于 spring.lifecycle.timeout-per-shutdown-phase
+      fatal-exceptions:
+        - java.lang.IllegalArgumentException
+    console:
+      enabled: true               # 仅希望由网关节点提供控制台时，普通业务副本可置 false
+      base-path: /ateng-job
+      frame-ancestors:
+        - "'self'"
+        - "https://portal.example.com"
+      sse-max-active-streams: 100
+      auth:
+        spring-security:
+          enabled: true
+          worker-group-authority-prefix: "ateng-job:group:"
+          authority-mappings:
+            ROLE_JOB_ADMIN: ["*"]
+            ROLE_JOB_OPS:
+              - ateng-job:read
+              - ateng-job:log:read
+              - ateng-job:execution:trigger
+              - ateng-job:execution:cancel
+            ROLE_JOB_VIEWER:
+              - ateng-job:read
+    clock:
+      db-synced: true
+      refresh-interval: 1m
+      max-jump-threshold: 5m
+    retention:
+      enabled: true
+      interval: 1h
+      execution-retention: 30d
+      log-retention: 7d
+      offline-node-retention: 24h
+    alert:
+      log-enabled: true
+    metrics:
+      enabled: true
+```
+
+### 场景 3：多数据源宿主与独立 Schema 隔离
+
+当业务系统存在多个 `DataSource`（如主交易库、报表只读库、调度专用库）时，声明名为 **`atengJobDataSource`** 的专用 Bean（优先级高于 `@Primary`）：
+
+```java
+@Configuration
+public class AtengJobDataSourceConfig {
+
+    @Bean(name = "atengJobDataSource")
+    DataSource atengJobDataSource(@Qualifier("primaryDataSource") DataSource primaryDataSource) {
+        // 如需使用 TransactionalEnqueue 与业务表同事务原子提交，须绑定到同一主业务数据源；
+        // 如无需同事务入队，亦可指向独立的调度数据库 DataSource
+        return primaryDataSource;
+    }
+}
+```
+
+配合 PostgreSQL 独立 Schema 连接串（表物理隔离在 `ateng_job` Schema，业务表在 `public`）：
+
+```yaml
+spring:
+  datasource:
+    url: jdbc:postgresql://db.internal:5432/orders?currentSchema=public,ateng_job
+    username: YOUR_DB_USER
+    password: YOUR_DB_PASSWORD
+ateng:
+  job:
+    schema:
+      auto-migrate: false
+```
+
+### 场景 4：独立 `ateng-job-server` + `STATIC_TOKEN`
+
+适用于中小团队独立部署控制面与周期扫描壳（`worker.enabled=false`，由同库业务微服务作为纯 Worker 消费任务）：
+
+```bash
+SERVER_PORT=8080 \
+SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
+SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
+SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
+ATENG_JOB_NODE_ID="job-server-01" \
+ATENG_JOB_STORAGE_DIALECT="auto" \
+ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
+ATENG_JOB_SCHEDULER_ENABLED="true" \
+ATENG_JOB_WORKER_ENABLED="false" \
+ATENG_JOB_CONSOLE_ENABLED="true" \
+ATENG_JOB_CONSOLE_BASE_PATH="/ateng-job" \
+ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS="100" \
+ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
+```
+
+### 场景 5：独立 `ateng-job-server` + 企业 SSO 网关 `TRUSTED_HEADER` + 多租户
+
+适用于前置 Nginx + OAuth2 Proxy / Envoy / APISIX 统一 SSO 登录的集团多租户部署（完整 Nginx 代理配置见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)）：
+
+```bash
+SERVER_ADDRESS="127.0.0.1" \
+SERVER_PORT=8080 \
+SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
+SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
+SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
+ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
+ATENG_JOB_CONSOLE_FRAME_ANCESTORS="'self',https://portal.example.com" \
+ATENG_JOB_SERVER_AUTH_MODE="TRUSTED_HEADER" \
+ATENG_JOB_SERVER_TRUSTED_USER_HEADER="X-Forwarded-User" \
+ATENG_JOB_SERVER_TRUSTED_DISPLAY_NAME_HEADER="X-Forwarded-User-Name" \
+ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER="X-Forwarded-Permissions" \
+ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER="X-Forwarded-Worker-Groups" \
+ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER="X-Forwarded-Tenant" \
+ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
+ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
+ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS="default,tenant-alpha,tenant-beta,global" \
+java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
+```
+
+### 场景 6：高并发虚拟线程与全链路可观测调优（JDK 21 / 25）
+
+适用于大量外部 HTTP/RPC I/O 密集任务、需要 PostgreSQL 原生跨节点唤醒与自动捕获深层业务 Service 日志的高吞吐场景：
+
+```yaml
+ateng:
+  job:
+    virtual-threads: true           # JDK 21/25 开启虚拟线程执行器（全链路 ReentrantLock + Semaphore 无 Pinning）
+    worker:
+      max-concurrency: 64           # 结合数据库最大连接池合理设定并发背压上限
+      claim-batch-size: 32
+      poll-min-backoff: 100ms
+      poll-max-backoff: 1s
+    wakeup:
+      postgres-listen-enabled: true # 仅 PostgreSQL 直连/Session 池生效；PgBouncer 事务池自动无感降级
+      postgres-channel: ateng_job_wakeup
+    log:
+      mirror-to-slf4j: false        # 高吞吐下可关闭镜像减少容器 stdout 冗余
+      mdc-bridge-enabled: true      # 自动捕获业务 Service 内普通 SLF4J 日志至控制台 SSE 终端
+      batch-size: 200
+      flush-interval: 200ms
+      max-lines-per-execution: 50000
+    metrics:
+      enabled: true                 # 配合 /actuator/prometheus 暴露 9 项 ateng.job.* 指标
+```
+
+---
+
+## 二、全量属性参考（与源码逐字段对齐）
+
+### 1. 通用、存储方言与角色开关（`ateng.job.*`）
+
+三正交角色开关互不隐式耦合，可任意组合为全能嵌入式节点、纯执行节点（Worker）、纯调度节点或纯控制台节点（专题详见 [部署总览与拓扑选型](../deploy/index.md)）。
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -15,9 +224,9 @@
 | `ateng.job.storage.dialect` | `auto` | 数据库方言：`auto`（自动识别，未知库快速失败）、8 套内置名（`postgresql`/`mysql`/`mariadb`/`dm8`/`kingbase`/`oracle`/`h2`/`sqlite`）、`ansi` 或外部 `SqlDialectProvider` SPI 方言名 |
 | `ateng.job.schema.auto-migrate` | `true` | 启动期自动幂等建表；生产无 DDL 权限时设为 `false` 并配合 `scripts/export-ddl.sh` |
 
-> **多数据源宿主绑定**：若宿主容器存在多个 `DataSource` Bean，声明名为 `atengJobDataSource` 的 Bean 可精准指定调度表数据源（优先级高于 `@Primary`）；如需使用 `TransactionalEnqueue`，须保证其与业务 `@Transactional` 共享同一数据源。
+### 2. 调度器与执行器（`scheduler.*` / `worker.*`）
 
-## 2. 调度器与执行器（`scheduler.*` / `worker.*`）
+详见专题 [并发控制、重试超时与自愈](../guide/resilience-and-concurrency.md)。
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -32,13 +241,15 @@
 | `ateng.job.worker.claim-batch-size` | `0`（自动） | 单轮批量认领数量，`0` 时由内核按空闲槽位自适应计算 |
 | `ateng.job.worker.lease-duration` | `60s` | `ExecutionLease` 单次租约有效期 |
 | `ateng.job.worker.heartbeat-interval` | `15s` | 租约续期与协作取消信号拉取间隔（建议 ≤ `lease-duration / 3`） |
-| `ateng.job.worker.timeout-grace-period` | `5s` | 硬超时中断后的宽限等待时长，耗尽后强制终态 `TIMEOUT` |
+| `ateng.job.worker.timeout-grace-period` | `5s` | 硬超时中断后的宽限等待时长，耗尽后强制终态 `FAILED (TIMEOUT)` |
 | `ateng.job.worker.poll-min-backoff` | `200ms` | 空闲退避轮询最小间隔 |
 | `ateng.job.worker.poll-max-backoff` | `2s` | 空闲退避轮询最大间隔 |
 | `ateng.job.worker.shutdown-timeout` | `10s` | 优雅停机等待在途任务排空超时 |
 | `ateng.job.worker.fatal-exceptions` | `[]` | 命中列表的异常类直接短路进入终态 `FAILED`，跳过重试 |
 
-## 3. 控制台、SSE 容量与权限软桥接（`console.*`）
+### 3. 控制台、SSE 容量与权限软桥接（`console.*`）
+
+详见专题 [可视化控制台使用指南](../guide/console-guide.md) · [宿主权限、独立鉴权与多租户](../guide/host-integration.md)。
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -55,21 +266,23 @@
 | `ateng.job.console.auth.spring-security.allow-anonymous` | `false` | 是否允许未认证访问（默认严禁） |
 | `ateng.job.console.auth.spring-security.authority-mappings` | `{}` | 角色到 6 项权限原子的映射表（`*` 表示全部权限） |
 
-## 4. 时钟、唤醒、日志、告警、清理与指标
+### 4. 时钟、唤醒、日志、告警、清理与指标
+
+详见专题 [可观测性、双通道日志与告警 SPI](../guide/observability-and-alerts.md) · [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)。
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `ateng.job.clock.db-synced` | `true` | 是否启用 `DatabaseSyncedClock` 校准多节点时钟偏移 |
 | `ateng.job.clock.refresh-interval` | `1m` | 数据库时间校准周期 |
-| `ateng.job.clock.max-jump-threshold` | `5m` | 异常时间跳变保护阈值（连续 3 次确认） |
+| `ateng.job.clock.max-jump-threshold` | `5m` | 异常时间跳变保护阈值（连续 3 次同窗口确认） |
 | `ateng.job.wakeup.postgres-listen-enabled` | `false` | 是否启用 PostgreSQL 原生 `LISTEN/NOTIFY` 跨节点唤醒 |
-| `ateng.job.wakeup.postgres-channel` | `ateng_job_wakeup` | PostgreSQL 通知频道名称 |
+| `ateng.job.wakeup.postgres-channel` | `ateng_job_wakeup` | PostgreSQL 通知频道名称（强制全小写 `^[a-z_][a-z0-9_]{0,62}$`） |
 | `ateng.job.log.batch-size` | `100` | 结构化日志攒批刷盘行数阈值 |
 | `ateng.job.log.flush-interval` | `250ms` | 结构化日志攒批刷盘时间阈值 |
-| `ateng.job.log.max-lines-per-execution` | `50000` | 单次执行日志软上限（超限自动写入 `SYSTEM` 截断提示） |
+| `ateng.job.log.max-lines-per-execution` | `50000` | 单次执行日志软上限（超限自动写入唯一 `SYSTEM` 截断提示） |
 | `ateng.job.log.tail-poll-interval` | `500ms` | SSE 实时日志尾随数据库轮询间隔 |
-| `ateng.job.log.mirror-to-slf4j` | `true` | 是否将 `ctx.log()` 同步镜像输出至宿主 SLF4J 控制台（带 `[AtengJob]` 前缀，自动规避 MDC 回环） |
-| `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 SLF4J 日志（内置重入与防双打护栏） |
+| `ateng.job.log.mirror-to-slf4j` | `true` | 是否将 `ctx.log()` 同步镜像输出至宿主 SLF4J 控制台（自动规避 MDC 回环） |
+| `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 Service SLF4J 日志（零 `synchronized` 防回环） |
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
 | `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
@@ -78,9 +291,9 @@
 | `ateng.job.retention.offline-node-retention` | `24h` | `OFFLINE` 节点记录保留时长 |
 | `ateng.job.retention.batch-size` | `500` | 单批删除上限 |
 | `ateng.job.retention.batch-pause` | `100ms` | 批间休眠间隔 |
-| `ateng.job.metrics.enabled` | `true` | 类路径含 Micrometer 时自动注册 `ateng.job.*` 指标 |
+| `ateng.job.metrics.enabled` | `true` | 类路径含 Micrometer 时自动注册 9 项 `ateng.job.*` 指标 |
 
-## 5. `@AtengJob` 与 `JobDefinition` 默认策略及列宽护栏
+### 5. `@AtengJob` 与 `JobDefinition` 默认策略及列宽护栏
 
 全链路（注解扫描、Java `JobClient`、控制面 REST API 与前端表单）共享统一默认值（`JobDefinitionDefaults`）与物理表列宽护栏（`JobInputValidator`）：
 
@@ -95,27 +308,57 @@
 | 标识符物理列宽上限 | `id ≤ 36`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`definitionKey ≤ 128`、`handlerName ≤ 128`、`calendarKey ≤ 128`、`updatedBy/triggeredBy/traceParent ≤ 128` | 写库前统一拦截，避免不同数据库截断行为不一致 |
 | 文本与 JSON 载荷上限 | `displayName ≤ 255`、`bizKey ≤ 255`、`description ≤ 1024`、JSON 载荷 `≤ 1048576`（1 MiB 字符） | 超限直接抛出 `JobValidationException`（HTTP `400 INVALID_ARGUMENT`） |
 
-## 6. 独立服务端轻鉴权、多租户与环境变量映射（`ateng.job.server.*`）
+### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
-> 独立服务端 `ateng-job-server` 默认 `worker.enabled=false`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`，并内置完整环境变量绑定：
+独立服务端 `ateng-job-server` 在 `application.yml` 中预置了 **33 项显式环境变量绑定**（默认 `worker.enabled=false`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS`：
 
-| 配置项 | 环境变量 | 默认值 | 说明 |
+| 环境变量 | 映射配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `ateng.job.storage.dialect` | `ATENG_JOB_STORAGE_DIALECT` | `auto` | 数据库方言（`auto` / 8 套内置名 / `ansi` / 自定义 SPI 名） |
-| `ateng.job.schema.auto-migrate` | `ATENG_JOB_SCHEMA_AUTO_MIGRATE` | `true` | 是否自动幂等建表 |
-| `ateng.job.alert.log-enabled` | `ATENG_JOB_ALERT_LOG_ENABLED` | `true` | 告警/恢复事件默认日志留痕 |
-| `ateng.job.console.sse-max-active-streams` | `ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` | `100` | 单节点活跃 SSE 实时日志流上限 |
-| `ateng.job.server.auth.mode` | `ATENG_JOB_SERVER_AUTH_MODE` | `NONE` | 三态轻鉴权：`NONE`（启动告警）、`STATIC_TOKEN`、`TRUSTED_HEADER` |
-| `ateng.job.server.auth.static-token` | `ATENG_JOB_SERVER_STATIC_TOKEN` | `""` | `STATIC_TOKEN` 模式下必填，建议 ≥32 位高熵随机串（缺失快速失败） |
-| `ateng.job.server.auth.static-token-principal-id` | `ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID` | `server-admin` | 静态令牌主体 ID（审计留痕） |
-| `ateng.job.server.auth.static-token-display-name` | `ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME` | `Server Admin` | 静态令牌展示名 |
-| `ateng.job.server.auth.trusted-header.user-header` | `ATENG_JOB_SERVER_TRUSTED_USER_HEADER` | `X-Forwarded-User` | 前置网关透传用户 ID 的请求头 |
-| `ateng.job.server.auth.trusted-header.display-name-header` | `ATENG_JOB_SERVER_TRUSTED_DISPLAY_NAME_HEADER` | `X-Forwarded-User-Name` | 用户显示名请求头 |
-| `ateng.job.server.auth.trusted-header.permissions-header` | `ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER` | `X-Forwarded-Permissions` | 逗号分隔的权限原子请求头（显式空/非法值不回退默认权限） |
-| `ateng.job.server.auth.trusted-header.worker-groups-header` | `ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER` | `X-Forwarded-Worker-Groups` | 允许访问的 `WorkerGroup` 列表请求头 |
-| `ateng.job.server.auth.trusted-header.tenant-header` | `ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER` | `X-Forwarded-Tenant` | 可信租户请求头 |
-| `ateng.job.server.auth.trusted-header.default-permissions` | `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` | `["ateng-job:read"]` | 网关未传权限头时的默认最小只读权限 |
-| `ateng.job.server.auth.trusted-header.shared-secret-header` | `ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER` | `X-Ateng-Job-Proxy-Secret` | 防绕过网关伪造请求头的共享密钥头 |
-| `ateng.job.server.auth.trusted-header.shared-secret` | `ATENG_JOB_SERVER_TRUSTED_SECRET` | `""` | 启用后使用恒定时间比对校验共享密钥 |
-| `ateng.job.server.multi-tenant.enabled` | `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED` | `false` | 独立服务端是否启用多租户切换 |
-| `ateng.job.server.multi-tenant.available-tenants` | `ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS` | `[]` | 可切换的租户标识列表 |
+| `SERVER_PORT` | `server.port` | `8080` | HTTP 监听端口 |
+| `ATENG_JOB_SHUTDOWN_PHASE_TIMEOUT` | `spring.lifecycle.timeout-per-shutdown-phase` | `30s` | Spring 优雅停机阶段超时 |
+| `SPRING_DATASOURCE_URL` | `spring.datasource.url` | `jdbc:h2:mem:ateng_job_server;DB_CLOSE_DELAY=-1` | JDBC 连接串（生产须换外置 RDBMS） |
+| `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | `sa` | 数据库用户名 |
+| `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | `""` | 数据库密码 |
+| `ATENG_JOB_NODE_ID` | `ateng.job.node-id` | 随机生成 | 节点唯一标识（K8s 默认注入 Pod 名） |
+| `ATENG_JOB_WORKER_GROUP` | `ateng.job.worker-group` | `default` | 节点默认工作组 |
+| `ATENG_JOB_VIRTUAL_THREADS` | `ateng.job.virtual-threads` | `false` | JDK 21+ 启用虚拟线程执行器 |
+| `ATENG_JOB_STORAGE_DIALECT` | `ateng.job.storage.dialect` | `auto` | 数据库方言（`auto` / 8 套内置名 / `ansi` / 自定义 SPI 名） |
+| `ATENG_JOB_SCHEMA_AUTO_MIGRATE` | `ateng.job.schema.auto-migrate` | `true` | 是否自动幂等建表 |
+| `ATENG_JOB_ALERT_LOG_ENABLED` | `ateng.job.alert.log-enabled` | `true` | 告警/恢复事件默认日志留痕 |
+| `ATENG_JOB_SCHEDULER_ENABLED` | `ateng.job.scheduler.enabled` | `true` | 周期调度与过期租约巡检开关 |
+| `ATENG_JOB_WORKER_ENABLED` | `ateng.job.worker.enabled` | `false` | 独立服务端本地执行开关（默认关闭） |
+| `ATENG_JOB_WORKER_MAX_CONCURRENCY` | `ateng.job.worker.max-concurrency` | `8` | 启用本地执行时的并发槽位上限 |
+| `ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT` | `ateng.job.worker.shutdown-timeout` | `20s` | 停机等待在途任务排空超时 |
+| `ATENG_JOB_CONSOLE_ENABLED` | `ateng.job.console.enabled` | `true` | 控制台 REST/SSE 与 SPA 开关 |
+| `ATENG_JOB_CONSOLE_BASE_PATH` | `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径 |
+| `ATENG_JOB_CONSOLE_OPENAPI_ENABLED` | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
+| `ATENG_JOB_CONSOLE_FRAME_ANCESTORS` | `ateng.job.console.frame-ancestors` | `'self'` | `CSP frame-ancestors` 白名单（逗号分隔） |
+| `ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` | `ateng.job.console.sse-max-active-streams` | `100` | 单节点活跃 SSE 实时日志流上限 |
+| `ATENG_JOB_SERVER_AUTH_MODE` | `ateng.job.server.auth.mode` | `NONE` | 三态轻鉴权：`NONE`（启动告警）、`STATIC_TOKEN`、`TRUSTED_HEADER` |
+| `ATENG_JOB_SERVER_STATIC_TOKEN` | `ateng.job.server.auth.static-token` | `""` | `STATIC_TOKEN` 模式下必填，建议 ≥32 位高熵随机串 |
+| `ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID` | `ateng.job.server.auth.static-token-principal-id` | `server-admin` | 静态令牌主体 ID（审计留痕） |
+| `ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME` | `ateng.job.server.auth.static-token-display-name` | `Server Admin` | 静态令牌展示名 |
+| `ATENG_JOB_SERVER_TRUSTED_USER_HEADER` | `ateng.job.server.auth.trusted-header.user-header` | `X-Forwarded-User` | 前置网关透传用户 ID 的请求头 |
+| `ATENG_JOB_SERVER_TRUSTED_DISPLAY_NAME_HEADER` | `ateng.job.server.auth.trusted-header.display-name-header` | `X-Forwarded-User-Name` | 用户显示名请求头 |
+| `ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER` | `ateng.job.server.auth.trusted-header.permissions-header` | `X-Forwarded-Permissions` | 逗号分隔的权限原子请求头（显式空/非法值不回退默认权限） |
+| `ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER` | `ateng.job.server.auth.trusted-header.worker-groups-header` | `X-Forwarded-Worker-Groups` | 允许访问的 `WorkerGroup` 列表请求头 |
+| `ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER` | `ateng.job.server.auth.trusted-header.tenant-header` | `X-Forwarded-Tenant` | 可信租户请求头 |
+| `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` | `ateng.job.server.auth.trusted-header.default-permissions` | `["ateng-job:read"]` | 网关未传权限头时的默认最小只读权限（走 Spring Boot Relaxed Binding） |
+| `ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER` | `ateng.job.server.auth.trusted-header.shared-secret-header` | `X-Ateng-Job-Proxy-Secret` | 防绕过网关伪造请求头的共享密钥头 |
+| `ATENG_JOB_SERVER_TRUSTED_SECRET` | `ateng.job.server.auth.trusted-header.shared-secret` | `""` | 启用后使用恒定时间比对校验共享密钥 |
+| `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED` | `ateng.job.server.multi-tenant.enabled` | `false` | 独立服务端是否启用多租户切换 |
+| `ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS` | `ateng.job.server.multi-tenant.available-tenants` | `[]` | 可切换的租户标识列表（逗号分隔） |
+
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 33 项显式绑定外，表中第 1~4 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+
+### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
+
+脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 31 个强类型构造参数与上方 Spring 属性一一对应：
+
+| 分组 | `JobEngineConfig.Builder` 参数及默认值 |
+| :--- | :--- |
+| **节点与角色（5 项）** | `nodeId`（随机 `node-<uuid>`）、`workerGroup`（`default`）、`schedulerEnabled`（`true`）、`workerEnabled`（`true`）、`consoleEnabled`（`false`，纯 Java 默认无控制台） |
+| **调度与巡检（5 项）** | `schedulerScanInterval`（`500ms`）、`schedulerBatchSize`（`100`）、`leaseSweepInterval`（`15s`）、`leaseSweepBatchSize`（`100`）、`workerOfflineThreshold`（`45s`） |
+| **执行器与自愈（10 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`shutdownTimeout`（`10s`）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
+| **历史 Retention（7 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
+| **结构化日志（4 项）** | `logBatchSize`（`100`）、`logFlushInterval`（`250ms`）、`logMaxLinesPerExecution`（`50000`）、`mirrorLogToSlf4j`（`true`） |

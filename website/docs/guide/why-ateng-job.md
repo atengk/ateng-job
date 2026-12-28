@@ -10,7 +10,7 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 | 框架 | 阵营 | 调研基准版本 | 开源协议 / 版本分层 | 核心存储与强制中间件 | 核心表数 | 并发抢占 / 锁机制 | 多库与信创支持 | 嵌入三方后台体验 |
 | :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| **AtengJob** | 嵌入式起步 → 可选云原生中心 | `0.1.0-SNAPSHOT`（M1） | Apache-2.0（全功能单版） | 仅 RDBMS（零重中间件） | **6 张** | `FOR UPDATE SKIP LOCKED` / ANSI CAS | 8 套内置方言（含达梦 DM8、人大金仓）+ `ansi` / SPI 扩展 | 单 Jar SPA + 免登 `iframe` 桥接 + 零表权限委派 |
+| **AtengJob** | 嵌入式起步 → 可选云原生中心 | `0.1.0`（M1） | Apache-2.0（全功能单版） | 仅 RDBMS（零重中间件） | **6 张** | `FOR UPDATE SKIP LOCKED` / ANSI CAS | 8 套内置方言（含达梦 DM8、人大金仓）+ `ansi` / SPI 扩展 | 单 Jar SPA + `@atengk/job-embed` 免登 `iframe` + 零表权限委派 |
 | **Quartz** | Java 嵌入式 | `v2.5.2` | Apache-2.0 | RDBMS | 11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 | 多方言需配 Delegate | 无官方 UI，无历史/实时日志 |
 | **db-scheduler** | Java 嵌入式 | `v17.3.0` | Apache-2.0 | RDBMS | 1 张 | `SKIP LOCKED` / 乐观锁 | 主流库（信创需自定义） | 无官方 UI，不留执行历史与日志 |
 | **JobRunr** | Java 嵌入式 | `v9.1.1` | LGPL-3.0 / 付费 Pro | RDBMS / Mongo / Redis | 4~5 张 | 乐观锁 `version` CAS | 主流库（无官方信创） | OSS 绑定独立 `8000` 端口；SSO 与嵌入仅 Pro 版提供 |

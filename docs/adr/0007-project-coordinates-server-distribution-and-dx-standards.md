@@ -31,6 +31,7 @@ ateng-job/
 │   ├── ateng-job-plugin-log-es/              #   接缝三 (M2+/M3): ES/OpenSearch 全文检索日志插件
 │   └── ateng-job-plugin-event-*/             #   接缝四 (M2/M3): Kafka/RocketMQ/RabbitMQ/Webhook 只读旁路事件插件
 ├── ateng-job-console/                        # [前端工程] pnpm + React 19 + TS + Vite + Tailwind v4 + shadcn/ui
+├── ateng-job-embed-sdk/                      # [前端 SDK] 零依赖免登 iframe 桥接包（@atengk/job-embed，ESM/CJS/d.ts/IIFE 单一真源）
 ├── samples/                                  # [分级示例] quickstart / embedded-cluster / host-integration / distributed-cluster
 ├── deploy/                                   # [生产部署] docker/ (Dockerfile & compose) + helm/ateng-job-server/ + k8s/
 ├── benchmarks/                               # [公开压测] 吞吐、触发延迟与唤醒降压可复现基准套件
@@ -61,7 +62,7 @@ ateng-job/
   2. **Testcontainers 真多库并发/混沌集成测试**（PostgreSQL / MySQL 8 / MariaDB 并发抢占、宕机 Failover 与同事务回滚验证）；
   3. **Playwright E2E 全链路浏览器测试**（覆盖非根 `context-path`、免登 `iframe` 握手与暗黑主题同步、50,000 行 SSE 虚拟日志压测）；
   4. **国产信创库本地验证剧本**（`scripts/verify-xinchuang.sh` 供本地 Docker 验证达梦 DM8 / 人大金仓 / Oracle），辅以 `benchmarks/` 可复现性能压测套件。
-- **统合自动发版与提效脚本**：打 Tag 后单次构建测试并行发布 **GitHub Release（Fat Jar + Checksums）+ Maven Central（Sonatype Central Portal + GPG）+ GHCR 多架构 Docker 镜像 + Helm Chart OCI**；`scripts/` 除 `commit.sh` / `release.sh` 外，配套 `dev-stack.sh`（前后端并行热更新）、`export-ddl.sh`（导出全方言 DDL 供 DBA 审阅）与 `verify-xinchuang.sh`。
+- **统合自动发版与提效脚本**：打 Tag 后单次构建测试并行发布 **GitHub Release（Fat Jar + Checksums）+ Maven Central（Sonatype Central Portal + GPG）+ npm（`@atengk/job-embed`，预发版走 `--tag next`）+ GHCR/阿里云 ACR 多架构 Docker 镜像 + Helm Chart OCI**；`scripts/` 除 `commit.sh` / `release.sh` 外，配套 `dev-stack.sh`（前后端并行热更新）、`export-ddl.sh`（导出全方言 DDL 供 DBA 审阅）与 `verify-xinchuang.sh`。
 
 ## Considered Options
 

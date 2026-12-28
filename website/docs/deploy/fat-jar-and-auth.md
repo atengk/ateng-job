@@ -28,10 +28,10 @@ ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
 ATENG_JOB_NODE_ID="job-server-01" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers -jar ateng-job-server/target/ateng-job-server-0.1.0-SNAPSHOT.jar
+java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
 ```
 
-> 默认内置的 H2 内存库仅用于本地快速评估；若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。
+> 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全部 33 项显式服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
 
 ## 3. 无表三态轻鉴权模式
 
@@ -51,6 +51,12 @@ java -Dloader.path=./drivers -jar ateng-job-server/target/ateng-job-server-0.1.0
 2. React 19 控制台自动识别当前为独立访问（非 `?embed=1` 嵌入态），展示专用**「访问令牌解锁」**表单，而非空白报错页；
 3. 管理员输入 Bearer 令牌并点击解锁后，令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage`、不写入 Cookie、不透传 URL Query）；如希望刷新当前标签页不重复输入，可显式勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
 4. 顶部栏同步提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 凭证并回到锁定页；若令牌轮换失效，控制面返回 `401` 后自动回落至解锁页提示重新输入。
+
+<DocShot
+  src="/images/screenshots/standalone-token-unlock.png"
+  alt="独立部署 STATIC_TOKEN 401 访问令牌解锁页"
+  caption="图 1：独立服务端开启 STATIC_TOKEN 后，浏览器首次访问自动展示的 401 访问令牌解锁页"
+/>
 
 ## 4. 生产推荐：Nginx + OAuth2 Proxy `TRUSTED_HEADER` 完整配置范例
 
@@ -72,7 +78,7 @@ ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER="X-Forwarded-Worker-Groups" \
 ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER="X-Forwarded-Tenant" \
 ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
-java -Dloader.path=./drivers -jar ateng-job-server-0.1.0-SNAPSHOT.jar
+java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
 ```
 
 ### 步骤 B：Nginx + `oauth2-proxy` 反向代理配置（含 SSE 长连接保障）
@@ -169,6 +175,6 @@ curl -s \
 ```
 
 预期形态：
-- `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`）；
+- `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`；其中 `AtengJobEngineHealthIndicator` 暴露 `nodeId`、`workerGroup`、`roles`、`activeExecutions`、`maxConcurrency`、`authMode` 6 项明细，引擎停机或未就绪时返回 `OUT_OF_SERVICE`）；
 - 未认证或共享密钥不匹配返回 `401 application/problem+json`（`code: "UNAUTHORIZED"`）；
 - 认证通过返回 `200`，JSON 中准确包含当前主体 `principal.id`、`principal.permissions`、`principal.allowedWorkerGroups`、`tenantScope.current` 与 `authMode`（`server-static-token` 或 `server-trusted-header`）。

@@ -1,68 +1,35 @@
-# `@AtengJob`、动态管控与同事务入队
+# 动态管控与同事务延迟（`JobClient` & `TransactionalEnqueue`）
 
-> **场景痛点**：业务系统既需要用强类型注解零样板声明静态任务，又经常需要在运行期通过 Java 代码动态创建/修改/启停按商家或规则定制的定时任务；同时还要避免业务写库与延迟任务双写不一致、慢任务重入打爆下游以及容器重建导致日志丢失。
+> **场景痛点**：多商户结算、客户自定义定时报表无法在编译期写死 `@AtengJob` 的 Cron 表达式；订单超时关单、异步补偿又必须和业务落库共享同一个数据库事务，杜绝“订单回滚但延迟任务照跑”或重复点击导致重复入队。
 
-## 1. 强类型 DTO 与自动 JSON Schema 动态表单
+AtengJob 将完整的编程式动态定义管控与同事务一次性/延迟入队能力统一下沉至纯 Java 内核门面 **`JobClient`**（Spring Boot 宿主直接注入 `JobClient` Bean；纯 Java 宿主经 `engine.client()` 获取），与控制面 HTTP REST API 共享完全一致的校验规则、乐观锁与 DB-Wins 语义。
 
-只需在 `@AtengJob` 方法签名中声明 Java `record` DTO 并标注 Jakarta Validation / Jackson 描述注解，适配层就会通过 `victools` 4.x 自动推导并持久化 **JSON Schema Draft 2020-12**，控制台自动渲染强类型动态表单：
+## 1. `JobClient` 全量 22 个方法分类速查
 
-```java
-public record OrderTimeoutParam(
-    @JsonPropertyDescription("业务订单号") @NotBlank String orderId,
-    @JsonPropertyDescription("超时关单原因") String reason,
-    @JsonPropertyDescription("是否通知用户") boolean notifyCustomer
-) {}
+| 能力域 | 方法签名 | 行为与语义说明 |
+| :--- | :--- | :--- |
+| **动态定义管理** | `createDefinition(CreateJobDefinitionRequest)` | 动态新建受管 `JobDefinition`（来源默认 `DefinitionSource.API`），重复键抛 `DEFINITION_ALREADY_EXISTS` |
+| | `updateDefinition(UpdateJobDefinitionRequest)` | 基于乐观锁 `expectedVersion` 精准更新，版本过期抛 `JobConflictException`（`VERSION_CONFLICT`） |
+| | `saveOrUpdateDefinition(CreateJobDefinitionRequest)` | 幂等 Upsert：不存在时新建，已存在时基于最新版本更新受管配置 |
+| | `enableDefinition([tenantId,] key[, updatedBy])` | 启用定义并立即重算 `next_fire_at`（支持 1/2/3 参重载） |
+| | `disableDefinition([tenantId,] key[, updatedBy])` | 停用定义并清空 `next_fire_at`（支持 1/2/3 参重载） |
+| | `deleteDefinition([tenantId,] key)` | 原子删除无活跃 `PENDING`/`RUNNING` 实例的定义；存在活跃执行抛 `ACTIVE_EXECUTIONS_EXIST` |
+| | `findDefinition([tenantId,] key)` / `listDefinitions(tenantId)` / `listAllDefinitions()` | 按租户或全库查询持久化定义快照 |
+| | `previewCron(expr, zoneId, count[, fromMs])` | 预演 6 位 Cron 未来 `1..50` 次触发时刻（支持 `ZoneId` 或字符串时区重载） |
+| **触发与重跑** | `triggerDefinition(TriggerJobRequest)` / `(key[, params])` | 立即或延迟手动触发一次，支持覆写参数与 `bizKey` |
+| | `rerunExecution(RerunJobRequest)` / `(executionId)` | 不可变人工重跑：永不修改原记录，派生全新 `executionId`（`TriggerSource.RERUN`） |
+| **同事务延迟与取消** | `enqueue(EnqueueRequest)` | 投递一次性/延迟 `JobExecution`（自动复用当前事务连接并在 `afterCommit` 触发唤醒） |
+| | `cancelByBizKey([tenantId,] definitionKey, bizKey)` | 按活跃业务幂等键原子取消：`PENDING` 删热表置 `CANCELLED`，`RUNNING` 双表置位 `cancel_requested=1` |
+| | `cancelById(executionId)` | 按执行实例 ID 原子取消活跃任务 |
+| **执行、日志与节点观测** | `findExecution(executionId)` / `isExecutionActive(executionId)` | 查询冷表执行快照 / 判断是否仍驻留活跃热表 |
+| | `findExecutionsByDefinition(tenantId, definitionKey, limit)` | 按定义查询执行历史（按 `created_at ASC, id ASC` 返回） |
+| | `queryLogs(executionId, attempt, afterSeq, limit)` | 按 `(attempt, seq)` 游标分页读取结构化执行日志 |
+| | `tailLogs(executionId, lastAttempt, lastSeq, listener)` | 编程式实时尾随订阅执行日志，返回可取消订阅句柄 `AutoCloseable` |
+| | `findWorkerNode(nodeId)` / `listWorkerNodes()` | 查询集群内已心跳登记的 `WorkerNode` 快照 |
 
-@Component
-public class OrderTimeoutJob {
+## 2. 实战：多商户动态管理定时任务
 
-    @AtengJob(
-        name = "quickstart-order-timeout",
-        displayName = "订单超时自动关单",
-        description = "接收同事务延迟入队的关单任务",
-        // workerGroup 留空时自动继承 ateng.job.worker-group（默认 default）
-        // overlappingPolicy 默认 SKIP，retryBackoffMs 默认 5000ms
-        maxRetries = 1
-    )
-    public JobResult closeOrder(JobContext ctx, OrderTimeoutParam param) {
-        ctx.log().info("开始处理超时订单: orderId={}, notify={}", param.orderId(), param.notifyCustomer());
-        return JobResult.ok("closed:" + param.orderId());
-    }
-}
-```
-
-<DocShot
-  src="/images/screenshots/definition-schema-trigger.png"
-  alt="DTO JSON Schema 动态表单触发弹窗"
-  caption="图 1：手动触发弹窗——根据 OrderTimeoutParam 自动生成的 JSON Schema 动态表单，支持表单 / 原始 JSON 双向切换"
-/>
-
-## 2. 纯 Java 6 位 Cron 解析与显式时区预演
-
-内核内置零依赖 6 位 Cron 解析器（`秒 分 时 日 月 周`，支持 `@daily` / `@hourly` 等宏及周日 `0`/`7` 等价），始终显式传入时区（如 `Asia/Shanghai`），避免跨容器夏令时或默认 UTC 偏移陷阱：
-
-```java
-CronExpression cron = CronExpression.parse("0 0 9 * * MON-FRI");
-List<Instant> nextFive = cron.preview(
-    Instant.parse("2026-12-25T00:00:00Z"),
-    ZoneId.of("Asia/Shanghai"),
-    5
-);
-```
-
-在控制台新建/编辑任务定义时，也可实时预演未来 5 次触发时刻：
-
-<DocShot
-  src="/images/screenshots/definition-cron-preview.png"
-  alt="6 位 Cron 时区预演面板"
-  caption="图 2：定义抽屉——输入 6 位 Cron 与 IANA 时区即可实时预览未来 5 次精确触发时间"
-/>
-
-## 3. Java `JobClient` 编程动态管理定时任务
-
-> **场景痛点**：多商户结算、动态报表定时导出、租户自定义巡检等业务场景无法在编译期写死 `@AtengJob` 的 Cron 表达式，开发者需要在业务代码中以强类型 API 动态新建、乐观锁更新、启停、删除、手动触发与重跑 `JobDefinition`，而不想绕过内核直接拼装 HTTP 请求或手写 SQL。
-
-AtengJob 将全套动态定义管理能力下沉至纯 Java 内核门面 `JobClient`（Spring Boot 宿主直接注入 `JobClient` Bean；纯 Java 宿主通过 `engine.client()` 获取），与 HTTP 控制面共享完全一致的校验规则、乐观锁与 DB-Wins 语义。通过代码动态创建的定义默认标记 `source = DefinitionSource.API`（区别于注解扫描的 `CODE` 与控制台建档的 `CONSOLE`）。
+先用 `@AtengJob(enabled = false)` 注册可复用的处理器逻辑，再在业务 Service 中按商户配置动态增删改启停受管 `JobDefinition`：
 
 ```java
 import io.github.atengk.job.core.client.JobClient;
@@ -86,30 +53,33 @@ public class MerchantScheduleService {
         this.jobClient = jobClient;
     }
 
-    public JobDefinition registerMerchantSettlement(String merchantId, String cronExpr) {
-        // 1. 预演未来 5 次触发时间并前置校验 6 位 Cron 与 IANA 时区
+    public JobDefinition upsertMerchantSettlement(String merchantId, String cronExpr) {
+        // 1. 预演未来 5 次触发时间，前置拦截非法 6 位 Cron 与时区
         CronPreviewResult preview = jobClient.previewCron(cronExpr, ZoneId.of("Asia/Shanghai"), 5);
+        if (preview.nextTimes().isEmpty()) {
+            throw new IllegalArgumentException("Cron 表达式在未来无有效触发时刻");
+        }
 
-        // 2. 动态新建受管 JobDefinition（幂等场景可直接调用 saveOrUpdateDefinition）
-        CreateJobDefinitionRequest createReq = CreateJobDefinitionRequest
+        // 2. 幂等新建或更新受管 JobDefinition（首次新建可改用 createDefinition）
+        CreateJobDefinitionRequest req = CreateJobDefinitionRequest
                 .builder("merchant-settle-" + merchantId, "merchant-settlement-handler")
                 .tenantId("tenant-retail")
                 .workerGroup("billing")
                 .displayName("商户日终结算 - " + merchantId)
                 .cron(cronExpr, ZoneId.of("Asia/Shanghai"))
                 .defaultParams("{\"merchantId\":\"" + merchantId + "\"}")
-                .overlappingPolicy(OverlappingPolicy.SKIP) // 缺省即为 SKIP
-                .retryBackoffMs(5_000L)                    // 缺省即为 5000ms
+                .overlappingPolicy(OverlappingPolicy.SKIP)
+                .retryBackoffMs(5_000L)
                 .updatedBy("merchant-service")
                 .build();
-        return jobClient.createDefinition(createReq);
+        return jobClient.saveOrUpdateDefinition(req);
     }
 
     public JobDefinition rescheduleWithOptimisticLock(String merchantId, String newCron) {
         String key = "merchant-settle-" + merchantId;
         JobDefinition current = jobClient.findDefinition("tenant-retail", key).orElseThrow();
 
-        // 3. 基于乐观锁 expectedVersion 精准更新（并发冲突抛出 JobConflictException: VERSION_CONFLICT）
+        // 3. 乐观锁精准更新：并发修改冲突抛出 JobConflictException (VERSION_CONFLICT)
         return jobClient.updateDefinition(
                 UpdateJobDefinitionRequest.builder(key, current.version())
                         .tenantId("tenant-retail")
@@ -119,7 +89,7 @@ public class MerchantScheduleService {
         );
     }
 
-    public JobExecution triggerAndRerunDemo(String key) {
+    public JobExecution triggerAndRerun(String key) {
         // 4. 动态停用 / 启用（启用立即重算 next_fire_at，停用清空 next_fire_at）
         jobClient.disableDefinition("tenant-retail", key, "merchant-service");
         jobClient.enableDefinition("tenant-retail", key, "merchant-service");
@@ -148,32 +118,44 @@ public class MerchantScheduleService {
 }
 ```
 
-### 预期落库形态与前置护栏
+### 落库形态与前置列宽护栏
 
-- **落库来源追踪**：`ateng_job_definition.source` 记录为 `API`，`version` 初始为 `1` 且每次 `updateDefinition` / 启停递增；重启应用后严格遵循 **DB-Wins**，不会被代码注解覆盖；
-- **列宽与 JSON 前置校验**：所有输入字段在写库前经过 `JobInputValidator` 校验（如 `definitionKey ≤ 128`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`bizKey ≤ 255`、JSON 载荷 `≤ 1 MiB`），违规直接抛出 `JobValidationException`（HTTP 控制面映射为 RFC 9457 `400`），避免依赖不同数据库方言抛出不一致的截断错误；
-- **REST 远程管控等价性**：若外部非 Java 系统需要通过 HTTP 管理定时任务，控制面完整提供 `POST/PUT/DELETE /definitions`、`batch-enable` / `batch-disable`、`cancel-by-biz-key` 等 24 个 OpenAPI 3.1.0 端点（详见 [OpenAPI 3.1.0 参考](../api/index.md)）。
+- **来源与版本追踪**：通过 `JobClient` 创建的定义落库 `ateng_job_definition.source = 'API'`（区别于注解扫描的 `CODE` 与控制台建档的 `CONSOLE`），`version` 初始为 `1` 且每次更新/启停自增；应用重启后严格遵循 **DB-Wins**；
+- **写库前统一校验**：所有字符串与 JSON 载荷在写库前均经过 `JobInputValidator` 校验（如 `definitionKey ≤ 128`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`bizKey ≤ 255`、JSON 载荷 `≤ 1 MiB`），超限直接抛出 `JobValidationException`（HTTP 控制面映射为 `400 INVALID_ARGUMENT`）；
+- **非 Java 远程管控等价性**：外部系统可通过控制面 `POST/PUT/DELETE /definitions`、`batch-enable` / `batch-disable`、`cancel-by-biz-key` 等 24 个 OpenAPI 3.1.0 端点执行等价管控（详见 [OpenAPI 3.1.0 参考](../api/index.md)）。
 
-## 4. `TransactionalEnqueue` 同事务延迟入队与活跃态 `bizKey`
+## 3. `TransactionalEnqueue` 同事务延迟入队与活跃态 `bizKey`
 
-> **场景痛点**：订单创建事务如果与异步投递延迟消息分离，网络闪断会导致“有订单无超时关单”或“订单回滚但任务仍触发”；并发重复点击还会导致重复入队。
-
-在 Spring `@Transactional` Service 内直接注入 `JobClient` 并调用 `enqueue(...)` 即可共享当前数据库连接与事务上下文：
+在 Spring `@Transactional` 业务方法中注入 `JobClient` 并调用 `enqueue(...)`，底层通过 `SpringDataSourceConnectionProvider` 自动复用当前业务事务的 JDBC 连接与事务同步器（纯 Java 应用请改用 `ThreadBoundConnectionProvider`，详见 [纯 Java 零 Spring 嵌入](./pure-java.md)）：
 
 ```java
 @Transactional
 public String createOrderWithTimeout(String orderId, int delaySeconds) {
+    // 1. 业务落库
     orderRepository.insertPendingOrder(orderId);
+
+    // 2. 同事务投递延迟关单任务（订单回滚时任务也一并回滚，绝无幽灵任务）
     return jobClient.enqueue(
         EnqueueRequest.builder("quickstart-order-timeout")
-            .delay(Duration.ofSeconds(delaySeconds))
-            .bizKey("order-" + orderId)
+            .tenantId("default")                           // 可选，默认 default
+            .delay(Duration.ofSeconds(delaySeconds))       // 也支持 immediate() 或 scheduledAt(Instant/epochMs)
+            .bizKey("order-" + orderId)                    // 活跃态业务幂等键
             .params(new OrderTimeoutParam(orderId, "timeout-close", true))
             .conflictPolicy(BizKeyConflictPolicy.IGNORE_EXISTING) // 或 RESCHEDULE_IF_PENDING
+            .triggeredBy("order-service")
             .build()
     );
 }
+
+@Transactional
+public CancelResult onOrderPaid(String orderId) {
+    orderRepository.markPaid(orderId);
+    // 3. 支付成功后同事务原子撤销待执行的超时关单任务
+    return jobClient.cancelByBizKey("quickstart-order-timeout", "order-" + orderId);
+}
 ```
+
+> `EnqueueRequest` 除 `delay(...)` 外，还提供 `EnqueueRequest.immediate(defKey, params)`、`EnqueueRequest.oneShot(...)`、`scheduledAt(Instant | long)`、`triggerSource(...)`、`triggeredBy(...)` 及显式 `traceParent(...)` 构建选项。
 
 ### 同事务提交、`Savepoint` 冲突恢复与提交后唤醒时序
 
@@ -198,44 +180,15 @@ sequenceDiagram
     end
 ```
 
-### 活跃态 `bizKey` 行为契约
+### 活跃态 `bizKey` 四条铁律
 
-- **`IGNORE_EXISTING`**：命中活跃 `PENDING` / `RUNNING` 记录时安全返回原 `executionId`，绝不污染外层事务；
-- **`RESCHEDULE_IF_PENDING`**：目标为 `PENDING` 时同步更新热冷两表计划时刻与入参快照；若已 `RUNNING` 则抛出 `ExecutionAlreadyRunningException`（控制面返回 `409 EXECUTION_ALREADY_RUNNING`）；
-- **原子取消**：`client.cancelByBizKey(defKey, bizKey)`（或控制面 `POST /executions/cancel-by-biz-key`）对 `PENDING` 立即删热表置 `CANCELLED`，对 `RUNNING` 双表置位 `cancel_requested = 1`；
-- **终态可重入**：任务进入终态后热表记录已删除，同一 `bizKey` 可立即重新入队；`biz_key` 为 `NULL` 或全空白时允许多行并发写入。
+1. **`IGNORE_EXISTING`（幂等去重）**：命中同一 `(tenant_id, definition_key, biz_key)` 下的活跃 `PENDING` / `RUNNING` 实例时，安全返回既有 `executionId`，绝不中止外层业务事务，也不在冷表留下孤儿记录；
+2. **`RESCHEDULE_IF_PENDING`（安全改期）**：目标仍为 `PENDING` 时，同事务同步更新热冷两表的 `scheduled_at` 与 `params_snapshot`；若任务已进入 `RUNNING`，立即抛出 `ExecutionAlreadyRunningException`（HTTP 返回 `409 EXECUTION_ALREADY_RUNNING`）；
+3. **原子取消（`cancelByBizKey` / `cancelById`）**：对 `PENDING` 立即删除热表并置冷表 `CANCELLED`；对 `RUNNING` 双表原子置位 `cancel_requested = 1`，随下次租约心跳透传给执行节点触发 `ctx.isCancelled() == true`；
+4. **终态可重入与空键并发**：任务进入终态后热表行已删除，相同 `bizKey` 可立即重新入队；`biz_key` 为 `NULL` 或全空白时，热表单列 `active_biz_key_hash` 置 `NULL`，跨 8 种数据库均允许多行并发写入。
 
-## 5. 并发防重叠、韧性自愈与三阶防风暴告警
+## 下一步
 
-- **`OverlappingPolicy`（默认 `SKIP`）**：`SKIP`（仅在冷表记 `DISCARDED`、不告警，默认防止慢任务重入打爆下游）、`QUEUE`（受 `maxQueueSize` 背压与 `running_count` 原子配额约束）、`CONCURRENT`、`CANCEL_PREVIOUS`（先协作取消前序并等槽位归零）；
-- **重试与 Failover 解耦**：业务异常重试 `maxRetries` 默认 `0`（保护非幂等业务，退避基准 `retryBackoffMs` 默认 `5000ms`，指数退避 ±20% 抖动上限 `1h`）；节点宕机租约过期 `failoverMaxRetries` 默认 `1`（可显式置 `0` 严格至多一次）；
-- **硬超时与协作式取消**：任务体通过 `ctx.isCancelled()` 配合协作中止；硬超时触发中断并在默认 `5s` 宽限期耗尽后强制落盘 `FAILED (error_code = 'TIMEOUT')` 并释放并发槽位；
-- **三阶防风暴告警**：连续失败达到 `alertFailureThreshold` 才发出 `ALERT_TRIGGERED`，冷却窗口内累加 `suppressed_alert_count`（集群持久化精确去重），首次 `SUCCEEDED` 清零并发出 `ALERT_RECOVERED`；Spring Boot 默认开启 `ateng.job.alert.log-enabled=true` 将告警/恢复事件留痕至 SLF4J 日志，并可叠加自定义 `ExecutionEventSink` 推送至飞书/钉钉/企微/Webhook。
-
-## 6. 执行历史检索与原生鉴权 SSE 实时日志
-
-任务日志经 `ctx.log().info/warn/error(...)` 自动按 100 行 / 250ms 攒批写入 `ateng_job_execution_log`（复合主键 `(execution_id, attempt, seq)`，默认单次执行 **50,000 行**软上限截断护栏并写入唯一 `SYSTEM` 截断提示）。同时控制面通过 `ateng.job.console.sse-max-active-streams`（默认 `100`）保护单节点 SSE 并发容量，超限时返回 RFC 9457 `503 SSE_CAPACITY_EXCEEDED`。
-
-```bash
-# 按 Last-Event-ID (<attempt>:<seq>) 断线续传实时追尾 SSE 日志流
-curl -N \
-  -H "Accept: text/event-stream" \
-  -H "Authorization: Bearer YOUR_API_TOKEN" \
-  -H "X-Tenant-Id: default" \
-  -H "Last-Event-ID: 1:2" \
-  "http://localhost:8080/ateng-job/api/v1/executions/EXECUTION_ID/logs/stream"
-```
-
-预期事件流仅含 `log`（携 `id: <attempt>:<seq>`）、`heartbeat`（保活防代理断开，不覆盖断点）与 `end`（终态排空自动收口）三类事件。控制台使用原生 `fetch() + ReadableStream` + `@tanstack/react-virtual` 虚拟滚动渲染：
-
-<DocShot
-  src="/images/screenshots/executions-history.png"
-  alt="执行历史与精确到秒时间窗选择器"
-  caption="图 3：执行历史页——支持精确到秒 DateTimeRangePicker（近 15m/1h/24h/7d 预设）、多态筛选与来源追踪"
-/>
-
-<DocShot
-  src="/images/screenshots/execution-sse-logs.png"
-  alt="执行详情抽屉与原生 SSE 实时日志终端"
-  caption="图 4：执行详情抽屉——切换至「实时日志」页签即可通过原生 fetch() + ReadableStream 消费分级着色、可断点续传的 SSE 结构化日志"
-/>
+- 深入了解 4 态并发防重叠、退避重试、宕机 Failover 与时钟校准 → [并发控制、重试超时与自愈](./resilience-and-concurrency.md)
+- 在可视化控制台操作定义、重跑与消费 50,000 行实时 SSE 日志 → [可视化控制台使用指南](./console-guide.md)
+- 查看 `@AtengJob` 全部 22 项属性与 DTO 动态表单 → [`@AtengJob` 注解与任务模型](./job-annotations.md)

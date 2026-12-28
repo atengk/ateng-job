@@ -22,21 +22,52 @@ kubectl -n ateng-job create secret generic ateng-job-server-secret \
   --from-literal=static-token="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS"
 ```
 
-### 步骤 B：校验并安装 Helm Release
+### 步骤 B：校验并安装 Helm Release（支持本地目录或 GHCR OCI 仓库）
 
 ```bash
-helm lint deploy/helm/ateng-job-server
-
-helm install ateng-job-server deploy/helm/ateng-job-server \
+# 方式 1：直接从 GHCR OCI 仓库安装已发布 Chart（推荐）
+helm install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
+  --version 0.1.0 \
   --namespace ateng-job \
   --set image.repository="ghcr.io/atengk/ateng-job-server" \
-  --set image.tag="0.1.0-SNAPSHOT" \
+  --set image.tag="0.1.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
   --set config.authMode="STATIC_TOKEN" \
   --set secret.existingSecret="ateng-job-server-secret" \
   --set serviceMonitor.enabled=true
+
+# 方式 2：从仓库源码本地校验并安装
+helm lint deploy/helm/ateng-job-server
+helm install ateng-job-server deploy/helm/ateng-job-server \
+  --namespace ateng-job \
+  --set image.tag="0.1.0" \
+  --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
+  --set config.datasourceUsername="YOUR_DB_USER" \
+  --set config.authMode="STATIC_TOKEN" \
+  --set secret.existingSecret="ateng-job-server-secret"
 ```
+
+### Helm `values.yaml` 核心可配置项速查
+
+| 参数路径 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `replicaCount` | `2` | Active-Active 副本数 |
+| `image.repository` / `image.tag` | `ghcr.io/atengk/ateng-job-server` / Chart `appVersion` | 容器镜像仓库与标签（国内可切阿里云 ACR） |
+| `config.datasourceUrl` / `datasourceUsername` | `jdbc:postgresql://postgres:5432/ateng_job` / `ateng_job` | 数据库连接串与用户名 |
+| `config.workerGroup` / `virtualThreads` / `schemaAutoMigrate` | `default` / `"false"` / `"true"` | 工作组、虚拟线程与建表开关（生产建议 `schemaAutoMigrate: "false"`） |
+| `config.schedulerEnabled` / `workerEnabled` / `consoleEnabled` | `"true"` / `"false"` / `"true"` | 三正交角色开关 |
+| `config.consoleBasePath` / `consoleFrameAncestors` | `"/ateng-job"` / `"'self'"` | 控制台挂载路径与 `CSP frame-ancestors` 白名单 |
+| `config.authMode` / `multiTenantEnabled` | `"STATIC_TOKEN"` / `"false"` | 鉴权模式（`STATIC_TOKEN`/`TRUSTED_HEADER`/`NONE`）与多租户开关 |
+| `config.javaOpts` | `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` | JVM 内存与 OOM 退出参数 |
+| `config.extraEnv` | `[]` | 透传任意附加环境变量（如 `ATENG_JOB_STORAGE_DIALECT`、`ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` 等） |
+| `secret.existingSecret` | `""` | 引用外部 Secret（键名：`datasource-password`、`static-token`、`trusted-secret`） |
+| `podDisruptionBudget.enabled` / `minAvailable` | `true` / `1` | 滚动发版与节点维护可用性保护 |
+| `startupProbe` / `livenessProbe` / `readinessProbe` | `/actuator/health/liveness` & `readiness` | 启动、存活与就绪探针（含 `db` + `atengJobEngine`） |
+| `resources.requests` / `limits` | `250m/512Mi` → `1/1Gi` | 容器 CPU 与内存配额 |
+| `ingress.enabled` / `annotations` | `false` / 已预置 `proxy-buffering: "off"` & `proxy-read-timeout: "3600"` | Ingress 暴露与 SSE 防缓冲注解 |
+| `serviceMonitor.enabled` / `path` | `false` / `/actuator/prometheus` | Prometheus Operator 指标抓取配置 |
+| `terminationGracePeriodSeconds` | `45` | Pod 终止宽限期（须大于 Spring 与 Worker 停机超时） |
 
 > 若使用国内镜像源，可将 `image.repository` 切换为 `registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server`。若需配合前置网关开启 `TRUSTED_HEADER`，参见 [Fat Jar 与鉴权安全](./fat-jar-and-auth.md) 中的请求头与共享密钥配置，并在 Secret 中注入键 `trusted-secret`（Chart 模板会自动将其映射为容器环境变量 `ATENG_JOB_SERVER_TRUSTED_SECRET`）。
 

@@ -32,6 +32,23 @@ curl -s -X POST "http://127.0.0.1:18101/cluster/dispatch-batch?count=18&sleepMs=
   caption="图 1：集群节点页——3 个直连 PostgreSQL 16 的嵌入式副本实时展示 ONLINE 心跳、角色掩码与并发槽位"
 />
 
+### 免 Docker Compose 直连外部数据库运行 3 副本（`run-cluster.sh`）
+
+若你本地已有 PostgreSQL、MySQL 8、MariaDB 或达梦 DM8 实例，可直接通过配套脚本 `samples/sample-embedded-cluster/run-cluster.sh` 一键拉起 3 个本地 JVM 嵌入式副本进行均衡认领与强杀测试：
+
+```bash
+# 预览启动参数与 3 个节点端口分配（零外部依赖）
+bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
+
+# 传入外部数据库连接串实跑 3 个 JVM 副本
+SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5432/ateng_job" \
+SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
+SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
+bash samples/sample-embedded-cluster/run-cluster.sh
+```
+
+> 自动化回归测试同样内置真实 3-JVM 进程强杀测试（`EmbeddedClusterFailoverTest`），每次 `./mvnw verify` 都会端到端验证租约过期回收与零重复执行。
+
 ### 强杀宕机 Failover 验证原理
 
 当副本 A 正在执行某条耗时任务时，若直接对其执行 `docker kill -s SIGKILL <container>`：
