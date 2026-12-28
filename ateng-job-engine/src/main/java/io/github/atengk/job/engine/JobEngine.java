@@ -58,6 +58,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -349,7 +350,10 @@ public final class JobEngine implements AutoCloseable {
     public void sendNodeHeartbeatOnce() {
         long nowMs = clock.millis();
         long startedAt = this.startedAtMs > 0L ? this.startedAtMs : nowMs;
-        List<String> handlers = handlerRegistry.handlerNames();
+        // 仅在启用 Worker 角色时按本节点所属 workerGroup 上报真正可认领的处理器，避免纯调度节点或跨组处理器造成假象
+        List<String> handlers = config.workerEnabled()
+                ? handlerRegistry.handlerNamesForGroup(config.workerGroup(), config.workerGroup())
+                : new ArrayList<>();
         Collections.sort(handlers);
         WorkerNodeHeartbeat heartbeat = new WorkerNodeHeartbeat(
                 config.nodeId(),
@@ -518,6 +522,17 @@ public final class JobEngine implements AutoCloseable {
     }
 
     /**
+     * 解析指定 {@link JobHandler} 在当前引擎配置下的最终生效 {@code WorkerGroup}：
+     * 处理器未显式覆写 {@link JobHandler#workerGroup()}（返回空串或 {@code null}）时继承 {@link JobEngineConfig#workerGroup()}。
+     *
+     * @param handler 任务处理器
+     * @return 生效的工作组名称
+     */
+    public String resolveWorkerGroup(JobHandler<?> handler) {
+        return JobHandlerRegistry.resolveWorkerGroup(handler, config.workerGroup());
+    }
+
+    /**
      * 返回当前节点正在执行的活跃任务数（供健康探针与 Micrometer Gauge 读取）。
      *
      * @return 在途执行数
@@ -575,7 +590,8 @@ public final class JobEngine implements AutoCloseable {
             if (filterByGroup && !workerGroup.equals(definition.workerGroup())) {
                 continue;
             }
-            if (handlerRegistry.find(definition.handlerName()).isEmpty()) {
+            Optional<JobHandler<?>> localHandler = handlerRegistry.find(definition.handlerName());
+            if (localHandler.isEmpty() || !definition.workerGroup().equals(resolveWorkerGroup(localHandler.get()))) {
                 unregistered.add(definition);
             }
         }
@@ -705,7 +721,7 @@ public final class JobEngine implements AutoCloseable {
             String name = JobInputValidator.requireNonBlankWithinLength(
                     handler.name(), "handler.name", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
             String workerGroup = JobInputValidator.defaultOrWithinLength(
-                    handler.workerGroup(), io.github.atengk.job.core.model.WorkerGroup.DEFAULT_NAME,
+                    resolveWorkerGroup(handler), config.workerGroup(),
                     "handler.workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
             String displayName = JobInputValidator.defaultOrWithinLength(
                     handler.displayName(), name, "handler.displayName", JobInputValidator.MAX_DISPLAY_NAME_LENGTH);
@@ -992,7 +1008,7 @@ public final class JobEngine implements AutoCloseable {
         Set<String> groups = new LinkedHashSet<>();
         groups.add(config.workerGroup());
         for (JobHandler<?> handler : handlerRegistry.all()) {
-            groups.add(handler.workerGroup());
+            groups.add(resolveWorkerGroup(handler));
         }
         return groups;
     }
@@ -1024,7 +1040,7 @@ public final class JobEngine implements AutoCloseable {
     private int pollOnce() {
         int totalClaimed = 0;
         for (String group : activeWorkerGroups()) {
-            List<String> handlerNames = handlerRegistry.handlerNamesForGroup(group);
+            List<String> handlerNames = handlerRegistry.handlerNamesForGroup(group, config.workerGroup());
             if (handlerNames.isEmpty()) {
                 continue;
             }

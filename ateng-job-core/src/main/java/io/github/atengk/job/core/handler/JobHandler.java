@@ -6,7 +6,6 @@ import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerType;
-import io.github.atengk.job.core.model.WorkerGroup;
 
 import java.lang.reflect.Type;
 
@@ -85,8 +84,14 @@ public interface JobHandler<P> {
         return TenantScope.DEFAULT_ID;
     }
 
+    /**
+     * 声明该处理器归属的 {@code WorkerGroup}；默认返回空字符串（或 {@code null}/空白）表示自动继承所在
+     * {@code JobEngineConfig.workerGroup()}，与 {@code @AtengJob(workerGroup = "")} 保持一致。
+     *
+     * @return 显式工作组名称，或 {@code null}/空白字符串表示继承引擎工作组
+     */
     default String workerGroup() {
-        return WorkerGroup.DEFAULT_NAME;
+        return "";
     }
 
     default TriggerType triggerType() {
