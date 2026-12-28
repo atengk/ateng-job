@@ -80,6 +80,7 @@ jobs:
           filters: |
             code:
               - '!(*.md|docs/**|.gitignore|.editorconfig|LICENSE)'
+              - 'docs/openapi/**'
 
   # ----------------------------------------------------------------------------
   # Job 3: 工程自动化脚本与 Git 钩子语法分析与静态检查 (受控于路径探测)
@@ -208,12 +209,76 @@ jobs:
           bash scripts/verify-xinchuang.sh --target all --dry-run
 
   # ----------------------------------------------------------------------------
+  # Job 5c: 前端控制台、OpenAPI 零漂移、-Pbuild-ui 单 Jar 联编与 Playwright E2E
+  # ----------------------------------------------------------------------------
+  frontend-and-e2e:
+    name: 前端控制台、单 Jar 联编与 Playwright E2E
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.code_changed != 'false'
+    timeout-minutes: 20
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ateng-job-console/package.json
+
+      - name: 安装 Node 22 并启用 pnpm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: ateng-job-console/pnpm-lock.yaml
+
+      - name: 安装 Temurin JDK 21 并启用 Maven 缓存
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: 安装前端依赖并执行白名单、OpenAPI 零漂移、类型检查与 Vitest 单测
+        run: |
+          pnpm --dir ateng-job-console install --frozen-lockfile
+          pnpm --dir ateng-job-console run check:deps
+          pnpm --dir ateng-job-console run check:openapi
+          pnpm --dir ateng-job-console run typecheck
+          pnpm --dir ateng-job-console run test
+
+      - name: 校验 dev-stack.sh dry-run 与 -Pbuild-ui 单 Jar 条件联编
+        run: |
+          chmod +x mvnw scripts/dev-stack.sh
+          bash scripts/dev-stack.sh --dry-run
+          ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true -pl ateng-job-ui,ateng-job-spring-boot-starter -am package -DskipTests
+          jar_listing=$(jar tf ateng-job-ui/target/ateng-job-ui-*.jar)
+          printf '%s\n' "$jar_listing" | grep -F 'META-INF/resources/ateng-job/index.html' >/dev/null
+
+      - name: 安装 Playwright Chromium 并执行接缝 3 E2E（含非根 context-path 刷新）
+        run: |
+          pnpm --dir ateng-job-console exec playwright install --with-deps chromium
+          pnpm --dir ateng-job-console run test:e2e
+
+      - name: 上传 Playwright 失败报告与 trace 诊断包
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-and-results
+          path: |
+            ateng-job-console/playwright-report/
+            ateng-job-console/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # ----------------------------------------------------------------------------
   # Job 6: 质量门禁终审盖戳 (分支保护规则唯一指定强绑门禁)
   # ----------------------------------------------------------------------------
   all-checks-passed:
     name: 质量门禁终审 (All Checks Passed)
     runs-on: ubuntu-latest
-    needs: [detect-changes, validate-pr-title, build-and-test, lint-workflows, java-build-and-test, testcontainers-chaos]
+    needs: [detect-changes, validate-pr-title, build-and-test, lint-workflows, java-build-and-test, testcontainers-chaos, frontend-and-e2e]
     if: always()
     timeout-minutes: 5
 
@@ -226,8 +291,9 @@ jobs:
           LINT_WF_RESULT="${{ needs.lint-workflows.result }}"
           JAVA_RESULT="${{ needs.java-build-and-test.result }}"
           CHAOS_RESULT="${{ needs.testcontainers-chaos.result }}"
+          FRONTEND_RESULT="${{ needs.frontend-and-e2e.result }}"
 
-          echo "任务状态汇总: PR标题=[$TITLE_RESULT], 变更探测=[$DETECT_RESULT], 脚本测试=[$TEST_RESULT], 工作流扫描=[$LINT_WF_RESULT], Java矩阵=[$JAVA_RESULT], 多库混沌=[$CHAOS_RESULT]"
+          echo "任务状态汇总: PR标题=[$TITLE_RESULT], 变更探测=[$DETECT_RESULT], 脚本测试=[$TEST_RESULT], 工作流扫描=[$LINT_WF_RESULT], Java矩阵=[$JAVA_RESULT], 多库混沌=[$CHAOS_RESULT], 前端与E2E=[$FRONTEND_RESULT]"
 
           # 校验是否有任何必要任务失败或被取消
           if [ "$TITLE_RESULT" = "failure" ] || [ "$TITLE_RESULT" = "cancelled" ]; then
@@ -260,6 +326,11 @@ jobs:
             exit 1
           fi
 
+          if [ "$FRONTEND_RESULT" = "failure" ] || [ "$FRONTEND_RESULT" = "cancelled" ]; then
+            echo "::error::前端依赖/OpenAPI 零漂移校验、Vitest 单测、-Pbuild-ui 联编或 Playwright E2E 失败！"
+            exit 1
+          fi
+
           echo "✅ 全部必要质量门禁已全部通过！"
 
       - name: 生成门禁看板摘要报告
@@ -281,6 +352,7 @@ jobs:
               echo "| **工作流规范扫描** | ${{ needs.lint-workflows.result == 'success' && '✅ 通过' || '❌ 失败' }} | actionlint 工作流语法与依赖校验 |"
               echo "| **Java 多代矩阵** | ${{ needs.java-build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | JDK 17/21/25（含虚拟线程）、Enforcer 红线与许可证校验 |"
               echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB Testcontainers + 8 套 DDL 导出 + 信创剧本 dry-run |"
+              echo "| **前端控制台与 E2E** | ${{ needs.frontend-and-e2e.result == 'success' && '✅ 通过' || '❌ 失败' }} | 依赖红线 + OpenAPI 零漂移 + Vitest + \`-Pbuild-ui\` 联编 + Playwright E2E |"
             fi
             echo ""
             echo "> 💡 **分支保护规则建议**：请在 GitHub 仓库设置中将 \`质量门禁终审 (All Checks Passed)\` 设为唯一 Required Status Check。"

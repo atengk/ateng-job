@@ -1,6 +1,8 @@
 package io.github.atengk.job.spring;
 
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
+import io.github.atengk.job.admin.web.AdminConsoleResourceWebMvcConfigurer;
+import io.github.atengk.job.admin.web.AdminConsoleUiController;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
@@ -256,6 +258,8 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).hasSingleBean(AdminDefinitionController.class);
                     assertThat(ctx).hasSingleBean(AdminExecutionController.class);
                     assertThat(ctx).hasSingleBean(ExecutionLogStreamService.class);
+                    assertThat(ctx).hasSingleBean(AdminConsoleUiController.class);
+                    assertThat(ctx).hasSingleBean(AdminConsoleResourceWebMvcConfigurer.class);
                     assertThat(ctx).hasBean("atengJobConsoleSecurityFilterRegistration");
                 });
 
@@ -272,6 +276,8 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).doesNotHaveBean(AdminDefinitionController.class);
                     assertThat(ctx).doesNotHaveBean(AdminExecutionController.class);
                     assertThat(ctx).doesNotHaveBean(ExecutionLogStreamService.class);
+                    assertThat(ctx).doesNotHaveBean(AdminConsoleUiController.class);
+                    assertThat(ctx).doesNotHaveBean(AdminConsoleResourceWebMvcConfigurer.class);
                     assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
                 });
 
@@ -293,6 +299,8 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).doesNotHaveBean(AdminDefinitionController.class);
                     assertThat(ctx).doesNotHaveBean(AdminExecutionController.class);
                     assertThat(ctx).doesNotHaveBean(ExecutionLogStreamService.class);
+                    assertThat(ctx).doesNotHaveBean(AdminConsoleUiController.class);
+                    assertThat(ctx).doesNotHaveBean(AdminConsoleResourceWebMvcConfigurer.class);
                     assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
                 });
     }

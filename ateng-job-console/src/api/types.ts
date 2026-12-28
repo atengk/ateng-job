@@ -1,0 +1,53 @@
+/**
+ * 基于 OpenAPI 3.1.0 自动生成类型派生的业务类型别名与 6 项权限码常量。
+ *
+ * @author Ateng
+ * @since 2026-12-28
+ */
+import type { components } from './openapi.generated';
+
+type Schemas = components['schemas'];
+
+export type BootstrapResponse = Schemas['BootstrapResponse'];
+export type OverviewMetricsResponse = Schemas['OverviewMetricsResponse'];
+export type HandlerSummaryResponse = Schemas['HandlerSummaryResponse'];
+export type JobDefinitionResponse = Schemas['JobDefinitionResponse'];
+export type CreateDefinitionRequest = Schemas['CreateDefinitionRequest'];
+export type UpdateDefinitionRequest = Schemas['UpdateDefinitionRequest'];
+export type TriggerDefinitionRequest = Schemas['TriggerDefinitionRequest'];
+export type DefinitionSchemaResponse = Schemas['DefinitionSchemaResponse'];
+export type CronPreviewRequest = Schemas['CronPreviewRequest'];
+export type CronPreviewResponse = Schemas['CronPreviewResponse'];
+export type JobExecutionResponse = Schemas['JobExecutionResponse'];
+export type WorkerNodeResponse = Schemas['WorkerNodeResponse'];
+export type ProblemDetail = Schemas['ProblemDetail'];
+
+export type TriggerType = NonNullable<JobDefinitionResponse['triggerType']>;
+export type OverlappingPolicy = NonNullable<JobDefinitionResponse['overlappingPolicy']>;
+export type MisfirePolicy = NonNullable<JobDefinitionResponse['misfirePolicy']>;
+export type BizKeyConflictPolicy = NonNullable<TriggerDefinitionRequest['conflictPolicy']>;
+
+export interface PageResult<T> {
+  page: number;
+  size: number;
+  total: number;
+  items: T[];
+}
+
+export const JOB_PERMISSIONS = {
+  READ: 'ateng-job:read',
+  LOG_READ: 'ateng-job:log:read',
+  DEFINITION_WRITE: 'ateng-job:definition:write',
+  EXECUTION_TRIGGER: 'ateng-job:execution:trigger',
+  EXECUTION_CANCEL: 'ateng-job:execution:cancel',
+  TENANT_ADMIN: 'ateng-job:tenant:admin',
+} as const;
+
+export type JobPermissionCode = (typeof JOB_PERMISSIONS)[keyof typeof JOB_PERMISSIONS];
+
+export interface TriggerConfigPayload {
+  cron?: string;
+  zoneId?: string;
+  intervalMs?: number;
+  delayMs?: number;
+}

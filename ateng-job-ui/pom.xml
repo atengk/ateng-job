@@ -15,13 +15,94 @@
   <name>ateng-job UI Static Shell</name>
   <description>单 Jar 内置控制台静态资源壳（默认跳过前端编译，仅 -Pbuild-ui 触发联编）</description>
 
+  <properties>
+    <pnpm.executable>pnpm</pnpm.executable>
+    <ateng.job.ui.skip-install>false</ateng.job.ui.skip-install>
+  </properties>
+
   <profiles>
+    <profile>
+      <id>pnpm-windows</id>
+      <activation>
+        <os>
+          <family>windows</family>
+        </os>
+      </activation>
+      <properties>
+        <pnpm.executable>pnpm.cmd</pnpm.executable>
+      </properties>
+    </profile>
+
     <profile>
       <id>build-ui</id>
       <properties>
         <ateng.job.ui.build>true</ateng.job.ui.build>
       </properties>
-      <!-- 前端工程与构建插件将在控制台切片引入，默认构建保持零 Node 依赖 -->
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <version>3.5.0</version>
+            <executions>
+              <execution>
+                <id>pnpm-install-console</id>
+                <phase>generate-resources</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <skip>${ateng.job.ui.skip-install}</skip>
+                  <executable>${pnpm.executable}</executable>
+                  <workingDirectory>${project.basedir}/../ateng-job-console</workingDirectory>
+                  <arguments>
+                    <argument>install</argument>
+                    <argument>--frozen-lockfile</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+              <execution>
+                <id>pnpm-build-console</id>
+                <phase>generate-resources</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>${pnpm.executable}</executable>
+                  <workingDirectory>${project.basedir}/../ateng-job-console</workingDirectory>
+                  <arguments>
+                    <argument>run</argument>
+                    <argument>build</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>copy-console-dist</id>
+                <phase>process-resources</phase>
+                <goals>
+                  <goal>copy-resources</goal>
+                </goals>
+                <configuration>
+                  <outputDirectory>${project.build.outputDirectory}/META-INF/resources/ateng-job</outputDirectory>
+                  <resources>
+                    <resource>
+                      <directory>${project.basedir}/../ateng-job-console/dist</directory>
+                      <filtering>false</filtering>
+                    </resource>
+                  </resources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
   </profiles>
 </project>

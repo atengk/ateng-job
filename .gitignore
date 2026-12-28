@@ -61,6 +61,7 @@ dist/
 .nuxt/
 .cache/
 .turbo/
+*.tsbuildinfo
 
 # ==============================================================================
 # Java / Maven / Gradle
@@ -117,5 +118,7 @@ htmlcov/
 .ruff_cache/
 .mypy_cache/
 .eslintcache
+playwright-report/
+test-results/
 
 

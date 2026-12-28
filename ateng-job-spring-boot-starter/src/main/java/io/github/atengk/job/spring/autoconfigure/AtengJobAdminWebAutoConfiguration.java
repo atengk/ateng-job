@@ -9,6 +9,8 @@ import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
+import io.github.atengk.job.admin.web.AdminConsoleResourceWebMvcConfigurer;
+import io.github.atengk.job.admin.web.AdminConsoleUiController;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExceptionHandler;
 import io.github.atengk.job.admin.web.AdminExecutionController;
@@ -139,6 +141,19 @@ public class AtengJobAdminWebAutoConfiguration {
             AdminContextResolver contextResolver,
             ExecutionLogStreamService logStreamService) {
         return new AdminExecutionController(service, contextResolver, logStreamService);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminConsoleUiController atengJobAdminConsoleUiController(AtengJobConsoleRoleMarker roleMarker) {
+        return new AdminConsoleUiController(roleMarker.basePath());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminConsoleResourceWebMvcConfigurer atengJobAdminConsoleResourceWebMvcConfigurer(
+            AtengJobConsoleRoleMarker roleMarker) {
+        return new AdminConsoleResourceWebMvcConfigurer(roleMarker.basePath());
     }
 
     @Bean
