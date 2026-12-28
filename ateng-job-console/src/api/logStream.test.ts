@@ -5,7 +5,12 @@
  * @since 2026-12-28
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setMemoryAccessToken, setRuntimeApiPrefix, setTenantOverride } from './client';
+import {
+  setAuthRefreshHandler,
+  setMemoryAccessToken,
+  setRuntimeApiPrefix,
+  setTenantOverride,
+} from './client';
 import {
   LogRingBuffer,
   SseFrameParser,
@@ -29,6 +34,7 @@ const enc = new TextEncoder();
 
 afterEach(() => {
   setMemoryAccessToken(null);
+  setAuthRefreshHandler(null);
   setTenantOverride(null);
   setRuntimeApiPrefix(null);
 });
@@ -218,5 +224,49 @@ describe('streamExecutionLogs', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('SSE 遇 401 自动触发单次静默续期并携新 Token 与 Last-Event-ID 断点重连', async () => {
+    setRuntimeApiPrefix('/biz-app/ops-job/api/v1');
+    setMemoryAccessToken('expired-sse-tok');
+    const refreshSpy = vi.fn(async () => 'fresh-sse-tok');
+    setAuthRefreshHandler(refreshSpy);
+
+    const seenHeaders: Headers[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      seenHeaders.push(headers);
+      if (headers.get('Authorization') === 'Bearer expired-sse-tok') {
+        return new Response(JSON.stringify({ code: 'UNAUTHORIZED', detail: 'expired' }), {
+          status: 401,
+          headers: { 'content-type': 'application/problem+json' },
+        });
+      }
+      return new Response(
+        makeStream([
+          enc.encode(
+            'id: 1:5\nevent: log\ndata: {"attempt":1,"seq":5,"ts":500,"level":"INFO","message":"after-refresh"}\n\n' +
+              'event: end\ndata: {"executionId":"exec-401","status":"SUCCEEDED","lastAttempt":1,"lastSeq":5}\n\n',
+          ),
+        ]),
+        { status: 200, headers: { 'content-type': 'text/event-stream;charset=UTF-8' } },
+      );
+    });
+
+    const received: string[] = [];
+    await streamExecutionLogs({
+      executionId: 'exec-401',
+      initialLastEventId: '1:4',
+      signal: new AbortController().signal,
+      fetchImpl: fetchMock,
+      retryDelayMs: () => 1,
+      onLog: (entry) => received.push(entry.message ?? ''),
+    });
+
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(seenHeaders[1].get('Authorization')).toBe('Bearer fresh-sse-tok');
+    expect(seenHeaders[1].get('Last-Event-ID')).toBe('1:4');
+    expect(received).toEqual(['after-refresh']);
   });
 });

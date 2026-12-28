@@ -1,0 +1,50 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: sample-host-integration
+  datasource:
+    url: jdbc:h2:mem:ateng_job_host_sample;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+sample:
+  host:
+    # 支持 spring-security（默认零代码软桥接）或 sa-token（配合 --spring.profiles.active=sa-token）
+    auth-mode: spring-security
+
+ateng:
+  job:
+    node-id: host-integration-node-1
+    worker-group: orders
+    schema:
+      auto-migrate: true
+    scheduler:
+      enabled: false
+    worker:
+      enabled: true
+      poll-min-backoff: 100ms
+      poll-max-backoff: 500ms
+    retention:
+      enabled: false
+    console:
+      enabled: true
+      base-path: /ateng-job
+      # 精确白名单授权嵌入起源（严禁使用 * 或 null）
+      frame-ancestors:
+        - "'self'"
+      auth:
+        spring-security:
+          enabled: true
+          worker-group-authority-prefix: "ateng-job:group:"
+          authority-mappings:
+            ROLE_JOB_ADMIN:
+              - "*"
+            ROLE_JOB_OPS:
+              - ateng-job:read
+              - ateng-job:execution:trigger
+              - ateng-job:execution:cancel
+            ROLE_JOB_VIEWER:
+              - ateng-job:read

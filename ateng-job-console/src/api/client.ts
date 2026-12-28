@@ -30,12 +30,78 @@ import type {
 
 // ===== 内存态会话上下文（严禁写入 localStorage / sessionStorage / Cookie） =====
 
+export type AuthRefreshReason = 'expiring' | 'unauthorized';
+export type AuthRefreshHandler = (reason: AuthRefreshReason) => Promise<string | null>;
+
 let memoryAccessToken: string | null = null;
+let memoryTokenExpiresAt: number | null = null;
 let memoryTenantOverride: string | null = null;
 let runtimeApiPrefix: string | null = null;
+let authRefreshHandler: AuthRefreshHandler | null = null;
+let inFlightRefreshPromise: Promise<string | null> | null = null;
 
-export function setMemoryAccessToken(token: string | null): void {
-  memoryAccessToken = token && token.trim().length > 0 ? token.trim() : null;
+export function setMemoryAccessToken(token: string | null, expiresAt?: number | null): void {
+  const normalized = token && token.trim().length > 0 ? token.trim() : null;
+  memoryAccessToken = normalized;
+  if (!normalized) {
+    memoryTokenExpiresAt = null;
+    return;
+  }
+  if (expiresAt === undefined) {
+    memoryTokenExpiresAt = null;
+    return;
+  }
+  memoryTokenExpiresAt =
+    typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > 0
+      ? Math.floor(expiresAt)
+      : null;
+}
+
+export function getMemoryTokenExpiresAt(): number | null {
+  return memoryTokenExpiresAt;
+}
+
+export function setAuthRefreshHandler(handler: AuthRefreshHandler | null): void {
+  authRefreshHandler = handler;
+  if (!handler) {
+    inFlightRefreshPromise = null;
+  }
+}
+
+/**
+ * 单飞合并触发宿主静默续期回调（并发 401 仅发出一次 AUTH_REFRESH_REQUEST）。
+ */
+export async function refreshAccessTokenSingleFlight(reason: AuthRefreshReason): Promise<string | null> {
+  if (!authRefreshHandler) {
+    return null;
+  }
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
+  }
+  const activeHandler = authRefreshHandler;
+  let currentPromise: Promise<string | null> | null = null;
+  currentPromise = (async () => {
+    try {
+      const nextToken = await activeHandler(reason);
+      if (nextToken && nextToken.trim().length > 0) {
+        const trimmed = nextToken.trim();
+        // 若回调内已同步更新 token 与 expiresAt，避免将新 expiresAt 清空
+        if (memoryAccessToken !== trimmed) {
+          setMemoryAccessToken(trimmed);
+        }
+        return trimmed;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (inFlightRefreshPromise === currentPromise) {
+        inFlightRefreshPromise = null;
+      }
+    }
+  })();
+  inFlightRefreshPromise = currentPromise;
+  return currentPromise;
 }
 
 export function setTenantOverride(tenantId: string | null): void {
@@ -183,19 +249,42 @@ export async function parseErrorResponse(response: Response): Promise<AdminApiEr
   );
 }
 
+async function fetchWithSingleAuthRetry(
+  url: string,
+  init: RequestInit,
+  options: AuthHeaderOptions,
+  extraHeaders?: HeadersInit,
+): Promise<Response> {
+  const buildHeaders = () => {
+    const headers = createAuthHeaders(options);
+    if (extraHeaders) {
+      new Headers(extraHeaders).forEach((value, key) => headers.set(key, value));
+    }
+    return headers;
+  };
+
+  let response = await fetch(url, {
+    ...init,
+    headers: buildHeaders(),
+    credentials: 'same-origin',
+  });
+  if (response.status === 401 && authRefreshHandler) {
+    const refreshed = await refreshAccessTokenSingleFlight('unauthorized');
+    if (refreshed) {
+      response = await fetch(url, {
+        ...init,
+        headers: buildHeaders(),
+        credentials: 'same-origin',
+      });
+    }
+  }
+  return response;
+}
+
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const url = resolveApiUrl(path);
   const hasJsonBody = typeof init.body === 'string' && init.body.length > 0;
-  const headers = createAuthHeaders({ hasJsonBody });
-  if (init.headers) {
-    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-  }
-
-  const response = await fetch(url, {
-    ...init,
-    headers,
-    credentials: 'same-origin',
-  });
+  const response = await fetchWithSingleAuthRetry(url, init, { hasJsonBody }, init.headers);
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
@@ -265,11 +354,7 @@ export const adminApi = {
   async fetchBootstrap(embedMode = false): Promise<BootstrapResponse> {
     const qs = embedMode ? '?embed=true' : '';
     const url = `${resolveBootstrapUrl(window.location.pathname)}${qs}`;
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: createAuthHeaders(),
-      credentials: 'same-origin',
-    });
+    const response = await fetchWithSingleAuthRetry(url, { method: 'GET' }, {});
     if (!response.ok) {
       throw await parseErrorResponse(response);
     }

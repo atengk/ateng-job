@@ -125,3 +125,19 @@ body,
   border: 0 !important;
   white-space: nowrap !important;
 }
+
+/* 紧凑密度模式（由 ?density=compact 或宿主 THEME_CHANGE 驱动） */
+html[data-density="compact"] header {
+  height: 2.75rem;
+  padding-inline: 1rem;
+}
+
+html[data-density="compact"] main {
+  padding: 0.75rem 1rem;
+}
+
+html[data-density="compact"] table th,
+html[data-density="compact"] table td {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}

@@ -1,0 +1,97 @@
+/**
+ * 嵌入桥接 8 消息协议与载荷净化器单元测试。
+ *
+ * @author Ateng
+ * @since 2026-12-28
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  EMBED_NAMESPACE,
+  EMBED_VERSION,
+  createEmbedMessage,
+  parseEmbedMessage,
+  sanitizeDensity,
+  sanitizeExpiresAt,
+  sanitizePrimaryColor,
+  sanitizeRoutePath,
+  sanitizeTenantId,
+  sanitizeTheme,
+} from './protocol';
+
+describe('embed/protocol 8 消息封套与净化校验', () => {
+  it('完整解析全部 8 条合法消息并拒绝畸形封套', () => {
+    const validMessages = [
+      createEmbedMessage('READY', { version: '0.1.0', currentPath: '/definitions', authMode: 'token' }),
+      createEmbedMessage('AUTH_REFRESH_REQUEST', { reason: 'unauthorized', requestId: 'req-1' }),
+      createEmbedMessage('ROUTE_CHANGE', { path: '/executions', search: '?status=FAILED' }),
+      createEmbedMessage('INIT', {
+        accessToken: 'tok-123',
+        expiresAt: 1800000000000,
+        tenantId: 'tenant-alpha',
+        theme: 'light',
+        primaryColor: '#e11d48',
+        density: 'compact',
+        initialPath: '/overview',
+      }),
+      createEmbedMessage('AUTH_TOKEN', { accessToken: 'tok-456', expiresAt: 1800000005000, requestId: 'req-1' }),
+      createEmbedMessage('THEME_CHANGE', { theme: 'dark', primaryColor: '#10b981', density: 'default' }),
+      createEmbedMessage('TENANT_CHANGE', { tenantId: 'tenant-beta' }),
+      createEmbedMessage('NAVIGATE', { path: '/nodes' }),
+    ];
+
+    for (const msg of validMessages) {
+      expect(msg.namespace).toBe(EMBED_NAMESPACE);
+      expect(msg.version).toBe(EMBED_VERSION);
+      expect(parseEmbedMessage(msg)).toEqual(msg);
+    }
+
+    expect(parseEmbedMessage(null)).toBeNull();
+    expect(parseEmbedMessage('READY')).toBeNull();
+    expect(parseEmbedMessage([])).toBeNull();
+    expect(parseEmbedMessage({ namespace: 'other', version: 1, type: 'READY', payload: {} })).toBeNull();
+    expect(parseEmbedMessage({ namespace: EMBED_NAMESPACE, version: 2, type: 'READY', payload: {} })).toBeNull();
+    expect(parseEmbedMessage({ namespace: EMBED_NAMESPACE, version: 1, type: 'UNKNOWN', payload: {} })).toBeNull();
+    expect(parseEmbedMessage({ namespace: EMBED_NAMESPACE, version: 1, type: 'INIT', payload: [] })).toBeNull();
+    expect(parseEmbedMessage({ namespace: EMBED_NAMESPACE, version: 1, type: 'INIT', payload: 'str' })).toBeNull();
+  });
+
+  it('严格净化主题、密度、主色 CSS 注入、子路由深链、租户 ID 与过期时间戳', () => {
+    expect(sanitizeTheme('dark')).toBe('dark');
+    expect(sanitizeTheme('light')).toBe('light');
+    expect(sanitizeTheme('blue')).toBeUndefined();
+
+    expect(sanitizeDensity('default')).toBe('default');
+    expect(sanitizeDensity('compact')).toBe('compact');
+    expect(sanitizeDensity('tiny')).toBeUndefined();
+
+    expect(sanitizePrimaryColor('#e11d48')).toBe('#e11d48');
+    expect(sanitizePrimaryColor('#09f')).toBe('#09f');
+    expect(sanitizePrimaryColor('rgb(16, 185, 129)')).toBe('rgb(16, 185, 129)');
+    expect(sanitizePrimaryColor('hsl(160 84% 39%)')).toBe('hsl(160 84% 39%)');
+    expect(sanitizePrimaryColor('oklch(0.69 0.17 162)')).toBe('oklch(0.69 0.17 162)');
+    expect(sanitizePrimaryColor('red; background:url(javascript:alert(1))')).toBeUndefined();
+    expect(sanitizePrimaryColor('expression(alert(1))')).toBeUndefined();
+    expect(sanitizePrimaryColor('#12345')).toBeUndefined();
+
+    expect(sanitizeRoutePath('/overview')).toBe('/overview');
+    expect(sanitizeRoutePath('/definitions')).toBe('/definitions');
+    expect(sanitizeRoutePath('/executions?status=RUNNING')).toBe('/executions?status=RUNNING');
+    expect(sanitizeRoutePath('/nodes')).toBe('/nodes');
+    expect(sanitizeRoutePath('/overview/sub')).toBeUndefined();
+    expect(sanitizeRoutePath('//evil.example/overview')).toBeUndefined();
+    expect(sanitizeRoutePath('https://evil.example/overview')).toBeUndefined();
+    expect(sanitizeRoutePath('/admin-secret')).toBeUndefined();
+    expect(sanitizeRoutePath('/nodes\\evil')).toBeUndefined();
+
+    expect(sanitizeTenantId('tenant-alpha')).toBe('tenant-alpha');
+    expect(sanitizeTenantId('  ')).toBeUndefined();
+    expect(sanitizeTenantId('a'.repeat(65))).toBeUndefined();
+    expect(sanitizeTenantId('bad\ntenant')).toBeUndefined();
+
+    expect(sanitizeExpiresAt(1800000000000)).toBe(1800000000000);
+    expect(sanitizeExpiresAt(0)).toBeUndefined();
+    expect(sanitizeExpiresAt(-10)).toBeUndefined();
+    expect(sanitizeExpiresAt(Number.NaN)).toBeUndefined();
+    expect(sanitizeExpiresAt('1800000000000')).toBeUndefined();
+  });
+});

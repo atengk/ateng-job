@@ -13,7 +13,12 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { createAuthHeaders, parseErrorResponse, resolveApiUrl } from './client';
+import {
+  createAuthHeaders,
+  parseErrorResponse,
+  refreshAccessTokenSingleFlight,
+  resolveApiUrl,
+} from './client';
 import type {
   ExecutionLogEndEvent,
   ExecutionLogHeartbeatEvent,
@@ -277,6 +282,7 @@ export async function streamExecutionLogs(options: LogStreamOptions): Promise<vo
 
   let lastEventId = options.initialLastEventId;
   let consecutiveFailures = 0;
+  let authRefreshAttempted = false;
 
   while (!options.signal.aborted) {
     if (consecutiveFailures === 0) {
@@ -299,6 +305,13 @@ export async function streamExecutionLogs(options: LogStreamOptions): Promise<vo
       });
 
       if (!response.ok) {
+        if (response.status === 401 && !authRefreshAttempted) {
+          authRefreshAttempted = true;
+          const refreshed = await refreshAccessTokenSingleFlight('unauthorized');
+          if (refreshed && !options.signal.aborted) {
+            continue;
+          }
+        }
         const apiErr = await parseErrorResponse(response);
         if (isNonRetryableHttpStatus(response.status)) {
           options.onStatusChange?.('error', apiErr.message);
@@ -307,6 +320,7 @@ export async function streamExecutionLogs(options: LogStreamOptions): Promise<vo
         }
         throw apiErr;
       }
+      authRefreshAttempted = false;
 
       if (!response.body) {
         throw new Error('SSE 响应体为空，无法读取实时日志流');

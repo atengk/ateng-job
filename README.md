@@ -590,6 +590,52 @@ pnpm --dir ateng-job-console run test:e2e
 
 预期产物与访问形态：未激活 `-Pbuild-ui` 访问控制台路径时返回引导式 `404` 纯文本提示；激活 `-Pbuild-ui` 后，`ateng-job-ui/target/ateng-job-ui-0.1.0-SNAPSHOT.jar` 内包含 `META-INF/resources/ateng-job/index.html` 与指纹化 `./assets/*`（`Apache ECharts 6` 趋势图以独立异步 chunk 按需懒加载）；可通过 `ateng.job.console.base-path`（默认 `/ateng-job`，推荐不带尾斜杠）自定义挂载路径，访问无尾斜杠地址自动 `302` 重定向至带尾斜杠地址，Hash 路由页面刷新恒返回 `200`；控制台按 `/bootstrap` 下发的 `principal.permissions` 自动显隐新建/编辑/启停/触发/取消/重跑控件（缺 `ateng-job:log:read` 时在日志面板阻断建流并展示权限提示），单租户自动隐藏租户切换器，孤儿 `JobDefinition` 高亮显示「处理器未注册」告警徽标；手动触发基于自研轻薄 JSON Schema Draft 2020-12 递归表单完成校验与双向切换；执行历史页内置精确到秒的 `DateTimeRangePicker`（近 `15m`/`1h`/`24h`/`7d` 预设与起止顺序校验；大盘页叠加 31 天最大跨度校验）、右侧上下文详情抽屉（入参快照、`attempt` 分段轨迹、协作取消与人工重跑）以及基于原生 `fetch() + ReadableStream` 与 `@tanstack/react-virtual` 的 50,000 行有界环形缓冲实时日志终端（携 `Authorization`/`X-Tenant-Id`/`Last-Event-ID` 断点自动续传）；集群节点页展示在线/离线状态、并发槽位进度与心跳相对耗时，运行大盘页按需懒加载 ECharts 6 双轴吞吐与成功率趋势图（附语义数据明细表）。
 
+### 13. 免登通信 `iframe` 桥接 SDK 与三方宿主集成（Spring Security / Sa-Token）
+
+> **场景痛点**：跨框架三方管理后台嵌入调度控制台时，往往面临第三方 Cookie 受限、Token 落盘 `localStorage` 不安全、首屏并发 401 风暴、跨源 `postMessage` 伪造攻击、Safari 暗黑模式闪白及刷新丢失子路由深链等问题。
+
+最小配置与接入示例（`embed-sdk.js` 随单 Jar 导出至 `${contextPath}/ateng-job/embed-sdk.js`，核心逻辑 `<150` 行 TS、零第三方依赖）：
+
+```yaml
+ateng:
+  job:
+    console:
+      frame-ancestors:
+        - "'self'"
+        - "https://portal.example.com" # 精确 (scheme, host, port) 白名单，严禁 * 或 null
+      auth:
+        spring-security:
+          enabled: true # 零代码桥接 Spring Security GrantedAuthority
+```
+
+> **Spring Security 提醒**：请在宿主 `SecurityFilterChain` 中显式禁用默认 `X-Frame-Options`（`http.headers(h -> h.frameOptions(f -> f.disable()))`），交由 `AtengJobConsoleSecurityFilter` 输出的 `Content-Security-Policy: frame-ancestors` 统一授权；同时服务端会将该白名单同步注入 `index.html` 的 `<meta name="ateng-job-allowed-origins">`。
+
+```html
+<div id="job-console" style="height: 100vh;"></div>
+<script src="https://jobs.example.com/ateng-job/embed-sdk.js"></script>
+<script>
+  const bridge = window.AtengJobEmbed.mount({
+    container: document.getElementById('job-console'),
+    consoleUrl: 'https://jobs.example.com/ateng-job/',
+    theme: 'light',
+    primaryColor: '#0369a1',
+    density: 'compact',
+    tenantId: 'tenant-alpha',
+    getAccessToken: async (reason) => ({
+      accessToken: reason === 'refresh' ? 'YOUR_REFRESHED_TOKEN' : 'YOUR_ACCESS_TOKEN',
+      expiresAt: Date.now() + 120_000,
+    }),
+  });
+</script>
+```
+
+预期行为与 8 消息契约（封套 `{ namespace: 'ateng-job', version: 1, type, payload }`）：
+
+- **控制台 → 宿主**：`READY`、`AUTH_REFRESH_REQUEST`、`ROUTE_CHANGE`；**宿主 → 控制台**：`INIT`、`AUTH_TOKEN`、`THEME_CHANGE`、`TENANT_CHANGE`、`NAVIGATE`；
+- `?embed=1` 启动后挂起业务请求直至收到合法 `INIT`（超时 5s 显示可诊断提示）；Access Token 仅驻留内存闭包（绝不写入 `localStorage`/`sessionStorage`/Cookie），临期或 401 自动触发单飞 `AUTH_REFRESH_REQUEST` 静默续期并原样重放 REST/SSE 请求；同源宿主可传 `?embed=1&auth=cookie` 复用 Cookie；
+- 起源校验优先特性检测 `Origin.from(event)` 并回退 `new URL(event.origin)` 精确比对 `(scheme, host, port)`，严拒 `"null"` 与 `*`；
+- 完整 Spring Security 零代码软桥接与 Sa-Token 自定义 `AtengJobAuthProvider` + `TenantScopeResolver` + `allowedWorkerGroups` 样板见 [samples/sample-host-integration/README.md](./samples/sample-host-integration/README.md)。
+
 ---
 
 ## 🛠️ 本地协作与开发规范
@@ -645,7 +691,8 @@ git config core.hooksPath .githooks
 ├── ateng-job-spring-boot-starter/  # [适配层] Spring Boot 3.5 WebMVC 嵌入式 Starter
 ├── ateng-job-server/               # [发行壳] 共享库多副本独立调度控制台服务端骨架
 ├── samples/
-│   └── sample-embedded-quickstart/ # [示例] 30 秒零依赖 H2 嵌入式快速体验工程
+│   ├── sample-embedded-quickstart/ # [示例] 30 秒零依赖 H2 嵌入式快速体验工程
+│   └── sample-host-integration/    # [示例] Spring Security / Sa-Token + 多租户 + 免登 iframe 宿主集成工程
 ├── docs/
 │   ├── ROADMAP.md                  # M1 / M2 / M3 架构演进路线图总览
 │   ├── adr/                        # 架构决策记录 (ADR-0001 ~ ADR-0008)

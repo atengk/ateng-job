@@ -4,8 +4,25 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { describe, expect, it } from 'vitest';
-import { resolveApiUrl, resolveBootstrapUrl, setRuntimeApiPrefix } from './client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  adminApi,
+  getMemoryTokenExpiresAt,
+  resolveApiUrl,
+  resolveBootstrapUrl,
+  setAuthRefreshHandler,
+  setMemoryAccessToken,
+  setRuntimeApiPrefix,
+} from './client';
+
+afterEach(() => {
+  setMemoryAccessToken(null);
+  setAuthRefreshHandler(null);
+  setRuntimeApiPrefix(null);
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
 
 describe('resolveBootstrapUrl & 同源安全校验', () => {
   it('正确适配根路径、自定义 basePath、index.html 与非根 context-path', () => {
@@ -27,5 +44,68 @@ describe('resolveBootstrapUrl & 同源安全校验', () => {
     expect(() => resolveApiUrl('//evil.example.com/steal')).toThrow();
     expect(() => resolveApiUrl('\\\\evil.example.com\\steal')).toThrow();
     setRuntimeApiPrefix(null);
+  });
+
+  it('401 并发请求单飞静默续期并无感重放，且 Token 绝不写入 Web Storage', async () => {
+    setMemoryAccessToken('expired-tok', 1700000000000);
+    expect(getMemoryTokenExpiresAt()).toBe(1700000000000);
+
+    const refreshSpy = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return 'fresh-tok';
+    });
+    setAuthRefreshHandler(refreshSpy);
+
+    const seenAuthHeaders: Array<string | null> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const auth = new Headers(init?.headers).get('Authorization');
+      seenAuthHeaders.push(auth);
+      if (auth === 'Bearer expired-tok') {
+        return new Response(JSON.stringify({ code: 'UNAUTHORIZED', detail: 'token expired' }), {
+          status: 401,
+          headers: { 'content-type': 'application/problem+json' },
+        });
+      }
+      return new Response(JSON.stringify({ page: 1, size: 20, total: 0, items: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    await Promise.all([adminApi.listDefinitions({}), adminApi.listDefinitions({})]);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(seenAuthHeaders.filter((h) => h === 'Bearer fresh-tok')).toHaveLength(2);
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('fetchBootstrap 遇 401 触发静默续期重放；续期失败则抛出 401 避免死循环', async () => {
+    setMemoryAccessToken('expired-tok');
+    const refreshSpy = vi.fn<() => Promise<string | null>>().mockResolvedValueOnce('fresh-boot');
+    setAuthRefreshHandler(refreshSpy);
+
+    let calls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      calls++;
+      const auth = new Headers(init?.headers).get('Authorization');
+      if (auth === 'Bearer fresh-boot') {
+        return new Response(JSON.stringify({ apiPrefix: '/ateng-job/api/v1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'UNAUTHORIZED', detail: 'expired' }), {
+        status: 401,
+        headers: { 'content-type': 'application/problem+json' },
+      });
+    });
+
+    const data = await adminApi.fetchBootstrap(true);
+    expect(data.apiPrefix).toBe('/ateng-job/api/v1');
+    expect(calls).toBe(2);
+
+    setMemoryAccessToken('expired-tok');
+    refreshSpy.mockResolvedValueOnce(null);
+    await expect(adminApi.listDefinitions({})).rejects.toMatchObject({ status: 401 });
   });
 });

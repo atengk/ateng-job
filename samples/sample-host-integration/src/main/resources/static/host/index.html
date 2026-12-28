@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>模拟三方宿主门户 — ateng-job 免登 iframe 集成示例</title>
+    <style>
+      :root {
+        --bg: #0f172a;
+        --panel: #1e293b;
+        --border: #334155;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --accent: #22d3ee;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+      .layout { display: flex; flex-direction: column; height: 100vh; }
+      .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 13px; }
+      .brand { font-weight: 600; color: var(--accent); margin-right: 8px; }
+      label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+      select, button { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+      button:hover { border-color: var(--accent); }
+      .badge { padding: 2px 8px; border-radius: 999px; background: #0c4a6e; color: #bae6fd; font-size: 11px; }
+      .frame-wrap { flex: 1; min-height: 0; width: 100%; }
+      .status { margin-left: auto; color: var(--muted); font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <header class="topbar">
+        <span class="brand">企业宿主门户（模拟）</span>
+        <span id="auth-mode-badge" class="badge">加载中...</span>
+        <label>
+          当前账号
+          <select id="user-select"></select>
+        </label>
+        <label>
+          主题
+          <select id="theme-select">
+            <option value="dark">深色</option>
+            <option value="light">浅色</option>
+          </select>
+        </label>
+        <label>
+          主色
+          <select id="color-select">
+            <option value="#22d3ee">青蓝</option>
+            <option value="#e11d48">玫红</option>
+            <option value="#10b981">翠绿</option>
+          </select>
+        </label>
+        <label>
+          密度
+          <select id="density-select">
+            <option value="default">标准</option>
+            <option value="compact">紧凑</option>
+          </select>
+        </label>
+        <label>
+          租户
+          <select id="tenant-select">
+            <option value="tenant-alpha">tenant-alpha</option>
+            <option value="tenant-beta">tenant-beta</option>
+            <option value="global">global</option>
+          </select>
+        </label>
+        <button id="btn-revoke" type="button">吊销当前 Token 演示静默续期</button>
+        <button id="btn-nav-nodes" type="button">直达节点页</button>
+        <span id="status-text" class="status">准备就绪</span>
+      </header>
+      <main id="job-frame-container" class="frame-wrap"></main>
+    </div>
+
+    <script src="/ateng-job/embed-sdk.js"></script>
+    <script>
+      (async () => {
+        const statusEl = document.getElementById('status-text');
+        const userSelect = document.getElementById('user-select');
+        const themeSelect = document.getElementById('theme-select');
+        const colorSelect = document.getElementById('color-select');
+        const densitySelect = document.getElementById('density-select');
+        const tenantSelect = document.getElementById('tenant-select');
+        const badgeEl = document.getElementById('auth-mode-badge');
+        let currentToken = '';
+        let currentUserId = 'platform-admin';
+
+        const setStatus = (text) => {
+          statusEl.textContent = text;
+        };
+
+        const usersResp = await fetch('/host/api/auth/users');
+        const usersData = await usersResp.json();
+        badgeEl.textContent = `模式: ${usersData.authMode}`;
+        for (const u of usersData.users) {
+          const opt = document.createElement('option');
+          opt.value = u.userId;
+          opt.textContent = `${u.displayName} (${u.tenantId})`;
+          userSelect.appendChild(opt);
+        }
+        userSelect.value = currentUserId;
+
+        const issueToken = async (userId) => {
+          const resp = await fetch('/host/api/auth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, ttlSeconds: 120 }),
+          });
+          const data = await resp.json();
+          currentToken = data.accessToken;
+          return data;
+        };
+
+        const bridge = window.AtengJobEmbed.mount({
+          container: document.getElementById('job-frame-container'),
+          consoleUrl: '/ateng-job/',
+          theme: themeSelect.value,
+          primaryColor: colorSelect.value,
+          density: densitySelect.value,
+          tenantId: tenantSelect.value,
+          getAccessToken: async (reason) => {
+            setStatus(reason === 'refresh' ? '正在静默续期 Token...' : '正在完成 INIT 握手...');
+            const issued = await issueToken(currentUserId);
+            setStatus(reason === 'refresh' ? '已完成静默续期' : '已握手连接');
+            return { accessToken: issued.accessToken, expiresAt: issued.expiresAt };
+          },
+          onReady: () => setStatus('控制台已就绪'),
+          onRouteChange: (path) => setStatus(`路由同步: ${path}`),
+        });
+
+        userSelect.addEventListener('change', async () => {
+          currentUserId = userSelect.value;
+          const issued = await issueToken(currentUserId);
+          bridge.setToken(issued.accessToken, issued.expiresAt);
+          setStatus(`已切换账号: ${currentUserId}`);
+        });
+        const pushTheme = () => {
+          bridge.setTheme({
+            theme: themeSelect.value,
+            primaryColor: colorSelect.value,
+            density: densitySelect.value,
+          });
+        };
+        themeSelect.addEventListener('change', pushTheme);
+        colorSelect.addEventListener('change', pushTheme);
+        densitySelect.addEventListener('change', pushTheme);
+        tenantSelect.addEventListener('change', () => {
+          bridge.setTenant(tenantSelect.value);
+          setStatus(`已切换租户: ${tenantSelect.value}`);
+        });
+        document.getElementById('btn-revoke').addEventListener('click', async () => {
+          await fetch('/host/api/auth/revoke', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: currentToken }),
+          });
+          setStatus('已吊销旧 Token，控制台下次请求将触发静默续期');
+        });
+        document.getElementById('btn-nav-nodes').addEventListener('click', () => bridge.navigate('/nodes'));
+      })();
+    </script>
+  </body>
+</html>

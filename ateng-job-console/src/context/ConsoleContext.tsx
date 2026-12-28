@@ -1,29 +1,68 @@
 /**
- * 控制台全局上下文：封装 /bootstrap 权限快照、多租户切换、双模主题偏好与 Toast 通知。
+ * 控制台全局上下文：封装 /bootstrap 权限快照、多租户切换、双模主题/主色/密度偏好、
+ * 免登 iframe 桥接（首屏挂起防 401 风暴、内存闭包 Token 续期与路由同步通道）与 Toast 通知。
  *
  * @author Ateng
  * @since 2026-12-28
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { adminApi, setTenantOverride } from '../api/client';
+import {
+  adminApi,
+  getMemoryTokenExpiresAt,
+  refreshAccessTokenSingleFlight,
+  setAuthRefreshHandler,
+  setMemoryAccessToken,
+  setTenantOverride,
+  type AuthRefreshReason,
+} from '../api/client';
 import type { BootstrapResponse, JobPermissionCode } from '../api/types';
 import { ToastViewport, type ToastMessage } from '../components/ui/Toast';
+import {
+  EMBED_HANDSHAKE_TIMEOUT_MS,
+  applyDensityToDocument,
+  applyPrimaryColorToDocument,
+  readServerAllowedOrigins,
+  resolveReadyTargetOrigins,
+} from '../embed/consoleBridge';
+import { isOriginAllowed, normalizeTrustedOrigin } from '../embed/origin';
+import {
+  createEmbedMessage,
+  parseEmbedMessage,
+  sanitizeDensity,
+  sanitizeExpiresAt,
+  sanitizePrimaryColor,
+  sanitizeRoutePath,
+  sanitizeTenantId,
+  sanitizeTheme,
+  sanitizeToken,
+  type EmbedAuthMode,
+} from '../embed/protocol';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
+export type EmbedHandshakeState = 'standalone' | 'awaiting_init' | 'ready' | 'timeout';
 
 const THEME_STORAGE_KEY = 'ateng-job-theme';
 
-function readInitialThemePreference(): ThemePreference {
+function readEmbedConfig(): { embedMode: boolean; embedAuthMode: EmbedAuthMode } {
+  const params = new URLSearchParams(window.location.search);
+  const embedMode = params.get('embed') === '1' || params.get('embed') === 'true';
+  const embedAuthMode: EmbedAuthMode = params.get('auth') === 'cookie' ? 'cookie' : 'token';
+  return { embedMode, embedAuthMode };
+}
+
+function readInitialThemePreference(embedMode: boolean): ThemePreference {
   try {
     const params = new URLSearchParams(window.location.search);
-    const urlTheme = params.get('theme');
-    if (urlTheme === 'dark' || urlTheme === 'light') {
+    const urlTheme = sanitizeTheme(params.get('theme'));
+    if (urlTheme) {
       return urlTheme;
     }
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light' || saved === 'system') {
-      return saved;
+    if (!embedMode) {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'light' || saved === 'system') {
+        return saved;
+      }
     }
   } catch {
     // 忽略受限环境下的 localStorage 读取异常
@@ -48,6 +87,11 @@ function applyThemeToDocument(pref: ThemePreference): void {
   document.documentElement.style.colorScheme = effective;
 }
 
+function extractCurrentRoutePath(): string {
+  const rawHash = window.location.hash.replace(/^#/, '');
+  return sanitizeRoutePath(rawHash) ?? '/definitions';
+}
+
 export interface ConsoleContextValue {
   bootstrap: BootstrapResponse | undefined;
   loading: boolean;
@@ -59,30 +103,322 @@ export interface ConsoleContextValue {
   effectiveTheme: 'dark' | 'light';
   setThemePreference: (pref: ThemePreference) => void;
   notify: (tone: ToastMessage['tone'], text: string) => void;
+  embedMode: boolean;
+  embedAuthMode: EmbedAuthMode;
+  handshakeState: EmbedHandshakeState;
+  retryEmbedHandshake: () => void;
+  pendingNavigatePath: string | null;
+  consumePendingNavigatePath: () => void;
+  reportRouteChange: (path: string, search: string) => void;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
 
 export function ConsoleProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [themePreference, setThemePrefState] = useState<ThemePreference>(readInitialThemePreference);
-  const [effectiveTheme, setEffectiveTheme] = useState<'dark' | 'light'>(() =>
-    resolveEffectiveTheme(readInitialThemePreference()),
-  );
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const toastSeq = useRef(0);
+  const { embedMode, embedAuthMode } = useMemo(readEmbedConfig, []);
+  const allowedOrigins = useMemo(() => (embedMode ? readServerAllowedOrigins() : []), [embedMode]);
 
-  const embedMode = useMemo(() => {
+  const [themePreference, setThemePrefState] = useState<ThemePreference>(() =>
+    readInitialThemePreference(embedMode),
+  );
+  const [effectiveTheme, setEffectiveTheme] = useState<'dark' | 'light'>(() =>
+    resolveEffectiveTheme(readInitialThemePreference(embedMode)),
+  );
+  const [handshakeState, setHandshakeState] = useState<EmbedHandshakeState>(() => {
+    if (!embedMode) return 'standalone';
+    // 同源 ?embed=1&auth=cookie 允许直接通过 Cookie 放行 /bootstrap
+    return embedAuthMode === 'cookie' ? 'ready' : 'awaiting_init';
+  });
+  const [handshakeAttempt, setHandshakeAttempt] = useState(0);
+  const [pendingNavigatePath, setPendingNavigatePath] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const toastSeq = useRef(0);
+  const refreshSeq = useRef(0);
+  const activeHostOriginRef = useRef<string | null>(null);
+  const hasInitializedRef = useRef(false);
+  const expiryTimerRef = useRef<number | null>(null);
+  const handshakeTimerRef = useRef<number | null>(null);
+  const pendingRefreshResolversRef = useRef<Map<string, (token: string | null) => void>>(new Map());
+  const latestRouteRef = useRef<{ path: string; search: string }>({
+    path: extractCurrentRoutePath(),
+    search: '',
+  });
+
+  // 1. 初始化 URL 参数驱动的视觉主色与布局密度（避免首帧闪烁）
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('embed') === '1' || params.get('embed') === 'true';
+    applyPrimaryColorToDocument(params.get('primaryColor'));
+    applyDensityToDocument(params.get('density'));
   }, []);
+
+  const clearExpiryTimer = useCallback(() => {
+    if (expiryTimerRef.current !== null) {
+      window.clearTimeout(expiryTimerRef.current);
+      expiryTimerRef.current = null;
+    }
+  }, []);
+
+  const clearHandshakeTimer = useCallback(() => {
+    if (handshakeTimerRef.current !== null) {
+      window.clearTimeout(handshakeTimerRef.current);
+      handshakeTimerRef.current = null;
+    }
+  }, []);
+
+  const resolveAllPendingRefreshes = useCallback((token: string | null) => {
+    for (const resolve of pendingRefreshResolversRef.current.values()) {
+      resolve(token);
+    }
+    pendingRefreshResolversRef.current.clear();
+  }, []);
+
+  const scheduleExpiryRefresh = useCallback(
+    (expiresAt: number | undefined | null) => {
+      clearExpiryTimer();
+      if (!embedMode || embedAuthMode !== 'token' || !expiresAt) {
+        return;
+      }
+      const remaining = expiresAt - Date.now();
+      const leadMs = Math.min(30_000, Math.max(1_000, Math.floor(Math.max(remaining, 0) * 0.2)));
+      const delay = Math.max(200, remaining - leadMs);
+      expiryTimerRef.current = window.setTimeout(() => {
+        void refreshAccessTokenSingleFlight('expiring');
+      }, delay);
+    },
+    [clearExpiryTimer, embedAuthMode, embedMode],
+  );
+
+  // 2. 注册宿主静默续期处理器（仅嵌入 Token 模式且已完成宿主起源锁定后生效）
+  useEffect(() => {
+    if (!embedMode || embedAuthMode !== 'token') {
+      setAuthRefreshHandler(null);
+      return;
+    }
+    const handler = (reason: AuthRefreshReason): Promise<string | null> => {
+      const targetOrigin = activeHostOriginRef.current;
+      if (!targetOrigin || window.parent === window) {
+        return Promise.resolve(null);
+      }
+      const requestId = `req-${++refreshSeq.current}`;
+      return new Promise<string | null>((resolve) => {
+        const timer = window.setTimeout(() => {
+          pendingRefreshResolversRef.current.delete(requestId);
+          resolve(null);
+        }, EMBED_HANDSHAKE_TIMEOUT_MS);
+        pendingRefreshResolversRef.current.set(requestId, (token) => {
+          window.clearTimeout(timer);
+          resolve(token);
+        });
+        window.parent.postMessage(
+          createEmbedMessage('AUTH_REFRESH_REQUEST', { reason, requestId }),
+          targetOrigin,
+        );
+      });
+    };
+    setAuthRefreshHandler(handler);
+    return () => {
+      setAuthRefreshHandler(null);
+      clearExpiryTimer();
+      resolveAllPendingRefreshes(null);
+    };
+  }, [clearExpiryTimer, embedAuthMode, embedMode, resolveAllPendingRefreshes]);
+
+  const notify = useCallback((tone: ToastMessage['tone'], text: string) => {
+    const id = ++toastSeq.current;
+    setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4500);
+  }, []);
+
+  // 3. 嵌入态跨窗口消息监听与 READY 握手（严守 window.parent + 精确起源白名单）
+  useEffect(() => {
+    if (!embedMode) {
+      return;
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent || !isOriginAllowed(event, allowedOrigins)) {
+        return;
+      }
+      const msg = parseEmbedMessage(event.data);
+      if (!msg) {
+        return;
+      }
+      const verifiedOrigin = normalizeTrustedOrigin(event.origin);
+      if (!verifiedOrigin) {
+        return;
+      }
+
+      if (msg.type === 'INIT') {
+        activeHostOriginRef.current = verifiedOrigin;
+        clearHandshakeTimer();
+        const token = sanitizeToken(msg.payload.accessToken);
+        const expiresAt = sanitizeExpiresAt(msg.payload.expiresAt);
+        if (token) {
+          setMemoryAccessToken(token, expiresAt ?? null);
+          scheduleExpiryRefresh(expiresAt);
+        }
+        const tenantId = sanitizeTenantId(msg.payload.tenantId);
+        if (tenantId) {
+          setTenantOverride(tenantId);
+        }
+        const nextTheme = sanitizeTheme(msg.payload.theme);
+        if (nextTheme) {
+          setThemePrefState(nextTheme);
+          applyThemeToDocument(nextTheme);
+          setEffectiveTheme(nextTheme);
+        }
+        const nextPrimary = sanitizePrimaryColor(msg.payload.primaryColor);
+        if (nextPrimary) {
+          applyPrimaryColorToDocument(nextPrimary);
+        }
+        const nextDensity = sanitizeDensity(msg.payload.density);
+        if (nextDensity) {
+          applyDensityToDocument(nextDensity);
+        }
+        const initialPath = sanitizeRoutePath(msg.payload.initialPath);
+        if (initialPath) {
+          setPendingNavigatePath(initialPath);
+        }
+        const wasAlreadyInitialized = hasInitializedRef.current;
+        hasInitializedRef.current = true;
+        setHandshakeState('ready');
+        // Cookie 模式下可能已提前拉取 bootstrap，或宿主重复下发 INIT 时强制刷新权限与租户上下文
+        if (embedAuthMode === 'cookie' || wasAlreadyInitialized) {
+          void queryClient.invalidateQueries();
+        }
+        return;
+      }
+
+      // 非 INIT 消息必须已完成合法握手且严格匹配锁定的唯一宿主起源
+      if (!activeHostOriginRef.current || verifiedOrigin !== activeHostOriginRef.current) {
+        return;
+      }
+
+      if (msg.type === 'AUTH_TOKEN') {
+        const token = sanitizeToken(msg.payload.accessToken);
+        if (!token) {
+          return;
+        }
+        const expiresAt = sanitizeExpiresAt(msg.payload.expiresAt);
+        setMemoryAccessToken(token, expiresAt ?? null);
+        scheduleExpiryRefresh(expiresAt);
+        const reqId = typeof msg.payload.requestId === 'string' ? msg.payload.requestId : undefined;
+        let hadPending = false;
+        if (reqId && pendingRefreshResolversRef.current.has(reqId)) {
+          hadPending = true;
+          const resolver = pendingRefreshResolversRef.current.get(reqId);
+          pendingRefreshResolversRef.current.delete(reqId);
+          resolver?.(token);
+        } else if (pendingRefreshResolversRef.current.size > 0) {
+          hadPending = true;
+          resolveAllPendingRefreshes(token);
+        }
+        // 挂起续期仅刷新 bootstrap 权限快照，避免打断正在重放的业务请求；宿主主动换号推送则全量刷新
+        if (hadPending) {
+          void queryClient.invalidateQueries({ queryKey: ['bootstrap'] });
+        } else {
+          void queryClient.invalidateQueries();
+        }
+        return;
+      }
+
+      if (msg.type === 'THEME_CHANGE') {
+        const nextTheme = sanitizeTheme(msg.payload.theme);
+        if (nextTheme) {
+          setThemePrefState(nextTheme);
+          applyThemeToDocument(nextTheme);
+          setEffectiveTheme(nextTheme);
+        }
+        applyPrimaryColorToDocument(sanitizePrimaryColor(msg.payload.primaryColor));
+        applyDensityToDocument(sanitizeDensity(msg.payload.density));
+        return;
+      }
+
+      if (msg.type === 'TENANT_CHANGE') {
+        const tenantId = sanitizeTenantId(msg.payload.tenantId);
+        if (!tenantId) {
+          return;
+        }
+        setTenantOverride(tenantId);
+        void queryClient.invalidateQueries();
+        notify('info', `已切换租户域至 ${tenantId}`);
+        return;
+      }
+
+      if (msg.type === 'NAVIGATE') {
+        const safePath = sanitizeRoutePath(msg.payload.path);
+        if (safePath) {
+          setPendingNavigatePath(safePath);
+        }
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+
+    // 发送 READY（严格定向到经服务端白名单核准的起源，绝不传 '*'）
+    if (window.parent !== window) {
+      const readyPayload = createEmbedMessage('READY', {
+        version: '0.1.0',
+        currentPath: extractCurrentRoutePath(),
+        authMode: embedAuthMode,
+      });
+      const targets = resolveReadyTargetOrigins(allowedOrigins);
+      for (const origin of targets) {
+        window.parent.postMessage(readyPayload, origin);
+      }
+    }
+
+    if (embedAuthMode === 'token' && activeHostOriginRef.current === null) {
+      setHandshakeState('awaiting_init');
+      clearHandshakeTimer();
+      handshakeTimerRef.current = window.setTimeout(() => {
+        if (activeHostOriginRef.current === null) {
+          setHandshakeState('timeout');
+        }
+      }, EMBED_HANDSHAKE_TIMEOUT_MS);
+    }
+
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearHandshakeTimer();
+    };
+  }, [
+    allowedOrigins,
+    clearHandshakeTimer,
+    embedAuthMode,
+    embedMode,
+    handshakeAttempt,
+    notify,
+    queryClient,
+    resolveAllPendingRefreshes,
+    scheduleExpiryRefresh,
+  ]);
+
+  const retryEmbedHandshake = useCallback(() => {
+    activeHostOriginRef.current = null;
+    hasInitializedRef.current = false;
+    setHandshakeState('awaiting_init');
+    setHandshakeAttempt((v) => v + 1);
+  }, []);
+
+  const bootstrapEnabled = !embedMode || embedAuthMode === 'cookie' || handshakeState === 'ready';
 
   const bootstrapQuery = useQuery({
     queryKey: ['bootstrap'],
     queryFn: () => adminApi.fetchBootstrap(embedMode),
+    enabled: bootstrapEnabled,
     staleTime: 60_000,
     retry: 1,
   });
+
+  useEffect(() => {
+    if (embedMode) {
+      scheduleExpiryRefresh(getMemoryTokenExpiresAt());
+    }
+  }, [embedMode, scheduleExpiryRefresh]);
 
   useEffect(() => {
     applyThemeToDocument(themePreference);
@@ -99,27 +435,25 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', onChange);
   }, [themePreference]);
 
-  const setThemePreference = useCallback((pref: ThemePreference) => {
-    setThemePrefState(pref);
-    try {
-      // 仅持久化非敏感主题偏好；严禁写入任何 Token 或身份信息
-      if (pref === 'system') {
-        window.localStorage.removeItem(THEME_STORAGE_KEY);
-      } else {
-        window.localStorage.setItem(THEME_STORAGE_KEY, pref);
+  const setThemePreference = useCallback(
+    (pref: ThemePreference) => {
+      setThemePrefState(pref);
+      if (embedMode) {
+        return;
       }
-    } catch {
-      // 忽略存储异常
-    }
-  }, []);
-
-  const notify = useCallback((tone: ToastMessage['tone'], text: string) => {
-    const id = ++toastSeq.current;
-    setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 4500);
-  }, []);
+      try {
+        // 仅在独立访问态持久化非敏感主题偏好；严禁写入任何 Token 或身份信息
+        if (pref === 'system') {
+          window.localStorage.removeItem(THEME_STORAGE_KEY);
+        } else {
+          window.localStorage.setItem(THEME_STORAGE_KEY, pref);
+        }
+      } catch {
+        // 忽略存储异常
+      }
+    },
+    [embedMode],
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -144,9 +478,36 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     [queryClient, notify],
   );
 
+  const consumePendingNavigatePath = useCallback(() => {
+    setPendingNavigatePath(null);
+  }, []);
+
+  const reportRouteChange = useCallback(
+    (path: string, search: string) => {
+      latestRouteRef.current = { path, search };
+      const targetOrigin = activeHostOriginRef.current;
+      if (!embedMode || !targetOrigin || window.parent === window) {
+        return;
+      }
+      const safePath = sanitizeRoutePath(`${path}${search}`);
+      if (!safePath) {
+        return;
+      }
+      const qIdx = safePath.indexOf('?');
+      window.parent.postMessage(
+        createEmbedMessage('ROUTE_CHANGE', {
+          path: qIdx >= 0 ? safePath.slice(0, qIdx) : safePath,
+          search: qIdx >= 0 ? safePath.slice(qIdx) : '',
+        }),
+        targetOrigin,
+      );
+    },
+    [embedMode],
+  );
+
   const value: ConsoleContextValue = {
     bootstrap: bootstrapQuery.data,
-    loading: bootstrapQuery.isLoading,
+    loading: bootstrapEnabled ? bootstrapQuery.isLoading : handshakeState === 'awaiting_init',
     error: bootstrapQuery.error instanceof Error ? bootstrapQuery.error : null,
     refetchBootstrap: () => {
       void bootstrapQuery.refetch();
@@ -157,6 +518,13 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     effectiveTheme,
     setThemePreference,
     notify,
+    embedMode,
+    embedAuthMode,
+    handshakeState,
+    retryEmbedHandshake,
+    pendingNavigatePath,
+    consumePendingNavigatePath,
+    reportRouteChange,
   };
 
   return (
