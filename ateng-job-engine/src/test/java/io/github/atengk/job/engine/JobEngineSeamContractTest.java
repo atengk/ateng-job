@@ -74,6 +74,7 @@ class JobEngineSeamContractTest {
         CopyOnWriteArrayList<ExecutionLogEntry> logs = new CopyOnWriteArrayList<>();
         CopyOnWriteArrayList<ExecutionEvent> events = new CopyOnWriteArrayList<>();
         CountDownLatch completed = new CountDownLatch(1);
+        CountDownLatch succeededEvent = new CountDownLatch(1);
 
         JobDefinitionStore defStore = new JobDefinitionStore() {
             @Override
@@ -252,7 +253,12 @@ class JobEngineSeamContractTest {
                 .executionTransport(transport)
                 .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
                 .logStore(logStore)
-                .eventSink(events::add)
+                .eventSink(event -> {
+                    events.add(event);
+                    if (event.type() == ExecutionEventType.EXECUTION_SUCCEEDED) {
+                        succeededEvent.countDown();
+                    }
+                })
                 .jsonCodec(new DefaultJobJsonCodec())
                 .registerHandler(handler)
                 .build()) {
@@ -260,6 +266,7 @@ class JobEngineSeamContractTest {
             String id = engine.client().enqueue(EnqueueRequest.immediate("seam-job", null));
 
             assertThat(completed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(succeededEvent.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(engine.client().findExecution(id).orElseThrow().status())
                     .isEqualTo(JobExecutionStatus.SUCCEEDED);
             assertThat(engine.client().isExecutionActive(id)).isFalse();
