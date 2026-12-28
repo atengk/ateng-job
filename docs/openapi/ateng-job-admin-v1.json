@@ -1,6 +1,59 @@
 {
   "components" : {
     "schemas" : {
+      "BatchToggleDefinitionsRequest" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "definitionKeys" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "BatchToggleDefinitionsResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "failed" : {
+            "items" : {
+              "properties" : {
+                "code" : {
+                  "type" : "string"
+                },
+                "definitionKey" : {
+                  "type" : "string"
+                },
+                "message" : {
+                  "type" : "string"
+                }
+              },
+              "type" : "object"
+            },
+            "type" : "array"
+          },
+          "failedCount" : {
+            "type" : "integer"
+          },
+          "succeededCount" : {
+            "type" : "integer"
+          },
+          "succeededKeys" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "total" : {
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "BootstrapResponse" : {
         "$schema" : "https://json-schema.org/draft/2020-12/schema",
         "properties" : {
@@ -74,6 +127,44 @@
             "type" : "object"
           },
           "version" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CancelByBizKeyRequest" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "bizKey" : {
+            "type" : "string"
+          },
+          "definitionKey" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CancelByBizKeyResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "bizKey" : {
+            "type" : "string"
+          },
+          "cancelledBy" : {
+            "type" : "string"
+          },
+          "definitionKey" : {
+            "type" : "string"
+          },
+          "result" : {
+            "enum" : [
+              "NOT_FOUND",
+              "CANCELLED_IMMEDIATELY",
+              "CANCEL_REQUESTED"
+            ],
+            "type" : "string"
+          },
+          "tenantId" : {
             "type" : "string"
           }
         },
@@ -509,7 +600,8 @@
           "source" : {
             "enum" : [
               "CODE",
-              "CONSOLE"
+              "CONSOLE",
+              "API"
             ],
             "type" : "string"
           },
@@ -1424,6 +1516,146 @@
         "x-required-permission" : "ateng-job:definition:write"
       }
     },
+    "/definitions/batch-disable" : {
+      "post" : {
+        "operationId" : "batchDisableDefinitions",
+        "parameters" : [
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchToggleDefinitionsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BatchToggleDefinitionsResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "批量停用 JobDefinition（返回逐项成功与失败明细）",
+        "x-required-permission" : "ateng-job:definition:write"
+      }
+    },
+    "/definitions/batch-enable" : {
+      "post" : {
+        "operationId" : "batchEnableDefinitions",
+        "parameters" : [
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BatchToggleDefinitionsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BatchToggleDefinitionsResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "批量启用 JobDefinition（返回逐项成功与失败明细）",
+        "x-required-permission" : "ateng-job:definition:write"
+      }
+    },
     "/definitions/{key}" : {
       "delete" : {
         "operationId" : "deleteDefinition",
@@ -2114,6 +2346,86 @@
         },
         "summary" : "按多维条件与精确到秒时间窗分页查询执行历史",
         "x-required-permission" : "ateng-job:read"
+      }
+    },
+    "/executions/cancel-by-biz-key" : {
+      "post" : {
+        "operationId" : "cancelExecutionByBizKey",
+        "parameters" : [
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CancelByBizKeyRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CancelByBizKeyResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution",
+        "x-required-permission" : "ateng-job:execution:cancel"
       }
     },
     "/executions/{id}" : {

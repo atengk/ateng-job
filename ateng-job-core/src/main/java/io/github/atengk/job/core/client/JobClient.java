@@ -1,14 +1,20 @@
 package io.github.atengk.job.core.client;
 
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.RerunJobRequest;
 import io.github.atengk.job.core.model.TenantScope;
+import io.github.atengk.job.core.model.TriggerJobRequest;
+import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.spi.LogTailListener;
 
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -108,6 +114,208 @@ public interface JobClient {
      * @return 命中时返回定义快照
      */
     Optional<JobDefinition> findDefinition(String tenantId, String definitionKey);
+
+    /**
+     * 在缺省租户域下按定义键查询持久化 {@code JobDefinition}。
+     *
+     * @param definitionKey 定义键
+     * @return 命中时返回定义快照
+     */
+    default Optional<JobDefinition> findDefinition(String definitionKey) {
+        return findDefinition(TenantScope.DEFAULT_ID, definitionKey);
+    }
+
+    /**
+     * 动态新建受管 {@code JobDefinition}（缺省建档来源为 {@code DefinitionSource.API}）。
+     *
+     * @param request 新建定义请求
+     * @return 已落库的定义快照
+     */
+    default JobDefinition createDefinition(CreateJobDefinitionRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 createDefinition");
+    }
+
+    /**
+     * 基于乐观锁版本更新受管 {@code JobDefinition}；版本冲突时显式抛出异常。
+     *
+     * @param request 更新定义请求
+     * @return 更新后的最新定义快照
+     */
+    default JobDefinition updateDefinition(UpdateJobDefinitionRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 updateDefinition");
+    }
+
+    /**
+     * 幂等新建或更新受管 {@code JobDefinition}：不存在时建档，已存在时基于最新乐观锁版本更新受管配置。
+     *
+     * @param request 目标定义配置
+     * @return 生效后的定义快照
+     */
+    default JobDefinition saveOrUpdateDefinition(CreateJobDefinitionRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 saveOrUpdateDefinition");
+    }
+
+    /**
+     * 启用指定 {@code JobDefinition} 并立即重算下次触发时刻。
+     *
+     * @param tenantId      租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
+     * @param definitionKey 定义键
+     * @param updatedBy     操作人标识，可为空
+     * @return 启用后的最新定义快照
+     */
+    default JobDefinition enableDefinition(String tenantId, String definitionKey, String updatedBy) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 enableDefinition");
+    }
+
+    /**
+     * 启用指定租户下的 {@code JobDefinition}。
+     */
+    default JobDefinition enableDefinition(String tenantId, String definitionKey) {
+        return enableDefinition(tenantId, definitionKey, null);
+    }
+
+    /**
+     * 启用缺省租户域下的 {@code JobDefinition}。
+     */
+    default JobDefinition enableDefinition(String definitionKey) {
+        return enableDefinition(TenantScope.DEFAULT_ID, definitionKey, null);
+    }
+
+    /**
+     * 停用指定 {@code JobDefinition} 并清空下次触发时刻。
+     *
+     * @param tenantId      租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
+     * @param definitionKey 定义键
+     * @param updatedBy     操作人标识，可为空
+     * @return 停用后的最新定义快照
+     */
+    default JobDefinition disableDefinition(String tenantId, String definitionKey, String updatedBy) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 disableDefinition");
+    }
+
+    /**
+     * 停用指定租户下的 {@code JobDefinition}。
+     */
+    default JobDefinition disableDefinition(String tenantId, String definitionKey) {
+        return disableDefinition(tenantId, definitionKey, null);
+    }
+
+    /**
+     * 停用缺省租户域下的 {@code JobDefinition}。
+     */
+    default JobDefinition disableDefinition(String definitionKey) {
+        return disableDefinition(TenantScope.DEFAULT_ID, definitionKey, null);
+    }
+
+    /**
+     * 原子删除无活跃执行实例的 {@code JobDefinition}；若存在活跃执行则显式失败。
+     *
+     * @param tenantId      租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
+     * @param definitionKey 定义键
+     */
+    default void deleteDefinition(String tenantId, String definitionKey) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 deleteDefinition");
+    }
+
+    /**
+     * 在缺省租户域下原子删除无活跃执行实例的 {@code JobDefinition}。
+     *
+     * @param definitionKey 定义键
+     */
+    default void deleteDefinition(String definitionKey) {
+        deleteDefinition(TenantScope.DEFAULT_ID, definitionKey);
+    }
+
+    /**
+     * 手动触发一次 {@code JobDefinition} 并返回新落库的 {@code JobExecution} 快照。
+     *
+     * @param request 触发请求
+     * @return 新建或命中的执行实例快照
+     */
+    default JobExecution triggerDefinition(TriggerJobRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 triggerDefinition");
+    }
+
+    /**
+     * 在缺省租户域下立即手动触发指定 {@code JobDefinition}。
+     *
+     * @param definitionKey 定义键
+     * @return 执行实例快照
+     */
+    default JobExecution triggerDefinition(String definitionKey) {
+        return triggerDefinition(TriggerJobRequest.builder(definitionKey).build());
+    }
+
+    /**
+     * 在缺省租户域下携带自定义入参立即手动触发指定 {@code JobDefinition}。
+     *
+     * @param definitionKey 定义键
+     * @param params        任务入参对象，可为空
+     * @return 执行实例快照
+     */
+    default JobExecution triggerDefinition(String definitionKey, Object params) {
+        return triggerDefinition(TriggerJobRequest.builder(definitionKey).params(params).build());
+    }
+
+    /**
+     * 人工重跑指定 {@code JobExecution} 并派生全新不可变执行实例（严禁修改原实例）。
+     *
+     * @param request 重跑请求
+     * @return 新派生的执行实例快照
+     */
+    default JobExecution rerunExecution(RerunJobRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 rerunExecution");
+    }
+
+    /**
+     * 沿用原入参快照立即重跑指定 {@code JobExecution}。
+     *
+     * @param executionId 原执行实例 ID
+     * @return 新派生的执行实例快照
+     */
+    default JobExecution rerunExecution(String executionId) {
+        return rerunExecution(RerunJobRequest.builder(executionId).build());
+    }
+
+    /**
+     * 按指定 IANA 时区预演 6 位 Cron 表达式未来 {@code count} 次触发时刻。
+     *
+     * @param expression 6 位 Cron 表达式
+     * @param zoneId     目标时区，为空时默认 {@code UTC}
+     * @param count      预演次数（1..50）
+     * @param fromMs     基准 UTC 毫秒时间戳，为空时取引擎当前时钟
+     * @return 预演结果
+     */
+    default CronPreviewResult previewCron(String expression, ZoneId zoneId, int count, Long fromMs) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 previewCron");
+    }
+
+    /**
+     * 基于引擎当前时钟按指定时区预演 6 位 Cron 表达式未来 {@code count} 次触发时刻。
+     */
+    default CronPreviewResult previewCron(String expression, ZoneId zoneId, int count) {
+        return previewCron(expression, zoneId, count, null);
+    }
+
+    /**
+     * 基于引擎当前时钟按默认 {@code UTC} 时区预演 6 位 Cron 表达式未来 {@code count} 次触发时刻。
+     */
+    default CronPreviewResult previewCron(String expression, int count) {
+        return previewCron(expression, ZoneId.of("UTC"), count, null);
+    }
+
+    /**
+     * 按字符串 IANA 时区 ID 预演 6 位 Cron 表达式未来 {@code count} 次触发时刻。
+     *
+     * @param expression 6 位 Cron 表达式
+     * @param zoneId     IANA 时区字符串，为空时默认 {@code UTC}
+     * @param count      预演次数（1..50）
+     * @param fromMs     基准 UTC 毫秒时间戳，为空时取引擎当前时钟
+     * @return 预演结果
+     */
+    default CronPreviewResult previewCron(String expression, String zoneId, int count, Long fromMs) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 previewCron");
+    }
 
     /**
      * 按租户域与定义键查询执行历史列表。

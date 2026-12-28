@@ -1,5 +1,7 @@
 package io.github.atengk.job.core.model;
 
+import io.github.atengk.job.core.exception.JobValidationException;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -34,16 +36,26 @@ public record EnqueueRequest(
 ) {
 
     public EnqueueRequest {
-        if (definitionKey == null || definitionKey.isBlank()) {
-            throw new IllegalArgumentException("EnqueueRequest.definitionKey 不能为空");
-        }
+        definitionKey = JobInputValidator.requireNonBlankWithinLength(
+                definitionKey, "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
         if (scheduledAt != null && delay != null) {
-            throw new IllegalArgumentException("EnqueueRequest 的 scheduledAt 与 delay 不能同时指定");
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "EnqueueRequest 的 scheduledAt 与 delay 不能同时指定");
         }
         if (delay != null && delay.isNegative()) {
-            throw new IllegalArgumentException("EnqueueRequest.delay 不能为负数");
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "EnqueueRequest.delay 不能为负数");
         }
-        tenantId = tenantId == null || tenantId.isBlank() ? TenantScope.DEFAULT_ID : tenantId;
+        tenantId = JobInputValidator.defaultOrWithinLength(
+                tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+        bizKey = JobInputValidator.validateOptionalWithinLength(
+                bizKey, "bizKey", JobInputValidator.MAX_BIZ_KEY_LENGTH);
+        triggeredBy = JobInputValidator.validateOptionalWithinLength(
+                triggeredBy, "triggeredBy", JobInputValidator.MAX_ACTOR_LENGTH);
+        traceParent = JobInputValidator.validateOptionalWithinLength(
+                traceParent, "traceParent", JobInputValidator.MAX_TRACE_PARENT_LENGTH);
         triggerSource = triggerSource == null ? TriggerSource.MANUAL : triggerSource;
         conflictPolicy = conflictPolicy == null ? BizKeyConflictPolicy.IGNORE_EXISTING : conflictPolicy;
     }

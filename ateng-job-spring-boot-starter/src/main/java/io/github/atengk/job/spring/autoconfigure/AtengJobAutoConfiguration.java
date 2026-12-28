@@ -338,8 +338,9 @@ public class AtengJobAutoConfiguration {
     @ConditionalOnMissingBean
     public AtengJobHandlerRegistrar atengJobHandlerRegistrar(ApplicationContext applicationContext,
                                                              Environment environment,
-                                                             JobJsonCodec jsonCodec) {
-        return new AtengJobHandlerRegistrar(applicationContext, environment, jsonCodec);
+                                                             JobJsonCodec jsonCodec,
+                                                             AtengJobProperties properties) {
+        return new AtengJobHandlerRegistrar(applicationContext, environment, jsonCodec, properties.getWorkerGroup());
     }
 
     @Bean

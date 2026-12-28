@@ -1,5 +1,6 @@
 package io.github.atengk.job.core.handler;
 
+import io.github.atengk.job.core.model.JobDefinitionDefaults;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
@@ -97,11 +98,11 @@ public interface JobHandler<P> {
     }
 
     default OverlappingPolicy overlappingPolicy() {
-        return OverlappingPolicy.QUEUE;
+        return JobDefinitionDefaults.DEFAULT_OVERLAPPING_POLICY;
     }
 
     default MisfirePolicy misfirePolicy() {
-        return MisfirePolicy.IGNORE;
+        return JobDefinitionDefaults.DEFAULT_MISFIRE_POLICY;
     }
 
     /**
@@ -111,11 +112,11 @@ public interface JobHandler<P> {
      * @return 漏跑判定阈值（毫秒）
      */
     default long misfireThresholdMs() {
-        return 60_000L;
+        return JobDefinitionDefaults.DEFAULT_MISFIRE_THRESHOLD_MS;
     }
 
     default int maxConcurrency() {
-        return 0;
+        return JobDefinitionDefaults.DEFAULT_MAX_CONCURRENCY;
     }
 
     /**
@@ -124,7 +125,7 @@ public interface JobHandler<P> {
      * @return 最大排队数
      */
     default int maxQueueSize() {
-        return 0;
+        return JobDefinitionDefaults.DEFAULT_MAX_QUEUE_SIZE;
     }
 
     /**
@@ -133,7 +134,7 @@ public interface JobHandler<P> {
      * @return 连续失败告警阈值
      */
     default int alertFailureThreshold() {
-        return 1;
+        return JobDefinitionDefaults.DEFAULT_ALERT_FAILURE_THRESHOLD;
     }
 
     /**
@@ -142,11 +143,11 @@ public interface JobHandler<P> {
      * @return 冷却窗口毫秒数
      */
     default long alertCooldownMs() {
-        return 300_000L;
+        return JobDefinitionDefaults.DEFAULT_ALERT_COOLDOWN_MS;
     }
 
     default int maxRetries() {
-        return 0;
+        return JobDefinitionDefaults.DEFAULT_MAX_RETRIES;
     }
 
     /**
@@ -155,14 +156,14 @@ public interface JobHandler<P> {
      * @return 基准退避毫秒数
      */
     default long retryBackoffMs() {
-        return 5_000L;
+        return JobDefinitionDefaults.DEFAULT_RETRY_BACKOFF_MS;
     }
 
     default int failoverMaxRetries() {
-        return 1;
+        return JobDefinitionDefaults.DEFAULT_FAILOVER_MAX_RETRIES;
     }
 
     default long timeoutMs() {
-        return 0L;
+        return JobDefinitionDefaults.DEFAULT_TIMEOUT_MS;
     }
 }

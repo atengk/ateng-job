@@ -204,7 +204,7 @@ public class ConsoleE2eServerMain {
                     0,
                     0,
                     0,
-                    10_000L,
+                    5_000L,
                     1,
                     0L,
                     true,

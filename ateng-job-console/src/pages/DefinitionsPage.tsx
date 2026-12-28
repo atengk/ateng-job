@@ -4,7 +4,7 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -15,8 +15,11 @@ import {
 } from '@tanstack/react-table';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Lock,
+  PauseCircle,
   Pencil,
   Play,
   Plus,
@@ -24,9 +27,14 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { adminApi, AdminApiError } from '../api/client';
-import { JOB_PERMISSIONS, type JobDefinitionResponse } from '../api/types';
+import {
+  JOB_PERMISSIONS,
+  type BatchFailureItem,
+  type JobDefinitionResponse,
+} from '../api/types';
 import { useConsole } from '../context/ConsoleContext';
 import { formatEpochMs, formatFutureCountdown, formatTriggerSummary } from '../utils/format';
 import { Button } from '../components/ui/Button';
@@ -58,6 +66,9 @@ export function DefinitionsPage() {
   const [editing, setEditing] = useState<JobDefinitionResponse | null>(null);
   const [triggerTarget, setTriggerTarget] = useState<JobDefinitionResponse | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobDefinitionResponse | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [batchFailures, setBatchFailures] = useState<BatchFailureItem[]>([]);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   const listQuery = useQuery({
     queryKey: ['definitions', keyword, workerGroup, triggerType, enabledFilter, page, size],
@@ -85,8 +96,113 @@ export function DefinitionsPage() {
     },
   });
 
+  const batchToggleMutation = useMutation({
+    mutationFn: ({ keys, enable }: { keys: string[]; enable: boolean }) =>
+      enable ? adminApi.batchEnableDefinitions(keys) : adminApi.batchDisableDefinitions(keys),
+    onSuccess: (res, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['definitions'] });
+      const actionLabel = variables.enable ? '启用' : '停用';
+      const succeeded = new Set(res.succeededKeys ?? []);
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        for (const k of succeeded) {
+          next.delete(k);
+        }
+        return next;
+      });
+      const failedItems = res.failed ?? [];
+      setBatchFailures(failedItems);
+      if (failedItems.length === 0) {
+        notify('success', `已批量${actionLabel} ${res.succeededCount ?? succeeded.size} 条任务定义`);
+      } else {
+        notify(
+          'error',
+          `批量${actionLabel}完成：成功 ${res.succeededCount ?? succeeded.size} 条，失败 ${failedItems.length} 条`,
+        );
+      }
+    },
+    onError: (err) => {
+      notify('error', err instanceof AdminApiError ? err.message : '批量切换启停状态失败');
+    },
+  });
+
+  const items = listQuery.data?.items ?? [];
+  const total = listQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / size));
+
+  const pageKeys = useMemo(
+    () => items.map((item) => item.definitionKey).filter((key): key is string => Boolean(key)),
+    [items],
+  );
+  const activeSelectedKeys = useMemo(
+    () => pageKeys.filter((key) => selectedKeys.has(key)),
+    [pageKeys, selectedKeys],
+  );
+  const allPageSelected = pageKeys.length > 0 && activeSelectedKeys.length === pageKeys.length;
+  const somePageSelected = activeSelectedKeys.length > 0 && !allPageSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = somePageSelected;
+    }
+  }, [somePageSelected]);
+
+  useEffect(() => {
+    if (!canWrite && selectedKeys.size > 0) {
+      setSelectedKeys(new Set());
+    }
+  }, [canWrite, selectedKeys.size]);
+
   const columns = useMemo(
     () => [
+      ...(canWrite
+        ? [
+            columnHelper.display({
+              id: 'select',
+              header: () => (
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  checked={allPageSelected}
+                  disabled={pageKeys.length === 0}
+                  aria-label="全选当前页任务定义"
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setSelectedKeys(new Set(pageKeys));
+                    } else {
+                      setSelectedKeys(new Set());
+                    }
+                  }}
+                  className="size-4 accent-[var(--brand)] cursor-pointer align-middle"
+                />
+              ),
+              cell: (info) => {
+                const key = info.row.original.definitionKey;
+                if (!key) return null;
+                const checked = selectedKeys.has(key);
+                return (
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    aria-label={`选择定义 ${key}`}
+                    onChange={(e) => {
+                      setSelectedKeys((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) {
+                          next.add(key);
+                        } else {
+                          next.delete(key);
+                        }
+                        return next;
+                      });
+                    }}
+                    className="size-4 accent-[var(--brand)] cursor-pointer align-middle"
+                  />
+                );
+              },
+            }),
+          ]
+        : []),
       columnHelper.accessor('definitionKey', {
         header: '任务定义',
         cell: (info) => {
@@ -255,12 +371,8 @@ export function DefinitionsPage() {
           ]
         : []),
     ],
-    [canWrite, canTrigger, toggleMutation],
+    [canWrite, canTrigger, toggleMutation, allPageSelected, pageKeys, selectedKeys],
   );
-
-  const items = listQuery.data?.items ?? [];
-  const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / size));
 
   const table = useReactTable({
     data: items,
@@ -392,6 +504,91 @@ export function DefinitionsPage() {
           )}
         </div>
       </div>
+
+      {!canWrite && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs text-[var(--text-secondary)]"
+        >
+          <Lock className="size-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+          <span>
+            当前主体处于只读模式（缺少 <code className="font-mono-tabular">ateng-job:definition:write</code>{' '}
+            权限），新建、编辑、删除与批量启停已锁定。
+          </span>
+        </div>
+      )}
+
+      {canWrite && activeSelectedKeys.length > 0 && (
+        <div
+          role="region"
+          aria-label="批量操作栏"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--brand)]/35 bg-[var(--brand-soft)] px-4 py-2.5 text-xs"
+        >
+          <span className="font-medium text-[var(--text-primary)]">
+            已选择 <strong className="font-mono-tabular text-[var(--brand)]">{activeSelectedKeys.length}</strong> 条任务定义
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={batchToggleMutation.isPending}
+              onClick={() => batchToggleMutation.mutate({ keys: activeSelectedKeys, enable: true })}
+            >
+              <CheckCircle2 className="size-3.5" aria-hidden="true" />
+              批量启用
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={batchToggleMutation.isPending}
+              onClick={() => batchToggleMutation.mutate({ keys: activeSelectedKeys, enable: false })}
+            >
+              <PauseCircle className="size-3.5" aria-hidden="true" />
+              批量停用
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={batchToggleMutation.isPending}
+              onClick={() => {
+                setSelectedKeys(new Set());
+                setBatchFailures([]);
+              }}
+            >
+              取消选择
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {batchFailures.length > 0 && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <div className="space-y-1">
+            <p className="font-semibold">部分定义批量操作未生效（{batchFailures.length} 项）：</p>
+            <ul className="list-disc pl-4 space-y-0.5 font-mono-tabular">
+              {batchFailures.map((item) => (
+                <li key={`${item.definitionKey}-${item.code}`}>
+                  {item.definitionKey}: [{item.code}] {item.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭批量失败提示"
+            onClick={() => setBatchFailures([])}
+            className="shrink-0 rounded p-1 hover:bg-amber-500/20 cursor-pointer"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {listQuery.isError && (
         <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">

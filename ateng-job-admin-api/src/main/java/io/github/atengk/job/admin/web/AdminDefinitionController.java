@@ -1,5 +1,7 @@
 package io.github.atengk.job.admin.web;
 
+import io.github.atengk.job.admin.dto.BatchToggleDefinitionsRequest;
+import io.github.atengk.job.admin.dto.BatchToggleDefinitionsResponse;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
@@ -86,6 +88,22 @@ public final class AdminDefinitionController implements AdminApiControllerMarker
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.DEFINITION_WRITE);
         service.deleteDefinition(ctx, key);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/definitions/batch-enable")
+    public BatchToggleDefinitionsResponse batchEnableDefinitions(
+            HttpServletRequest request,
+            @RequestBody BatchToggleDefinitionsRequest body) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.DEFINITION_WRITE);
+        return service.batchToggleDefinitions(ctx, body, true);
+    }
+
+    @PostMapping("/definitions/batch-disable")
+    public BatchToggleDefinitionsResponse batchDisableDefinitions(
+            HttpServletRequest request,
+            @RequestBody BatchToggleDefinitionsRequest body) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.DEFINITION_WRITE);
+        return service.batchToggleDefinitions(ctx, body, false);
     }
 
     @PostMapping("/definitions/{key}/enable")
