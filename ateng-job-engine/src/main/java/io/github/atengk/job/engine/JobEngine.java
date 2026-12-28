@@ -20,6 +20,7 @@ import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.LogLevel;
@@ -698,17 +699,34 @@ public final class JobEngine implements AutoCloseable {
     private void registerDefinitionsIfAbsent() {
         long nowMs = clock.millis();
         for (JobHandler<?> handler : handlerRegistry.all()) {
+            String tenantId = JobInputValidator.defaultOrWithinLength(
+                    handler.tenantId(), io.github.atengk.job.core.model.TenantScope.DEFAULT_ID,
+                    "handler.tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+            String name = JobInputValidator.requireNonBlankWithinLength(
+                    handler.name(), "handler.name", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
+            String workerGroup = JobInputValidator.defaultOrWithinLength(
+                    handler.workerGroup(), io.github.atengk.job.core.model.WorkerGroup.DEFAULT_NAME,
+                    "handler.workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
+            String displayName = JobInputValidator.defaultOrWithinLength(
+                    handler.displayName(), name, "handler.displayName", JobInputValidator.MAX_DISPLAY_NAME_LENGTH);
+            String description = JobInputValidator.validateOptionalWithinLength(
+                    handler.description(), "handler.description", JobInputValidator.MAX_DESCRIPTION_LENGTH);
+            JobInputValidator.requireWithinLength(
+                    handler.triggerConfig(), "handler.triggerConfig", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
+            JobInputValidator.requireWithinLength(
+                    handler.defaultParams(), "handler.defaultParams", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
+
             Long initialNextFireAt = scheduleCalculator.computeInitialNextFireAt(
                     handler.triggerType(), handler.triggerConfig(), nowMs);
             String paramsSchema = generateSchemaQuietly(handler);
             JobDefinition definition = new JobDefinition(
                     idGenerator.generate(),
-                    handler.tenantId(),
-                    handler.name(),
-                    handler.workerGroup(),
-                    handler.name(),
-                    handler.displayName(),
-                    handler.description(),
+                    tenantId,
+                    name,
+                    workerGroup,
+                    name,
+                    displayName,
+                    description,
                     handler.triggerType(),
                     handler.triggerConfig(),
                     handler.defaultParams(),

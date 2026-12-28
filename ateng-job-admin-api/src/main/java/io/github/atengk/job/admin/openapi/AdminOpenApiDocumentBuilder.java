@@ -6,7 +6,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import io.github.atengk.job.admin.dto.BatchToggleDefinitionsRequest;
+import io.github.atengk.job.admin.dto.BatchToggleDefinitionsResponse;
 import io.github.atengk.job.admin.dto.BootstrapResponse;
+import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
+import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
@@ -167,6 +171,20 @@ public final class AdminOpenApiDocumentBuilder {
                 List.of("401", "403", "404", "409")));
         paths.put("/definitions/{key}", defItemOps);
 
+        paths.put("/definitions/batch-enable", Map.of(
+                "post", op("batchEnableDefinitions", "批量启用 JobDefinition（返回逐项成功与失败明细）",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("BatchToggleDefinitionsRequest"), true, ref("BatchToggleDefinitionsResponse"), "200",
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403"))
+        ));
+        paths.put("/definitions/batch-disable", Map.of(
+                "post", op("batchDisableDefinitions", "批量停用 JobDefinition（返回逐项成功与失败明细）",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("BatchToggleDefinitionsRequest"), true, ref("BatchToggleDefinitionsResponse"), "200",
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403"))
+        ));
         paths.put("/definitions/{key}/enable", Map.of(
                 "post", op("enableDefinition", "启用 JobDefinition 并重算下次触发时刻", JobPermission.DEFINITION_WRITE.code(),
                         null, false, ref("JobDefinitionResponse"), "200",
@@ -219,6 +237,13 @@ public final class AdminOpenApiDocumentBuilder {
                         withTenantHeader(List.of(pathParam("id"))),
                         List.of("401", "403", "404"))
         ));
+        paths.put("/executions/cancel-by-biz-key", Map.of(
+                "post", op("cancelExecutionByBizKey", "按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution",
+                        JobPermission.EXECUTION_CANCEL.code(),
+                        ref("CancelByBizKeyRequest"), true, ref("CancelByBizKeyResponse"), "200",
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403", "404"))
+        ));
         paths.put("/executions/{id}/cancel", Map.of(
                 "post", op("cancelExecution", "取消活跃 JobExecution", JobPermission.EXECUTION_CANCEL.code(), null, false,
                         ref("CancelExecutionResponse"), "200",
@@ -262,11 +287,15 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("JobDefinitionResponse", schemaOf(JobDefinitionResponse.class));
         schemas.put("CreateDefinitionRequest", schemaOf(CreateDefinitionRequest.class));
         schemas.put("UpdateDefinitionRequest", schemaOf(UpdateDefinitionRequest.class));
+        schemas.put("BatchToggleDefinitionsRequest", schemaOf(BatchToggleDefinitionsRequest.class));
+        schemas.put("BatchToggleDefinitionsResponse", schemaOf(BatchToggleDefinitionsResponse.class));
         schemas.put("JobExecutionResponse", schemaOf(JobExecutionResponse.class));
         schemas.put("TriggerDefinitionRequest", schemaOf(TriggerDefinitionRequest.class));
         schemas.put("RerunExecutionRequest", schemaOf(RerunExecutionRequest.class));
         schemas.put("RerunExecutionResponse", schemaOf(RerunExecutionResponse.class));
         schemas.put("CancelExecutionResponse", schemaOf(CancelExecutionResponse.class));
+        schemas.put("CancelByBizKeyRequest", schemaOf(CancelByBizKeyRequest.class));
+        schemas.put("CancelByBizKeyResponse", schemaOf(CancelByBizKeyResponse.class));
         schemas.put("ExecutionLogItemResponse", schemaOf(ExecutionLogItemResponse.class));
         schemas.put("ExecutionLogPageResponse", schemaOf(ExecutionLogPageResponse.class));
         schemas.put("ExecutionLogHeartbeatEvent", schemaOf(ExecutionLogHeartbeatEvent.class));

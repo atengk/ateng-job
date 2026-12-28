@@ -1,6 +1,8 @@
 package io.github.atengk.job.spring.handler;
 
 import io.github.atengk.job.core.handler.JobHandler;
+import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.spring.annotation.AtengJob;
@@ -33,13 +35,23 @@ public final class AtengJobHandlerRegistrar {
     private final ApplicationContext applicationContext;
     private final Environment environment;
     private final JobJsonCodec jsonCodec;
+    private final String defaultWorkerGroup;
 
     public AtengJobHandlerRegistrar(ApplicationContext applicationContext,
                                     Environment environment,
                                     JobJsonCodec jsonCodec) {
+        this(applicationContext, environment, jsonCodec, WorkerGroup.DEFAULT_NAME);
+    }
+
+    public AtengJobHandlerRegistrar(ApplicationContext applicationContext,
+                                    Environment environment,
+                                    JobJsonCodec jsonCodec,
+                                    String defaultWorkerGroup) {
         this.applicationContext = Objects.requireNonNull(applicationContext, "applicationContext 不能为空");
         this.environment = environment;
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+        String normalizedGroup = JobInputValidator.trimToNull(defaultWorkerGroup);
+        this.defaultWorkerGroup = normalizedGroup == null ? WorkerGroup.DEFAULT_NAME : normalizedGroup;
     }
 
     /**
@@ -84,7 +96,7 @@ public final class AtengJobHandlerRegistrar {
             );
             for (Map.Entry<Method, AtengJob> entry : annotatedMethods.entrySet()) {
                 AnnotatedJobHandlerAdapter adapter = new AnnotatedJobHandlerAdapter(
-                        bean, entry.getKey(), entry.getValue(), environment, jsonCodec);
+                        bean, entry.getKey(), entry.getValue(), environment, jsonCodec, defaultWorkerGroup);
                 jobEngine.registerHandler(adapter);
                 count++;
                 log.debug("已注册 @AtengJob 方法处理器: name={}, bean={}, method={}",

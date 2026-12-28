@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Check, Copy, Play, RotateCcw, StopCircle, Terminal } from 'lucide-react';
+import { AlertCircle, Check, Copy, Download, Play, RotateCcw, StopCircle, Terminal } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import {
   JOB_PERMISSIONS,
@@ -21,6 +21,12 @@ import {
   formatExecutionDuration,
   prettyPrintJson,
 } from '../../utils/format';
+import {
+  buildExecutionLogDocument,
+  buildLogExportFilename,
+  fetchAllExecutionLogs,
+  triggerTextFileDownload,
+} from '../../utils/logExport';
 import { Badge, type BadgeTone } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
@@ -67,6 +73,7 @@ export function ExecutionDetailDrawer({
   const [rerunFieldErrors, setRerunFieldErrors] = useState<{ delayMs?: string; params?: string }>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [exportingLogs, setExportingLogs] = useState(false);
   const executionIdRef = useRef<string | null>(executionId);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -81,6 +88,7 @@ export function ExecutionDetailDrawer({
     setRerunParamsText('');
     setRerunFieldErrors({});
     setActionError(null);
+    setExportingLogs(false);
   }, [executionId, initialTab]);
 
   useEffect(() => {
@@ -207,6 +215,45 @@ export function ExecutionDetailDrawer({
   const statusMeta = exec?.status ? EXECUTION_STATUS_META[exec.status] : undefined;
   const totalAttempts = Math.max(1, exec?.attempt ?? 1);
 
+  const handleExportLogs = async () => {
+    const targetId = exec?.id;
+    if (!targetId || !canReadLog || exportingLogs) {
+      return;
+    }
+    setExportingLogs(true);
+    setActionError(null);
+    try {
+      const { entries, resolvedAttempts } = await fetchAllExecutionLogs(targetId, totalAttempts, (id, params) =>
+        adminApi.listExecutionLogs(id, params),
+      );
+      // 导出耗时期间若用户已切换或关闭抽屉，静默放弃以避免下载错位实例或污染新状态
+      if (executionIdRef.current !== targetId) {
+        return;
+      }
+      const content = buildExecutionLogDocument(
+        {
+          executionId: targetId,
+          definitionKey: exec.definitionKey,
+          status: exec.status,
+          totalAttempts: resolvedAttempts,
+        },
+        entries,
+      );
+      const filename = buildLogExportFilename(exec.definitionKey, targetId);
+      triggerTextFileDownload(filename, content);
+      notify('success', `已导出 ${entries.length.toLocaleString('zh-CN')} 行日志至 ${filename}`);
+    } catch (err) {
+      if (executionIdRef.current !== targetId) {
+        return;
+      }
+      setActionError(err instanceof AdminApiError ? err.message : '导出执行日志失败');
+    } finally {
+      if (executionIdRef.current === targetId) {
+        setExportingLogs(false);
+      }
+    }
+  };
+
   return (
     <Dialog
       open={executionId !== null}
@@ -245,6 +292,19 @@ export function ExecutionDetailDrawer({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {canReadLog && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={exportingLogs}
+                  onClick={() => void handleExportLogs()}
+                >
+                  <Download className="size-3.5" aria-hidden="true" />
+                  {exportingLogs ? '导出中...' : '导出日志（.log）'}
+                </Button>
+              )}
+
               {canCancel && isActive && !confirmingCancel && (
                 <Button
                   type="button"

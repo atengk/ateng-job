@@ -33,7 +33,7 @@ package io.github.atengk.job.core.model;
  * @param lastAlertAt          上次告警 UTC 毫秒时间戳，可为空
  * @param suppressedAlertCount 冷却期内抑制的告警次数
  * @param calendarKey          M2 预留：业务排除日历标识，可为空
- * @param source               建档来源（{@code CODE} / {@code CONSOLE}）
+ * @param source               建档来源（{@code CODE} / {@code CONSOLE} / {@code API}）
  * @param updatedBy            最后更新操作人，可为空
  * @param version              乐观锁版本号
  * @param createdAt            创建 UTC 毫秒时间戳

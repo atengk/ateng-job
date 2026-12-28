@@ -3,6 +3,9 @@ package io.github.atengk.job.admin.web;
 import io.github.atengk.job.admin.exception.AdminApiException;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
+import io.github.atengk.job.core.exception.JobConflictException;
+import io.github.atengk.job.core.exception.JobResourceNotFoundException;
+import io.github.atengk.job.core.exception.JobValidationException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -47,6 +50,24 @@ public final class AdminExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleAdminApiException(AdminApiException ex,
                                                                        HttpServletRequest request) {
         return buildProblem(ex.status(), ex.title(), ex.code(), ex.getMessage(), request, ex.extensions());
+    }
+
+    @ExceptionHandler(JobValidationException.class)
+    public ResponseEntity<Map<String, Object>> handleJobValidation(JobValidationException ex,
+                                                                   HttpServletRequest request) {
+        return buildProblem(400, "Bad Request", ex.errorCode(), ex.getMessage(), request, Map.of());
+    }
+
+    @ExceptionHandler(JobResourceNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleResourceNotFound(JobResourceNotFoundException ex,
+                                                                      HttpServletRequest request) {
+        return buildProblem(404, "Not Found", "NOT_FOUND", ex.getMessage(), request, Map.of());
+    }
+
+    @ExceptionHandler(JobConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleJobConflict(JobConflictException ex,
+                                                                 HttpServletRequest request) {
+        return buildProblem(409, "Conflict", ex.errorCode(), ex.getMessage(), request, Map.of());
     }
 
     @ExceptionHandler(ExecutionAlreadyRunningException.class)

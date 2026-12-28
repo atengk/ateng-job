@@ -1,5 +1,6 @@
 package io.github.atengk.job.spring.annotation;
 
+import io.github.atengk.job.core.model.JobDefinitionDefaults;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TenantScope;
@@ -49,9 +50,9 @@ public @interface AtengJob {
     String tenantId() default TenantScope.DEFAULT_ID;
 
     /**
-     * 首次建档所属 {@link WorkerGroup} 工作组名称，默认 {@code default}。
+     * 首次建档所属 {@link WorkerGroup} 工作组名称；留空时自动继承全局配置 {@code ateng.job.worker-group}（再兜底 {@code default}）。
      */
-    String workerGroup() default WorkerGroup.DEFAULT_NAME;
+    String workerGroup() default "";
 
     /**
      * 6 位 Cron 表达式（支持 Spring 属性占位符），与 {@link #fixedRateMs()}、{@link #fixedDelayMs()} 互斥。
@@ -79,9 +80,9 @@ public @interface AtengJob {
     String defaultParams() default "";
 
     /**
-     * 并发重叠裁决策略，默认 {@link OverlappingPolicy#QUEUE}。
+     * 并发重叠裁决策略，默认 {@link OverlappingPolicy#SKIP}。
      */
-    OverlappingPolicy overlappingPolicy() default OverlappingPolicy.QUEUE;
+    OverlappingPolicy overlappingPolicy() default OverlappingPolicy.SKIP;
 
     /**
      * 漏跑补偿策略，默认 {@link MisfirePolicy#IGNORE}。
@@ -91,47 +92,47 @@ public @interface AtengJob {
     /**
      * 漏跑判定阈值（毫秒），默认 60,000ms。
      */
-    long misfireThresholdMs() default 60_000L;
+    long misfireThresholdMs() default JobDefinitionDefaults.DEFAULT_MISFIRE_THRESHOLD_MS;
 
     /**
      * 定义级最大并发数（仅 {@link OverlappingPolicy#CONCURRENT} 生效），0 表示不限。
      */
-    int maxConcurrency() default 0;
+    int maxConcurrency() default JobDefinitionDefaults.DEFAULT_MAX_CONCURRENCY;
 
     /**
      * {@link OverlappingPolicy#QUEUE} 策略下最大待执行排队数，0 表示不限。
      */
-    int maxQueueSize() default 0;
+    int maxQueueSize() default JobDefinitionDefaults.DEFAULT_MAX_QUEUE_SIZE;
 
     /**
      * 业务异常自动重试上限，默认 0。
      */
-    int maxRetries() default 0;
+    int maxRetries() default JobDefinitionDefaults.DEFAULT_MAX_RETRIES;
 
     /**
      * 重试指数退避基准间隔（毫秒），默认 5,000ms。
      */
-    long retryBackoffMs() default 5_000L;
+    long retryBackoffMs() default JobDefinitionDefaults.DEFAULT_RETRY_BACKOFF_MS;
 
     /**
      * 宕机租约回收自愈重试上限，默认 1。
      */
-    int failoverMaxRetries() default 1;
+    int failoverMaxRetries() default JobDefinitionDefaults.DEFAULT_FAILOVER_MAX_RETRIES;
 
     /**
      * 单次执行硬超时阈值（毫秒），0 表示不限。
      */
-    long timeoutMs() default 0L;
+    long timeoutMs() default JobDefinitionDefaults.DEFAULT_TIMEOUT_MS;
 
     /**
      * 连续失败触发告警阈值，默认 1。
      */
-    int alertFailureThreshold() default 1;
+    int alertFailureThreshold() default JobDefinitionDefaults.DEFAULT_ALERT_FAILURE_THRESHOLD;
 
     /**
      * 告警冷却窗口（毫秒），默认 300,000ms。
      */
-    long alertCooldownMs() default 300_000L;
+    long alertCooldownMs() default JobDefinitionDefaults.DEFAULT_ALERT_COOLDOWN_MS;
 
     /**
      * 首次建档初始启停状态（重启后以数据库为准），默认 {@code true}。

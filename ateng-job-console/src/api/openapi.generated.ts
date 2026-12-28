@@ -56,6 +56,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/definitions/batch-disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量停用 JobDefinition（返回逐项成功与失败明细） */
+        post: operations["batchDisableDefinitions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/batch-enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量启用 JobDefinition（返回逐项成功与失败明细） */
+        post: operations["batchEnableDefinitions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/definitions/{key}": {
         parameters: {
             query?: never;
@@ -154,6 +188,23 @@ export interface paths {
         get: operations["listExecutions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/cancel-by-biz-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution */
+        post: operations["cancelExecutionByBizKey"];
         delete?: never;
         options?: never;
         head?: never;
@@ -317,6 +368,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        BatchToggleDefinitionsRequest: {
+            definitionKeys?: string[];
+        };
+        BatchToggleDefinitionsResponse: {
+            enabled?: boolean;
+            failed?: {
+                code?: string;
+                definitionKey?: string;
+                message?: string;
+            }[];
+            failedCount?: number;
+            succeededCount?: number;
+            succeededKeys?: string[];
+            total?: number;
+        };
         BootstrapResponse: {
             apiPrefix?: string;
             authMode?: string;
@@ -340,6 +406,18 @@ export interface components {
                 multiTenantEnabled?: boolean;
             };
             version?: string;
+        };
+        CancelByBizKeyRequest: {
+            bizKey?: string;
+            definitionKey?: string;
+        };
+        CancelByBizKeyResponse: {
+            bizKey?: string;
+            cancelledBy?: string;
+            definitionKey?: string;
+            /** @enum {string} */
+            result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
+            tenantId?: string;
         };
         CancelExecutionResponse: {
             cancelledBy?: string;
@@ -472,7 +550,7 @@ export interface components {
             retryBackoffMs?: number;
             runningCount?: number;
             /** @enum {string} */
-            source?: "CODE" | "CONSOLE";
+            source?: "CODE" | "CONSOLE" | "API";
             suppressedAlertCount?: number;
             tenantId?: string;
             timeoutMs?: number;
@@ -870,6 +948,114 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    batchDisableDefinitions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchToggleDefinitionsRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchToggleDefinitionsResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    batchEnableDefinitions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchToggleDefinitionsRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchToggleDefinitionsResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1351,6 +1537,69 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    cancelExecutionByBizKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelByBizKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelByBizKeyResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

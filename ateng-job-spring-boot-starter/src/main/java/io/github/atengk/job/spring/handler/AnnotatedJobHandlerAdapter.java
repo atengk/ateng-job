@@ -2,6 +2,7 @@ package io.github.atengk.job.spring.handler;
 
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.JobHandler;
+import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
@@ -63,12 +64,21 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
     private final long alertCooldownMs;
     private final boolean enabled;
 
-    @SuppressWarnings("unchecked")
     public AnnotatedJobHandlerAdapter(Object bean,
                                       Method targetMethod,
                                       AtengJob annotation,
                                       Environment environment,
                                       JobJsonCodec jsonCodec) {
+        this(bean, targetMethod, annotation, environment, jsonCodec, WorkerGroup.DEFAULT_NAME);
+    }
+
+    @SuppressWarnings("unchecked")
+    public AnnotatedJobHandlerAdapter(Object bean,
+                                      Method targetMethod,
+                                      AtengJob annotation,
+                                      Environment environment,
+                                      JobJsonCodec jsonCodec,
+                                      String defaultWorkerGroup) {
         this.bean = Objects.requireNonNull(bean, "bean 不能为空");
         Objects.requireNonNull(targetMethod, "targetMethod 不能为空");
         Objects.requireNonNull(annotation, "annotation 不能为空");
@@ -103,19 +113,36 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
         if (resolvedName.isEmpty()) {
             throw new IllegalArgumentException("@AtengJob.name 不能为空: " + describeMethod(targetMethod));
         }
+        JobInputValidator.requireWithinLength(
+                resolvedName, "@AtengJob.name", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
         this.name = resolvedName;
 
         String resolvedDisplayName = resolvePlaceholder(environment, annotation.displayName()).trim();
         this.displayName = resolvedDisplayName.isEmpty() ? resolvedName : resolvedDisplayName;
+        JobInputValidator.requireWithinLength(
+                this.displayName, "@AtengJob.displayName", JobInputValidator.MAX_DISPLAY_NAME_LENGTH);
 
         String resolvedDesc = resolvePlaceholder(environment, annotation.description()).trim();
         this.description = resolvedDesc.isEmpty() ? null : resolvedDesc;
+        JobInputValidator.requireWithinLength(
+                this.description, "@AtengJob.description", JobInputValidator.MAX_DESCRIPTION_LENGTH);
 
         String resolvedTenant = resolvePlaceholder(environment, annotation.tenantId()).trim();
         this.tenantId = resolvedTenant.isEmpty() ? TenantScope.DEFAULT_ID : resolvedTenant;
+        JobInputValidator.requireWithinLength(
+                this.tenantId, "@AtengJob.tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
 
         String resolvedGroup = resolvePlaceholder(environment, annotation.workerGroup()).trim();
-        this.workerGroup = resolvedGroup.isEmpty() ? WorkerGroup.DEFAULT_NAME : resolvedGroup;
+        String inheritedGroup = JobInputValidator.trimToNull(defaultWorkerGroup);
+        if (!resolvedGroup.isEmpty()) {
+            this.workerGroup = resolvedGroup;
+        } else if (inheritedGroup != null) {
+            this.workerGroup = inheritedGroup;
+        } else {
+            this.workerGroup = WorkerGroup.DEFAULT_NAME;
+        }
+        JobInputValidator.requireWithinLength(
+                this.workerGroup, "@AtengJob.workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
 
         TriggerSpec triggerSpec = resolveTrigger(targetMethod, annotation, environment, jsonCodec);
         this.triggerType = triggerSpec.type();
@@ -123,6 +150,8 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
 
         String resolvedDefaultParams = resolvePlaceholder(environment, annotation.defaultParams()).trim();
         this.defaultParams = resolvedDefaultParams.isEmpty() ? null : resolvedDefaultParams;
+        JobInputValidator.requireWithinLength(
+                this.defaultParams, "@AtengJob.defaultParams", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
 
         this.overlappingPolicy = annotation.overlappingPolicy();
         this.misfirePolicy = annotation.misfirePolicy();

@@ -8,5 +8,6 @@ package io.github.atengk.job.core.model;
  */
 public enum DefinitionSource {
     CODE,
-    CONSOLE
+    CONSOLE,
+    API
 }

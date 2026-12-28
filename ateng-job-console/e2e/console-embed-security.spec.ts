@@ -231,6 +231,9 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
     // 1. 首次传入 e2e-expired 触发真实 401 -> 自动发 AUTH_REFRESH_REQUEST -> 静默续期重放为「续期管理员」
     await expect(frame.getByRole('heading', { name: '任务定义' })).toBeVisible({ timeout: 15_000 });
     await expect(frame.locator('header')).toContainText('续期管理员');
+    // 嵌入态严格禁止弹出独立解锁页或展示独立态退出/切换令牌按钮
+    await expect(frame.getByRole('heading', { name: '访问令牌解锁' })).toHaveCount(0);
+    await expect(frame.getByRole('button', { name: '退出或切换访问令牌' })).toHaveCount(0);
 
     const tokenEvents = await page.evaluate(() =>
       (window as unknown as { __hostCtrl: { events: Array<{ type: string; reason?: string }> } }).__hostCtrl.events,

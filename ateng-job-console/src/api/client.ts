@@ -5,7 +5,10 @@
  * @since 2026-12-28
  */
 import type {
+  BatchToggleDefinitionsResponse,
   BootstrapResponse,
+  CancelByBizKeyRequest,
+  CancelByBizKeyResponse,
   CancelExecutionResponse,
   CreateDefinitionRequest,
   CronPreviewRequest,
@@ -59,6 +62,10 @@ export function setMemoryAccessToken(token: string | null, expiresAt?: number | 
 
 export function getMemoryTokenExpiresAt(): number | null {
   return memoryTokenExpiresAt;
+}
+
+export function hasMemoryAccessToken(): boolean {
+  return memoryAccessToken !== null;
 }
 
 export function setAuthRefreshHandler(handler: AuthRefreshHandler | null): void {
@@ -416,6 +423,20 @@ export const adminApi = {
     });
   },
 
+  batchEnableDefinitions(definitionKeys: string[]): Promise<BatchToggleDefinitionsResponse> {
+    return requestJson('/definitions/batch-enable', {
+      method: 'POST',
+      body: JSON.stringify({ definitionKeys }),
+    });
+  },
+
+  batchDisableDefinitions(definitionKeys: string[]): Promise<BatchToggleDefinitionsResponse> {
+    return requestJson('/definitions/batch-disable', {
+      method: 'POST',
+      body: JSON.stringify({ definitionKeys }),
+    });
+  },
+
   getDefinitionSchema(key: string): Promise<DefinitionSchemaResponse> {
     return requestJson(`/definitions/${encodeURIComponent(key)}/schema`);
   },
@@ -476,6 +497,13 @@ export const adminApi = {
   cancelExecution(id: string): Promise<CancelExecutionResponse> {
     return requestJson(`/executions/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
+    });
+  },
+
+  cancelExecutionByBizKey(body: CancelByBizKeyRequest): Promise<CancelByBizKeyResponse> {
+    return requestJson('/executions/cancel-by-biz-key', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   },
 

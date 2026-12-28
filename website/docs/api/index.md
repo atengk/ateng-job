@@ -27,7 +27,7 @@
 | `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 21 个）
+## 全量端点速查（共 24 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -35,6 +35,8 @@
 | `POST` | [`/cron/preview`](#post-previewcron) | `ateng-job:read` | 按指定时区预演 6 位 Cron 未来 N 次触发时刻 |
 | `GET` | [`/definitions`](#get-listdefinitions) | `ateng-job:read` | 分页查询 JobDefinition |
 | `POST` | [`/definitions`](#post-createdefinition) | `ateng-job:definition:write` | 新建 JobDefinition |
+| `POST` | [`/definitions/batch-disable`](#post-batchdisabledefinitions) | `ateng-job:definition:write` | 批量停用 JobDefinition（返回逐项成功与失败明细） |
+| `POST` | [`/definitions/batch-enable`](#post-batchenabledefinitions) | `ateng-job:definition:write` | 批量启用 JobDefinition（返回逐项成功与失败明细） |
 | `GET` | [`/definitions/{key}`](#get-getdefinition) | `ateng-job:read` | 查询单个 JobDefinition |
 | `PUT` | [`/definitions/{key}`](#put-updatedefinition) | `ateng-job:definition:write` | 乐观锁更新 JobDefinition |
 | `DELETE` | [`/definitions/{key}`](#delete-deletedefinition) | `ateng-job:definition:write` | 删除无活跃执行的 JobDefinition |
@@ -43,6 +45,7 @@
 | `GET` | [`/definitions/{key}/schema`](#get-getdefinitionschema) | `ateng-job:read` | 获取定义入参 JSON Schema |
 | `POST` | [`/definitions/{key}/trigger`](#post-triggerdefinition) | `ateng-job:execution:trigger` | 手动触发一次 JobExecution |
 | `GET` | [`/executions`](#get-listexecutions) | `ateng-job:read` | 按多维条件与精确到秒时间窗分页查询执行历史 |
+| `POST` | [`/executions/cancel-by-biz-key`](#post-cancelexecutionbybizkey) | `ateng-job:execution:cancel` | 按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution |
 | `GET` | [`/executions/{id}`](#get-getexecution) | `ateng-job:read` | 查询单个 JobExecution 详情 |
 | `POST` | [`/executions/{id}/cancel`](#post-cancelexecution) | `ateng-job:execution:cancel` | 取消活跃 JobExecution |
 | `GET` | [`/executions/{id}/logs`](#get-listexecutionlogs) | `ateng-job:log:read` | 按 (attempt, seq) 游标分页查询执行结构化日志 |
@@ -230,6 +233,70 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{}' \
   "http://localhost:8080/ateng-job/api/v1/definitions"
+```
+
+### `POST /definitions/batch-disable` {#post-batchdisabledefinitions}
+
+**批量停用 JobDefinition（返回逐项成功与失败明细）** · 所需权限：`ateng-job:definition:write` · Operation ID：`batchDisableDefinitions`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[BatchToggleDefinitionsRequest](#schema-batchtoggledefinitionsrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [BatchToggleDefinitionsResponse](#schema-batchtoggledefinitionsresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions/batch-disable"
+```
+
+### `POST /definitions/batch-enable` {#post-batchenabledefinitions}
+
+**批量启用 JobDefinition（返回逐项成功与失败明细）** · 所需权限：`ateng-job:definition:write` · Operation ID：`batchEnableDefinitions`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[BatchToggleDefinitionsRequest](#schema-batchtoggledefinitionsrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [BatchToggleDefinitionsResponse](#schema-batchtoggledefinitionsresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions/batch-enable"
 ```
 
 ### `GET /definitions/{key}` {#get-getdefinition}
@@ -478,6 +545,39 @@ curl -X GET \
   "http://localhost:8080/ateng-job/api/v1/executions"
 ```
 
+### `POST /executions/cancel-by-biz-key` {#post-cancelexecutionbybizkey}
+
+**按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution** · 所需权限：`ateng-job:execution:cancel` · Operation ID：`cancelExecutionByBizKey`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[CancelByBizKeyRequest](#schema-cancelbybizkeyrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CancelByBizKeyResponse](#schema-cancelbybizkeyresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/executions/cancel-by-biz-key"
+```
+
 ### `GET /executions/{id}` {#get-getexecution}
 
 **查询单个 JobExecution 详情** · 所需权限：`ateng-job:read` · Operation ID：`getExecution`
@@ -693,6 +793,23 @@ curl -X GET \
 
 以下 Schema 均由后端 `VictoolsJobSchemaGenerator`（JSON Schema Draft 2020-12）自动导出，与运行时控制面逐字段一致。
 
+### BatchToggleDefinitionsRequest {#schema-batchtoggledefinitionsrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `definitionKeys` | array&lt;string&gt; | 否 | - |
+
+### BatchToggleDefinitionsResponse {#schema-batchtoggledefinitionsresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `enabled` | boolean | 否 | - |
+| `failed` | array&lt;object&gt; | 否 | - |
+| `failedCount` | integer | 否 | - |
+| `succeededCount` | integer | 否 | - |
+| `succeededKeys` | array&lt;string&gt; | 否 | - |
+| `total` | integer | 否 | - |
+
 ### BootstrapResponse {#schema-bootstrapresponse}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -705,6 +822,23 @@ curl -X GET \
 | `roles` | object | 否 | - |
 | `tenantScope` | object | 否 | - |
 | `version` | string | 否 | - |
+
+### CancelByBizKeyRequest {#schema-cancelbybizkeyrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+
+### CancelByBizKeyResponse {#schema-cancelbybizkeyresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `cancelledBy` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
+| `tenantId` | string | 否 | - |
 
 ### CancelExecutionResponse {#schema-cancelexecutionresponse}
 
@@ -850,7 +984,7 @@ curl -X GET \
 | `paramsSchema` | string | 否 | - |
 | `retryBackoffMs` | integer | 否 | - |
 | `runningCount` | integer | 否 | - |
-| `source` | string（`CODE` / `CONSOLE`） | 否 | - |
+| `source` | string（`CODE` / `CONSOLE` / `API`） | 否 | - |
 | `suppressedAlertCount` | integer | 否 | - |
 | `tenantId` | string | 否 | - |
 | `timeoutMs` | integer | 否 | - |

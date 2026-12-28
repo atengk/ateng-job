@@ -8,6 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AdminApiError,
   adminApi,
   refreshAccessTokenSingleFlight,
   setAuthRefreshHandler,
@@ -15,6 +16,12 @@ import {
   setTenantOverride,
   type AuthRefreshReason,
 } from '../api/client';
+import {
+  applyStandaloneToken,
+  clearStandaloneToken,
+  normalizeBearerTokenInput,
+  restoreStandaloneToken,
+} from '../api/authSession';
 import type { BootstrapResponse, JobPermissionCode } from '../api/types';
 import { ToastViewport, type ToastMessage } from '../components/ui/Toast';
 import {
@@ -114,6 +121,11 @@ export interface ConsoleContextValue {
   pendingNavigatePath: string | null;
   consumePendingNavigatePath: () => void;
   reportRouteChange: (path: string, search: string) => void;
+  standaloneTokenActive: boolean;
+  standaloneAuthRequired: boolean;
+  standaloneAuthNotice: string | null;
+  unlockStandaloneToken: (rawToken: string, rememberInTab: boolean) => Promise<void>;
+  logoutStandaloneToken: () => void;
 }
 
 const ConsoleContext = createContext<ConsoleContextValue | null>(null);
@@ -138,6 +150,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [handshakeAttempt, setHandshakeAttempt] = useState(0);
   const [pendingNavigatePath, setPendingNavigatePath] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  // 独立态初始化阶段同步尝试从当前标签页 sessionStorage 恢复令牌（嵌入态严格短路，零存储触碰）
+  const [standaloneTokenActive, setStandaloneTokenActive] = useState<boolean>(
+    () => restoreStandaloneToken(embedMode).active,
+  );
+  const [standaloneAuthNotice, setStandaloneAuthNotice] = useState<string | null>(null);
 
   const toastSeq = useRef(0);
   const refreshSeq = useRef(0);
@@ -420,8 +437,74 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     queryFn: () => adminApi.fetchBootstrap(embedMode),
     enabled: bootstrapEnabled,
     staleTime: 60_000,
-    retry: 1,
+    retry: (failureCount, error) => {
+      // 独立态未认证（401）直接进入令牌解锁页，避免无意义重试风暴
+      if (!embedMode && error instanceof AdminApiError && error.status === 401) {
+        return false;
+      }
+      return failureCount < 1;
+    },
   });
+
+  const standaloneAuthRequired =
+    !embedMode &&
+    bootstrapQuery.isError &&
+    bootstrapQuery.error instanceof AdminApiError &&
+    bootstrapQuery.error.status === 401;
+
+  // 若独立态携带的旧令牌已失效（401），立即清理内存与 sessionStorage 并提示重新解锁
+  useEffect(() => {
+    if (standaloneAuthRequired && standaloneTokenActive) {
+      clearStandaloneToken(false);
+      setStandaloneTokenActive(false);
+      setStandaloneAuthNotice('当前会话令牌已失效，请重新输入访问令牌。');
+    }
+  }, [standaloneAuthRequired, standaloneTokenActive]);
+
+  const unlockStandaloneToken = useCallback(
+    async (rawToken: string, rememberInTab: boolean) => {
+      if (embedMode) {
+        return;
+      }
+      const normalized = normalizeBearerTokenInput(rawToken);
+      if (normalized.length === 0) {
+        throw new Error('请输入有效的访问令牌');
+      }
+      // 1. 先仅写入内存闭包发起 /bootstrap 真实校验，验证通过后再按勾选状态决定是否落 sessionStorage
+      setMemoryAccessToken(normalized);
+      try {
+        const data = await adminApi.fetchBootstrap(false);
+        applyStandaloneToken(normalized, rememberInTab, false);
+        setStandaloneTokenActive(true);
+        setStandaloneAuthNotice(null);
+        queryClient.setQueryData(['bootstrap'], data);
+        void queryClient.invalidateQueries({
+          predicate: (query) => query.queryKey[0] !== 'bootstrap',
+        });
+      } catch (err) {
+        clearStandaloneToken(false);
+        setStandaloneTokenActive(false);
+        if (err instanceof AdminApiError && err.status === 401) {
+          throw new Error('访问令牌无效或已过期，请核对后重试');
+        }
+        throw err instanceof Error ? err : new Error('无法连接控制面 /bootstrap 接口');
+      }
+    },
+    [embedMode, queryClient],
+  );
+
+  const logoutStandaloneToken = useCallback(() => {
+    if (embedMode) {
+      return;
+    }
+    clearStandaloneToken(false);
+    setTenantOverride(null);
+    setStandaloneTokenActive(false);
+    setStandaloneAuthNotice(null);
+    queryClient.clear();
+    void bootstrapQuery.refetch();
+    notify('info', '已清除当前访问令牌');
+  }, [bootstrapQuery, embedMode, notify, queryClient]);
 
   useEffect(() => {
     applyThemeToDocument(themePreference);
@@ -549,6 +632,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     pendingNavigatePath,
     consumePendingNavigatePath,
     reportRouteChange,
+    standaloneTokenActive,
+    standaloneAuthRequired,
+    standaloneAuthNotice,
+    unlockStandaloneToken,
+    logoutStandaloneToken,
   };
 
   return (

@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConsoleProvider, useConsole } from './context/ConsoleContext';
+import { StandaloneTokenUnlockPage } from './components/auth/StandaloneTokenUnlockPage';
 import { ConsoleShell } from './layout/ConsoleShell';
 import { DefinitionsPage } from './pages/DefinitionsPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -69,7 +70,15 @@ function EmbedRouteSync() {
 }
 
 function ConsoleRoutes() {
-  const { loading, error, refetchBootstrap, embedMode, handshakeState, retryEmbedHandshake } = useConsole();
+  const {
+    loading,
+    error,
+    refetchBootstrap,
+    embedMode,
+    handshakeState,
+    retryEmbedHandshake,
+    standaloneAuthRequired,
+  } = useConsole();
 
   if (embedMode && handshakeState === 'timeout') {
     return (
@@ -107,6 +116,10 @@ function ConsoleRoutes() {
         正在初始化控制台配置...
       </div>
     );
+  }
+
+  if (!embedMode && standaloneAuthRequired) {
+    return <StandaloneTokenUnlockPage />;
   }
 
   if (error) {

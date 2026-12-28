@@ -1,5 +1,7 @@
 package io.github.atengk.job.core.model;
 
+import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
+
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.Objects;
@@ -20,6 +22,13 @@ public record TriggerConfig(
         Long intervalMs,
         Long delayMs
 ) {
+
+    private static final DefaultJobJsonCodec JSON_CODEC = new DefaultJobJsonCodec();
+
+    public static String toJsonString(TriggerConfig config) {
+        Objects.requireNonNull(config, "config 不能为空");
+        return JSON_CODEC.toJson(config);
+    }
 
     public static TriggerConfig cron(String expression, ZoneId zoneId) {
         Objects.requireNonNull(expression, "cron 表达式不能为空");

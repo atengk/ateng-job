@@ -10,6 +10,7 @@ import {
   Activity,
   CalendarClock,
   Layers3,
+  LogOut,
   Monitor,
   Moon,
   Server,
@@ -20,6 +21,7 @@ import { useConsole, type ThemePreference } from '../context/ConsoleContext';
 import { cn } from '../components/ui/cn';
 import { Badge } from '../components/ui/Badge';
 import { BrandMark } from '../components/ui/BrandMark';
+import { Button } from '../components/ui/Button';
 
 const NAV_GROUPS = [
   {
@@ -63,6 +65,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     setThemePreference,
     switchTenant,
     embedMode,
+    standaloneTokenActive,
+    logoutStandaloneToken,
   } = useConsole();
   const location = useLocation();
   const meta = PAGE_META[location.pathname] ?? PAGE_META['/definitions'];
@@ -272,6 +276,19 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                 {bootstrap?.principal?.permissions?.length ?? 0} 权限
               </span>
             </div>
+
+            {!embedMode && standaloneTokenActive && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={logoutStandaloneToken}
+                aria-label="退出或切换访问令牌"
+              >
+                <LogOut className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">退出/切换令牌</span>
+              </Button>
+            )}
           </div>
         </header>
 

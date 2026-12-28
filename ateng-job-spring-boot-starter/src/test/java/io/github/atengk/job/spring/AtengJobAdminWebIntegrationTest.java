@@ -438,6 +438,108 @@ class AtengJobAdminWebIntegrationTest {
                     Map.of("Authorization", "Bearer token-super"));
             assertThat(nodesResp.statusCode()).isEqualTo(200);
             assertThat(MAPPER.readTree(nodesResp.body()).path("total").asLong()).isGreaterThanOrEqualTo(1L);
+
+            // 10. 默认策略收敛（SKIP / 5000ms）与物理列宽前置校验（400 INVALID_ARGUMENT）
+            assertThat(globalDef.path("overlappingPolicy").asText()).isEqualTo("SKIP");
+            assertThat(globalDef.path("retryBackoffMs").asLong()).isEqualTo(5_000L);
+
+            HttpResponse<String> oversizedKeyResp = send(http, "POST", base + "/definitions",
+                    "{\"definitionKey\":\"" + "k".repeat(129) + "\",\"handlerName\":\"order-sync\",\"workerGroup\":\"orders\"}",
+                    Map.of("Authorization", "Bearer token-super"));
+            assertThat(oversizedKeyResp.statusCode()).isEqualTo(400);
+            assertThat(MAPPER.readTree(oversizedKeyResp.body()).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+            HttpResponse<String> oversizedBizKeyResp = send(http, "POST", base + "/definitions/order-sync/trigger",
+                    "{\"bizKey\":\"" + "b".repeat(256) + "\"}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(oversizedBizKeyResp.statusCode()).isEqualTo(400);
+            assertThat(MAPPER.readTree(oversizedBizKeyResp.body()).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+            // 11. POST /executions/cancel-by-biz-key 权限、工作组数据域与原子取消闭环
+            HttpResponse<String> delayedBizTrigger = send(http, "POST", base + "/definitions/order-sync/trigger",
+                    "{\"delayMs\":60000,\"bizKey\":\"bk-cancel-api-1\"}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(delayedBizTrigger.statusCode()).isEqualTo(201);
+
+            HttpResponse<String> deniedCancelByBizKey = send(http, "POST", base + "/executions/cancel-by-biz-key",
+                    "{\"definitionKey\":\"order-sync\",\"bizKey\":\"bk-cancel-api-1\"}",
+                    Map.of("Authorization", "Bearer token-reader"));
+            assertThat(deniedCancelByBizKey.statusCode()).isEqualTo(403);
+            assertThat(MAPPER.readTree(deniedCancelByBizKey.body()).path("requiredPermission").asText())
+                    .isEqualTo("ateng-job:execution:cancel");
+
+            HttpResponse<String> forbiddenGroupCancel = send(http, "POST", base + "/executions/cancel-by-biz-key",
+                    "{\"definitionKey\":\"billing-close\",\"bizKey\":\"any-bk\"}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(forbiddenGroupCancel.statusCode()).isEqualTo(403);
+            assertThat(MAPPER.readTree(forbiddenGroupCancel.body()).path("code").asText())
+                    .isEqualTo("WORKER_GROUP_FORBIDDEN");
+
+            HttpResponse<String> missingDefCancel = send(http, "POST", base + "/executions/cancel-by-biz-key",
+                    "{\"definitionKey\":\"non-existent-def\",\"bizKey\":\"any-bk\"}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(missingDefCancel.statusCode()).isEqualTo(404);
+
+            HttpResponse<String> okCancelByBizKey = send(http, "POST", base + "/executions/cancel-by-biz-key",
+                    "{\"definitionKey\":\"order-sync\",\"bizKey\":\"bk-cancel-api-1\"}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(okCancelByBizKey.statusCode()).isEqualTo(200);
+            JsonNode cancelByBizJson = MAPPER.readTree(okCancelByBizKey.body());
+            assertThat(cancelByBizJson.path("result").asText()).isEqualTo("CANCELLED_IMMEDIATELY");
+            assertThat(cancelByBizJson.path("cancelledBy").asText()).isEqualTo("ops-orders");
+            assertThat(cancelByBizJson.path("tenantId").asText()).isEqualTo("tenant-a");
+
+            // 12. POST /definitions/batch-disable & batch-enable 权限、global 保护与逐项工作组强校验
+            HttpResponse<String> deniedBatch = send(http, "POST", base + "/definitions/batch-disable",
+                    "{\"definitionKeys\":[\"order-sync\"]}",
+                    Map.of("Authorization", "Bearer token-reader"));
+            assertThat(deniedBatch.statusCode()).isEqualTo(403);
+            assertThat(MAPPER.readTree(deniedBatch.body()).path("requiredPermission").asText())
+                    .isEqualTo("ateng-job:definition:write");
+
+            HttpResponse<String> deniedGlobalBatch = send(http, "POST", base + "/definitions/batch-disable",
+                    "{\"definitionKeys\":[\"order-sync\"]}",
+                    Map.of("Authorization", "Bearer token-orders-ops", "X-Tenant-Id", "global"));
+            assertThat(deniedGlobalBatch.statusCode()).isEqualTo(403);
+            assertThat(MAPPER.readTree(deniedGlobalBatch.body()).path("requiredPermission").asText())
+                    .isEqualTo("ateng-job:tenant:admin");
+
+            HttpResponse<String> emptyBatch = send(http, "POST", base + "/definitions/batch-disable",
+                    "{\"definitionKeys\":[]}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(emptyBatch.statusCode()).isEqualTo(400);
+            assertThat(MAPPER.readTree(emptyBatch.body()).path("code").asText()).isEqualTo("INVALID_ARGUMENT");
+
+            HttpResponse<String> partialBatchDisable = send(http, "POST", base + "/definitions/batch-disable",
+                    "{\"definitionKeys\":[\"order-sync\",\"billing-close\",\"missing-key\"]}",
+                    Map.of("Authorization", "Bearer token-orders-ops"));
+            assertThat(partialBatchDisable.statusCode()).isEqualTo(200);
+            JsonNode batchDisableJson = MAPPER.readTree(partialBatchDisable.body());
+            assertThat(batchDisableJson.path("enabled").asBoolean()).isFalse();
+            assertThat(batchDisableJson.path("total").asInt()).isEqualTo(3);
+            assertThat(batchDisableJson.path("succeededCount").asInt()).isEqualTo(1);
+            assertThat(batchDisableJson.path("failedCount").asInt()).isEqualTo(2);
+            assertThat(batchDisableJson.path("succeededKeys").get(0).asText()).isEqualTo("order-sync");
+            assertThat(batchDisableJson.path("failed").toString())
+                    .contains("WORKER_GROUP_FORBIDDEN")
+                    .contains("NOT_FOUND");
+
+            // 确认 billing-close 未被越权修改，order-sync 已停用
+            JsonNode billingCheck = MAPPER.readTree(send(http, "GET", base + "/definitions/billing-close", null,
+                    Map.of("Authorization", "Bearer token-super")).body());
+            assertThat(billingCheck.path("enabled").asBoolean()).isTrue();
+            JsonNode orderCheckDisabled = MAPPER.readTree(send(http, "GET", base + "/definitions/order-sync", null,
+                    Map.of("Authorization", "Bearer token-super")).body());
+            assertThat(orderCheckDisabled.path("enabled").asBoolean()).isFalse();
+
+            HttpResponse<String> batchEnableResp = send(http, "POST", base + "/definitions/batch-enable",
+                    "{\"definitionKeys\":[\"order-sync\",\"billing-close\"]}",
+                    Map.of("Authorization", "Bearer token-super"));
+            assertThat(batchEnableResp.statusCode()).isEqualTo(200);
+            JsonNode batchEnableJson = MAPPER.readTree(batchEnableResp.body());
+            assertThat(batchEnableJson.path("enabled").asBoolean()).isTrue();
+            assertThat(batchEnableJson.path("succeededCount").asInt()).isEqualTo(2);
+            assertThat(batchEnableJson.path("failedCount").asInt()).isEqualTo(0);
         }
     }
 

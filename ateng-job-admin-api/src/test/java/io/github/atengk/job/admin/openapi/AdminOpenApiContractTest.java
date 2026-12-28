@@ -64,8 +64,15 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(21);
+        assertThat(controllerOps).hasSize(24);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+
+        JsonNode cancelByBizKey = paths.path("/executions/cancel-by-biz-key").path("post");
+        assertThat(cancelByBizKey.path("x-required-permission").asText()).isEqualTo(JobPermission.EXECUTION_CANCEL.code());
+        JsonNode batchEnable = paths.path("/definitions/batch-enable").path("post");
+        assertThat(batchEnable.path("x-required-permission").asText()).isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        JsonNode batchDisable = paths.path("/definitions/batch-disable").path("post");
+        assertThat(batchDisable.path("x-required-permission").asText()).isEqualTo(JobPermission.DEFINITION_WRITE.code());
 
         JsonNode logsGet = paths.path("/executions/{id}/logs").path("get");
         assertThat(logsGet.path("x-required-permission").asText()).isEqualTo(JobPermission.LOG_READ.code());

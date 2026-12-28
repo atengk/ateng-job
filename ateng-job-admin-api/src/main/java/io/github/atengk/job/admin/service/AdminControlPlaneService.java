@@ -1,6 +1,10 @@
 package io.github.atengk.job.admin.service;
 
+import io.github.atengk.job.admin.dto.BatchToggleDefinitionsRequest;
+import io.github.atengk.job.admin.dto.BatchToggleDefinitionsResponse;
 import io.github.atengk.job.admin.dto.BootstrapResponse;
+import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
+import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
@@ -18,7 +22,6 @@ import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.exception.AdminBadRequestException;
-import io.github.atengk.job.admin.exception.AdminConflictException;
 import io.github.atengk.job.admin.exception.AdminNotFoundException;
 import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AdminRequestContext;
@@ -26,33 +29,36 @@ import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.admin.security.JobPrincipal;
 import io.github.atengk.job.admin.web.AdminPathHelper;
 import io.github.atengk.job.core.client.JobClient;
-import io.github.atengk.job.core.cron.CronExpression;
+import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.exception.JobConflictException;
+import io.github.atengk.job.core.exception.JobResourceNotFoundException;
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.handler.JobHandler;
-import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.DefinitionSource;
-import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
 import io.github.atengk.job.core.model.ExecutionQuery;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
-import io.github.atengk.job.core.model.MisfirePolicy;
-import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
+import io.github.atengk.job.core.model.RerunJobRequest;
 import io.github.atengk.job.core.model.TenantScope;
-import io.github.atengk.job.core.model.TriggerConfig;
+import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerNodeStatus;
-import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
-import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -63,11 +69,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
-import java.time.DateTimeException;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -89,26 +91,19 @@ public final class AdminControlPlaneService {
     private static final Logger log = LoggerFactory.getLogger(AdminControlPlaneService.class);
     private static final long DEFAULT_METRICS_WINDOW_MS = Duration.ofHours(24).toMillis();
     private static final long MAX_METRICS_WINDOW_MS = Duration.ofDays(31).toMillis();
-    private static final int DEFAULT_PREVIEW_COUNT = 5;
-    private static final int MAX_PREVIEW_COUNT = 50;
     private static final int MAX_LOG_PAGE_LIMIT = 1000;
-    private static final long DEFAULT_MISFIRE_THRESHOLD_MS = 60_000L;
-    private static final long DEFAULT_RETRY_BACKOFF_MS = 10_000L;
-    private static final long DEFAULT_ALERT_COOLDOWN_MS = 300_000L;
+    private static final int MAX_BATCH_DEFINITION_KEYS = 100;
 
     private final JobEngine jobEngine;
     private final AdminContextResolver contextResolver;
     private final String configuredBasePath;
     private final String platformVersion;
     private final Clock clock;
-    private final UuidV7Generator idGenerator;
     private final JobDefinitionStore definitionStore;
     private final JobExecutionStore executionStore;
     private final JobLogStore logStore;
     private final WorkerNodeStore workerNodeStore;
     private final JobClient jobClient;
-    private final JobJsonCodec jsonCodec;
-    private final TriggerScheduleCalculator scheduleCalculator;
 
     public AdminControlPlaneService(JobEngine jobEngine,
                                     AdminContextResolver contextResolver,
@@ -119,14 +114,11 @@ public final class AdminControlPlaneService {
         this.configuredBasePath = AdminPathHelper.normalizeBasePath(configuredBasePath);
         this.platformVersion = (platformVersion == null || platformVersion.isBlank()) ? "0.1.0-SNAPSHOT" : platformVersion;
         this.clock = jobEngine.clock();
-        this.idGenerator = new UuidV7Generator(this.clock);
         this.definitionStore = jobEngine.definitionStore();
         this.executionStore = jobEngine.executionStore();
         this.logStore = jobEngine.logStore();
         this.workerNodeStore = jobEngine.workerNodeStore();
         this.jobClient = jobEngine.client();
-        this.jsonCodec = jobEngine.jsonCodec();
-        this.scheduleCalculator = new TriggerScheduleCalculator(this.jsonCodec);
     }
 
     // ===== 1. 引导、大盘指标、处理器与集群节点 =====
@@ -337,82 +329,58 @@ public final class AdminControlPlaneService {
 
     public JobDefinitionResponse createDefinition(AdminRequestContext ctx, CreateDefinitionRequest req) {
         if (req == null) {
-            throw new AdminBadRequestException("请求体不能为空");
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "请求体不能为空");
         }
         String tenantId = ctx.effectiveTenantId();
         contextResolver.requireGlobalAdminIfNeeded(ctx, tenantId);
 
-        String key = requireNonBlank(req.definitionKey(), "definitionKey");
-        String handlerName = requireNonBlank(req.handlerName(), "handlerName");
-        String workerGroup = trimToNull(req.workerGroup());
-        if (workerGroup == null) {
-            workerGroup = WorkerGroup.DEFAULT_NAME;
-        }
+        String workerGroup = JobInputValidator.defaultOrWithinLength(
+                req.workerGroup(), WorkerGroup.DEFAULT_NAME, "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         contextResolver.requireWorkerGroupAllowed(ctx.principal(), workerGroup);
 
-        TriggerType triggerType = req.triggerType() == null ? TriggerType.MANUAL : req.triggerType();
-        String triggerConfig = normalizeAndValidateTriggerConfig(triggerType, req.triggerConfig());
-        boolean enabled = req.enabled() == null || req.enabled();
-        long nowMs = clock.millis();
-        Long nextFireAt = enabled ? scheduleCalculator.computeInitialNextFireAt(triggerType, triggerConfig, nowMs) : null;
-
-        String defaultParams = validateOptionalJson(req.defaultParams(), "defaultParams");
-        String paramsSchema = validateOptionalJson(req.paramsSchema(), "paramsSchema");
-        if (paramsSchema == null) {
-            paramsSchema = resolveSchemaFromLocalHandler(handlerName, workerGroup, ctx.principal());
+        String paramsSchema = req.paramsSchema();
+        String trimmedHandler = trimToNull(req.handlerName());
+        if (trimToNull(paramsSchema) == null && trimmedHandler != null) {
+            paramsSchema = resolveSchemaFromLocalHandler(trimmedHandler, workerGroup, ctx.principal());
         }
 
-        JobDefinition def = new JobDefinition(
-                idGenerator.generate(),
-                tenantId,
-                key,
-                workerGroup,
-                handlerName,
-                trimToNull(req.displayName()) == null ? key : req.displayName().trim(),
-                trimToNull(req.description()),
-                triggerType,
-                triggerConfig,
-                defaultParams,
-                paramsSchema,
-                req.overlappingPolicy() == null ? OverlappingPolicy.SKIP : req.overlappingPolicy(),
-                req.misfirePolicy() == null ? MisfirePolicy.IGNORE : req.misfirePolicy(),
-                nonNegativeOrDefault(req.misfireThresholdMs(), DEFAULT_MISFIRE_THRESHOLD_MS, "misfireThresholdMs"),
-                (int) nonNegativeOrDefault(req.maxConcurrency() == null ? null : req.maxConcurrency().longValue(), 0L, "maxConcurrency"),
-                (int) nonNegativeOrDefault(req.maxQueueSize() == null ? null : req.maxQueueSize().longValue(), 0L, "maxQueueSize"),
-                0,
-                (int) nonNegativeOrDefault(req.maxRetries() == null ? null : req.maxRetries().longValue(), 0L, "maxRetries"),
-                nonNegativeOrDefault(req.retryBackoffMs(), DEFAULT_RETRY_BACKOFF_MS, "retryBackoffMs"),
-                (int) nonNegativeOrDefault(req.failoverMaxRetries() == null ? null : req.failoverMaxRetries().longValue(), 1L, "failoverMaxRetries"),
-                nonNegativeOrDefault(req.timeoutMs(), 0L, "timeoutMs"),
-                enabled,
-                nextFireAt,
-                null,
-                0,
-                Math.max(1, req.alertFailureThreshold() == null ? 1 : req.alertFailureThreshold()),
-                nonNegativeOrDefault(req.alertCooldownMs(), DEFAULT_ALERT_COOLDOWN_MS, "alertCooldownMs"),
-                null,
-                0,
-                trimToNull(req.calendarKey()),
-                DefinitionSource.CONSOLE,
-                ctx.principal().userId(),
-                0L,
-                nowMs,
-                nowMs
-        );
-        if (!definitionStore.insertIfAbsent(def)) {
-            throw new AdminConflictException("同租户下已存在同名 JobDefinition: " + key);
-        }
+        CreateJobDefinitionRequest cmd = CreateJobDefinitionRequest.builder(req.definitionKey(), req.handlerName())
+                .tenantId(tenantId)
+                .workerGroup(workerGroup)
+                .displayName(req.displayName())
+                .description(req.description())
+                .triggerType(req.triggerType())
+                .triggerConfig(req.triggerConfig())
+                .defaultParams(req.defaultParams())
+                .paramsSchema(paramsSchema)
+                .overlappingPolicy(req.overlappingPolicy())
+                .misfirePolicy(req.misfirePolicy())
+                .misfireThresholdMs(req.misfireThresholdMs())
+                .maxConcurrency(req.maxConcurrency())
+                .maxQueueSize(req.maxQueueSize())
+                .maxRetries(req.maxRetries())
+                .retryBackoffMs(req.retryBackoffMs())
+                .failoverMaxRetries(req.failoverMaxRetries())
+                .timeoutMs(req.timeoutMs())
+                .enabled(req.enabled())
+                .alertFailureThreshold(req.alertFailureThreshold())
+                .alertCooldownMs(req.alertCooldownMs())
+                .calendarKey(req.calendarKey())
+                .source(DefinitionSource.CONSOLE)
+                .updatedBy(ctx.principal().userId())
+                .build();
+        JobDefinition created = jobClient.createDefinition(cmd);
         log.info("控制台新建 JobDefinition: tenantId={}, definitionKey={}, workerGroup={}, updatedBy={}",
-                tenantId, key, workerGroup, ctx.principal().userId());
+                tenantId, created.definitionKey(), workerGroup, ctx.principal().userId());
         List<WorkerNodeInfo> nodes = workerNodeStore.findAll();
-        return toDefinitionResponse(def, collectLocalHandlerNames(), buildOnlineHandlersByGroup(nodes), nodes);
+        return toDefinitionResponse(created, collectLocalHandlerNames(), buildOnlineHandlersByGroup(nodes), nodes);
     }
 
     public JobDefinitionResponse updateDefinition(AdminRequestContext ctx,
                                                   String definitionKey,
                                                   UpdateDefinitionRequest req) {
         if (req == null) {
-            throw new AdminBadRequestException("请求体不能为空");
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "请求体不能为空");
         }
         JobDefinition existing = requireDefinitionAccessible(ctx, definitionKey);
         contextResolver.requireGlobalAdminIfNeeded(ctx, existing.tenantId());
@@ -420,97 +388,47 @@ public final class AdminControlPlaneService {
         if (req.version() == null) {
             throw new AdminBadRequestException("VERSION_REQUIRED", "更新 JobDefinition 必须提供乐观锁 version");
         }
-        long expectedVersion = req.version();
 
         String targetGroup = trimToNull(req.workerGroup()) == null ? existing.workerGroup() : req.workerGroup().trim();
+        JobInputValidator.requireWithinLength(targetGroup, "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         contextResolver.requireWorkerGroupAllowed(ctx.principal(), targetGroup);
 
-        TriggerType triggerType = req.triggerType() == null ? existing.triggerType() : req.triggerType();
-        String rawTriggerCfg;
-        if (req.triggerConfig() != null) {
-            rawTriggerCfg = req.triggerConfig();
-        } else if (triggerType != existing.triggerType()
-                && (triggerType == TriggerType.MANUAL || triggerType == TriggerType.ONE_SHOT)) {
-            rawTriggerCfg = null;
-        } else {
-            rawTriggerCfg = existing.triggerConfig();
-        }
-        String triggerConfig = normalizeAndValidateTriggerConfig(triggerType, rawTriggerCfg);
-        boolean enabled = req.enabled() == null ? existing.enabled() : req.enabled();
-        long nowMs = clock.millis();
-        // 仅当触发类型/配置变更或由停用切至启用时重算 nextFireAt，避免无关字段修改破坏运行期 FIXED_DELAY 的 null 语义
-        boolean scheduleChanged = !existing.enabled()
-                || triggerType != existing.triggerType()
-                || !Objects.equals(triggerConfig, existing.triggerConfig());
-        Long nextFireAt = !enabled
-                ? null
-                : (scheduleChanged
-                        ? scheduleCalculator.computeInitialNextFireAt(triggerType, triggerConfig, nowMs)
-                        : existing.nextFireAt());
-        String defaultParams = req.defaultParams() == null
-                ? existing.defaultParams()
-                : validateOptionalJson(req.defaultParams(), "defaultParams");
-        String paramsSchema = req.paramsSchema() == null
-                ? existing.paramsSchema()
-                : validateOptionalJson(req.paramsSchema(), "paramsSchema");
-
-        JobDefinition updated = new JobDefinition(
-                existing.id(),
-                existing.tenantId(),
-                existing.definitionKey(),
-                targetGroup,
-                trimToNull(req.handlerName()) == null ? existing.handlerName() : req.handlerName().trim(),
-                trimToNull(req.displayName()) == null ? existing.displayName() : req.displayName().trim(),
-                req.description() == null ? existing.description() : trimToNull(req.description()),
-                triggerType,
-                triggerConfig,
-                defaultParams,
-                paramsSchema,
-                req.overlappingPolicy() == null ? existing.overlappingPolicy() : req.overlappingPolicy(),
-                req.misfirePolicy() == null ? existing.misfirePolicy() : req.misfirePolicy(),
-                nonNegativeOrDefault(req.misfireThresholdMs(), existing.misfireThresholdMs(), "misfireThresholdMs"),
-                (int) nonNegativeOrDefault(req.maxConcurrency() == null ? null : req.maxConcurrency().longValue(), existing.maxConcurrency(), "maxConcurrency"),
-                (int) nonNegativeOrDefault(req.maxQueueSize() == null ? null : req.maxQueueSize().longValue(), existing.maxQueueSize(), "maxQueueSize"),
-                existing.runningCount(),
-                (int) nonNegativeOrDefault(req.maxRetries() == null ? null : req.maxRetries().longValue(), existing.maxRetries(), "maxRetries"),
-                nonNegativeOrDefault(req.retryBackoffMs(), existing.retryBackoffMs(), "retryBackoffMs"),
-                (int) nonNegativeOrDefault(req.failoverMaxRetries() == null ? null : req.failoverMaxRetries().longValue(), existing.failoverMaxRetries(), "failoverMaxRetries"),
-                nonNegativeOrDefault(req.timeoutMs(), existing.timeoutMs(), "timeoutMs"),
-                enabled,
-                nextFireAt,
-                existing.lastFireAt(),
-                existing.consecutiveFailures(),
-                req.alertFailureThreshold() == null ? existing.alertFailureThreshold() : Math.max(1, req.alertFailureThreshold()),
-                nonNegativeOrDefault(req.alertCooldownMs(), existing.alertCooldownMs(), "alertCooldownMs"),
-                existing.lastAlertAt(),
-                existing.suppressedAlertCount(),
-                req.calendarKey() == null ? existing.calendarKey() : trimToNull(req.calendarKey()),
-                existing.source(),
-                ctx.principal().userId(),
-                expectedVersion + 1L,
-                existing.createdAt(),
-                nowMs
-        );
-        if (!definitionStore.update(updated, expectedVersion)) {
-            throw new AdminConflictException("更新 JobDefinition 发生乐观锁版本冲突，请刷新后重试: " + definitionKey);
-        }
+        UpdateJobDefinitionRequest cmd = UpdateJobDefinitionRequest.builder(existing.definitionKey(), req.version())
+                .tenantId(existing.tenantId())
+                .workerGroup(targetGroup)
+                .handlerName(req.handlerName())
+                .displayName(req.displayName())
+                .description(req.description())
+                .triggerType(req.triggerType())
+                .triggerConfig(req.triggerConfig())
+                .defaultParams(req.defaultParams())
+                .paramsSchema(req.paramsSchema())
+                .overlappingPolicy(req.overlappingPolicy())
+                .misfirePolicy(req.misfirePolicy())
+                .misfireThresholdMs(req.misfireThresholdMs())
+                .maxConcurrency(req.maxConcurrency())
+                .maxQueueSize(req.maxQueueSize())
+                .maxRetries(req.maxRetries())
+                .retryBackoffMs(req.retryBackoffMs())
+                .failoverMaxRetries(req.failoverMaxRetries())
+                .timeoutMs(req.timeoutMs())
+                .enabled(req.enabled())
+                .alertFailureThreshold(req.alertFailureThreshold())
+                .alertCooldownMs(req.alertCooldownMs())
+                .calendarKey(req.calendarKey())
+                .updatedBy(ctx.principal().userId())
+                .build();
+        JobDefinition updated = jobClient.updateDefinition(cmd);
         log.info("控制台更新 JobDefinition: tenantId={}, definitionKey={}, updatedBy={}, version={}",
-                existing.tenantId(), definitionKey, ctx.principal().userId(), expectedVersion + 1L);
-        JobDefinition reloaded = definitionStore.findByKey(existing.tenantId(), definitionKey).orElse(updated);
+                existing.tenantId(), definitionKey, ctx.principal().userId(), updated.version());
         List<WorkerNodeInfo> nodes = workerNodeStore.findAll();
-        return toDefinitionResponse(reloaded, collectLocalHandlerNames(), buildOnlineHandlersByGroup(nodes), nodes);
+        return toDefinitionResponse(updated, collectLocalHandlerNames(), buildOnlineHandlersByGroup(nodes), nodes);
     }
 
     public void deleteDefinition(AdminRequestContext ctx, String definitionKey) {
         JobDefinition existing = requireDefinitionAccessible(ctx, definitionKey);
         contextResolver.requireGlobalAdminIfNeeded(ctx, existing.tenantId());
-        if (!definitionStore.deleteByKeyIfNoActive(existing.tenantId(), definitionKey)) {
-            if (definitionStore.findByKey(existing.tenantId(), definitionKey).isEmpty()) {
-                throw new AdminNotFoundException("未找到 JobDefinition: " + definitionKey);
-            }
-            throw new AdminConflictException("ACTIVE_EXECUTIONS_EXIST",
-                    "存在活跃执行实例，请先取消后再删除: " + definitionKey);
-        }
+        jobClient.deleteDefinition(existing.tenantId(), existing.definitionKey());
         log.info("控制台删除 JobDefinition: tenantId={}, definitionKey={}, operator={}",
                 existing.tenantId(), definitionKey, ctx.principal().userId());
     }
@@ -518,20 +436,75 @@ public final class AdminControlPlaneService {
     public JobDefinitionResponse toggleDefinition(AdminRequestContext ctx, String definitionKey, boolean enabled) {
         JobDefinition existing = requireDefinitionAccessible(ctx, definitionKey);
         contextResolver.requireGlobalAdminIfNeeded(ctx, existing.tenantId());
-        long nowMs = clock.millis();
-        Long nextFireAt = enabled
-                ? scheduleCalculator.computeInitialNextFireAt(existing.triggerType(), existing.triggerConfig(), nowMs)
-                : null;
-        if (!definitionStore.setEnabled(
-                existing.tenantId(), definitionKey, enabled, nextFireAt, ctx.principal().userId(), nowMs)) {
-            throw new AdminNotFoundException("未找到 JobDefinition: " + definitionKey);
-        }
+        JobDefinition reloaded = enabled
+                ? jobClient.enableDefinition(existing.tenantId(), existing.definitionKey(), ctx.principal().userId())
+                : jobClient.disableDefinition(existing.tenantId(), existing.definitionKey(), ctx.principal().userId());
         log.info("控制台切换 JobDefinition 启停状态: tenantId={}, definitionKey={}, enabled={}, updatedBy={}",
                 existing.tenantId(), definitionKey, enabled, ctx.principal().userId());
-        JobDefinition reloaded = definitionStore.findByKey(existing.tenantId(), definitionKey)
-                .orElseThrow(() -> new AdminNotFoundException("未找到 JobDefinition: " + definitionKey));
         List<WorkerNodeInfo> nodes = workerNodeStore.findAll();
         return toDefinitionResponse(reloaded, collectLocalHandlerNames(), buildOnlineHandlersByGroup(nodes), nodes);
+    }
+
+    /**
+     * 批量启用或停用多条 {@code JobDefinition}，逐项强校验存在性与 {@code allowedWorkerGroups} 数据域，返回结构化明细。
+     */
+    public BatchToggleDefinitionsResponse batchToggleDefinitions(AdminRequestContext ctx,
+                                                                 BatchToggleDefinitionsRequest req,
+                                                                 boolean enabled) {
+        if (req == null || req.definitionKeys() == null || req.definitionKeys().isEmpty()) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "definitionKeys 不能为空");
+        }
+        if (req.definitionKeys().size() > MAX_BATCH_DEFINITION_KEYS) {
+            throw new AdminBadRequestException(
+                    "INVALID_ARGUMENT",
+                    "单次批量操作最多支持 " + MAX_BATCH_DEFINITION_KEYS + " 条 JobDefinition");
+        }
+        String tenantId = ctx.effectiveTenantId();
+        contextResolver.requireGlobalAdminIfNeeded(ctx, tenantId);
+
+        Set<String> normalizedKeys = new LinkedHashSet<>();
+        for (String rawKey : req.definitionKeys()) {
+            String key = JobInputValidator.requireNonBlankWithinLength(
+                    rawKey, "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
+            normalizedKeys.add(key);
+        }
+
+        List<String> succeededKeys = new ArrayList<>();
+        List<BatchToggleDefinitionsResponse.BatchFailureItem> failed = new ArrayList<>();
+        for (String key : normalizedKeys) {
+            Optional<JobDefinition> defOpt = definitionStore.findByKey(tenantId, key);
+            if (defOpt.isEmpty()) {
+                failed.add(new BatchToggleDefinitionsResponse.BatchFailureItem(
+                        key, "NOT_FOUND", "未找到 JobDefinition: " + key));
+                continue;
+            }
+            JobDefinition def = defOpt.get();
+            if (!ctx.principal().isWorkerGroupAllowed(def.workerGroup())) {
+                failed.add(new BatchToggleDefinitionsResponse.BatchFailureItem(
+                        key, "WORKER_GROUP_FORBIDDEN", "当前主体无权操作工作组: " + def.workerGroup()));
+                continue;
+            }
+            try {
+                if (enabled) {
+                    jobClient.enableDefinition(tenantId, key, ctx.principal().userId());
+                } else {
+                    jobClient.disableDefinition(tenantId, key, ctx.principal().userId());
+                }
+                succeededKeys.add(key);
+            } catch (JobResourceNotFoundException ex) {
+                failed.add(new BatchToggleDefinitionsResponse.BatchFailureItem(key, "NOT_FOUND", ex.getMessage()));
+            } catch (JobConflictException ex) {
+                failed.add(new BatchToggleDefinitionsResponse.BatchFailureItem(key, ex.errorCode(), ex.getMessage()));
+            } catch (JobValidationException ex) {
+                failed.add(new BatchToggleDefinitionsResponse.BatchFailureItem(key, ex.errorCode(), ex.getMessage()));
+            } catch (AtengJobException | IllegalArgumentException ex) {
+                failed.add(new BatchToggleDefinitionsResponse.BatchFailureItem(key, "OPERATION_FAILED", ex.getMessage()));
+            }
+        }
+        log.info("控制台批量切换 JobDefinition 启停状态: tenantId={}, enabled={}, total={}, succeeded={}, failed={}, updatedBy={}",
+                tenantId, enabled, normalizedKeys.size(), succeededKeys.size(), failed.size(), ctx.principal().userId());
+        return new BatchToggleDefinitionsResponse(
+                enabled, normalizedKeys.size(), succeededKeys.size(), failed.size(), succeededKeys, failed);
     }
 
     public JobExecutionResponse triggerDefinition(AdminRequestContext ctx,
@@ -542,16 +515,9 @@ public final class AdminControlPlaneService {
         TriggerDefinitionRequest safeReq = req == null
                 ? new TriggerDefinitionRequest(null, null, null, null, null)
                 : req;
-        if (safeReq.delayMs() != null && safeReq.scheduledAt() != null) {
-            throw new AdminBadRequestException("delayMs 与 scheduledAt 不能同时指定");
-        }
-        if (safeReq.delayMs() != null && safeReq.delayMs() < 0L) {
-            throw new AdminBadRequestException("delayMs 不能为负数");
-        }
 
-        EnqueueRequest.Builder builder = EnqueueRequest.builder(existing.definitionKey())
+        TriggerJobRequest.Builder builder = TriggerJobRequest.builder(existing.definitionKey())
                 .tenantId(existing.tenantId())
-                .triggerSource(TriggerSource.MANUAL)
                 .triggeredBy(ctx.principal().userId())
                 .conflictPolicy(safeReq.conflictPolicy() == null
                         ? BizKeyConflictPolicy.IGNORE_EXISTING
@@ -561,20 +527,19 @@ public final class AdminControlPlaneService {
         }
         if (safeReq.delayMs() != null) {
             builder.delay(Duration.ofMillis(safeReq.delayMs()));
-        } else if (safeReq.scheduledAt() != null) {
+        }
+        if (safeReq.scheduledAt() != null) {
             builder.scheduledAt(safeReq.scheduledAt());
         }
         if (trimToNull(safeReq.bizKey()) != null) {
             builder.bizKey(safeReq.bizKey().trim());
         }
 
-        String executionId = jobClient.enqueue(builder.build());
-        JobExecution created = executionStore.findById(executionId)
-                .orElseThrow(() -> new AdminNotFoundException("新触发的执行实例未落库: " + executionId));
+        JobExecution created = jobClient.triggerDefinition(builder.build());
         log.info("[AtengJob] 控制台手动触发任务: tenantId={}, definitionKey={}, executionId={}, operator={}, delayMs={}, bizKey={}",
-                existing.tenantId(), existing.definitionKey(), executionId, ctx.principal().userId(),
+                existing.tenantId(), existing.definitionKey(), created.id(), ctx.principal().userId(),
                 safeReq.delayMs(), trimToNull(safeReq.bizKey()));
-        return JobExecutionResponse.from(created, executionStore.isActive(executionId));
+        return JobExecutionResponse.from(created, executionStore.isActive(created.id()));
     }
 
     public DefinitionSchemaResponse getDefinitionSchema(AdminRequestContext ctx, String definitionKey) {
@@ -587,32 +552,15 @@ public final class AdminControlPlaneService {
     }
 
     public CronPreviewResponse previewCron(CronPreviewRequest req) {
-        if (req == null || req.expression() == null || req.expression().isBlank()) {
+        if (req == null) {
             throw new AdminBadRequestException("INVALID_CRON", "cron expression 不能为空");
         }
-        CronExpression cron;
-        try {
-            cron = CronExpression.parse(req.expression());
-        } catch (IllegalArgumentException ex) {
-            throw new AdminBadRequestException("INVALID_CRON", ex.getMessage());
-        }
-        ZoneId zoneId;
-        String zoneStr = trimToNull(req.zoneId());
-        try {
-            zoneId = zoneStr == null ? ZoneId.of("UTC") : ZoneId.of(zoneStr);
-        } catch (DateTimeException ex) {
-            throw new AdminBadRequestException("INVALID_TIMEZONE", "非法时区 ID: " + zoneStr);
-        }
-        int count = req.count() == null ? DEFAULT_PREVIEW_COUNT : req.count();
-        if (count < 1 || count > MAX_PREVIEW_COUNT) {
-            throw new AdminBadRequestException("count 必须在 1.." + MAX_PREVIEW_COUNT + " 之间");
-        }
-        long fromMs = req.fromMs() == null ? clock.millis() : req.fromMs();
-        ZonedDateTime start = ZonedDateTime.ofInstant(Instant.ofEpochMilli(fromMs), zoneId);
-        List<CronPreviewResponse.FireTimeItem> items = cron.preview(start, count).stream()
-                .map(zdt -> new CronPreviewResponse.FireTimeItem(zdt.toOffsetDateTime().toString(), zdt.toInstant().toEpochMilli()))
+        int count = req.count() == null ? JobDefinitionLifecycleCoordinator.DEFAULT_CRON_PREVIEW_COUNT : req.count();
+        CronPreviewResult result = jobClient.previewCron(req.expression(), req.zoneId(), count, req.fromMs());
+        List<CronPreviewResponse.FireTimeItem> items = result.nextTimes().stream()
+                .map(ft -> new CronPreviewResponse.FireTimeItem(ft.isoTime(), ft.epochMs()))
                 .toList();
-        return new CronPreviewResponse(cron.expression(), zoneId.getId(), items);
+        return new CronPreviewResponse(result.expression(), result.zoneId(), items);
     }
 
     // ===== 3. JobExecution 查询、取消与人工重跑 =====
@@ -708,10 +656,35 @@ public final class AdminControlPlaneService {
 
     public CancelExecutionResponse cancelExecution(AdminRequestContext ctx, String executionId) {
         JobExecution exec = requireExecutionAccessible(ctx, executionId);
+        contextResolver.requireGlobalAdminIfNeeded(ctx, exec.tenantId());
         CancelResult result = jobClient.cancelById(exec.id());
         log.info("控制台取消执行实例: tenantId={}, executionId={}, result={}, operator={}",
                 exec.tenantId(), exec.id(), result, ctx.principal().userId());
         return new CancelExecutionResponse(exec.id(), result, ctx.principal().userId());
+    }
+
+    /**
+     * 按业务幂等键（{@code definitionKey + bizKey}）原子取消当前租户下活跃执行实例。
+     * 强校验 {@code TenantScope}（含 {@code global} 域保护）及目标定义所属 {@code workerGroup} 数据域权限。
+     */
+    public CancelByBizKeyResponse cancelByBizKey(AdminRequestContext ctx, CancelByBizKeyRequest req) {
+        if (req == null) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "请求体不能为空");
+        }
+        String definitionKey = JobInputValidator.requireNonBlankWithinLength(
+                req.definitionKey(), "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
+        String bizKey = JobInputValidator.requireNonBlankWithinLength(
+                req.bizKey(), "bizKey", JobInputValidator.MAX_BIZ_KEY_LENGTH);
+
+        String tenantId = ctx.effectiveTenantId();
+        contextResolver.requireGlobalAdminIfNeeded(ctx, tenantId);
+        JobDefinition definition = requireDefinitionAccessible(ctx, definitionKey);
+
+        CancelResult result = jobClient.cancelByBizKey(definition.tenantId(), definition.definitionKey(), bizKey);
+        log.info("控制台按 bizKey 取消执行实例: tenantId={}, definitionKey={}, bizKey={}, result={}, operator={}",
+                definition.tenantId(), definition.definitionKey(), bizKey, result, ctx.principal().userId());
+        return new CancelByBizKeyResponse(
+                definition.tenantId(), definition.definitionKey(), bizKey, result, ctx.principal().userId());
     }
 
     public RerunExecutionResponse rerunExecution(AdminRequestContext ctx,
@@ -723,60 +696,27 @@ public final class AdminControlPlaneService {
         requireDefinitionAccessible(ctx, source.definitionKey());
 
         RerunExecutionRequest safeReq = req == null ? new RerunExecutionRequest(null, null, null, null) : req;
-        if (safeReq.delayMs() != null && safeReq.scheduledAt() != null) {
-            throw new AdminBadRequestException("delayMs 与 scheduledAt 不能同时指定");
-        }
-        if (safeReq.delayMs() != null && safeReq.delayMs() < 0L) {
-            throw new AdminBadRequestException("delayMs 不能为负数");
-        }
-
-        String requestedBizKey = trimToNull(safeReq.bizKey());
-        if (requestedBizKey != null) {
-            PageResult<JobExecution> existingByBizKey = executionStore.query(new ExecutionQuery(
-                    source.tenantId(), Set.of(), source.definitionKey(), null, null, null,
-                    requestedBizKey, null, null, null, 1, 20));
-            List<String> candidateIds = existingByBizKey.items().stream().map(JobExecution::id).toList();
-            if (!candidateIds.isEmpty() && !executionStore.findActiveIds(candidateIds).isEmpty()) {
-                throw new AdminConflictException("BIZ_KEY_CONFLICT",
-                        "同定义下已存在活跃 bizKey 执行实例，请更换 bizKey 或待原实例终态后重跑: " + requestedBizKey);
-            }
-        }
-
-        // 人工重跑始终派生全新不可变 JobExecution（绝不修改原执行记录）
-        EnqueueRequest.Builder builder = EnqueueRequest.builder(source.definitionKey())
-                .tenantId(source.tenantId())
-                .triggerSource(TriggerSource.RERUN)
-                .triggeredBy(ctx.principal().userId())
-                .conflictPolicy(BizKeyConflictPolicy.IGNORE_EXISTING);
+        RerunJobRequest.Builder builder = RerunJobRequest.builder(source.id())
+                .triggeredBy(ctx.principal().userId());
         if (safeReq.params() != null) {
             builder.params(toParamsPayload(safeReq.params()));
-        } else if (source.paramsSnapshot() != null) {
-            builder.params(new RawJson(source.paramsSnapshot()));
         }
         if (safeReq.delayMs() != null) {
             builder.delay(Duration.ofMillis(safeReq.delayMs()));
-        } else if (safeReq.scheduledAt() != null) {
+        }
+        if (safeReq.scheduledAt() != null) {
             builder.scheduledAt(safeReq.scheduledAt());
         }
-        if (requestedBizKey != null) {
-            builder.bizKey(requestedBizKey);
+        if (trimToNull(safeReq.bizKey()) != null) {
+            builder.bizKey(safeReq.bizKey().trim());
         }
 
-        long callStartMs = clock.millis();
-        String newExecutionId = jobClient.enqueue(builder.build());
-        JobExecution created = executionStore.findById(newExecutionId)
-                .orElseThrow(() -> new AdminNotFoundException("新重跑的执行实例未落库: " + newExecutionId));
-        if (created.id().equals(source.id())
-                || created.triggerSource() != TriggerSource.RERUN
-                || created.createdAt() < callStartMs) {
-            throw new AdminConflictException("BIZ_KEY_CONFLICT",
-                    "重跑指定的 bizKey 与并发活跃执行冲突，未派生新实例: " + requestedBizKey);
-        }
+        JobExecution created = jobClient.rerunExecution(builder.build());
         log.info("控制台人工重跑派生新实例: tenantId={}, sourceExecutionId={}, newExecutionId={}, triggeredBy={}",
-                source.tenantId(), source.id(), newExecutionId, ctx.principal().userId());
+                source.tenantId(), source.id(), created.id(), ctx.principal().userId());
         return new RerunExecutionResponse(
                 source.id(),
-                JobExecutionResponse.from(created, executionStore.isActive(newExecutionId))
+                JobExecutionResponse.from(created, executionStore.isActive(created.id()))
         );
     }
 
@@ -800,76 +740,12 @@ public final class AdminControlPlaneService {
         return exec;
     }
 
-    private String normalizeAndValidateTriggerConfig(TriggerType triggerType, String rawConfig) {
-        String candidate = trimToNull(rawConfig);
-        if (triggerType == TriggerType.MANUAL || triggerType == TriggerType.ONE_SHOT) {
-            return candidate == null
-                    ? jsonCodec.toJson(TriggerConfig.manual())
-                    : validateOptionalJson(candidate, "triggerConfig");
-        }
-        if (candidate == null) {
-            throw new AdminBadRequestException("INVALID_TRIGGER_CONFIG", triggerType + " 必须提供 triggerConfig");
-        }
-        TriggerConfig cfg;
-        try {
-            cfg = jsonCodec.fromJson(candidate, TriggerConfig.class);
-        } catch (RuntimeException ex) {
-            throw new AdminBadRequestException("INVALID_TRIGGER_CONFIG", "triggerConfig JSON 解析失败: " + ex.getMessage());
-        }
-        if (cfg == null) {
-            throw new AdminBadRequestException("INVALID_TRIGGER_CONFIG", "triggerConfig 不能为空");
-        }
-        if (triggerType == TriggerType.CRON) {
-            ZoneId zoneId;
-            try {
-                zoneId = cfg.effectiveZoneId();
-            } catch (IllegalArgumentException ex) {
-                throw new AdminBadRequestException("INVALID_TIMEZONE", ex.getMessage());
-            }
-            try {
-                CronExpression.parse(cfg.cron());
-            } catch (IllegalArgumentException ex) {
-                throw new AdminBadRequestException("INVALID_CRON", ex.getMessage());
-            }
-            return jsonCodec.toJson(TriggerConfig.cron(cfg.cron().trim(), zoneId));
-        }
-        try {
-            if (triggerType == TriggerType.FIXED_RATE) {
-                return jsonCodec.toJson(TriggerConfig.fixedRate(cfg.effectiveIntervalMs()));
-            }
-            return jsonCodec.toJson(TriggerConfig.fixedDelay(cfg.effectiveDelayMs()));
-        } catch (IllegalArgumentException ex) {
-            throw new AdminBadRequestException("INVALID_TRIGGER_CONFIG", ex.getMessage());
-        }
-    }
-
     private Object toParamsPayload(Object rawParams) {
         if (rawParams instanceof String str) {
-            String trimmed = trimToNull(str);
-            if (trimmed == null) {
-                throw new AdminBadRequestException("INVALID_PARAMS_JSON", "params JSON 字符串不能为空白");
-            }
-            try {
-                jsonCodec.fromJson(trimmed, Object.class);
-            } catch (RuntimeException ex) {
-                throw new AdminBadRequestException("INVALID_PARAMS_JSON", "params 不是合法 JSON 字符串: " + ex.getMessage());
-            }
-            return new RawJson(trimmed);
+            // 统一交由内核 JobClient.enqueue 执行一次 JSON 合法性与长度校验，避免控制面与内核双重解析
+            return new RawJson(str);
         }
         return rawParams;
-    }
-
-    private String validateOptionalJson(String raw, String fieldName) {
-        String trimmed = trimToNull(raw);
-        if (trimmed == null) {
-            return null;
-        }
-        try {
-            jsonCodec.fromJson(trimmed, Object.class);
-        } catch (RuntimeException ex) {
-            throw new AdminBadRequestException("INVALID_JSON", fieldName + " 不是合法 JSON: " + ex.getMessage());
-        }
-        return trimmed;
     }
 
     private String resolveSchemaFromLocalHandler(String handlerName, String workerGroup, JobPrincipal principal) {
@@ -946,30 +822,8 @@ public final class AdminControlPlaneService {
         return JobDefinitionResponse.from(def, registered, onlineCount);
     }
 
-    private static String requireNonBlank(String value, String fieldName) {
-        String trimmed = trimToNull(value);
-        if (trimmed == null) {
-            throw new AdminBadRequestException(fieldName + " 不能为空");
-        }
-        return trimmed;
-    }
-
     private static String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static long nonNegativeOrDefault(Long value, long defaultValue, String fieldName) {
-        if (value == null) {
-            return defaultValue;
-        }
-        if (value < 0L) {
-            throw new AdminBadRequestException(fieldName + " 不能为负数");
-        }
-        return value;
+        return JobInputValidator.trimToNull(value);
     }
 
     private static final class HandlerBuilder {
