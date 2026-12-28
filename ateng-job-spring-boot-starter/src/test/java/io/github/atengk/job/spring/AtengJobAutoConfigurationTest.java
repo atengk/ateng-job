@@ -1,5 +1,6 @@
 package io.github.atengk.job.spring;
 
+import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
@@ -30,6 +31,12 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.io.IOException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -217,8 +224,25 @@ class AtengJobAutoConfigurationTest {
                         AtengJobAdminWebAutoConfiguration.class
                 ));
 
-        // 1. 控制台开启 + 缺失 spring-security-core 时正常装配控制面端点且零报错
-        webRunner.withClassLoader(new FilteredClassLoader("org.springframework.security."))
+        // 1. 控制台开启 + 缺失 spring-security-core（同步过滤其 SPI 描述符）时正常装配控制面端点且零报错
+        FilteredClassLoader withoutSecurity = new FilteredClassLoader("org.springframework.security.") {
+            @Override
+            public Enumeration<URL> getResources(String name) throws IOException {
+                Enumeration<URL> resources = super.getResources(name);
+                if (!"META-INF/services/io.micrometer.context.ThreadLocalAccessor".equals(name)) {
+                    return resources;
+                }
+                List<URL> filtered = new ArrayList<>();
+                while (resources.hasMoreElements()) {
+                    URL url = resources.nextElement();
+                    if (!url.toString().contains("spring-security")) {
+                        filtered.add(url);
+                    }
+                }
+                return Collections.enumeration(filtered);
+            }
+        };
+        webRunner.withClassLoader(withoutSecurity)
                 .withPropertyValues(
                         "spring.datasource.url=" + uniqueH2Url(),
                         "ateng.job.scheduler.enabled=false",
@@ -231,6 +255,7 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).hasSingleBean(AdminSystemController.class);
                     assertThat(ctx).hasSingleBean(AdminDefinitionController.class);
                     assertThat(ctx).hasSingleBean(AdminExecutionController.class);
+                    assertThat(ctx).hasSingleBean(ExecutionLogStreamService.class);
                     assertThat(ctx).hasBean("atengJobConsoleSecurityFilterRegistration");
                 });
 
@@ -246,6 +271,7 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).doesNotHaveBean(AdminSystemController.class);
                     assertThat(ctx).doesNotHaveBean(AdminDefinitionController.class);
                     assertThat(ctx).doesNotHaveBean(AdminExecutionController.class);
+                    assertThat(ctx).doesNotHaveBean(ExecutionLogStreamService.class);
                     assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
                 });
 
@@ -266,6 +292,7 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).doesNotHaveBean(AdminSystemController.class);
                     assertThat(ctx).doesNotHaveBean(AdminDefinitionController.class);
                     assertThat(ctx).doesNotHaveBean(AdminExecutionController.class);
+                    assertThat(ctx).doesNotHaveBean(ExecutionLogStreamService.class);
                     assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
                 });
     }

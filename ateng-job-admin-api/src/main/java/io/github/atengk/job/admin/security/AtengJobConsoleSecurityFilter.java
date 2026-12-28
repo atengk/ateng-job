@@ -24,6 +24,8 @@ import java.util.Locale;
  */
 public final class AtengJobConsoleSecurityFilter extends OncePerRequestFilter {
 
+    public static final String SSE_CACHE_CONTROL_VALUE = "no-cache, no-store, no-transform";
+
     private final String normalizedBasePath;
     private final String apiPrefix;
     private final String cspHeaderValue;
@@ -53,9 +55,24 @@ public final class AtengJobConsoleSecurityFilter extends OncePerRequestFilter {
         String path = normalizeRequestPath(request);
         if (path.equals(apiPrefix) || path.startsWith(apiPrefix + "/")) {
             response.setHeader("X-Content-Type-Options", "nosniff");
-            response.setHeader("Cache-Control", "no-store");
+            // SSE 实时流路径保留 no-cache 与 no-transform，防止 Filter 先写 no-store 遮蔽控制器响应头
+            if (isExecutionLogStreamPath(path)) {
+                response.setHeader("Cache-Control", SSE_CACHE_CONTROL_VALUE);
+            } else {
+                response.setHeader("Cache-Control", "no-store");
+            }
         }
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isExecutionLogStreamPath(String path) {
+        String prefix = apiPrefix + "/executions/";
+        String suffix = "/logs/stream";
+        if (!path.startsWith(prefix) || !path.endsWith(suffix)) {
+            return false;
+        }
+        String idSegment = path.substring(prefix.length(), path.length() - suffix.length());
+        return !idSegment.isEmpty() && idSegment.indexOf('/') < 0;
     }
 
     private String normalizeRequestPath(HttpServletRequest request) {

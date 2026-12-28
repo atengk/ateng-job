@@ -88,6 +88,7 @@ public final class JobEngine implements AutoCloseable {
     private final JobHandlerRegistry handlerRegistry;
     private final JobDefinitionStore definitionStore;
     private final JobExecutionStore executionStore;
+    private final JobLogStore logStore;
     private final WorkerNodeStore workerNodeStore;
     private final RetentionStore retentionStore;
     private final ExecutionTransport executionTransport;
@@ -135,7 +136,7 @@ public final class JobEngine implements AutoCloseable {
         this.retentionStore = builder.retentionStore != null ? builder.retentionStore : RetentionStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
-        JobLogStore logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
+        this.logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
         this.jsonCodec = Objects.requireNonNull(builder.jsonCodec, "jsonCodec 不能为空");
         this.schemaGenerator = builder.schemaGenerator != null
@@ -606,6 +607,13 @@ public final class JobEngine implements AutoCloseable {
      */
     public JobExecutionStore executionStore() {
         return executionStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link JobLogStore} 执行日志存储 SPI。
+     */
+    public JobLogStore logStore() {
+        return logStore;
     }
 
     /**

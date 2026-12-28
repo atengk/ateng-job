@@ -64,8 +64,20 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(19);
+        assertThat(controllerOps).hasSize(21);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+
+        JsonNode logsGet = paths.path("/executions/{id}/logs").path("get");
+        assertThat(logsGet.path("x-required-permission").asText()).isEqualTo(JobPermission.LOG_READ.code());
+        JsonNode logsStream = paths.path("/executions/{id}/logs/stream").path("get");
+        assertThat(logsStream.path("x-required-permission").asText()).isEqualTo(JobPermission.LOG_READ.code());
+        assertThat(logsStream.path("responses").path("200").path("content").has("text/event-stream")).isTrue();
+        assertThat(logsStream.path("responses").has("501")).isTrue();
+        assertThat(logsStream.path("responses").has("503")).isTrue();
+        assertThat(logsStream.path("parameters").toString()).contains("Last-Event-ID");
+        assertThat(logsStream.path("x-sse-events").has("log")).isTrue();
+        assertThat(logsStream.path("x-sse-events").has("heartbeat")).isTrue();
+        assertThat(logsStream.path("x-sse-events").has("end")).isTrue();
 
         Path specPath = resolveSpecPath();
         assertThat(Files.exists(specPath))

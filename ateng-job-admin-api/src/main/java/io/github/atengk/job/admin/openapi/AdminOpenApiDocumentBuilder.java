@@ -12,6 +12,10 @@ import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.ExecutionLogEndEvent;
+import io.github.atengk.job.admin.dto.ExecutionLogHeartbeatEvent;
+import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
+import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
@@ -227,6 +231,25 @@ public final class AdminOpenApiDocumentBuilder {
                         withTenantHeader(List.of(pathParam("id"))),
                         List.of("400", "401", "403", "404", "409"))
         ));
+        paths.put("/executions/{id}/logs", Map.of(
+                "get", op("listExecutionLogs", "按 (attempt, seq) 游标分页查询执行结构化日志", JobPermission.LOG_READ.code(),
+                        null, false, ref("ExecutionLogPageResponse"), "200",
+                        withTenantHeader(List.of(pathParam("id"),
+                                queryParam("attempt", "integer", false),
+                                queryParam("afterSeq", "integer", false),
+                                queryParam("limit", "integer", false))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/executions/{id}/logs/stream", Map.of(
+                "get", opWithMediaType("streamExecutionLogs",
+                        "原生鉴权 SSE 实时执行日志流（支持 Last-Event-ID 断点续传与终态收口）",
+                        JobPermission.LOG_READ.code(),
+                        null, false, Map.of("type", "string"), "text/event-stream", "200",
+                        withTenantHeader(List.of(pathParam("id"),
+                                headerParam("Last-Event-ID", false, "断点游标，格式为 <attempt>:<seq>"))),
+                        List.of("400", "401", "403", "404", "501", "503"),
+                        Map.of("x-sse-events", buildSseEventsSpec()))
+        ));
 
         return paths;
     }
@@ -244,6 +267,10 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("RerunExecutionRequest", schemaOf(RerunExecutionRequest.class));
         schemas.put("RerunExecutionResponse", schemaOf(RerunExecutionResponse.class));
         schemas.put("CancelExecutionResponse", schemaOf(CancelExecutionResponse.class));
+        schemas.put("ExecutionLogItemResponse", schemaOf(ExecutionLogItemResponse.class));
+        schemas.put("ExecutionLogPageResponse", schemaOf(ExecutionLogPageResponse.class));
+        schemas.put("ExecutionLogHeartbeatEvent", schemaOf(ExecutionLogHeartbeatEvent.class));
+        schemas.put("ExecutionLogEndEvent", schemaOf(ExecutionLogEndEvent.class));
         schemas.put("DefinitionSchemaResponse", schemaOf(DefinitionSchemaResponse.class));
         schemas.put("CronPreviewRequest", schemaOf(CronPreviewRequest.class));
         schemas.put("CronPreviewResponse", schemaOf(CronPreviewResponse.class));
@@ -292,10 +319,26 @@ public final class AdminOpenApiDocumentBuilder {
                                           String successStatus,
                                           List<Map<String, Object>> parameters,
                                           List<String> errorStatuses) {
+        return opWithMediaType(operationId, summary, requiredPermission, requestSchema, requestRequired,
+                responseSchema, "application/json", successStatus, parameters, errorStatuses, Map.of());
+    }
+
+    private static Map<String, Object> opWithMediaType(String operationId,
+                                                       String summary,
+                                                       String requiredPermission,
+                                                       Map<String, Object> requestSchema,
+                                                       boolean requestRequired,
+                                                       Map<String, Object> responseSchema,
+                                                       String responseContentType,
+                                                       String successStatus,
+                                                       List<Map<String, Object>> parameters,
+                                                       List<String> errorStatuses,
+                                                       Map<String, Object> extensions) {
         Map<String, Object> op = new LinkedHashMap<>();
         op.put("operationId", operationId);
         op.put("summary", summary);
         op.put("x-required-permission", requiredPermission);
+        op.putAll(extensions);
         if (!parameters.isEmpty()) {
             op.put("parameters", parameters);
         }
@@ -311,7 +354,7 @@ public final class AdminOpenApiDocumentBuilder {
         } else {
             responses.put(successStatus, Map.of(
                     "description", "操作成功",
-                    "content", Map.of("application/json", Map.of("schema", responseSchema))
+                    "content", Map.of(responseContentType, Map.of("schema", responseSchema))
             ));
         }
         Map<String, Object> problemRef = Map.of(
@@ -323,6 +366,24 @@ public final class AdminOpenApiDocumentBuilder {
         }
         op.put("responses", responses);
         return op;
+    }
+
+    private static Map<String, Object> buildSseEventsSpec() {
+        Map<String, Object> events = new LinkedHashMap<>();
+        events.put("log", Map.of(
+                "idFormat", "<attempt>:<seq>",
+                "description", "单条结构化执行日志增量帧",
+                "schema", ref("ExecutionLogItemResponse")
+        ));
+        events.put("heartbeat", Map.of(
+                "description", "保活心跳帧（默认每 15s 发送，不含 id 字段）",
+                "schema", ref("ExecutionLogHeartbeatEvent")
+        ));
+        events.put("end", Map.of(
+                "description", "任务进入终态且剩余日志排空后的收口帧（不含 id 字段）",
+                "schema", ref("ExecutionLogEndEvent")
+        ));
+        return events;
     }
 
     private static List<Map<String, Object>> withTenantHeader(List<Map<String, Object>> params) {
@@ -361,5 +422,15 @@ public final class AdminOpenApiDocumentBuilder {
 
     private static Map<String, Object> queryParam(String name, String type, boolean required) {
         return Map.of("name", name, "in", "query", "required", required, "schema", Map.of("type", type));
+    }
+
+    private static Map<String, Object> headerParam(String name, boolean required, String description) {
+        return Map.of(
+                "name", name,
+                "in", "header",
+                "required", required,
+                "description", description,
+                "schema", Map.of("type", "string")
+        );
     }
 }

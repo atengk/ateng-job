@@ -49,6 +49,7 @@ import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -146,7 +147,14 @@ public class AtengJobAutoConfiguration {
     public JobLogStore atengJobLogStore(ConnectionProvider connectionProvider,
                                         SqlDialect sqlDialect,
                                         AtengJobProperties properties) {
-        return new JdbcJobLogStore(connectionProvider, sqlDialect, properties.getLog().getMaxLinesPerExecution());
+        Duration tailPollInterval = properties.getLog().getTailPollInterval() != null
+                ? properties.getLog().getTailPollInterval()
+                : JdbcJobLogStore.DEFAULT_TAIL_POLL_INTERVAL;
+        return JdbcJobLogStore.builder(connectionProvider)
+                .dialect(sqlDialect)
+                .maxLinesPerExecution(properties.getLog().getMaxLinesPerExecution())
+                .tailPollInterval(tailPollInterval)
+                .build();
     }
 
     @Bean

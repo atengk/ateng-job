@@ -6,6 +6,8 @@ import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
+import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
@@ -32,6 +34,7 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.EnqueueRequest;
+import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
 import io.github.atengk.job.core.model.ExecutionQuery;
 import io.github.atengk.job.core.model.JobDefinition;
@@ -50,6 +53,7 @@ import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerNodeStatus;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
@@ -87,6 +91,7 @@ public final class AdminControlPlaneService {
     private static final long MAX_METRICS_WINDOW_MS = Duration.ofDays(31).toMillis();
     private static final int DEFAULT_PREVIEW_COUNT = 5;
     private static final int MAX_PREVIEW_COUNT = 50;
+    private static final int MAX_LOG_PAGE_LIMIT = 1000;
     private static final long DEFAULT_MISFIRE_THRESHOLD_MS = 60_000L;
     private static final long DEFAULT_RETRY_BACKOFF_MS = 10_000L;
     private static final long DEFAULT_ALERT_COOLDOWN_MS = 300_000L;
@@ -99,6 +104,7 @@ public final class AdminControlPlaneService {
     private final UuidV7Generator idGenerator;
     private final JobDefinitionStore definitionStore;
     private final JobExecutionStore executionStore;
+    private final JobLogStore logStore;
     private final WorkerNodeStore workerNodeStore;
     private final JobClient jobClient;
     private final JobJsonCodec jsonCodec;
@@ -116,6 +122,7 @@ public final class AdminControlPlaneService {
         this.idGenerator = new UuidV7Generator(this.clock);
         this.definitionStore = jobEngine.definitionStore();
         this.executionStore = jobEngine.executionStore();
+        this.logStore = jobEngine.logStore();
         this.workerNodeStore = jobEngine.workerNodeStore();
         this.jobClient = jobEngine.client();
         this.jsonCodec = jobEngine.jsonCodec();
@@ -659,6 +666,43 @@ public final class AdminControlPlaneService {
         return JobExecutionResponse.from(exec, executionStore.isActive(exec.id()));
     }
 
+    /**
+     * 按 {@code (attempt, seq)} 游标分页查询执行结构化日志。
+     */
+    public ExecutionLogPageResponse listExecutionLogs(AdminRequestContext ctx,
+                                                      String executionId,
+                                                      Integer attempt,
+                                                      long afterSeq,
+                                                      int limit) {
+        JobExecution exec = requireExecutionAccessible(ctx, executionId);
+        if (attempt != null && attempt <= 0) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "attempt 必须大于 0");
+        }
+        if (afterSeq < 0L) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "afterSeq 不能为负数");
+        }
+        if (limit <= 0) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "limit 必须大于 0");
+        }
+        int latestAttempt = Math.max(1, exec.attempt());
+        int resolvedAttempt = attempt == null ? latestAttempt : attempt;
+        int effectiveLimit = Math.min(limit, MAX_LOG_PAGE_LIMIT);
+
+        // 多取 1 条精准判断 hasMore，避免额外 COUNT 全表扫描
+        List<ExecutionLogEntry> fetched = logStore.query(exec.id(), resolvedAttempt, afterSeq, effectiveLimit + 1);
+        boolean hasMore = fetched.size() > effectiveLimit;
+        List<ExecutionLogEntry> pageEntries = hasMore ? fetched.subList(0, effectiveLimit) : fetched;
+        boolean truncated = pageEntries.stream().anyMatch(JobLogStore::isTruncationNotice);
+        List<ExecutionLogItemResponse> items = pageEntries.stream()
+                .map(ExecutionLogItemResponse::from)
+                .toList();
+        long nextAfterSeq = items.isEmpty() ? afterSeq : items.get(items.size() - 1).seq();
+        return new ExecutionLogPageResponse(
+                exec.id(), resolvedAttempt, latestAttempt, exec.status(),
+                afterSeq, effectiveLimit, nextAfterSeq, hasMore, truncated, items
+        );
+    }
+
     public CancelExecutionResponse cancelExecution(AdminRequestContext ctx, String executionId) {
         JobExecution exec = requireExecutionAccessible(ctx, executionId);
         CancelResult result = jobClient.cancelById(exec.id());
@@ -742,7 +786,10 @@ public final class AdminControlPlaneService {
         return def;
     }
 
-    private JobExecution requireExecutionAccessible(AdminRequestContext ctx, String executionId) {
+    /**
+     * 校验目标执行实例存在且符合当前主体的 {@link TenantScope} 与 {@code allowedWorkerGroups} 隔离边界。
+     */
+    public JobExecution requireExecutionAccessible(AdminRequestContext ctx, String executionId) {
         JobExecution exec = executionStore.findById(executionId)
                 .orElseThrow(() -> new AdminNotFoundException("未找到 JobExecution: " + executionId));
         contextResolver.requireTenantMatch(ctx, exec.tenantId(), executionId);
