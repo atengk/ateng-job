@@ -1,0 +1,92 @@
+# Docker 与 Compose 集群部署
+
+> **场景痛点**：团队需要在开发、测试或中小规模生产服务器上用一条命令拉起连接真实 PostgreSQL / MySQL 的单机或双活多副本调度服务，同时避免手写 Nginx SSE 防缓冲配置和跨架构（x86/ARM）镜像构建烦恼。
+
+## 1. 官方多架构镜像（GHCR + 国内阿里云 ACR）
+
+每次版本发布流水线均自动构建并推送 `linux/amd64` 与 `linux/arm64` 双架构镜像（正式版额外推送 `:latest`）：
+
+```bash
+# GitHub Container Registry（海外与 CI 环境推荐）
+docker pull ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT
+
+# 阿里云容器镜像服务 ACR（国内网络加速推荐）
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0-SNAPSHOT
+```
+
+镜像默认以非 root 用户 `10001` 运行，内置 `/app/drivers` 外置扩展目录（对应 `-Dloader.path=/app/drivers`），容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动以及自定义 `SqlDialectProvider` SPI JAR。
+
+## 2. 一键启动单机与双副本 Nginx SSE 集群
+
+仓库 [`deploy/docker/`](https://github.com/atengk/ateng-job/tree/main/deploy/docker) 已内置环境变量模板、单机 Compose 与双副本 Active-Active Nginx 集群编排文件：
+
+```bash
+# 1. 复制环境变量模板并替换占位凭据（严禁将 .env 提交至 Git）
+cp deploy/docker/.env.example deploy/docker/.env
+
+# 2. 单机部署（PostgreSQL 16 + 单副本 ateng-job-server）
+docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml up -d
+
+# 3. 双副本 Active-Active 集群 + Nginx 负载均衡（内置 proxy_buffering off 保障 SSE 不断链）
+docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.cluster.yml up -d
+```
+
+### 开箱支持的 `.env` 变量（`deploy/docker/.env.example`）
+
+以下 6 项变量由官方 `docker-compose.yml` 与 `docker-compose.cluster.yml` 原生引用（内置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN`）：
+
+```bash
+# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0-SNAPSHOT）
+ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT
+POSTGRES_DB=ateng_job
+POSTGRES_USER=ateng_job
+POSTGRES_PASSWORD=YOUR_DB_PASSWORD
+ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS
+ATENG_JOB_SERVER_HOST_PORT=8080
+```
+
+> 如需覆写数据库方言（`ATENG_JOB_STORAGE_DIALECT`）、关闭自动建表（`ATENG_JOB_SCHEMA_AUTO_MIGRATE=false`）、切换为 `TRUSTED_HEADER` 鉴权，或调整 `ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` / `ATENG_JOB_ALERT_LOG_ENABLED`，请在 Compose 服务的 `environment:`（或 `docker-compose.override.yml`）中显式追加对应服务端环境变量。
+
+### 挂载外置 JDBC 驱动或自定义方言 JAR
+
+如需在容器中连接非 PostgreSQL 数据库或使用自定义 `SqlDialectProvider` SPI JAR，只需在 Compose 服务下增加卷挂载与方言环境变量：
+
+```yaml
+services:
+  ateng-job-server:
+    image: ${ATENG_JOB_IMAGE}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/ateng_job?useUnicode=true&characterEncoding=utf8
+      SPRING_DATASOURCE_USERNAME: YOUR_DB_USER
+      SPRING_DATASOURCE_PASSWORD: YOUR_DB_PASSWORD
+      ATENG_JOB_STORAGE_DIALECT: mysql
+    volumes:
+      - ./drivers:/app/drivers:ro
+```
+
+## 3. 实测探针、鉴权与集群验证输出
+
+以下为在 PostgreSQL 16 + 双副本 Nginx 集群（`docker-compose.cluster.yml`）上的实跑核验结果：
+
+```bash
+# 健康与就绪探针
+curl -s http://127.0.0.1:8080/actuator/health/liveness
+curl -s http://127.0.0.1:8080/actuator/health/readiness
+
+# Prometheus 监控指标
+curl -s http://127.0.0.1:8080/actuator/prometheus | grep "^ateng_job_" | head -n 5
+
+# 校验无令牌拦截与带令牌放行
+curl -i -s http://127.0.0.1:8080/ateng-job/api/v1/bootstrap | head -n 1
+curl -s -H "Authorization: Bearer YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+  http://127.0.0.1:8080/ateng-job/api/v1/nodes
+```
+
+预期实测结果：
+- `GET /actuator/health/liveness` → `200 {"status":"UP"}`
+- `GET /actuator/health/readiness` → `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`）
+- `GET /actuator/prometheus` → `200`（包含 `ateng_job_*` 核心调度与执行指标）
+- `GET /ateng-job/` → `200`（返回内置 React 19 控制台 SPA；开启 `STATIC_TOKEN` 后进入令牌解锁页）
+- 未携带令牌访问 `GET /ateng-job/api/v1/bootstrap` → `401`
+- 携带正确 Bearer 访问 `GET /ateng-job/api/v1/bootstrap` → `200`（`authMode: "server-static-token"`）
+- 双副本集群 `GET /ateng-job/api/v1/nodes` → 返回 2 个 `ONLINE` 节点（`server-node-1`、`server-node-2`，角色 `["SCHEDULER","CONSOLE"]`）

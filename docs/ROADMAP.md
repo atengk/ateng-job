@@ -6,10 +6,10 @@
 
 ## 1. 产品定位与演进哲学
 
-`ateng-job` 定位为**嵌入式极简起步、插件化云原生升维、Apache-2.0 全开源零商业墙**的现代任务调度平台：
+`ateng-job` 定位为**嵌入式极简起步、插件化云原生升维**的现代任务调度平台：
 
-- **默认开箱形态（嵌入式极简起步）**：零重中间件强制依赖、零独立调度进程、零自建用户权限系统，仅需单个关系数据库即可在业务宿主内获得现代可视化控制台、完整执行历史、同事务延迟入队与实时日志，原生预留轻量多租户（`TenantScope`）。
-- **旗舰升维形态（插件化云原生分布式中心）**：核心调度内核永远保持零重中间件依赖（仅 JDK 17 标准库 + `slf4j-api`），通过四大一等插件接缝按需装配官方 Apache-2.0 开源插件与独立 `ateng-job-server` 集群，覆盖跨库微服务集中调度、高并发即时唤醒、云原生海量日志与高阶任务编排。
+- **默认开箱形态（嵌入式极简起步）**：零重中间件强制依赖、零独立调度进程、零自建用户权限系统，仅需单个关系数据库即可在业务宿主内获得现代可视化控制台、编程式动态任务管控、完整执行历史、同事务延迟入队与实时日志，原生预留轻量多租户（`TenantScope`）。
+- **旗舰升维形态（插件化云原生分布式中心）**：核心调度内核永远保持零重中间件依赖（仅 JDK 17 标准库 + `slf4j-api`），通过四大一等插件接缝按需装配官方独立插件与 `ateng-job-server` 集群，覆盖跨库微服务集中调度、高并发即时唤醒、云原生海量日志与高阶任务编排。
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,7 @@ flowchart LR
 | 里程碑 | GitHub Milestone | 核心目标 | 交付定位 |
 | :--- | :--- | :--- | :--- |
 | **M1** | [M1: 嵌入式核心闭环与控制台首发](https://github.com/atengk/ateng-job/milestone/1) | 零重中间件、零独立进程嵌入三方系统，同时提供共享库多副本控制台壳 | 首版可直接投产，填补无 UI 嵌入库与重型调度中心断层 |
-| **M2** | [M2: 旗舰分布式中心与云原生中间件插件](https://github.com/atengk/ateng-job/milestone/2) | 沿 M1 预留接缝零重构升维跨库分布式中心，并交付高 ROI 云原生开源插件 | 打破竞品高并发、外置日志与集群能力商业墙，具备旗舰竞争力 |
+| **M2** | [M2: 旗舰分布式中心与云原生中间件插件](https://github.com/atengk/ateng-job/milestone/2) | 沿 M1 预留接缝零重构升维跨库分布式中心，并交付高 ROI 云原生开源插件 | 补齐跨库集群、无状态唤醒与外置日志等高并发场景能力 |
 | **M3** | [M3: 高阶编排与计算跃迁](https://github.com/atengk/ateng-job/milestone/3) | 数据库集中式状态机驱动动态切片与轻量 JSON DAG（零 Worker 内嵌 H2 / 零 Worker 间 RPC） | 释放复杂批处理与多任务编排上限，同时保持架构洁净可控 |
 
 ---
@@ -52,15 +52,15 @@ flowchart LR
 
 - **核心调度引擎（纯 Java 17 + 标准 JDBC，原生兼容 JDK 21 / JDK 25 虚拟线程）**：
   - 三层领域解耦：`JobHandler`（代码唯一真源）→ `JobDefinition`（首次自动发现，入库后 DB-Wins 运行态真源）→ `JobExecution`（6 态不可变执行实例，`attempt` 分段留痕）；
-  - 全形态触发：自研纯 Java 6 位 Cron（显式时区 + 未来 N 次预演）、`FIXED_RATE` / `FIXED_DELAY` / `MANUAL`、**一次性/延迟任务 `ONE_SHOT`**（支持 `TransactionalEnqueue` 业务同事务原子入队及活跃态 `bizKey` 幂等/改期/取消/重跑）；
-  - 双阶梯多库方言：PostgreSQL 14+ / MySQL 8.0+ / MariaDB 10.6+ 原生 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 KingbaseES / Oracle 标准 ANSI SQL + 乐观锁降级，H2 / SQLite 开发与单测内置；内核自研轻量幂等 JDBC 迁移器（支持 `auto-migrate=false` 导出全量 DDL）；
+  - 全形态触发与编程动态管控：自研纯 Java 6 位 Cron（显式时区 + 未来 N 次预演）、`FIXED_RATE` / `FIXED_DELAY` / `MANUAL`、**一次性/延迟任务 `ONE_SHOT`**（支持 `TransactionalEnqueue` 业务同事务原子入队及活跃态 `bizKey` 幂等/改期/取消/重跑），并在 `JobClient` 内核下沉动态定义管理（`create` / `update` / `saveOrUpdate` / 启停 / 无活跃删除 / 触发 / 不可变重跑 / Cron 预演、`DefinitionSource.API`）与物理列宽前置校验；
+  - 三层多库方言扩展：内置 PostgreSQL 14+ / MySQL 8.0+ / MariaDB 10.6+ 原生 `FOR UPDATE SKIP LOCKED` 快路径与达梦 DM8 / 人大金仓 KingbaseES / Oracle / H2 / SQLite ANSI CAS 降级，支持协议兼容库显式配置映射、内置 `ansi` 兜底方言及 `AbstractAnsiSqlDialect` / `SqlDialectProvider` SPI 扩展口子；内核自研轻量幂等 JDBC 迁移器（支持 `auto-migrate=false` 导出全量 DDL）；
   - 并发、自愈与韧性：`OverlappingPolicy`（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`）、`MisfirePolicy`（`IGNORE` / `FIRE_ONCE`）、`ExecutionLease` 租约续期与宕机 Failover、退避重试（含致命异常短路）、硬超时与协作式取消（`context.isCancelled()`）、三阶防风暴告警 SPI；
   - 观测与防膨胀：Code-First 元数据自发现 + `victools` 适配层 DTO 自动推导参数表单 Schema、JDBC 裁剪日志表 + SSE 实时流、`WorkerNode` 存活心跳登记（`CLUSTER` 模式）、`Micrometer` 软依赖指标，以及内置小批量低冲击 Retention 自动清理；
   - 节点部署形态：三正交角色开关（`scheduler.enabled` / `worker.enabled` / `console.enabled`）+ Active-Active 无选主多活，支持嵌入式 P2P 集群与共享库独立调度/控制台壳。
 - **前端控制台与三方宿主嵌入**：
   - React 19 + TypeScript + Vite + pnpm + Tailwind CSS v4 + `shadcn/ui (@base-ui/react)` + TanStack（Table / Virtual / Query）+ React Router + 按需 ECharts 6；
   - 原生 `fetch() + ReadableStream` 零依赖 SSE 鉴权日志流 + 自研轻薄 JSON Schema 动态参数表单 + 精确到秒的 `DateTimeRangePicker`；
-  - 一套静态产物两用：**单 Jar 内置静态 SPA**（`-Pbuild-ui` 条件联编，默认 Maven 构建零 Node 依赖）+ **免登通信 `iframe` 桥接 SDK**（`postMessage` 内存态 Token 续期 + `CSP frame-ancestors` + `?theme=` 显式暗黑/主色同步 + URL 深链同步）。
+  - 一套静态产物两用：**单 Jar 内置静态 SPA**（`-Pbuild-ui` 条件联编，默认 Maven 构建零 Node 依赖；独立态遇 `401` 提供内存优先访问令牌解锁页、批量启停与 `.log` 日志导出）+ **免登通信 `iframe` 桥接 SDK**（`postMessage` 内存态 Token 续期 + `CSP frame-ancestors` + `?theme=` 显式暗黑/主色同步 + URL 深链同步，严格零 Web Storage）。
 - **服务端发行物、示例工程与全链路门禁**：
   - 首发 `ateng-job-server` 多形态发行物（GitHub Release Fat Jar + `checksums.txt`、GHCR `amd64`/`arm64` 多架构 Docker 镜像、`docker-compose` 编排、Kubernetes Helm Chart 与原生 YAML 清单）；
   - 3 个 M1 示例工程：`sample-embedded-quickstart`（H2 30 秒体验）、`sample-embedded-cluster`（3 副本同库嵌入式分布式集群 + 杀节点 Failover）、`sample-host-integration`（Spring Security / Sa-Token + 多租户 + 免登 `iframe`）；
@@ -130,6 +130,7 @@ flowchart LR
   - [ADR-0006：成熟后端框架借力白名单、M2/M3 中间件合理性裁决与 JDK 21/25 虚拟线程规范](./adr/0006-frameworks-middleware-plugins-and-virtual-threads.md)
   - [ADR-0007：工程坐标、Monorepo 分层结构、服务端发行物与开源全链路交付标准](./adr/0007-project-coordinates-server-distribution-and-dx-standards.md)
   - [ADR-0008：热冷物理分表、跨库活跃唯一键、时钟并发配额与零表权限委派不变量](./adr/0008-storage-schema-clock-and-auth-invariants.md)
+  - [ADR-0009：二维隔离边界（拒绝 `Namespace`）、三层数据库方言扩展、内核动态编排与独立控制台解锁约束](./adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)

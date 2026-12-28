@@ -5,7 +5,7 @@
 <h1 align="center">AtengJob</h1>
 
 <p align="center">
-  <strong>嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台</strong>
+  <strong>嵌入式极简起步、插件化云原生升维的现代 Java 可视化任务调度平台</strong>
 </p>
 
 <p align="center">
@@ -37,13 +37,13 @@
 
 ## 📖 项目简介
 
-AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型独立调度中心或商业阉割平台”之间的断层——**小可零额外进程细胞级嵌入三方业务系统，大可通过一等开源插件无缝升维为云原生分布式调度中心**：
+AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型独立调度中心”之间的断层——**小可零额外进程细胞级嵌入三方业务系统，大可通过一等插件接缝平滑升维为云原生分布式调度中心**：
 
-- **零重中间件极简起步（M1）**：仅需单个关系数据库（PostgreSQL / MySQL 8+ / MariaDB 走 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI CAS 降级，H2 / SQLite 供开发与单测）即可组成 Active-Active 多活集群；
+- **零重中间件极简起步（M1）**：仅需单个关系数据库（内置 8 套方言：PostgreSQL / MySQL 8+ / MariaDB 走 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI CAS 降级，H2 / SQLite 供开发单测；并支持 `ansi` 兜底与 `SqlDialectProvider` SPI 扩展第 9+ 种库）即可组成 Active-Active 多活集群；
 - **纯 Java 17/JDBC 零污染内核**：核心三模块仅依赖 JDK 17 标准库 + `slf4j-api`，全链路 `ReentrantLock` + `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；
-- **同事务延迟与热冷物理分表**：`TransactionalEnqueue` 让业务写库与 `ONE_SHOT` 延迟任务原子同提交/同回滚，单列可空 `active_biz_key_hash` 跨 8 库唯一约束免疫历史表膨胀；
-- **现代控制台无感嵌入**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时交付**单 Jar 内置静态 SPA** 与**免登通信 `iframe` 桥接 SDK**，零自建用户表、6 项权限原子委派宿主；
-- **四大接缝平滑升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，按需插拔 HTTP Pull 独立中心、`Lettuce` Redis 唤醒、零 SDK `Loki 3.0+` / `S3` 日志与动态切片 / JSON DAG——**全能力 Apache-2.0 开源，零商业 Pro 墙**。
+- **动态管控与同事务延迟**：`JobClient` 原生提供代码侧动态增删改启停定时任务能力，`TransactionalEnqueue` 让业务写库与 `ONE_SHOT` 延迟任务原子同提交/同回滚，单列可空 `active_biz_key_hash` 跨库唯一约束免疫历史表膨胀；
+- **现代控制台双模交付**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时服务**单 Jar 内置静态 SPA**（支持独立部署 401 内存令牌解锁与网关信任头）与**免登通信 `iframe` 桥接 SDK**，零自建用户表、6 项权限原子直接委派宿主；
+- **四大接缝平滑升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，零内核重构扩展 HTTP Pull 独立中心、`Lettuce` Redis 唤醒、零 SDK `Loki 3.0+` / `S3` 日志与动态切片 / JSON DAG。
 
 ---
 
@@ -76,7 +76,7 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml
 ```bash
 ./mvnw -B -V verify                                      # 默认零 Node 全模块验证（Enforcer + 许可证 + 测试）
 ./mvnw -B -V verify -Dateng.job.virtual-threads=true     # JDK 21/25 虚拟线程回归模式
-bash scripts/export-ddl.sh --dialect all --out ./ddl     # 一键导出 8 套数据库方言 DDL
+bash scripts/export-ddl.sh --dialect all --out ./ddl     # 一键导出全套数据库方言 DDL（支持 --dialect ansi）
 pnpm --dir website run dev                               # 本地预览 VitePress 官方文档站
 ```
 
@@ -90,15 +90,15 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 | :--- | :--- |
 | [**为什么选择 AtengJob**](https://atengk.github.io/ateng-job/guide/why-ateng-job.html) | 对比 XXL-JOB / PowerJob / SnailJob / Quartz / db-scheduler / JobRunr |
 | [**5 分钟快速上手**](https://atengk.github.io/ateng-job/guide/quickstart.html) | Starter 依赖、最小配置、第一个 `@AtengJob` 与控制台亮/暗预览 |
-| [**核心概念与架构原理**](https://atengk.github.io/ateng-job/guide/concepts.html) | 13 项领域术语、DB-Wins、热冷分表与 6 态不可变执行状态机 |
-| [**`@AtengJob` 与同事务入队**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | DTO 动态表单、6 位 Cron 预演、`bizKey` 管控与 SSE 实时日志 |
+| [**核心概念与架构原理**](https://atengk.github.io/ateng-job/guide/concepts.html) | 13 项领域术语、二维隔离模型与竞品 `Namespace` 对照、DB-Wins 与热冷分表 |
+| [**`@AtengJob`、动态管控与同事务入队**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | Java `JobClient` 动态管控、DTO 表单、6 位 Cron 预演、`bizKey` 与 SSE 日志 |
 | [**纯 Java 零 Spring 嵌入**](https://atengk.github.io/ateng-job/guide/pure-java.html) | `JobEngine.builder()` 最小闭环与 JDK 21/25 虚拟线程 |
-| [**宿主权限与免登 `iframe`**](https://atengk.github.io/ateng-job/guide/host-integration.html) | Spring Security / Sa-Token 零表委派、`TenantScope` 与 8 消息握手 |
-| [**8 库与信创 DBA 迁移**](https://atengk.github.io/ateng-job/guide/databases-and-dba.html) | PG / MySQL / MariaDB / DM8 / 金仓 / Oracle DDL 导出与 PG LISTEN 降级 |
-| [**`ateng-job-server` 生产部署**](https://atengk.github.io/ateng-job/deploy/) | Fat Jar / GHCR & ACR 镜像 / Compose 集群 / Helm / K8s YAML |
+| [**宿主权限、独立鉴权与免登 `iframe`**](https://atengk.github.io/ateng-job/guide/host-integration.html) | 独立 vs 嵌入式认证全景图、Spring Security / Sa-Token 委派与 8 消息握手 |
+| [**多库方言、扩展与 DBA 运维**](https://atengk.github.io/ateng-job/guide/databases-and-dba.html) | 8 库矩阵、协议兼容映射表、自定义方言 SPI、独立 Schema 与最小 DML 权限 |
+| [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、嵌入式集群 |
 | [**15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | 从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入与灰度双跑清单 |
-| [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 21 个 REST / SSE 端点（18 路径）自动同步文档与原始 JSON 下载 |
-| [**全量配置与错误码 FAQ**](https://atengk.github.io/ateng-job/reference/configuration.html) | `ateng.job.*` / `ateng.job.server.*` 配置表、RFC 9457 与高频排错 |
+| [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 24 个 REST / SSE 端点自动同步文档与原始 JSON 下载 |
+| [**全量配置与错误码 FAQ**](https://atengk.github.io/ateng-job/reference/configuration.html) | `ateng.job.*` / `ateng.job.server.*` 配置表、RFC 9457 错误码与高频排错 |
 
 ---
 
@@ -115,7 +115,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 | `deploy/` | Docker 多架构镜像、单机/集群 Compose、Helm Chart 与原生 K8s YAML |
 | [**docs/ROADMAP.md**](./docs/ROADMAP.md) | M1 / M2 / M3 演进路线总览与零返工契约 |
 | [**CONTEXT.md**](./CONTEXT.md) | 领域术语表（单一真源） |
-| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0008`） |
+| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0009`） |
 | [**docs/research/**](./docs/research/) | 4 份一手技术调研报告 |
 
 ---
@@ -123,4 +123,4 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 ## 🤝 参与贡献与开源协议
 
 - 提交 Issue / PR 前请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)、[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) 与 [SECURITY.md](./SECURITY.md)。
-- 本项目基于 [Apache License 2.0](./LICENSE) 开源发布，零商业 Pro 墙。
+- 本项目基于 [Apache License 2.0](./LICENSE) 开源发布。

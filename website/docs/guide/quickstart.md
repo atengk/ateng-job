@@ -109,6 +109,6 @@ curl "http://localhost:8080/demo/orders/ORD-1001"
 
 ## 下一步
 
-- 深入编写强类型参数表单、6 位 Cron 预演、`TransactionalEnqueue` 同事务入队与 SSE 实时日志 → [@AtengJob 与同事务入队](./handlers-and-enqueue.md)
+- 深入编写强类型参数表单、Java `JobClient` 动态管控、6 位 Cron 预演、`TransactionalEnqueue` 同事务入队与 SSE 实时日志 → [@AtengJob、动态管控与同事务入队](./handlers-and-enqueue.md)
 - 无 Spring 独立运行 → [纯 Java 零 Spring 嵌入指南](./pure-java.md)
-- 对接企业鉴权与免登 `iframe` → [宿主权限与免登 iframe](./host-integration.md)
+- 对接企业鉴权与免登 `iframe` → [宿主权限、独立鉴权与免登 iframe](./host-integration.md)
