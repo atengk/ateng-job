@@ -22,7 +22,7 @@ java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0
 <DocShot
   src="/images/screenshots/overview-light.png"
   dark-src="/images/screenshots/overview-dark.png"
-  alt="ateng-job 运行大盘控制台预览"
+  alt="AtengJob 运行大盘控制台预览"
   caption="图 1：运行大盘——聚合 KPI 卡片与按需懒加载 Apache ECharts 6 双轴吞吐/成功率趋势图"
 />
 

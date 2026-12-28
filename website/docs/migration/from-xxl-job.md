@@ -4,7 +4,7 @@
 
 ## 核心 API 前后对照
 
-| XXL-JOB 2.4 / 3.x | `ateng-job`（M1） | 说明 |
+| XXL-JOB 2.4 / 3.x | AtengJob（M1） | 说明 |
 | :--- | :--- | :--- |
 | `@XxlJob("orderSync")` | `@AtengJob(name = "order-sync", ...)` | 方法签名直接支持 `(JobContext)` 或 `(JobContext, 强类型 DTO)` |
 | `XxlJobHelper.getJobParam()`（手写 JSON 反序列化） | 强类型 `record` DTO 入参 | 框架自动反序列化并由 `victools` 推导控制台动态表单 |
@@ -37,7 +37,7 @@ public class OrderSyncXxlJob {
 }
 ```
 
-### 迁移后（`ateng-job`）
+### 迁移后（AtengJob）
 
 ```java
 public record OrderSyncParam(

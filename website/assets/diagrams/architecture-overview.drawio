@@ -1,12 +1,12 @@
 <mxfile host="app.diagrams.net" modified="2026-12-28T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
-  <diagram id="arch-overview" name="ateng-job 三层架构与四大插件接缝">
+  <diagram id="arch-overview" name="AtengJob 三层架构与四大插件接缝">
     <mxGraphModel dx="1440" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1280" pageHeight="760" background="#FFFFFF" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
         <!-- 标题栏 -->
-        <mxCell id="title" value="ateng-job 整体架构：三层物理依赖隔离与四大插件接缝（M1 → M2 → M3）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=20;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="AtengJob 整体架构：三层物理依赖隔离与四大插件接缝（M1 → M2 → M3）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=20;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="80" y="18" width="1120" height="36" as="geometry"/>
         </mxCell>
         <mxCell id="subtitle" value="嵌入式极简起步（单个关系数据库零重中间件）  ·  插件化云原生升维（Apache-2.0 全开源零商业墙）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">

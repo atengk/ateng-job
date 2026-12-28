@@ -4,7 +4,7 @@
 
 ## 核心概念与表结构对照
 
-| Quartz `v2.5.2` | `ateng-job`（M1） | 迁移收益 |
+| Quartz `v2.5.2` | AtengJob（M1） | 迁移收益 |
 | :--- | :--- | :--- |
 | 11 张 `QRTZ_*` 表（含 `QRTZ_LOCKS`） | 6 张 `ateng_job_*` 热冷表 | 彻底消除全局悲观锁争用与 BLOB 序列化隐患 |
 | `Job` + `JobDetail` + `CronTrigger` | `@AtengJob` + `JobDefinition` | 代码声明即建档，DB-Wins 在线调参不覆写 |
@@ -31,7 +31,7 @@ public class SettlementQuartzJob implements Job {
 // 另需维护 JobDetail、CronTrigger、TriggerListener、DriverDelegate 与自建管理页面……
 ```
 
-### 迁移后（`ateng-job`）
+### 迁移后（AtengJob）
 
 ```java
 public record SettlementParam(
@@ -61,7 +61,7 @@ public class SettlementJob {
 
 ## 关键注意点
 
-- **Cron 字段校验**：Quartz 默认 6~7 位（带可选年份），`ateng-job` 采用纯 Java **6 位秒级 Cron**（`秒 分 时 日 月 周`），迁入时若原表达式含末尾年份字段需去除，并显式指定 `zone`（如 `Asia/Shanghai`）；
+- **Cron 字段校验**：Quartz 默认 6~7 位（带可选年份），AtengJob 采用纯 Java **6 位秒级 Cron**（`秒 分 时 日 月 周`），迁入时若原表达式含末尾年份字段需去除，并显式指定 `zone`（如 `Asia/Shanghai`）；
 - **业务一次性延迟任务**：原使用 `SimpleTrigger` 动态建临时 Trigger 的场景，直接改用 `JobClient.enqueue(EnqueueRequest.builder(...).delay(...).bizKey(...).build())` 实现与业务同事务的 `TransactionalEnqueue`。
 
 ## 预期落库与运维变化

@@ -139,7 +139,7 @@ export function buildApiMarkdown(spec, downloadHref = '/openapi/ateng-job-admin-
   out.push('');
   out.push('# 控制面 REST / SSE API 契约（OpenAPI 3.1.0）');
   out.push('');
-  out.push(`> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 \`ateng-job\` 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [\`docs/openapi/ateng-job-admin-v1.json\`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。`);
+  out.push(`> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 AtengJob 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [\`docs/openapi/ateng-job-admin-v1.json\`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。`);
   out.push('');
   out.push(`- **契约标题**：${spec.info?.title ?? 'ateng-job Admin Control Plane API'}`);
   out.push(`- **当前版本**：\`${spec.info?.version ?? '0.1.0-SNAPSHOT'}\`（OpenAPI \`${spec.openapi ?? '3.1.0'}\`）`);

@@ -4,9 +4,9 @@
 
 ## 三大源框架核心对比与概念映射
 
-全部概念严格对齐 `ateng-job` 领域术语（详见 [核心概念与架构原理](../guide/concepts.md)）：
+全部概念严格对齐 AtengJob 领域术语（详见 [核心概念与架构原理](../guide/concepts.md)）：
 
-| 维度 | XXL-JOB `3.5.0` | Quartz `v2.5.2` | Spring `@Scheduled`（+ ShedLock） | `ateng-job`（M1） |
+| 维度 | XXL-JOB `3.5.0` | Quartz `v2.5.2` | Spring `@Scheduled`（+ ShedLock） | AtengJob（M1） |
 | :--- | :--- | :--- | :--- | :--- |
 | **可执行逻辑单元** | `@XxlJob` 方法 | `Job` 实现类 | `@Scheduled` 方法 | **`JobHandler`**（`@AtengJob`） |
 | **受管调度配置** | `xxl_job_info` | `JobDetail` + `Trigger` | 代码硬编码注解 | **`JobDefinition`**（DB-Wins） |
@@ -36,7 +36,7 @@
 
 - [ ] **保持旧任务在线、新任务预注册为 `enabled: false`**：通过控制台逐一执行一次手动触发，验证入参 JSON Schema 表单、业务落库结果与 SSE 实时日志均正常。
 - [ ] **检查并发与漏跑策略**：对不允许重叠的财务/对账任务确认 `overlappingPolicy = SKIP` 或 `QUEUE`；对停机期间错过的窗口按业务幂等性显式选择 `misfirePolicy = IGNORE` 或 `FIRE_ONCE`。
-- [ ] **逐批切换（严禁同一任务双边同时开启）**：先暂停旧调度器中的单个任务（并确认无在途运行），立即在 `ateng-job` 控制台开启对应 `JobDefinition`。
+- [ ] **逐批切换（严禁同一任务双边同时开启）**：先暂停旧调度器中的单个任务（并确认无在途运行），立即在 AtengJob 控制台开启对应 `JobDefinition`。
 - [ ] **观察至少 2~3 个触发周期**：在运行大盘观察成功率、执行时长趋势与告警计数，确认 `WorkerNode` 心跳与数据库 CPU 负载平稳。
-- [ ] **保留一键回滚通道 7 天**：切流后 7 天内保留旧表/旧配置快照；如需回滚，只需在 `ateng-job` 控制台暂停定义并恢复旧调度器对应开关。
+- [ ] **保留一键回滚通道 7 天**：切流后 7 天内保留旧表/旧配置快照；如需回滚，只需在 AtengJob 控制台暂停定义并恢复旧调度器对应开关。
 - [ ] **清理旧依赖与表**：稳定运行并归档历史数据后，移除旧调度框架依赖及 `QRTZ_*` / `xxl_job_*` / `shedlock` 历史表。
