@@ -360,7 +360,7 @@ export function DefinitionsPage() {
                           onClick={() => setDeleteTarget(def)}
                         >
                           <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                          <span className="sr-only sm:not-sr-only">删除</span>
+                          <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">删除</span>
                         </Button>
                       </>
                     )}
