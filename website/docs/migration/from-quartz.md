@@ -1,6 +1,6 @@
 # 从 Quartz 迁移
 
-> **场景痛点**：Quartz 虽无商业墙，但 11 张强关联 `QRTZ_*` 表、`QRTZ_LOCKS` 全局悲观行锁、脆弱的 Java 类全限定名序列化 `JobDataMap` 以及零控制台/零历史日志体验，常迫使团队在 Quartz 之上反复自建管理表与后台页面。
+> **场景痛点**：Quartz 虽然支持嵌入式运行，但 11 张强关联 `QRTZ_*` 表、`QRTZ_LOCKS` 全局悲观行锁、脆弱的 Java 类全限定名序列化 `JobDataMap` 以及零控制台/零历史日志体验，常迫使团队在 Quartz 之上反复自建管理表与后台页面。
 
 ## 核心概念与表结构对照
 
@@ -61,7 +61,7 @@ public class SettlementJob {
 
 ## 关键注意点
 
-- **Cron 字段校验**：Quartz 默认 6~7 位（带可选年份），AtengJob 采用纯 Java **6 位秒级 Cron**（`秒 分 时 日 月 周`），迁入时若原表达式含末尾年份字段需去除，并显式指定 `zone`（如 `Asia/Shanghai`）；
+- **Cron 字段校验**：Quartz 默认 6~7 位（带可选年份），AtengJob 采用纯 Java **6 位秒级 Cron**（`秒 分 时 日 月 周`），迁入时若原表达式含末尾年份字段需去除，并显式指定 `zoneId`（如 `Asia/Shanghai`）；
 - **业务一次性延迟任务**：原使用 `SimpleTrigger` 动态建临时 Trigger 的场景，直接改用 `JobClient.enqueue(EnqueueRequest.builder(...).delay(...).bizKey(...).build())` 实现与业务同事务的 `TransactionalEnqueue`。
 
 ## 预期落库与运维变化

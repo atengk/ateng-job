@@ -1,6 +1,6 @@
 apiVersion: v2
 name: ateng-job-server
-description: Apache-2.0 全开源任务调度平台 ateng-job-server Helm Chart（Active-Active 多副本）
+description: AtengJob 现代 Java 任务调度平台 ateng-job-server Helm Chart（Active-Active 多副本）
 type: application
 version: 0.1.0
 appVersion: "0.1.0-SNAPSHOT"

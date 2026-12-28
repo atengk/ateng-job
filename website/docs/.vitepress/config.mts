@@ -17,7 +17,7 @@ export default withMermaid(
   defineConfig({
     lang: 'zh-CN',
     title: 'AtengJob',
-    description: '嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台',
+    description: '嵌入式极简起步、插件化云原生升维的现代 Java 可视化任务调度平台',
     base: SITE_BASE,
     cleanUrls: false,
     ignoreDeadLinks: false,
@@ -55,18 +55,32 @@ export default withMermaid(
           {
             text: '核心实战',
             items: [
-              { text: '@AtengJob 与同事务入队', link: '/guide/handlers-and-enqueue' },
+              { text: '@AtengJob、动态管控与同事务入队', link: '/guide/handlers-and-enqueue' },
               { text: '纯 Java 零 Spring 嵌入', link: '/guide/pure-java' },
-              { text: '宿主权限与免登 iframe', link: '/guide/host-integration' },
-              { text: '8 库与信创 DBA 迁移', link: '/guide/databases-and-dba' },
+              { text: '宿主权限、独立鉴权与免登 iframe', link: '/guide/host-integration' },
+              { text: '多库方言、扩展与 DBA 运维', link: '/guide/databases-and-dba' },
             ],
           },
         ],
         '/deploy/': [
           {
-            text: '服务端部署与集群',
+            text: '部署规划',
             items: [
-              { text: 'ateng-job-server 生产部署', link: '/deploy/' },
+              { text: '部署总览与拓扑选型', link: '/deploy/' },
+            ],
+          },
+          {
+            text: '独立服务端',
+            items: [
+              { text: 'Fat Jar 与鉴权安全', link: '/deploy/fat-jar-and-auth' },
+              { text: 'Docker 与 Compose 集群', link: '/deploy/docker-compose' },
+              { text: 'Kubernetes（Helm 与 YAML）', link: '/deploy/kubernetes' },
+            ],
+          },
+          {
+            text: '嵌入式生产实战',
+            items: [
+              { text: '嵌入式多副本集群与 Failover', link: '/deploy/embedded-cluster' },
             ],
           },
         ],
@@ -130,7 +144,7 @@ export default withMermaid(
       darkModeSwitchTitle: '切换至深色模式',
 
       footer: {
-        message: '基于 Apache License 2.0 全开源发布，零商业 Pro 墙。',
+        message: '嵌入式极简起步，云原生插件升维 · AtengJob 官方文档',
         copyright: 'Copyright © 2026 AtengJob Contributors',
       },
 

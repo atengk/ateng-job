@@ -1,8 +1,14 @@
-# 8 库方言与信创 DBA 迁移手册
+# 多库方言、扩展与 DBA 运维
 
-> **场景痛点**：企业生产数据库通常禁止应用账号拥有 `CREATE TABLE` 等 DDL 权限，且需要同时覆盖主流开源关系库（PostgreSQL / MySQL 8 / MariaDB）与国产信创数据库（达梦 DM8 / 人大金仓 KingbaseES / Oracle），并在弱网或连接池（如 PgBouncer）环境下保持高可靠运行。
+> **场景痛点**：企业生产数据库不仅涵盖主流开源关系库与国产信创数据库，还常遇到 OceanBase、TiDB、GaussDB、SQL Server 等内置列表之外的数据库；同时生产 DBA 通常要求独立 Schema 隔离、严禁应用账号拥有 DDL 建表权限，并在 PgBouncer 等连接池环境下保持高可靠运行。
 
-## 双阶梯 8 库兼容矩阵
+## 1. 三层数据库兼容架构与内置 8 库矩阵
+
+AtengJob 采用**三层可扩展数据库方言架构**（详见 [ADR-0009](https://github.com/atengk/ateng-job/blob/main/docs/adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md)）：
+
+1. **第一层（8 套内置一等方言）**：自动按 JDBC 产品名/URL 精准识别 PostgreSQL、MySQL 8+、MariaDB、达梦 DM8、人大金仓 KingbaseES、Oracle、H2 与 SQLite；
+2. **第二层（显式复用协议兼容方言或 `ansi` 通用兜底）**：在 `ateng.job.storage.dialect: auto`（默认）遇到未知数据库时**直接快速失败**并打印可行动修复指引，绝不静默误判；运维可按下方映射表显式指定协议兼容方言（如 `mysql` / `postgresql` / `oracle`），或对 ANSI SQL 兼容库显式指定 `ateng.job.storage.dialect: ansi`；
+3. **第三层（开发者自定义方言扩展口子）**：通过继承 `AbstractAnsiSqlDialect` 并注册 Spring `@Bean SqlDialect` 或 Java `ServiceLoader` `SqlDialectProvider` SPI，即可零修改内核源码扩展第 9+ 种数据库或覆写任意分页/DDL/异常识别细节。
 
 | 阶梯 | 数据库 | 推荐最低版本 | 并发抢占策略 | `bizKey` 冲突局部回滚 | 主键 / 时间 / 布尔映射 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -15,11 +21,171 @@
 | **开发 / 单测** | H2 | 2.x | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
 | **开发 / 单测** | SQLite | 3.x | ANSI SQL + `version` 乐观锁 CAS | `ON CONFLICT DO NOTHING` | `TEXT` / `INTEGER` / `INTEGER` |
 
-> 所有 8 套方言的 `ateng_job_execution_active.active_biz_key_hash` 均为**单列可空 `UNIQUE`**，实测均支持多行 `biz_key IS NULL` 并发共存且零冲突。
+> 所有内置与 `ansi` 方言的 `ateng_job_execution_active.active_biz_key_hash` 均为**单列可空 `UNIQUE`**，天然支持多行 `biz_key IS NULL` 并发共存且零冲突。
 
-## 生产关闭自动建表并导出全方言 DDL
+## 2. 8 库之外怎么办？协议兼容库方言映射表
 
-1. **在生产配置中关闭启动期自动 DDL**（应用将零连接、零 DDL 启动，仅校验运行表结构可用）：
+对于广泛使用的国产分布式与云原生兼容协议数据库，无需编写代码，只需通过 `ateng.job.storage.dialect`（或环境变量 `ATENG_JOB_STORAGE_DIALECT`）显式指定其底层兼容方言，并在上线前用 `scripts/export-ddl.sh` 导出核对 SQL：
+
+| 目标数据库 / 云服务 | 协议兼容模式 | 推荐配置 `ateng.job.storage.dialect` | 运维注意要点 |
+| :--- | :--- | :--- | :--- |
+| **OceanBase**（MySQL 租户） | MySQL 8 协议 | `mysql` | 确认租户支持 `FOR UPDATE SKIP LOCKED`；低版本若不支持请改用 `ansi` |
+| **OceanBase**（Oracle 租户） | Oracle 协议 | `oracle` | 使用 `export-ddl.sh --dialect oracle` 导出并核验 PL/SQL 包装语句 |
+| **TiDB**（v6.5+） | MySQL 8 协议 | `mysql`（或 `ansi`） | 若未开启悲观锁 `SKIP LOCKED` 或期望乐观锁路径，显式配置 `ansi` |
+| **PolarDB MySQL / PolarDB-X** | MySQL 8 协议 | `mysql` | 兼容 InnoDB `SKIP LOCKED` 与 `INSERT IGNORE` |
+| **TDSQL-C / GoldenDB** | MySQL 8 协议 | `mysql` | 确认 `ateng_job_*` 6 张表同库/同分片以保证同事务原子性 |
+| **GaussDB / openGauss / MogDB** | PostgreSQL 协议 | `postgresql`（或 `ansi`） | 若驱动或版本与 PG `CTE SKIP LOCKED RETURNING` 有语法差异，切换为 `ansi` |
+| **PolarDB PG / CockroachDB / YugabyteDB** | PostgreSQL 协议 | `postgresql` | 建议保持 `wakeup.postgres-listen-enabled: false`（自动走自适应轮询） |
+| **其他 ANSI SQL:2008 关系库**（如 SQL Server 2012+ / DB2 / Derby 等） | 标准 ANSI SQL | `ansi`（快速验证）或自定义 `SqlDialectProvider` | 先用 `scripts/export-ddl.sh --dialect ansi` 导出标准 DDL 供 DBA 校验微调 |
+
+配置示例：
+
+```yaml
+ateng:
+  job:
+    storage:
+      # auto（默认，未知库快速失败）| postgresql | mysql | mariadb | dm8 | kingbase | oracle | h2 | sqlite | ansi | <自定义 SPI 名>
+      dialect: ansi
+    schema:
+      auto-migrate: false
+```
+
+## 3. 开发者自定义数据库方言扩展指南
+
+当目标数据库存在特殊分页语法（如旧版 `ROWNUM` / `TOP`）、专有时间函数（如 `SYSUTCDATETIME()`）、特有 `CLOB`/`NVARCHAR(MAX)` 类型或厂商专属唯一键错误码时，只需继承 `AbstractAnsiSqlDialect` 覆写差异方法即可完成适配。
+
+### 步骤 A：继承 `AbstractAnsiSqlDialect` 实现方言
+
+`AbstractAnsiSqlDialect` 已默认封装 ANSI `OPTIMISTIC_CAS` 抢占、JDBC `Savepoint` 冲突恢复、标准 `FETCH FIRST ? ROWS ONLY` / `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY` 分页及常见 SQLState 匹配（`23505`/`23000`、`42S01`/`42P07`、`40001`/`40P01`），仅需覆写差异点：
+
+```java
+package com.example.job.dialect;
+
+import io.github.atengk.job.storage.jdbc.dialect.AbstractAnsiSqlDialect;
+
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.Optional;
+
+public final class SqlServerDialect extends AbstractAnsiSqlDialect {
+
+    @Override
+    public String name() {
+        return "sqlserver";
+    }
+
+    @Override
+    public String currentTimestampSql() {
+        return "SELECT SYSUTCDATETIME()";
+    }
+
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException ex) {
+        // SQL Server 唯一索引/主键冲突错误码 2601 / 2627
+        return hasErrorCode(ex, 2601, 2627) || super.isUniqueConstraintViolation(ex);
+    }
+
+    @Override
+    public boolean isTableAlreadyExists(SQLException ex) {
+        return hasErrorCode(ex, 2714) || super.isTableAlreadyExists(ex);
+    }
+
+    @Override
+    public String applyLimit(String baseSql) {
+        // SQL Server 2012+ 要求 ORDER BY + OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY
+        return baseSql.stripTrailing() + " OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY";
+    }
+
+    @Override
+    public String applyPage(String baseSql) {
+        return baseSql.stripTrailing() + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
+    }
+
+    @Override
+    public int bindPageParams(PreparedStatement ps, int startIndex, int limit, long offset) throws SQLException {
+        ps.setLong(startIndex, offset);
+        ps.setInt(startIndex + 1, limit);
+        return startIndex + 2;
+    }
+
+    @Override
+    public Optional<String> loadDdlScript(String version) {
+        // 可选：直接提供自定义 DDL 文本，或留空回退类路径迁移脚本
+        return Optional.empty();
+    }
+}
+```
+
+### 步骤 B：两种注册方式（按部署形态二选一）
+
+#### 方式 1：嵌入式 Spring Boot 直接声明 `@Bean SqlDialect`（最高优先级）
+
+`AtengJobAutoConfiguration` 对 `SqlDialect` 使用 `@ConditionalOnMissingBean`，宿主应用直接注入 Bean 即可立即接管：
+
+```java
+@Configuration
+public class CustomDialectConfig {
+
+    @Bean
+    SqlDialect customSqlDialect() {
+        return new SqlServerDialect();
+    }
+}
+```
+
+#### 方式 2：Java `ServiceLoader` SPI 打包（适配纯 Java 与独立 `ateng-job-server`）
+
+1. 实现 `SqlDialectProvider`（默认 `priority() = DEFAULT_PRIORITY = -100` 排在内置 8 库之后，避免误抢；如需覆写某个内置库，可返回 `HIGH_PRIORITY = 100`）：
+
+```java
+package com.example.job.dialect;
+
+import io.github.atengk.job.storage.jdbc.dialect.DialectDetectionContext;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialectProvider;
+
+import java.util.Locale;
+import java.util.Set;
+
+public final class SqlServerDialectProvider implements SqlDialectProvider {
+
+    @Override
+    public String name() {
+        return "sqlserver";
+    }
+
+    @Override
+    public Set<String> aliases() {
+        return Set.of("mssql", "microsoft-sql-server");
+    }
+
+    @Override
+    public boolean supports(DialectDetectionContext context) {
+        String product = context.databaseProductName().toLowerCase(Locale.ROOT);
+        String url = context.jdbcUrl().toLowerCase(Locale.ROOT);
+        return product.contains("microsoft sql server") || url.contains("jdbc:sqlserver:");
+    }
+
+    @Override
+    public SqlDialect create() {
+        return new SqlServerDialect();
+    }
+}
+```
+
+2. 在扩展 JAR 中创建服务注册文件 `META-INF/services/io.github.atengk.job.storage.jdbc.dialect.SqlDialectProvider`：
+
+```text
+com.example.job.dialect.SqlServerDialectProvider
+```
+
+3. 将该 JAR 放入宿主依赖，或放入 `ateng-job-server` 的外置 `./drivers`（容器内 `/app/drivers`）目录。无需重新打包服务端，自动探测与 `ATENG_JOB_STORAGE_DIALECT=sqlserver` 即可全链路生效。
+
+## 4. DBA 独立 Schema 隔离与最小 DML 权限实践
+
+生产数据库规范通常要求**表结构与业务表物理分 Schema** 且**运行时应用账号禁止拥有任何 DDL 权限**：
+
+### 步骤 A：关闭应用期自动建表并导出目标方言 DDL
 
 ```yaml
 ateng:
@@ -30,20 +196,60 @@ ateng:
 
 纯 Java 环境等价配置：`-Dateng.job.schema.auto-migrate=false` 或 `SchemaMigrationConfig.disabled()`。
 
-2. **使用官方脚本导出全方言幂等建表 SQL 交由 DBA 审批执行**：
-
 ```bash
-# 导出全部 8 套方言 DDL（输出为 ateng-job-<dialect>-V001.sql）
+# 查看当前所有可用方言（含内置 8 套、ansi 与已挂载 SPI）
+bash scripts/export-ddl.sh --list
+
+# 导出全部内置方言 DDL（输出 ateng-job-<dialect>-V001.sql）
 bash scripts/export-ddl.sh --dialect all --out ./ddl
 
-# 仅导出达梦 DM8 或 Oracle 脚本至标准输出
-bash scripts/export-ddl.sh --dialect dm8 --stdout
-bash scripts/export-ddl.sh --dialect oracle --stdout
+# 按需导出单套方言（如 postgresql / dm8 / oracle / ansi）至标准输出交 DBA 审批
+bash scripts/export-ddl.sh --dialect postgresql --stdout
+bash scripts/export-ddl.sh --dialect ansi --out ./ddl
 ```
 
-3. **预期导出产物形态**：每份 SQL 均包含 6 张 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`）、必要索引、以及末尾与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句。
+预期产物包含 6 张 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`）、全部索引以及末尾与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句。
 
-## 达梦 DM8 / 人大金仓 / Oracle 本地验证剧本
+### 步骤 B：创建独立 Schema 并授予应用账号最小 DML 权限（零 DDL）
+
+#### PostgreSQL 生产最小权限范例
+
+```sql
+-- 1. 由 DBA 使用管理员账号创建独立 Schema 与只具 DML 权限的运行时角色
+CREATE SCHEMA IF NOT EXISTS ateng_job;
+CREATE ROLE ateng_job_app LOGIN PASSWORD 'YOUR_DB_PASSWORD';
+
+-- 2. 在 ateng_job Schema 中执行导出的 ateng-job-postgresql-V001.sql
+SET search_path TO ateng_job;
+-- \i ./ddl/ateng-job-postgresql-V001.sql
+
+-- 3. 仅授予 Schema USAGE 与 6 张表的最小 DML 权限（零 CREATE / ALTER / DROP 权限）
+GRANT USAGE ON SCHEMA ateng_job TO ateng_job_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  ateng_job.ateng_job_schema_version,
+  ateng_job.ateng_job_definition,
+  ateng_job.ateng_job_execution,
+  ateng_job.ateng_job_execution_active,
+  ateng_job.ateng_job_execution_log,
+  ateng_job.ateng_job_worker_node
+TO ateng_job_app;
+```
+
+应用连接串显式指定 `currentSchema=ateng_job`（如需同时访问业务表以支持 `TransactionalEnqueue`，写为 `currentSchema=public,ateng_job` 或在业务与调度同库下配置 `search_path`）。
+
+#### MySQL 8 / MariaDB 生产最小权限范例
+
+```sql
+CREATE DATABASE IF NOT EXISTS ateng_job DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'ateng_job_app'@'%' IDENTIFIED BY 'YOUR_DB_PASSWORD';
+-- 先由 DBA 导入 ./ddl/ateng-job-mysql-V001.sql，再仅授最小 DML 权限（零 DDL）
+GRANT SELECT, INSERT, UPDATE, DELETE ON ateng_job.* TO 'ateng_job_app'@'%';
+FLUSH PRIVILEGES;
+```
+
+> 若宿主应用存在多个 `DataSource`，可声明名为 `atengJobDataSource` 的专用 Bean 将调度表绑定至独立数据源；需要注意 `TransactionalEnqueue` 要求业务表与调度表位于同一数据库事务连接内。
+
+## 5. 达梦 DM8 / 人大金仓 / Oracle 本地验证剧本
 
 仓库提供无真实凭据、支持环境变量覆写的四阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖建表幂等、并发抢占、双空 `bizKey` 共存及 `Savepoint` 冲突不中止外层事务）：
 
@@ -60,7 +266,7 @@ bash scripts/verify-xinchuang.sh --target dm8
 
 > 自动化多库混沌验证：运行 `./mvnw -B -V verify -pl ateng-job-engine -am -Ptestcontainers -Dateng.job.virtual-threads=true` 可通过 Testcontainers 对 PostgreSQL 16、MySQL 8.0 与 MariaDB 10.11 执行真实并发抢占、宕机 Failover 与同事务回滚回归。
 
-## PostgreSQL `LISTEN/NOTIFY` 与 PgBouncer 事务池提示
+## 6. PostgreSQL `LISTEN/NOTIFY` 与 PgBouncer 事务池提示
 
 启用 PostgreSQL 原生跨节点秒级唤醒：
 
@@ -73,11 +279,10 @@ ateng:
 ```
 
 **重要部署约束**：
-
 - PostgreSQL 原生 `LISTEN/NOTIFY` 要求**直连数据库会话或连接池的 Session Pooling 模式**；
 - 若部署在 **PgBouncer Transaction Pooling（事务池）** 或非 PostgreSQL 数据源下，`PostgresListenWakeupNotifier` 会自动捕获限制并**无感降级回自适应退避轮询（`200ms → 2s`）**，保证零丢任务；连接瞬断时自动退避重连并在恢复后补发补偿唤醒。
 
-## 低冲击 Retention 历史自动清理
+## 7. 低冲击 Retention 历史自动清理
 
 仅在 `scheduler.enabled=true` 的节点上自动执行分批清理，严格跳过活跃态 `PENDING`/`RUNNING` 记录、活跃执行日志与 `ONLINE` 节点：
 

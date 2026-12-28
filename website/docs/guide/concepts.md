@@ -19,7 +19,7 @@
 | **`JobHandler`** | 业务代码中声明的可执行任务逻辑单元（如 `@AtengJob` 方法或纯 Java `JobHandler<P>`），启动期自动暴露元数据与入参契约。 | ~~Executor / Worker / TaskRunner / JobBean~~ |
 | **`JobDefinition`** | 绑定至特定 `JobHandler` 的受管调度配置，承载触发计划、默认参数、启停状态与租户归属；首次发现自动建档，入库后 **DB-Wins**（数据库配置为真源）。 | ~~JobInfo / TaskConfig / ScheduleTemplate / CronJob~~ |
 | **`JobExecution`** | 单次触发（周期计划、人工手动或业务同事务延迟入队）产生的**不可变运行实例**，独立记录入参快照、状态流转、租约心跳与执行日志流。 | ~~JobLog / TaskRun / ExecutionHistory / InstanceRecord~~ |
-| **`TenantScope`** | 标识任务定义与执行实例的隔离归属维度：单租户缺省域 `default`（零感知）、租户专属隔离域、以及平台级全局作用域 `global`。 | ~~Namespace / GroupId / OrgScope / AppGroup~~ |
+| **`TenantScope`** | 标识任务定义与执行实例的租户逻辑归属维度：单租户缺省域 `default`（零感知）、租户专属隔离域、以及平台级全局作用域 `global`；与 `WorkerGroup` 构成二维逻辑隔离（环境隔离由物理数据库/Schema 承担）。 | ~~Namespace / GroupId / OrgScope / AppGroup~~ |
 | **`TransactionalEnqueue`** | 业务数据变更与一次性或延迟 `JobExecution` 创建在同一个关系数据库事务内原子提交的入队模式，根除双写不一致。 | ~~AsyncPush / DelayMessage / LocalMessageTable~~ |
 | **`WorkerGroup`** | 共享同一组 `JobHandler` 代码集合的执行节点逻辑分组，防止节点误抢无本地实现的任务，也用于数据域权限隔离。 | ~~AppGroup / ExecutorCluster / JobNamespace / ServiceTag~~ |
 | **`ExecutionLease`** | 节点认领 `JobExecution` 后持有的有期限独占执行权凭证，依托周期心跳续期、超时自动回收重派及随心跳透传的协作取消信号。 | ~~JobLock / WorkerLock / RunningToken / HeartbeatLock~~ |
@@ -29,6 +29,25 @@
 | **`ExclusionCalendar`** | 挂接于 `JobDefinition` 的业务排除时间规则集合（如法定节假日与维护窗口；M1 已预留 `calendar_key` 列，M2 交付）。 | ~~HolidayRule / BlackoutWindow / CronFilter~~ |
 | **`DynamicSharding`** | 由父 `JobExecution` 动态拆分子分片供集群并发认领的批处理模式（M1 已预留父子关联列，M3 交付）。 | ~~MapReduceEngine / StaticShard / PartitionTask~~ |
 | **`WorkflowDag`** | 面向多任务依赖编排的轻量无环有向图定义（M3 交付，前端按需懒加载 `@xyflow/react`）。 | ~~ApprovalFlow / BpmnProcess / PipelineScript~~ |
+
+## 为什么不引入 `Namespace`？二维隔离模型与竞品概念对照
+
+在分布式调度平台中，很多团队熟悉 `Namespace`（命名空间）概念，但在工程实践中 `Namespace` 往往同时混杂了**部署环境（dev/staging/prod）**、**业务微服务分组**和**多租户边界**三种完全不同的语义，容易导致开发/测试环境误共享生产库表、或业务在多套模型之间重复配置。
+
+AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://github.com/atengk/ateng-job/blob/main/docs/adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md)），采用**三层清晰解耦的隔离边界**：
+
+1. **物理环境隔离（dev / staging / prod）→ 物理数据库或独立 Schema**：不同环境的任务、锁与历史记录严禁混库，直接通过不同数据库实例或 DBA 独立 Schema 强隔离，天然杜绝测试环境误抢生产任务；
+2. **租户与平台域隔离 → `TenantScope`**：在单库内按 `tenant_id` 划分逻辑归属——单租户系统零感知默认走 `default`，多租户 SaaS 按租户隔离，跨租户公共任务归属 `global`（受 `ateng-job:tenant:admin` 保护）；
+3. **微服务代码边界与部门数据域 → `WorkerGroup`**：标识共享同一组 `JobHandler` 代码的执行节点分组（防止 A 服务误抢 B 服务的任务），并直接叠加 `JobPrincipal.allowedWorkerGroups` 实现零额外表的部门/业务线数据域权限隔离。
+
+### 竞品隔离概念对照表
+
+| 源框架与既有概念 | 常见用途 | 在 AtengJob 中的对应落点 | 迁移建议 |
+| :--- | :--- | :--- | :--- |
+| **PowerJob** `Namespace` / `AppInfo` | 隔离环境、隔离不同接入应用 | 环境 → **独立数据库/Schema**；不同业务应用 → **`WorkerGroup`** | 每个接入服务对应唯一 `ateng.job.worker-group`，禁止多环境共用一套表 |
+| **SnailJob** `Namespace` + `GroupName` | `Namespace` 区分环境/租户，`GroupName` 区分执行组 | 环境 → **独立数据库/Schema**；租户 → **`TenantScope`**；`GroupName` → **`WorkerGroup`** | SaaS 租户用 `TenantScopeResolver` 映射，应用分组映射为 `WorkerGroup` |
+| **XXL-JOB** `xxl_job_group`（执行器 `AppName`） | 按应用隔离执行器与任务列表 | **`WorkerGroup`**（默认继承 `ateng.job.worker-group`） | 将原 `xxl.job.executor.appname` 直接迁移为 `ateng.job.worker-group` |
+| **Quartz** `schedulerName` / `jobGroup` | 区分调度集群与任务业务分组 | 集群/环境 → **独立数据库/Schema**；`jobGroup` → **`WorkerGroup`** 或 `definitionKey` 前缀 | 同一微服务多类业务任务可共享 `WorkerGroup`，用 `billing.reconcile` 命名区分 |
 
 ## DB-Wins 运行态真源语义
 

@@ -30,19 +30,19 @@ import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.spi.ConnectionProvider;
+import io.github.atengk.job.core.spi.DataSourceConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.engine.JobEngineConfig;
-import io.github.atengk.job.storage.jdbc.DataSourceConnectionProvider;
-import io.github.atengk.job.storage.jdbc.DirectJdbcTransport;
 import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
+import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 
 import java.time.Clock;
 
@@ -50,11 +50,12 @@ record GreetingParams(String target, int count) {}
 
 Clock clock = Clock.systemUTC();
 ConnectionProvider provider = new DataSourceConnectionProvider(dataSource);
-new JdbcSchemaMigrator(provider, clock).migrate(); // 幂等建出 6 张 ateng_job_* 表
+// 按自动探测或显式方言名（postgresql / mysql / dm8 / oracle / ansi / 自定义 SPI 名）解析方言
+SqlDialect dialect = DialectDetector.resolve("auto", provider);
+new JdbcSchemaMigrator(provider, dialect, clock).migrate(); // 幂等建出 6 张 ateng_job_* 表
 
-SqlDialect dialect = DialectDetector.detect(provider);
 JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
-JdbcJobLogStore logStore = new JdbcJobLogStore(provider);
+JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
 DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec);
 
 JobHandler<GreetingParams> handler = new JobHandler<>() {
@@ -79,6 +80,9 @@ try (JobEngine engine = JobEngine.builder()
         .build()) {
     engine.start();
     JobClient client = engine.client();
+
+    // 除一次性入队外，纯 Java JobClient 同样完整支持动态新建/更新/启停/删除/触发 JobDefinition
+    // 详见《@AtengJob、动态管控与同事务入队》文档
     String executionId = client.enqueue(
         EnqueueRequest.immediate("greeting-job", new GreetingParams("ateng-job", 3))
     );
@@ -93,7 +97,7 @@ try (JobEngine engine = JobEngine.builder()
 
 ## 非 Spring 手动事务绑定（`ThreadBoundConnectionProvider`）
 
-要在纯 JDBC 应用中获得与业务 SQL 同提交、同回滚的 `TransactionalEnqueue`，将 `DataSourceConnectionProvider` 替换为 `ThreadBoundConnectionProvider`，并把同一个实例同时传给 `.transactionHookRegistry(provider)`：
+要在纯 JDBC 应用中获得与业务 SQL 同提交、同回滚的 `TransactionalEnqueue`，将 `DataSourceConnectionProvider` 替换为 `io.github.atengk.job.core.spi.ThreadBoundConnectionProvider`，并把同一个实例同时传给 `.transactionHookRegistry(provider)`：
 
 ```java
 ThreadBoundConnectionProvider provider = new ThreadBoundConnectionProvider(dataSource);

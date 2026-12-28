@@ -1,6 +1,6 @@
 # ateng-job
 
-`ateng-job` 是一款嵌入式优先、纯关系数据库驱动、Apache-2.0 全开源零商业墙的现代可视化任务调度平台，旨在无感融入三方业务系统（共用宿主鉴权、多租户与管理界面），填补无 UI 轻量嵌入库与重型独立调度中心之间的生态断层。
+`ateng-job` 是一款嵌入式优先、纯关系数据库驱动的现代可视化任务调度平台，旨在无感融入三方业务系统（共用宿主鉴权、多租户与管理界面），填补无 UI 轻量嵌入库与重型独立调度中心之间的生态断层。
 
 ## Language
 
@@ -17,7 +17,7 @@ _Avoid_: JobInfo, TaskConfig, ScheduleTemplate, CronJob
 _Avoid_: JobLog, TaskRun, ExecutionHistory, InstanceRecord
 
 **TenantScope**:
-标识任务定义与执行实例在宿主系统中的隔离归属维度，支持单租户缺省域（零配置感知）、租户专属隔离域及平台级全局作用域。
+标识任务定义与执行实例在宿主系统中的租户隔离维度，支持单租户缺省域（`default`，零配置感知）、租户专属隔离域及平台级全局作用域（`global`）；与 `WorkerGroup` 共同构成二维逻辑隔离，环境隔离则交由物理库或独立 Schema 承担。
 _Avoid_: Namespace, GroupId, OrgScope, AppGroup
 
 **TransactionalEnqueue**:

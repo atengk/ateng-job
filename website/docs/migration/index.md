@@ -12,12 +12,12 @@
 | **受管调度配置** | `xxl_job_info` | `JobDetail` + `Trigger` | 代码硬编码注解 | **`JobDefinition`**（DB-Wins） |
 | **单次执行实例** | `xxl_job_log` | 无内置历史（仅内存事件） | 无内置历史 | **`JobExecution`**（6 态不可变） |
 | **在线节点注册** | `xxl_job_registry` | `QRTZ_SCHEDULER_STATE` | 无 | **`WorkerNode`**（`ateng_job_worker_node`） |
-| **逻辑隔离分组** | `xxl_job_group` | `jobGroup` | 无 | **`WorkerGroup`** + **`TenantScope`** |
-| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **6 张**（8 套方言含达梦/金仓） |
-| **并发防重叠** | 阻塞策略 | `@DisallowConcurrentExecution` | 仅单 JVM / 锁表 | **`OverlappingPolicy`**（4 态） |
+| **逻辑隔离分组** | `xxl_job_group` | `jobGroup` | 无 | **`WorkerGroup`** + **`TenantScope`**（环境隔离走物理库/Schema） |
+| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **6 张**（8 套内置方言 + `ansi` / SPI 扩展） |
+| **并发防重叠** | 阻塞策略 | `@DisallowConcurrentExecution` | 仅单 JVM / 锁表 | **`OverlappingPolicy`**（默认 `SKIP`，支持 4 态） |
 | **执行日志** | 执行器本地磁盘文件 | 仅应用日志 | 仅应用日志 | **`JobLogStore`**（DB + 50k 裁剪 + SSE） |
 | **独立进程依赖** | 必需独立 Admin + 账号表 | 无 | 无 | **可选**（默认零额外进程嵌入） |
-| **许可证 / 商业墙** | GPL-3.0（强传染） | Apache-2.0 | Apache-2.0 | **Apache-2.0（零商业墙）** |
+| **开源协议** | GPL-3.0 | Apache-2.0 | Apache-2.0 | Apache-2.0 |
 
 ## 分框架直达指南
 
@@ -35,7 +35,8 @@
 ## 生产不停机灰度双跑切换清单
 
 - [ ] **保持旧任务在线、新任务预注册为 `enabled: false`**：通过控制台逐一执行一次手动触发，验证入参 JSON Schema 表单、业务落库结果与 SSE 实时日志均正常。
-- [ ] **检查并发与漏跑策略**：对不允许重叠的财务/对账任务确认 `overlappingPolicy = SKIP` 或 `QUEUE`；对停机期间错过的窗口按业务幂等性显式选择 `misfirePolicy = IGNORE` 或 `FIRE_ONCE`。
+- [ ] **检查并发与漏跑策略**：默认 `overlappingPolicy = SKIP` 与 `retryBackoffMs = 5000ms` 已偏向生产安全，对允许排队或并发的任务按需显式调整；对停机期间错过的窗口按业务幂等性显式选择 `misfirePolicy = IGNORE` 或 `FIRE_ONCE`。
+- [ ] **核对隔离边界映射**：若从 PowerJob / SnailJob 等带 `Namespace` 概念的系统迁入，参考 [核心概念与架构原理](../guide/concepts.md) 将环境映射至独立数据库/Schema、将业务分组映射至 `WorkerGroup`、将租户映射至 `TenantScope`。
 - [ ] **逐批切换（严禁同一任务双边同时开启）**：先暂停旧调度器中的单个任务（并确认无在途运行），立即在 AtengJob 控制台开启对应 `JobDefinition`。
 - [ ] **观察至少 2~3 个触发周期**：在运行大盘观察成功率、执行时长趋势与告警计数，确认 `WorkerNode` 心跳与数据库 CPU 负载平稳。
 - [ ] **保留一键回滚通道 7 天**：切流后 7 天内保留旧表/旧配置快照；如需回滚，只需在 AtengJob 控制台暂停定义并恢复旧调度器对应开关。
