@@ -87,6 +87,8 @@ public record JobEngineConfig(
         }
         if (workerGroup == null || workerGroup.isBlank()) {
             workerGroup = WorkerGroup.DEFAULT_NAME;
+        } else {
+            workerGroup = workerGroup.trim();
         }
         requirePositive(schedulerScanInterval, "schedulerScanInterval");
         if (schedulerBatchSize <= 0) {

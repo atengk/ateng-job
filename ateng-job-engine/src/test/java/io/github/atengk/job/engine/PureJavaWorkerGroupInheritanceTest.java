@@ -119,6 +119,10 @@ class PureJavaWorkerGroupInheritanceTest {
             assertThat(node.workerGroup()).isEqualTo("batch");
             assertThat(node.registeredHandlers()).containsExactly("pure-cron-tick");
         }
+
+        // 额外确认 JobEngineConfig 对首尾空白的 workerGroup 做规范化裁剪，与 resolveWorkerGroup 一致
+        JobEngineConfig trimmed = JobEngineConfig.builder().workerGroup("  batch  ").build();
+        assertThat(trimmed.workerGroup()).isEqualTo("batch");
     }
 
     @Test

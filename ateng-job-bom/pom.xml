@@ -75,6 +75,9 @@
   <profiles>
     <profile>
       <id>release</id>
+      <properties>
+        <ateng.job.publish.skip>false</ateng.job.publish.skip>
+      </properties>
       <build>
         <plugins>
           <plugin>
@@ -105,7 +108,7 @@
             <configuration>
               <publishingServerId>central</publishingServerId>
               <autoPublish>true</autoPublish>
-              <skipPublishing>false</skipPublishing>
+              <skipPublishing>${ateng.job.publish.skip}</skipPublishing>
             </configuration>
           </plugin>
         </plugins>
