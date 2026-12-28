@@ -98,7 +98,13 @@ public final class AtengJobConsoleSecurityFilter extends OncePerRequestFilter {
         return cleaned.length() == 0 ? "/" : cleaned.toString();
     }
 
-    private static List<String> validateFrameAncestors(List<String> raw) {
+    /**
+     * 校验并归一化 {@code ateng.job.console.frame-ancestors} 起源白名单。
+     *
+     * <p>严禁配置通配符 {@code *} 与不透明 {@code null} / {@code 'null'} 起源；
+     * 仅允许 {@code 'self'}、{@code 'none'} 或精确 {@code http(s)://host[:port]} 起源。</p>
+     */
+    public static List<String> validateFrameAncestors(List<String> raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of("'self'");
         }

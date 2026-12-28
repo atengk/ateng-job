@@ -145,8 +145,13 @@ public class AtengJobAdminWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public AdminConsoleUiController atengJobAdminConsoleUiController(AtengJobConsoleRoleMarker roleMarker) {
-        return new AdminConsoleUiController(roleMarker.basePath());
+    public AdminConsoleUiController atengJobAdminConsoleUiController(
+            AtengJobConsoleRoleMarker roleMarker,
+            AtengJobProperties properties) {
+        return new AdminConsoleUiController(
+                roleMarker.basePath(),
+                properties.getConsole().getFrameAncestors()
+        );
     }
 
     @Bean

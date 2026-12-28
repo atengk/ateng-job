@@ -255,6 +255,7 @@ jobs:
           ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true -pl ateng-job-ui,ateng-job-spring-boot-starter -am package -DskipTests
           jar_listing=$(jar tf ateng-job-ui/target/ateng-job-ui-*.jar)
           printf '%s\n' "$jar_listing" | grep -F 'META-INF/resources/ateng-job/index.html' >/dev/null
+          printf '%s\n' "$jar_listing" | grep -F 'META-INF/resources/ateng-job/embed-sdk.js' >/dev/null
 
       - name: 安装 Playwright Chromium 并执行接缝 3 E2E（含非根 context-path 刷新）
         run: |

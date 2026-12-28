@@ -75,6 +75,14 @@ class AtengJobConsoleSecurityFilterTest {
                 .isEqualTo("frame-ancestors 'self' https://portal.example:8443");
         assertThat(uiResp.getHeader("X-Content-Type-Options")).isNull();
 
+        // 2b. embed-sdk.js 同样附带精确 CSP frame-ancestors 响应头
+        MockHttpServletRequest sdkReq = new MockHttpServletRequest("GET", "/biz-app/ops-job/embed-sdk.js");
+        sdkReq.setContextPath("/biz-app");
+        MockHttpServletResponse sdkResp = new MockHttpServletResponse();
+        filter.doFilter(sdkReq, sdkResp, new MockFilterChain());
+        assertThat(sdkResp.getHeader("Content-Security-Policy"))
+                .isEqualTo("frame-ancestors 'self' https://portal.example:8443");
+
         // 3. API 路径同时输出 CSP、nosniff 与 no-store
         MockHttpServletRequest apiReq = new MockHttpServletRequest("GET", "/biz-app/ops-job/api/v1/bootstrap");
         apiReq.setContextPath("/biz-app");

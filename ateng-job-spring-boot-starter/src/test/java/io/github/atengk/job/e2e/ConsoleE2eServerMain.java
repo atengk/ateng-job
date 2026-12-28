@@ -19,6 +19,7 @@ import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.spring.annotation.AtengJob;
+import jakarta.servlet.http.Cookie;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -152,9 +153,28 @@ public class ConsoleE2eServerMain {
     AtengJobAuthProvider e2eAuthProvider() {
         return request -> {
             String auth = request.getHeader("Authorization");
-            if (auth != null && auth.trim().equals("Bearer e2e-readonly")) {
-                return Optional.of(new JobPrincipal(
-                        "readonly-user", "只读访客", Set.of(JobPermission.READ), Set.of()));
+            if (auth != null) {
+                String trimmed = auth.trim();
+                if ("Bearer e2e-expired".equals(trimmed)) {
+                    return Optional.empty();
+                }
+                if ("Bearer e2e-readonly".equals(trimmed)) {
+                    return Optional.of(new JobPrincipal(
+                            "readonly-user", "只读访客", Set.of(JobPermission.READ), Set.of()));
+                }
+                if ("Bearer e2e-refreshed-admin".equals(trimmed)) {
+                    return Optional.of(new JobPrincipal(
+                            "refreshed-admin", "续期管理员", JobPermission.all(), Set.of()));
+                }
+            }
+            Cookie[] cookies = request.getCookies();
+            if (cookies != null) {
+                for (Cookie cookie : cookies) {
+                    if ("ateng_e2e_session".equals(cookie.getName()) && "cookie-ops".equals(cookie.getValue())) {
+                        return Optional.of(new JobPrincipal(
+                                "cookie-user", "同源Cookie操作员", JobPermission.all(), Set.of()));
+                    }
+                }
             }
             return Optional.of(new JobPrincipal(
                     "e2e-admin", "E2E 管理员", JobPermission.all(), Set.of()));
@@ -223,6 +243,7 @@ public class ConsoleE2eServerMain {
                 "--ateng.job.worker.poll-max-backoff=100ms",
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.console.enabled=true",
-                "--ateng.job.console.base-path=/ops-job");
+                "--ateng.job.console.base-path=/ops-job",
+                "--ateng.job.console.frame-ancestors='self',http://127.0.0.1:18089");
     }
 }

@@ -1,0 +1,17 @@
+sample:
+  host:
+    auth-mode: sa-token
+
+ateng:
+  job:
+    console:
+      auth:
+        spring-security:
+          enabled: false
+
+sa-token:
+  token-name: satoken
+  timeout: 7200
+  is-read-cookie: true
+  is-read-header: true
+  is-log: false

@@ -1,5 +1,6 @@
 package io.github.atengk.job.admin.web;
 
+import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -11,7 +12,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 单 Jar 内置 React 控制台 SPA 入口控制器（不实现 {@link AdminApiControllerMarker}，
@@ -19,7 +27,9 @@ import java.nio.charset.StandardCharsets;
  *
  * <p>为保障 Vite {@code base: './'} 构建产物在任意非根 {@code context-path}、
  * 自定义 {@code base-path} 与反向代理 {@code X-Forwarded-Prefix} 下正确解析相对资源路径，
- * 访问无尾斜杠的控制台根路径时会返回 {@code 302 Found} 重定向至带尾斜杠地址。</p>
+ * 访问无尾斜杠的控制台根路径时会返回 {@code 302 Found} 重定向至带尾斜杠地址；
+ * 同时将服务端权威 {@code frame-ancestors} 白名单注入 {@code index.html} 的
+ * {@code <meta name="ateng-job-allowed-origins">} 标签供前端桥接 SDK 与控制台严格校验。</p>
  *
  * @author Ateng
  * @since 2026-12-28
@@ -32,13 +42,58 @@ public final class AdminConsoleUiController {
     private static final MediaType TEXT_PLAIN_UTF8 = new MediaType("text", "plain", StandardCharsets.UTF_8);
     private static final String MISSING_UI_MESSAGE =
             "ateng-job 控制台静态资源尚未打包。请使用 Maven -Pbuild-ui 构建单 Jar 产物，或运行 scripts/dev-stack.sh 启动前后端热更新联调。";
+    private static final Pattern ALLOWED_ORIGINS_META_PATTERN = Pattern.compile(
+            "<meta\\s+name=\"ateng-job-allowed-origins\"\\s+content=\"[^\"]*\"\\s*/?>");
 
     private final String configuredBasePath;
     private final String normalizedBasePath;
+    private final String allowedOriginsMetaValue;
 
     public AdminConsoleUiController(String configuredBasePath) {
+        this(configuredBasePath, List.of("'self'"));
+    }
+
+    public AdminConsoleUiController(String configuredBasePath, List<String> frameAncestors) {
         this.configuredBasePath = configuredBasePath;
         this.normalizedBasePath = AdminPathHelper.normalizeBasePath(configuredBasePath);
+        List<String> validated = AtengJobConsoleSecurityFilter.validateFrameAncestors(frameAncestors);
+        Set<String> deduplicated = new LinkedHashSet<>();
+        for (String token : validated) {
+            if (!"'none'".equals(token)) {
+                deduplicated.add(token);
+            }
+        }
+        this.allowedOriginsMetaValue = String.join(" ", deduplicated);
+    }
+
+    String allowedOriginsMetaValue() {
+        return allowedOriginsMetaValue;
+    }
+
+    static String injectAllowedOriginsMeta(String html, String allowedOriginsValue) {
+        String safeAttr = escapeHtmlAttribute(allowedOriginsValue == null ? "" : allowedOriginsValue);
+        String replacement = "<meta name=\"ateng-job-allowed-origins\" content=\"" + safeAttr + "\" />";
+        Matcher matcher = ALLOWED_ORIGINS_META_PATTERN.matcher(html);
+        if (!matcher.find()) {
+            return html;
+        }
+        return matcher.replaceFirst(Matcher.quoteReplacement(replacement));
+    }
+
+    private static String escapeHtmlAttribute(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            switch (ch) {
+                case '&' -> out.append("&amp;");
+                case '"' -> out.append("&quot;");
+                case '<' -> out.append("&lt;");
+                case '>' -> out.append("&gt;");
+                case '\'' -> out.append("&#39;");
+                default -> out.append(ch);
+            }
+        }
+        return out.toString();
     }
 
     @GetMapping({
@@ -68,10 +123,17 @@ public final class AdminConsoleUiController {
                     .cacheControl(CacheControl.noStore())
                     .body(MISSING_UI_MESSAGE);
         }
+        String html;
+        try {
+            html = indexResource.getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("读取控制台 index.html 静态资源失败", ex);
+        }
+        String injected = injectAllowedOriginsMeta(html, allowedOriginsMetaValue);
         return ResponseEntity.ok()
                 .contentType(TEXT_HTML_UTF8)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-store, must-revalidate")
-                .body(indexResource);
+                .body(injected.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String extractAppRelativePath(HttpServletRequest request) {
