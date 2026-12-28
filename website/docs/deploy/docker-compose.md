@@ -4,7 +4,10 @@
 
 ## 1. 官方多架构镜像（GHCR + 国内阿里云 ACR）
 
-每次版本发布流水线均自动构建并推送 `linux/amd64` 与 `linux/arm64` 双架构镜像（正式版额外推送 `:latest`）：
+每次版本发布流水线均自动构建并推送 `linux/amd64` 与 `linux/arm64` 双架构公开镜像（无需登录即可匿名拉取）：
+
+- **Tag 规则**：正式稳定版（如 `v0.1.0`）同步推送 `:0.1.0` 与 `:latest`；预发版（如 `v0.1.0-rc.1`）仅推送 `:0.1.0-rc.1`，绝不覆写 `:latest`；
+- **全量制品总览**：见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ```bash
 # GitHub Container Registry（海外与 CI 环境推荐）
@@ -12,9 +15,28 @@ docker pull ghcr.io/atengk/ateng-job-server:0.1.0
 
 # 阿里云容器镜像服务 ACR（国内网络加速推荐）
 docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0
+
+# 核验多架构索引（确认同时包含 linux/amd64 与 linux/arm64）
+docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.1.0
 ```
 
 镜像默认以非 root 用户 `10001` 运行，内置 `/app/drivers` 外置扩展目录（对应 `-Dloader.path=/app/drivers`），容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动以及自定义 `SqlDialectProvider` SPI JAR。
+
+### 单容器快速直启（连接已有 PostgreSQL）
+
+如果已有现成数据库、只想先用单个容器拉起控制台体验，可直接执行：
+
+```bash
+docker run -d --name ateng-job-server \
+  -p 8080:8080 \
+  -e SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
+  -e SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
+  -e SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
+  -e ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
+  -e ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+  -v "$(pwd)/drivers:/app/drivers:ro" \
+  ghcr.io/atengk/ateng-job-server:0.1.0
+```
 
 ## 2. 一键启动单机与双副本 Nginx SSE 集群
 

@@ -13,6 +13,9 @@ hero:
       text: 5 分钟快速上手
       link: /guide/quickstart
     - theme: alt
+      text: 下载与官方制品
+      link: /reference/packages-and-releases
+    - theme: alt
       text: 配置参考与场景模板
       link: /reference/configuration
     - theme: alt

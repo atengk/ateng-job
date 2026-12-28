@@ -6,8 +6,32 @@ AtengJob 交付零运行时依赖的桥接 SDK，并提供**单一源码真源�
 
 | 交付形态 | 获取方式 | 适用场景 |
 | :--- | :--- | :--- |
-| **npm 包 `@atengk/job-embed`** | `pnpm add @atengk/job-embed`（ESM + CJS + 完整 `.d.ts`） | 现代前端工程（Vite / React / Vue / Angular / TypeScript） |
+| **npm 包 [`@atengk/job-embed`](https://www.npmjs.com/package/@atengk/job-embed)** | `pnpm add @atengk/job-embed`（ESM + CJS + 完整 `.d.ts` + `./iife` 子路径，零运行时依赖） | 现代前端工程（Vite / React / Vue / Angular / TypeScript） |
 | **单 Jar 内置 IIFE 脚本** | `<script src="${contextPath}/ateng-job/embed-sdk.js"></script>` | 零构建、传统页面或希望和后端版本自动保持一致的宿主 |
+
+::: code-group
+
+```bash [pnpm（推荐）]
+pnpm add @atengk/job-embed
+# 抢先体验预发版（next 标签）
+pnpm add @atengk/job-embed@next
+```
+
+```bash [npm]
+npm install @atengk/job-embed
+# 抢先体验预发版（next 标签）
+npm install @atengk/job-embed@next
+```
+
+```bash [yarn]
+yarn add @atengk/job-embed
+# 抢先体验预发版（next 标签）
+yarn add @atengk/job-embed@next
+```
+
+:::
+
+> 包产物结构、CJS / `./iife` 入口说明与全量制品坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ## 1. 安全前置配置（后端白名单）
 
