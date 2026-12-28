@@ -13,12 +13,111 @@
 
   <artifactId>ateng-job-server</artifactId>
   <name>ateng-job Server</name>
-  <description>共享库多副本独立调度控制台服务端发行壳骨架</description>
+  <description>共享库多副本独立调度控制台服务端发行壳（M1 共享库多副本 → M2 原位升维跨库中心）</description>
+
+  <properties>
+    <exe.suffix></exe.suffix>
+  </properties>
 
   <dependencies>
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-spring-boot-starter</artifactId>
     </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
+    <!-- 内置 H2 支持单命令零外部依赖体验；PostgreSQL（BSD-2-Clause）供 Docker/Helm 开箱直连；其他驱动通过 /app/drivers 动态加载 -->
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
+
+  <profiles>
+    <profile>
+      <id>windows-exe</id>
+      <activation>
+        <os>
+          <family>windows</family>
+        </os>
+      </activation>
+      <properties>
+        <exe.suffix>.exe</exe.suffix>
+      </properties>
+    </profile>
+  </profiles>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <version>${spring-boot.version}</version>
+        <configuration>
+          <!-- ZIP 布局启用 PropertiesLauncher，同时支持直接 java -jar 与 -Dloader.path=/app/drivers 挂载外置 JDBC 驱动 -->
+          <layout>ZIP</layout>
+        </configuration>
+        <executions>
+          <execution>
+            <id>repackage</id>
+            <goals>
+              <goal>repackage</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <executions>
+          <execution>
+            <id>generate-sha256-checksums</id>
+            <phase>package</phase>
+            <goals>
+              <goal>exec</goal>
+            </goals>
+            <configuration>
+              <executable>${java.home}/bin/java${exe.suffix}</executable>
+              <arguments>
+                <argument>${project.basedir}/../scripts/sha256sum.java</argument>
+                <argument>${project.build.directory}/checksums.txt</argument>
+                <argument>${project.build.directory}/${project.build.finalName}.jar</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

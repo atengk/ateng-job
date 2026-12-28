@@ -1,0 +1,44 @@
+server:
+  port: ${SERVER_PORT:18101}
+  shutdown: graceful
+
+spring:
+  application:
+    name: sample-embedded-cluster
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ateng_job}
+    username: ${SPRING_DATASOURCE_USERNAME:ateng_job}
+    password: ${SPRING_DATASOURCE_PASSWORD:CHANGE_ME_DB_PASSWORD}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+ateng:
+  job:
+    node-id: ${ATENG_JOB_NODE_ID:cluster-node-1}
+    worker-group: ${ATENG_JOB_WORKER_GROUP:default}
+    schema:
+      auto-migrate: true
+    scheduler:
+      enabled: true
+      scan-interval: 200ms
+      lease-sweep-interval: ${ATENG_JOB_LEASE_SWEEP_INTERVAL:500ms}
+      worker-offline-threshold: ${ATENG_JOB_WORKER_OFFLINE_THRESHOLD:4s}
+    worker:
+      enabled: true
+      max-concurrency: ${ATENG_JOB_WORKER_MAX_CONCURRENCY:4}
+      lease-duration: ${ATENG_JOB_LEASE_DURATION:3s}
+      heartbeat-interval: ${ATENG_JOB_HEARTBEAT_INTERVAL:800ms}
+      poll-min-backoff: 50ms
+      poll-max-backoff: 150ms
+    console:
+      enabled: true
+    retention:
+      enabled: false

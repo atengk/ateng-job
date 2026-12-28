@@ -15,6 +15,11 @@
   <name>ateng-job Sample Embedded Quickstart</name>
   <description>30 秒零外部依赖 H2 嵌入式快速体验示例（Cron 定时任务 + 同事务延迟任务）</description>
 
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <ateng.job.publish.skip>true</ateng.job.publish.skip>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.github.atengk</groupId>

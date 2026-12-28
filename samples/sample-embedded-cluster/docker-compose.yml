@@ -1,0 +1,70 @@
+# 3 副本同库嵌入式集群一键编排（PostgreSQL 16 + node-1 / node-2 / node-3）
+name: ateng-job-sample-embedded-cluster
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ateng_job}
+      POSTGRES_USER: ${POSTGRES_USER:-ateng_job}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ateng_job} -d $${POSTGRES_DB:-ateng_job}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  node-1:
+    image: eclipse-temurin:21-jre-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./target:/app:ro
+    working_dir: /app
+    command: ["sh", "-c", "exec java -Xms128m -Xmx256m -jar /app/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"]
+    environment:
+      SERVER_PORT: "18101"
+      ATENG_JOB_NODE_ID: cluster-node-1
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    ports:
+      - "18101:18101"
+
+  node-2:
+    image: eclipse-temurin:21-jre-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./target:/app:ro
+    working_dir: /app
+    command: ["sh", "-c", "exec java -Xms128m -Xmx256m -jar /app/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"]
+    environment:
+      SERVER_PORT: "18102"
+      ATENG_JOB_NODE_ID: cluster-node-2
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    ports:
+      - "18102:18102"
+
+  node-3:
+    image: eclipse-temurin:21-jre-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./target:/app:ro
+    working_dir: /app
+    command: ["sh", "-c", "exec java -Xms128m -Xmx256m -jar /app/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"]
+    environment:
+      SERVER_PORT: "18103"
+      ATENG_JOB_NODE_ID: cluster-node-3
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    ports:
+      - "18103:18103"

@@ -1,0 +1,76 @@
+# 共享库 Active-Active 多副本集群编排：PostgreSQL 16 + 2 副本 ateng-job-server + Nginx（支持 SSE 不断链）
+name: ateng-job-cluster
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ateng_job}
+      POSTGRES_USER: ${POSTGRES_USER:-ateng_job}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    volumes:
+      - pg_cluster_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ateng_job} -d $${POSTGRES_DB:-ateng_job}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ateng-job-server-1:
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+      ATENG_JOB_NODE_ID: server-node-1
+      ATENG_JOB_SCHEDULER_ENABLED: "true"
+      ATENG_JOB_WORKER_ENABLED: "false"
+      ATENG_JOB_CONSOLE_ENABLED: "true"
+      ATENG_JOB_SERVER_AUTH_MODE: STATIC_TOKEN
+      ATENG_JOB_SERVER_STATIC_TOKEN: ${ATENG_JOB_SERVER_STATIC_TOKEN:-CHANGE_ME_STATIC_TOKEN_MIN_32_CHARS}
+    stop_grace_period: 35s
+
+  ateng-job-server-2:
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+      ATENG_JOB_NODE_ID: server-node-2
+      ATENG_JOB_SCHEDULER_ENABLED: "true"
+      ATENG_JOB_WORKER_ENABLED: "false"
+      ATENG_JOB_CONSOLE_ENABLED: "true"
+      ATENG_JOB_SERVER_AUTH_MODE: STATIC_TOKEN
+      ATENG_JOB_SERVER_STATIC_TOKEN: ${ATENG_JOB_SERVER_STATIC_TOKEN:-CHANGE_ME_STATIC_TOKEN_MIN_32_CHARS}
+    stop_grace_period: 35s
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - ateng-job-server-1
+      - ateng-job-server-2
+    ports:
+      - "${ATENG_JOB_SERVER_HOST_PORT:-8080}:80"
+    volumes:
+      - ./nginx.cluster.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  pg_cluster_data:

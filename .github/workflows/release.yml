@@ -1,18 +1,11 @@
 # ==============================================================================
-# 工作流：自动化发版与变更日志生成流水线 (GitHub Release)
-# 适用场景：ateng-job 仓库的 GitHub Release 自动化发版、更新日志提取与制品附件挂载
-# 说明：后续引入具体业务语言构建后，可在打包插槽与后续作业中扩展制品发布流程
-# 触发通道：
-#   - 网页手动触发 (workflow_dispatch)：在 Actions 界面输入版本号 (如 v1.0.0)，
-#     自动校验语义化格式、主干分支、远端标签唯一性后创建 Git Tag 并推送发版
-#   - 标签推送 (push tags: v*)：本地执行 git tag v1.0.0 && git push origin v1.0.0
-# 核心特性：
-#   - 统合发版前置门禁 (Gate Test)：通过 needs: [gate-test] 严格守门，测试未过绝对不流转
-#   - 严格分支与语义化 SemVer 双重防呆校验 (支持正式版与 rc/beta 预发版自动识别)
-#   - 依托 git-cliff 根据 Conventional Commits 提交历史自动提取 CHANGELOG_RELEASE.md
-#   - 智能配置容错：优先匹配根目录 .cliff.toml，缺失时自愈回退至默认规范
-#   - 免密纯净凭据流：消除高危个人访问令牌依赖，全链路使用短期受控 GITHUB_TOKEN
-#   - 开发者体验看板：执行完毕直出富文本 $GITHUB_STEP_SUMMARY 发版摘要报表
+# 工作流：多形态自动化发版与变更日志生成流水线 (Release)
+# 适用场景：ateng-job 发布 SemVer 版本（Tag 推送或手动 workflow_dispatch）：
+#   1. GitHub Release：可执行 Fat Jar（含内置控制台静态资源）+ SHA-256 checksums.txt + 更新日志
+#   2. GHCR 多架构镜像：linux/amd64 + linux/arm64（基于 deploy/docker/Dockerfile）
+#   3. GHCR Helm OCI：oci://ghcr.io/<owner>/charts/ateng-job-server
+#   4. Maven Central：检测 CENTRAL_* 与 MAVEN_GPG_* Secrets 存在时自动签名发布，缺失时优雅跳过
+# 零静态凭据原则：GHCR 与 GitHub Release 全程复用短期 GITHUB_TOKEN，绝不硬编码任何密钥。
 # ==============================================================================
 
 name: GitHub Release
@@ -24,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号 (必须以 v 开头，符合 SemVer 规范，如 v1.0.0 或 v1.0.0-rc.1)'
+        description: '发布版本号 (必须以 v 开头，符合 SemVer 规范，如 v0.1.0 或 v0.1.0-rc.1)'
         required: true
         type: string
 
@@ -38,22 +31,87 @@ permissions:
 
 jobs:
   # ----------------------------------------------------------------------------
-  # Job 1: 发版前置质量门禁 (Gate Test)
+  # Job 1: 发版前置质量门禁与制品构建 (Gate Test)
   # ----------------------------------------------------------------------------
   gate-test:
-    name: 发版前置质量门禁
+    name: 发版前置门禁与制品构建
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: 检出源码
-        uses: actions/checkout@v7
+    timeout-minutes: 25
+    outputs:
+      tag_name: ${{ steps.release-meta.outputs.tag_name }}
+      raw_version: ${{ steps.release-meta.outputs.raw_version }}
+      is_prerelease: ${{ steps.release-meta.outputs.is_prerelease }}
+      owner_lower: ${{ steps.release-meta.outputs.owner_lower }}
 
-      - name: 静态校验工程脚本与 Git 钩子语法与规范 (Bash Syntax & ShellCheck)
+    steps:
+      - name: 检出源码 (全量历史供谱系校验)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 解析与校验发版版本号 (仅校验不推送 Tag)
+        id: release-meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH_RAW: ${{ github.event.repository.default_branch }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          DEFAULT_BRANCH="${DEFAULT_BRANCH_RAW:-main}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$REF_NAME" != "$DEFAULT_BRANCH" ]; then
+              echo "::error::禁止在非默认主干分支 [$REF_NAME] 触发发版！默认主干为 [$DEFAULT_BRANCH]。"
+              exit 1
+            fi
+            TAG_NAME="$INPUT_VERSION"
+            if [[ "$TAG_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              TAG_NAME="v$TAG_NAME"
+            fi
+            if ! echo "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+              echo "::error::版本号 [$TAG_NAME] 不符合语义化版本规范！必须形如 v0.1.0 或 v0.1.0-rc.1"
+              exit 1
+            fi
+            if git ls-remote --tags origin "refs/tags/$TAG_NAME" | grep -q "$TAG_NAME"; then
+              echo "::error::远程仓库已存在相同标签 [$TAG_NAME]，禁止重复发版！"
+              exit 1
+            fi
+          else
+            TAG_NAME="$REF_NAME"
+            if ! echo "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+              echo "::error::推送的标签 [$TAG_NAME] 不符合语义化版本规范！必须形如 v0.1.0 或 v0.1.0-rc.1"
+              exit 1
+            fi
+            git fetch origin "$DEFAULT_BRANCH"
+            TAG_COMMIT=$(git rev-parse HEAD)
+            if ! git merge-base --is-ancestor "$TAG_COMMIT" "origin/$DEFAULT_BRANCH"; then
+              echo "::error::安全熔断！标签 [$TAG_NAME] 指向的提交 [$TAG_COMMIT] 未合入默认主干分支 [$DEFAULT_BRANCH]！"
+              exit 1
+            fi
+          fi
+
+          RAW_VERSION="${TAG_NAME#v}"
+          OWNER_LOWER=$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')
+          {
+            echo "tag_name=$TAG_NAME"
+            echo "raw_version=$RAW_VERSION"
+            echo "owner_lower=$OWNER_LOWER"
+            if [[ "$TAG_NAME" =~ - ]]; then
+              echo "is_prerelease=true"
+            else
+              echo "is_prerelease=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+          echo "发版元数据校验通过: tag=$TAG_NAME version=$RAW_VERSION owner=$OWNER_LOWER"
+
+      - name: 静态校验工程脚本与 Git 钩子 (Bash Syntax & ShellCheck)
         run: |
           if ls scripts/*.sh >/dev/null 2>&1; then
             bash -n scripts/*.sh
             shellcheck --severity=warning scripts/*.sh
           fi
+          bash -n samples/sample-embedded-cluster/run-cluster.sh
+          shellcheck --severity=warning samples/sample-embedded-cluster/run-cluster.sh
           if [ -d .githooks ]; then
             HOOK_FILES=$(grep -l '^#!' .githooks/* 2>/dev/null || true)
             if [ -n "$HOOK_FILES" ]; then
@@ -61,144 +119,368 @@ jobs:
               echo "$HOOK_FILES" | xargs -r shellcheck --severity=warning
             fi
           fi
-          echo "✅ 发版前置质量门禁检查全部通过！"
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ateng-job-console/package.json
+
+      - name: 安装 Node 22 并启用 pnpm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: ateng-job-console/pnpm-lock.yaml
+
+      - name: 安装 Temurin JDK 21 并启用 Maven 缓存
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: 执行前端依赖红线、OpenAPI 零漂移、类型检查与 Vitest 单测
+        run: |
+          pnpm --dir ateng-job-console install --frozen-lockfile
+          pnpm --dir ateng-job-console run check:deps
+          pnpm --dir ateng-job-console run check:openapi
+          pnpm --dir ateng-job-console run typecheck
+          pnpm --dir ateng-job-console run test
+
+      - name: 对齐 Maven 版本号并执行 -Pbuild-ui 全模块验证与打包
+        env:
+          RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
+        run: |
+          chmod +x mvnw
+          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
+          ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true verify
+
+      - name: 校验 SHA-256 checksums.txt 并对 Fat Jar 执行探针/鉴权/优雅停机冒烟
+        env:
+          RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
+        run: |
+          JAR_NAME="ateng-job-server-${RAW_VERSION}.jar"
+          (cd ateng-job-server/target && sha256sum -c checksums.txt)
+          SMOKE_TOKEN="$(openssl rand -hex 24)"
+          SERVER_PORT=18080 \
+          ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+          ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
+          java -Xms128m -Xmx512m -jar "ateng-job-server/target/${JAR_NAME}" > /tmp/server-smoke.log 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            if kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill -TERM "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          READY=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/actuator/health/readiness >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            echo "::error::ateng-job-server Fat Jar 启动超时或 readiness 探针未就绪！"
+            cat /tmp/server-smoke.log
+            exit 1
+          fi
+
+          curl -fsS http://127.0.0.1:18080/actuator/health/liveness >/dev/null
+          curl -fsS http://127.0.0.1:18080/ateng-job/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:18080/ateng-job/embed-sdk.js | grep -q 'AtengJobEmbed'
+          UNAUTH_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)
+          AUTH_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)
+          test "$UNAUTH_CODE" = "401"
+          test "$AUTH_CODE" = "200"
+
+          kill -TERM "$SERVER_PID"
+          wait "$SERVER_PID"
+          trap - EXIT
+          echo "✅ Fat Jar 探针、内置控制台、STATIC_TOKEN 鉴权与优雅停机冒烟通过！"
+
+      - name: 安装 Helm 并执行 Chart 静态校验与模板渲染
+        uses: azure/setup-helm@v4
+
+      - name: 校验 Helm Chart
+        env:
+          RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
+        run: |
+          helm lint deploy/helm/ateng-job-server
+          helm template ateng-job deploy/helm/ateng-job-server --set image.tag="$RAW_VERSION" >/dev/null
+
+      - name: 上传 Fat Jar 与 SHA-256 校验清单供下游发布复用
+        uses: actions/upload-artifact@v4
+        with:
+          name: ateng-job-server-dist
+          path: |
+            ateng-job-server/target/ateng-job-server-*.jar
+            ateng-job-server/target/checksums.txt
+            !ateng-job-server/target/*.original
+            !ateng-job-server/target/*-sources.jar
+            !ateng-job-server/target/*-javadoc.jar
+          if-no-files-found: error
+          retention-days: 3
 
   # ----------------------------------------------------------------------------
-  # Job 2: 自动发版与产物挂载 (GitHub Release)
+  # Job 2: 创建 Tag（仅手动触发）与 GitHub Release（挂载 Fat Jar 与 checksums.txt）
   # ----------------------------------------------------------------------------
   github-release:
-    name: 自动发版与产物挂载
+    name: GitHub Release 发版与产物挂载
     runs-on: ubuntu-latest
     needs: [gate-test]
     timeout-minutes: 15
     permissions:
-      contents: write # 需要推送 Git Tag 与创建 GitHub Release 权限
-    outputs:
-      tag_name: ${{ steps.release-meta.outputs.tag_name }}
-      raw_version: ${{ steps.release-meta.outputs.raw_version }}
-      is_prerelease: ${{ steps.release-meta.outputs.is_prerelease }}
+      contents: write
 
     steps:
-      - name: 检出源码 (全量历史供日志生成)
+      - name: 检出源码 (全量历史供更新日志提取)
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 解析与校验发版版本号 (Resolve & Validate Release Version)
-        id: release-meta
+      - name: 在手动触发模式下创建并推送附注 Tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG_NAME: ${{ needs.gate-test.outputs.tag_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            # 严格防呆自检：阻断在非主干分支误触发发版
-            CURRENT_REF="${{ github.ref_name }}"
-            DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
-            if [ -n "$DEFAULT_BRANCH" ] && [ "$CURRENT_REF" != "$DEFAULT_BRANCH" ]; then
-              echo "::error::禁止在非默认主干分支 [$CURRENT_REF] 触发发版！默认主干为 [$DEFAULT_BRANCH]，请切换至主干分支后重试。"
-              exit 1
-            elif [ -z "$DEFAULT_BRANCH" ] && [ "$CURRENT_REF" != "main" ] && [ "$CURRENT_REF" != "master" ]; then
-              echo "::error::禁止在非主干分支 [$CURRENT_REF] 触发发版！仅允许在 main 或 master 分支发版。"
-              exit 1
-            fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
+          git push origin "$TAG_NAME"
+          echo "已创建并推送标签: $TAG_NAME"
 
-            TAG_NAME="${{ inputs.version }}"
-            # 自动补全前缀 v
-            if [[ "$TAG_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-              TAG_NAME="v$TAG_NAME"
-            fi
-            # 语义化版本正则校验
-            if ! echo "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
-              echo "::error::版本号 [$TAG_NAME] 不符合语义化版本规范！必须形如 v1.0.0 或 v1.0.0-rc.1"
-              exit 1
-            fi
-            # 校验远端是否已存在同名 Tag
-            if git ls-remote --tags origin "refs/tags/$TAG_NAME" | grep -q "$TAG_NAME"; then
-              echo "::error::远程仓库已存在相同标签 [$TAG_NAME]，禁止重复发版！"
-              exit 1
-            fi
-            # 在当前提交显式创建附注 Tag 并推送到 GitHub 远端
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
-            git push origin "$TAG_NAME"
-            echo "已由 GitHub Actions 显式创建并推送标签: $TAG_NAME"
-          else
-            TAG_NAME="${{ github.ref_name }}"
-            # 语义化版本正则双重防呆：阻断非标原生标签误触发发版
-            if ! echo "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
-              echo "::error::推送的标签 [$TAG_NAME] 不符合语义化版本规范！必须形如 v1.0.0 或 v1.0.0-rc.1，已安全终止发版流水线。"
-              exit 1
-            fi
+      - name: 下载 Fat Jar 与校验和制品
+        uses: actions/download-artifact@v4
+        with:
+          name: ateng-job-server-dist
+          path: dist
 
-            # 标签直系祖先谱系校验 (Tag Lineage Guard)：确保 Tag 源自默认主干
-            DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
-            DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
-            git fetch origin "$DEFAULT_BRANCH"
-            TAG_COMMIT=$(git rev-parse HEAD)
-            if ! git merge-base --is-ancestor "$TAG_COMMIT" "origin/$DEFAULT_BRANCH"; then
-              echo "::error::安全熔断！标签 [$TAG_NAME] 指向的提交 [$TAG_COMMIT] 未合入默认主干分支 [$DEFAULT_BRANCH]！"
-              echo "::error::为防未经验证的代码随版本发布，严禁从任何未经合入的特性分支或孤立提交发版。"
-              exit 1
-            fi
-            echo "发版 Tag 谱系校验通过: 确认源自默认主干 [$DEFAULT_BRANCH]。"
-          fi
+      - name: 校验下载产物清单
+        run: |
+          ls -la dist
+          (cd dist && sha256sum -c checksums.txt)
 
-          RAW_VERSION="${TAG_NAME#v}"
-          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "raw_version=$RAW_VERSION" >> "$GITHUB_OUTPUT"
-          if [[ "$TAG_NAME" =~ - ]]; then
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # ------------------------------------------------------------------------
-      # 打包构建插槽（如有打包产物需上传至 Release 附件，在此处编译并计算校验和）
-      # ------------------------------------------------------------------------
-      # - name: 编译打包产物与计算安全校验和示例 (SHA-256)
-      #   run: |
-      #     mkdir -p dist
-      #     tar -czf dist/release-assets.tar.gz README.md LICENSE
-      #     cd dist && sha256sum $(ls -1 | grep -v '^checksums\.txt$') > checksums.txt
-
-      - name: 生成发布日志 (基于 Commit 与 PR)
+      - name: 生成发布日志 (基于 Conventional Commits)
         uses: orhun/git-cliff-action@v4
         id: git-cliff
         with:
-          # 智能容错：优先使用仓库根目录的 .cliff.toml；若未配置则自动回退到内置默认 Conventional Commits 规范
           config: ${{ hashFiles('.cliff.toml') != '' && '.cliff.toml' || '' }}
-          args: --tag ${{ steps.release-meta.outputs.tag_name }} --latest --strip header --github-repo ${{ github.repository }}
+          args: --tag ${{ needs.gate-test.outputs.tag_name }} --latest --strip header --github-repo ${{ github.repository }}
         env:
           OUTPUT: CHANGELOG_RELEASE.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 创建 GitHub Release 并挂载发布内容
+      - name: 创建 GitHub Release 并挂载 Fat Jar 与 checksums.txt
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.release-meta.outputs.tag_name }}
-          name: ${{ steps.release-meta.outputs.tag_name }}
+          tag_name: ${{ needs.gate-test.outputs.tag_name }}
+          name: ${{ needs.gate-test.outputs.tag_name }}
           body: ${{ steps.git-cliff.outputs.content }}
           draft: false
-          # 自动识别语义化版本连字符（如 v1.0.0-beta.1 / v1.0.0-rc.1 自动打上 Pre-release 标签）
-          prerelease: ${{ steps.release-meta.outputs.is_prerelease == 'true' }}
-          # 如需随 Release 挂载可供直接下载的安装包/二进制文件与校验清单，解除下方注释并配置产物路径
-          # files: |
-          #   dist/*.tar.gz
-          #   dist/checksums.txt
+          prerelease: ${{ needs.gate-test.outputs.is_prerelease == 'true' }}
+          files: |
+            dist/ateng-job-server-*.jar
+            dist/checksums.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 输出发版看板摘要
-        if: always()
+  # ----------------------------------------------------------------------------
+  # Job 3: 构建并推送多架构 Docker 镜像至 GHCR (linux/amd64 + linux/arm64)
+  # ----------------------------------------------------------------------------
+  publish-docker:
+    name: 推送 GHCR 多架构镜像
+    runs-on: ubuntu-latest
+    needs: [gate-test, github-release]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+
+      - name: 下载 Fat Jar 制品至 Docker 构建期望路径
+        uses: actions/download-artifact@v4
+        with:
+          name: ateng-job-server-dist
+          path: ateng-job-server/target
+
+      - name: 登录 GitHub Container Registry (GITHUB_TOKEN)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 初始化 QEMU 多架构模拟
+        uses: docker/setup-qemu-action@v3
+
+      - name: 初始化 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 计算镜像标签列表
+        id: tags
+        env:
+          OWNER_LOWER: ${{ needs.gate-test.outputs.owner_lower }}
+          RAW_VERSION: ${{ needs.gate-test.outputs.raw_version }}
+          IS_PRERELEASE: ${{ needs.gate-test.outputs.is_prerelease }}
+        run: |
+          IMAGE="ghcr.io/${OWNER_LOWER}/ateng-job-server"
+          {
+            echo "list<<EOF"
+            echo "${IMAGE}:${RAW_VERSION}"
+            if [ "$IS_PRERELEASE" != "true" ]; then
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 构建并推送 linux/amd64 与 linux/arm64 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ----------------------------------------------------------------------------
+  # Job 4: 打包并推送 Helm Chart 至 GHCR OCI 仓库
+  # ----------------------------------------------------------------------------
+  publish-helm:
+    name: 推送 Helm OCI Chart
+    runs-on: ubuntu-latest
+    needs: [gate-test, github-release]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+
+      - name: 安装 Helm
+        uses: azure/setup-helm@v4
+
+      - name: 登录 GHCR OCI 并推送 Chart
+        env:
+          OWNER_LOWER: ${{ needs.gate-test.outputs.owner_lower }}
+          RAW_VERSION: ${{ needs.gate-test.outputs.raw_version }}
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+          mkdir -p dist-helm
+          helm package deploy/helm/ateng-job-server \
+            --version "$RAW_VERSION" \
+            --app-version "$RAW_VERSION" \
+            --destination dist-helm
+          helm push "dist-helm/ateng-job-server-${RAW_VERSION}.tgz" "oci://ghcr.io/${OWNER_LOWER}/charts"
+
+  # ----------------------------------------------------------------------------
+  # Job 5: 条件发布 Maven Central（缺少 Secrets 时优雅跳过并输出指引）
+  # ----------------------------------------------------------------------------
+  publish-maven-central:
+    name: 发布 Maven Central (可选 Secrets 触发)
+    runs-on: ubuntu-latest
+    needs: [gate-test, github-release]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: 检测 Maven Central 与 GPG Secrets 是否就绪
+        id: check-secrets
+        env:
+          HAS_USER: ${{ secrets.CENTRAL_USERNAME != '' }}
+          HAS_PASS: ${{ secrets.CENTRAL_PASSWORD != '' }}
+          HAS_GPG_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY != '' }}
+          HAS_GPG_PASS: ${{ secrets.MAVEN_GPG_PASSPHRASE != '' }}
+        run: |
+          if [ "$HAS_USER" = "true" ] && [ "$HAS_PASS" = "true" ] && [ "$HAS_GPG_KEY" = "true" ] && [ "$HAS_GPG_PASS" = "true" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "检测到完整 Maven Central 与 GPG Secrets，继续执行签名发布。"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::未配置完整的 CENTRAL_USERNAME / CENTRAL_PASSWORD / MAVEN_GPG_PRIVATE_KEY / MAVEN_GPG_PASSPHRASE Secrets，本次优雅跳过 Maven Central 发布。"
+          fi
+
+      - name: 检出源码
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: 安装 pnpm
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ateng-job-console/package.json
+
+      - name: 安装 Node 22 并启用 pnpm 缓存
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: ateng-job-console/pnpm-lock.yaml
+
+      - name: 安装 Temurin JDK 21 并注入 Maven Central 与 GPG 配置
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      - name: 构建前端并签名发布至 Maven Central
+        if: steps.check-secrets.outputs.configured == 'true'
+        env:
+          RAW_VERSION: ${{ needs.gate-test.outputs.raw_version }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: |
+          chmod +x mvnw
+          pnpm --dir ateng-job-console install --frozen-lockfile
+          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
+          ./mvnw -B -Prelease -Pbuild-ui -Dateng.job.ui.skip-install=true deploy -DskipTests -Dgpg.passphrase="$MAVEN_GPG_PASSPHRASE"
+
+  # ----------------------------------------------------------------------------
+  # Job 6: 汇总输出发版总览看板
+  # ----------------------------------------------------------------------------
+  release-summary:
+    name: 输出多形态发版摘要
+    runs-on: ubuntu-latest
+    needs: [gate-test, github-release, publish-docker, publish-helm, publish-maven-central]
+    if: always()
+    timeout-minutes: 5
+
+    steps:
+      - name: 汇总写入 GitHub Step Summary
         run: |
           {
-            echo "## 🚀 GitHub Release 自动化发版看板"
+            echo "## 🚀 ateng-job 多形态发版看板"
             echo ""
-            echo "| 属性 | 值 |"
+            echo "| 维度 | 状态 / 值 |"
             echo "| :--- | :--- |"
-            echo "| **发布版本** | \`${{ steps.release-meta.outputs.tag_name }}\` |"
-            echo "| **版本类型** | ${{ steps.release-meta.outputs.is_prerelease == 'true' && '🧪 Pre-release (预发版)' || '🎉 正式稳定版' }} |"
-            echo "| **触发方式** | \`${{ github.event_name }}\` |"
-            echo "| **目标提交** | \`${{ github.sha }}\` |"
-            echo ""
-            echo "✅ GitHub Release 已成功创建并挂载发布说明！"
+            echo "| **发布版本** | \`${{ needs.gate-test.outputs.tag_name }}\` |"
+            echo "| **版本类型** | ${{ needs.gate-test.outputs.is_prerelease == 'true' && '🧪 Pre-release (预发版)' || '🎉 正式稳定版' }} |"
+            echo "| **前置门禁与构建** | \`${{ needs.gate-test.result }}\` |"
+            echo "| **GitHub Release (Fat Jar + Checksums)** | \`${{ needs.github-release.result }}\` |"
+            echo "| **GHCR 多架构镜像 (amd64/arm64)** | \`${{ needs.publish-docker.result }}\` |"
+            echo "| **GHCR Helm OCI Chart** | \`${{ needs.publish-helm.result }}\` |"
+            echo "| **Maven Central (按 Secrets 自动触发)** | \`${{ needs.publish-maven-central.result }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
