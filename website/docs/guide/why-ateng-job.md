@@ -1,0 +1,35 @@
+# 为什么选择 ateng-job
+
+> **场景痛点**：在 Java 生态中，团队想落地可靠的可视化定时与延迟任务，往往被迫在“无 UI、无历史日志的轻量嵌入库”与“强绑独立进程、自带 RBAC 表、受困于 GPL/LGPL 协议或商业 Pro 墙的重型调度中心”之间二选一。
+
+`ateng-job` 的核心定位是：**嵌入式极简起步、插件化云原生升维、Apache-2.0 全开源零商业墙**。它默认仅需单个关系数据库即可在业务进程内完整投产，并在不推倒重写的前提下，通过四大一等插件接缝演进为跨库微服务分布式调度中心。
+
+## 主流任务调度框架全景对比
+
+> 以下事实整理自仓库内的一手源码与许可证调研 [市面主流任务调度框架全景剖析](https://github.com/atengk/ateng-job/blob/main/docs/research/scheduler-frameworks-landscape.md)（调研基准日期：2026-12-27）。
+
+| 框架 | 阵营 | 调研基准版本 | 许可证 / 商业墙 | 核心存储与强制中间件 | 核心表数 | 并发抢占 / 锁机制 | 多库与信创支持 | 嵌入三方后台体验 |
+| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
+| **ateng-job** | 嵌入式起步 → 可选云原生中心 | `0.1.0-SNAPSHOT`（M1） | **Apache-2.0（零商业墙）** | 仅 RDBMS（零重中间件） | **6 张** | `FOR UPDATE SKIP LOCKED` / ANSI CAS | 官方 8 套方言（含达梦 DM8、人大金仓） | 单 Jar SPA + 免登 `iframe` 桥接 + 零表权限委派 |
+| **Quartz** | Java 嵌入式 | `v2.5.2` | Apache-2.0 | RDBMS | 11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 | 多方言需配 Delegate | 无官方 UI，无历史/实时日志 |
+| **db-scheduler** | Java 嵌入式 | `v17.3.0` | Apache-2.0 | RDBMS | 1 张 | `SKIP LOCKED` / 乐观锁 | 主流库（信创需自定义） | 无官方 UI，不留执行历史与日志 |
+| **JobRunr** | Java 嵌入式 | `v9.1.1` | **LGPL-3.0 + 商业 Pro**（€850/月） | RDBMS / Mongo / Redis | 4~5 张 | 乐观锁 `version` CAS | 主流库（无官方信创） | OSS 绑定独立 `8000` 端口；SSO 与嵌入锁在 Pro |
+| **XXL-JOB** | Java 独立中心 | `3.5.0` | **GPL-3.0（强传染）** | MySQL | 8 张 | `xxl_job_lock` 单行悲观锁 | **官方仅 MySQL** | 独立 FreeMarker + `xxl-sso` |
+| **PowerJob** | Java 独立中心 | `v5.1.7` | Apache-2.0 | RDBMS + **Worker 内置 H2** | 14 张 | `oms_lock` 唯一键超时锁 | JPA 适配主流库 | 独立 Server + 自建 RBAC/Namespace |
+| **SnailJob** | Java 独立中心 | `vsj2.0.2` | Apache-2.0 + 商业 PRO | RDBMS（PRO 换 Redis） | 23 张 | 分桶 + 分布式锁表 | 内置 6 库（含 DM8/金仓） | 独立平台较重，高并发能力归 PRO |
+| **ElasticJob** | Java 去中心化 | `3.0.5` | Apache-2.0 | **强制 ZooKeeper** | 0（追踪 2） | ZK 选主 + 底层 Quartz | 强绑 ZK | 独立 UI 直连 ZK，无延迟任务 |
+
+## 四大核心差异化优势
+
+1. **零额外进程、零重中间件起步**：无需单独运维调度中心、Redis 或 ZooKeeper，直接复用宿主业务关系数据库和 Spring `@Transactional` 事务即可完成 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与同事务延迟任务 `ONE_SHOT` 闭环。
+2. **彻底告别“双写不一致”与本地磁盘日志**：`TransactionalEnqueue` 让业务落库与延迟任务入队原子同提交/同回滚；执行日志通过 `JobLogStore` 脱离执行器本地磁盘并内置 50,000 行截断护栏，Pod 重建零丢日志。
+3. **企业级嵌入零摩擦**：不自建用户表与 RBAC 表，通过 6 项固定语义权限原子与可选 `allowedWorkerGroups` 直接委派宿主 Spring Security / Sa-Token / Shiro 裁决；一套静态前端产物同时服务单 Jar 内置 SPA 与免登 `iframe` 安全嵌入。
+4. **纯 Java 17 零污染内核 + 虚拟线程一等兼容**：内核层（`core` / `storage-jdbc` / `engine`）仅依赖 JDK 17 标准库与 `slf4j-api`，全仓通过 Maven Enforcer 拦截 Hutool、Guava、Lombok、MyBatis/JPA、Flyway 与 GPL/LGPL/SSPL/FSL 依赖；所有阻塞 I/O 临界区均使用 `ReentrantLock` 与 `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程。
+
+## 什么场景不适合 ateng-job？
+
+保持工程诚实同样重要：
+
+- 如果你只需要单服务内的极简后台排队，且**完全不需要可视化控制台、执行历史、实时日志与在线启停**，直接采用 [`db-scheduler`](https://github.com/kagkarlsson/db-scheduler) 会更轻量；
+- 如果你需要**人工审批流、BPMN 编排或在线动态热编译脚本（GLUE）**，这属于 `ateng-job` 永久不做的高危/非目标边界；
+- 如果你需要**跨库 HTTP Pull 集中式调度中心、Redis 无状态唤醒、Loki/S3 日志插件、动态切片 `DynamicSharding` 或可视化 DAG `WorkflowDag`**，这些能力已通过四大插件接缝与预留列锁死在 M2 / M3 演进路线中，详见 [核心概念与架构原理](./concepts.md)。

@@ -1,0 +1,96 @@
+# 全量配置参考
+
+> **场景痛点**：在生产调优、排查环境变量映射或配置安全加固时，需要一份与后端 `AtengJobProperties` 和 `ServerAuthProperties` 源码完全一致、带默认值与单位说明的配置速查表。
+
+## 1. 通用与角色开关（`ateng.job.*`）
+
+三正交角色开关互不隐式耦合，可任意组合为全能嵌入式节点、纯执行节点（Worker）、纯调度节点或纯控制台节点。
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭自动装配 |
+| `ateng.job.node-id` | 随机生成 | 当前节点唯一标识，生产建议显式注入 Pod 名或主机名 |
+| `ateng.job.worker-group` | `default` | 节点默认归属 `WorkerGroup` |
+| `ateng.job.virtual-threads` | `false`（读取 `-Dateng.job.virtual-threads`） | JDK 21+ 环境下启用虚拟线程执行器 |
+| `ateng.job.schema.auto-migrate` | `true` | 启动期自动幂等建表；生产无 DDL 权限时设为 `false` 并配合 `scripts/export-ddl.sh` |
+
+## 2. 调度器与执行器（`scheduler.*` / `worker.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.scheduler.enabled` | `true` | 是否开启周期触发扫描、租约过期巡检与 Retention 清理 |
+| `ateng.job.scheduler.scan-interval` | `500ms` | 周期定义扫描间隔 |
+| `ateng.job.scheduler.batch-size` | `100` | 单轮扫描推进的最大定义数 |
+| `ateng.job.scheduler.lease-sweep-interval` | `15s` | 过期租约回收与 `running_count` 自愈巡检间隔 |
+| `ateng.job.scheduler.lease-sweep-batch-size` | `100` | 单次巡检回收的最大条数 |
+| `ateng.job.scheduler.worker-offline-threshold` | `45s` | `WorkerNode` 心跳超时判定为 `OFFLINE` 的阈值 |
+| `ateng.job.worker.enabled` | `true` | 是否开启 Pull 任务认领与执行循环 |
+| `ateng.job.worker.max-concurrency` | `max(2, CPU*2)` | 本节点 `Semaphore` 并发槽位上限 |
+| `ateng.job.worker.claim-batch-size` | `0`（自动） | 单轮批量认领数量，`0` 时由内核按空闲槽位自适应计算 |
+| `ateng.job.worker.lease-duration` | `60s` | `ExecutionLease` 单次租约有效期 |
+| `ateng.job.worker.heartbeat-interval` | `15s` | 租约续期与协作取消信号拉取间隔（建议 ≤ `lease-duration / 3`） |
+| `ateng.job.worker.timeout-grace-period` | `5s` | 硬超时中断后的宽限等待时长，耗尽后强制终态 `TIMEOUT` |
+| `ateng.job.worker.poll-min-backoff` | `200ms` | 空闲退避轮询最小间隔 |
+| `ateng.job.worker.poll-max-backoff` | `2s` | 空闲退避轮询最大间隔 |
+| `ateng.job.worker.shutdown-timeout` | `10s` | 优雅停机等待在途任务排空超时 |
+| `ateng.job.worker.fatal-exceptions` | `[]` | 命中列表的异常类直接短路进入终态 `FAILED`，跳过重试 |
+
+## 3. 控制台、SSE 与权限软桥接（`console.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.console.enabled` | `true` | 是否挂载控制面 REST/SSE 与单 Jar 静态 SPA |
+| `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径（推荐不带尾斜杠） |
+| `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
+| `ateng.job.console.frame-ancestors` | `["'self'"]` | `CSP frame-ancestors` 嵌入白名单，严禁 `*` 或 `null` |
+| `ateng.job.console.sse-heartbeat-interval` | `15s` | SSE 保活心跳间隔，防网关闲置断开 |
+| `ateng.job.console.sse-stream-timeout` | `0s` | `0s` 表示不设强杀超时，由终态或断连收口 |
+| `ateng.job.console.auth.spring-security.enabled` | `false` | 启用零代码 Spring Security `GrantedAuthority` 软桥接 |
+| `ateng.job.console.auth.spring-security.authority-prefix` | `""` | 匹配权限前的统一前缀 |
+| `ateng.job.console.auth.spring-security.worker-group-authority-prefix` | `ateng-job:group:` | 解析 `allowedWorkerGroups` 数据域的前缀 |
+| `ateng.job.console.auth.spring-security.allow-anonymous` | `false` | 是否允许未认证访问（默认严禁） |
+| `ateng.job.console.auth.spring-security.authority-mappings` | `{}` | 角色到 6 项权限原子的映射表（`*` 表示全部权限） |
+
+## 4. 时钟、唤醒、日志、清理与指标
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.clock.db-synced` | `true` | 是否启用 `DatabaseSyncedClock` 校准多节点时钟偏移 |
+| `ateng.job.clock.refresh-interval` | `1m` | 数据库时间校准周期 |
+| `ateng.job.clock.max-jump-threshold` | `5m` | 异常时间跳变保护阈值（连续 3 次确认） |
+| `ateng.job.wakeup.postgres-listen-enabled` | `false` | 是否启用 PostgreSQL 原生 `LISTEN/NOTIFY` 跨节点唤醒 |
+| `ateng.job.wakeup.postgres-channel` | `ateng_job_wakeup` | PostgreSQL 通知频道名称 |
+| `ateng.job.log.batch-size` | `100` | 结构化日志攒批刷盘行数阈值 |
+| `ateng.job.log.flush-interval` | `250ms` | 结构化日志攒批刷盘时间阈值 |
+| `ateng.job.log.max-lines-per-execution` | `50000` | 单次执行日志软上限（超限自动写入 `SYSTEM` 截断提示） |
+| `ateng.job.log.tail-poll-interval` | `500ms` | SSE 实时日志尾随数据库轮询间隔 |
+| `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 SLF4J 日志（内置重入护栏） |
+| `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
+| `ateng.job.retention.interval` | `1h` | 清理调度周期 |
+| `ateng.job.retention.execution-retention` | `30d` | 终态执行记录保留时长 |
+| `ateng.job.retention.log-retention` | `7d` | 终态执行日志保留时长（跳过活跃任务旧日志） |
+| `ateng.job.retention.offline-node-retention` | `24h` | `OFFLINE` 节点记录保留时长 |
+| `ateng.job.retention.batch-size` | `500` | 单批删除上限 |
+| `ateng.job.retention.batch-pause` | `100ms` | 批间休眠间隔 |
+| `ateng.job.metrics.enabled` | `true` | 类路径含 Micrometer 时自动注册 `ateng.job.*` 指标 |
+
+## 5. 独立服务端轻鉴权与多租户（`ateng.job.server.*`）
+
+> 对应环境变量采用 Spring Boot Relaxed Binding（如 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN`）。
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.server.auth.mode` | `NONE` | 三态轻鉴权：`NONE`（启动输出安全警告）、`STATIC_TOKEN`、`TRUSTED_HEADER` |
+| `ateng.job.server.auth.static-token` | `""` | `STATIC_TOKEN` 模式下必填，建议 ≥32 位高熵随机串（缺失快速失败） |
+| `ateng.job.server.auth.static-token-principal-id` | `server-admin` | 静态令牌主体 ID（用于审计留痕） |
+| `ateng.job.server.auth.static-token-display-name` | `Server Admin` | 静态令牌展示名 |
+| `ateng.job.server.auth.trusted-header.user-header` | `X-Forwarded-User` | 前置认证网关透传用户 ID 的请求头 |
+| `ateng.job.server.auth.trusted-header.display-name-header` | `X-Forwarded-User-Name` | 用户显示名请求头 |
+| `ateng.job.server.auth.trusted-header.permissions-header` | `X-Forwarded-Permissions` | 逗号分隔的权限原子请求头（显式空/非法值不回退默认权限） |
+| `ateng.job.server.auth.trusted-header.worker-groups-header` | `X-Forwarded-Worker-Groups` | 允许访问的 `WorkerGroup` 列表请求头 |
+| `ateng.job.server.auth.trusted-header.tenant-header` | `X-Forwarded-Tenant` | 可信租户请求头 |
+| `ateng.job.server.auth.trusted-header.default-permissions` | `["ateng-job:read"]` | 网关未传权限头时的默认最小只读权限 |
+| `ateng.job.server.auth.trusted-header.shared-secret-header` | `X-Ateng-Job-Proxy-Secret` | 防绕过网关伪造请求头的共享密钥头 |
+| `ateng.job.server.auth.trusted-header.shared-secret` | `""` | 启用后使用恒定时间比对校验共享密钥 |
+| `ateng.job.server.multi-tenant.enabled` | `false` | 独立服务端是否启用多租户切换 |
+| `ateng.job.server.multi-tenant.available-tenants` | `[]` | 可切换的租户标识列表 |

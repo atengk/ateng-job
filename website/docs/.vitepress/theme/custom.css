@@ -1,0 +1,104 @@
+/**
+ * ateng-job 官方文档站自定义样式：
+ * - 天青蓝品牌色与控制台视觉对齐
+ * - .light-only / .dark-only 实现双主题真实截图无闪切换
+ * - Draw.io SVG / Mermaid 容器与截图卡片美化
+ *
+ * @author Ateng
+ * @since 2026-12-28
+ */
+:root {
+  --vp-c-brand-1: #0284c7;
+  --vp-c-brand-2: #0369a1;
+  --vp-c-brand-3: #075985;
+  --vp-c-brand-soft: rgba(2, 132, 199, 0.14);
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #0284c7 15%, #06b6d4 85%);
+}
+
+.dark {
+  --vp-c-brand-1: #38bdf8;
+  --vp-c-brand-2: #0ea5e9;
+  --vp-c-brand-3: #0284c7;
+  --vp-c-brand-soft: rgba(56, 189, 248, 0.16);
+}
+
+/* 双主题自动切换截图 */
+html.dark .light-only {
+  display: none !important;
+}
+
+html:not(.dark) .dark-only {
+  display: none !important;
+}
+
+/* 真实控制台截图卡片 */
+.doc-shot {
+  margin: 18px 0 8px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--vp-c-divider);
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.18);
+  background: var(--vp-c-bg-soft);
+}
+
+.doc-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.doc-caption {
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--vp-c-text-2);
+  margin: 6px 0 22px;
+}
+
+/* Draw.io 正式架构图在亮/暗双主题下均保持白底高对比可读 */
+.doc-diagram {
+  margin: 20px 0 8px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-divider);
+  background: #ffffff;
+  overflow-x: auto;
+  box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.14);
+}
+
+.doc-diagram img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+/* 首页主预览区域 */
+.hero-showcase {
+  max-width: 1120px;
+  margin: 32px auto 0;
+  padding: 0 24px;
+}
+
+.hero-showcase-frame {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--vp-c-divider);
+  box-shadow: 0 24px 60px -24px rgba(2, 132, 199, 0.25);
+}
+
+.hero-showcase-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.mermaid-diagram {
+  margin: 20px 0;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-divider);
+  background: #ffffff;
+  overflow-x: auto;
+  text-align: center;
+}
