@@ -62,17 +62,32 @@ public final class SchemaDdlExporter {
     }
 
     /**
-     * 批量导出全部 8 套目标数据库方言 DDL 至指定目录（UTF-8 无 BOM + LF）。
+     * 批量导出全部 8 套内置目标数据库方言 DDL 至指定目录（UTF-8 无 BOM + LF）。
      *
      * @param outputDir 输出目录
      * @return 实际生成的 SQL 文件路径列表
      * @throws IOException 写入失败时抛出
      */
     public static List<Path> exportAll(Path outputDir) throws IOException {
+        return exportDialects(DialectDetector.allDialects(), outputDir);
+    }
+
+    /**
+     * 批量导出当前环境全部可用方言（内置 8 库 + {@code ansi} + 外部 {@code SqlDialectProvider}）DDL。
+     *
+     * @param outputDir 输出目录
+     * @return 实际生成的 SQL 文件路径列表
+     * @throws IOException 写入失败时抛出
+     */
+    public static List<Path> exportAllAvailable(Path outputDir) throws IOException {
+        return exportDialects(DialectDetector.availableDialects(), outputDir);
+    }
+
+    private static List<Path> exportDialects(List<SqlDialect> dialects, Path outputDir) throws IOException {
         Objects.requireNonNull(outputDir, "outputDir 不能为空");
         Files.createDirectories(outputDir);
-        List<Path> written = new ArrayList<>();
-        for (SqlDialect dialect : DialectDetector.allDialects()) {
+        List<Path> written = new ArrayList<>(dialects.size());
+        for (SqlDialect dialect : dialects) {
             written.add(exportToFile(dialect, outputDir));
         }
         return written;
@@ -127,7 +142,7 @@ public final class SchemaDdlExporter {
         }
 
         if (listOnly) {
-            for (SqlDialect dialect : DialectDetector.allDialects()) {
+            for (SqlDialect dialect : DialectDetector.availableDialects()) {
                 System.out.println(dialect.name());
             }
             return;
@@ -135,7 +150,7 @@ public final class SchemaDdlExporter {
 
         if (stdout) {
             if ("all".equalsIgnoreCase(dialectArg)) {
-                for (SqlDialect dialect : DialectDetector.allDialects()) {
+                for (SqlDialect dialect : DialectDetector.availableDialects()) {
                     System.out.print(exportDdl(dialect));
                     System.out.println();
                 }
@@ -146,7 +161,7 @@ public final class SchemaDdlExporter {
         }
 
         if ("all".equalsIgnoreCase(dialectArg)) {
-            for (Path path : exportAll(outDir)) {
+            for (Path path : exportAllAvailable(outDir)) {
                 System.out.println(path.toAbsolutePath());
             }
         } else {
@@ -169,7 +184,8 @@ public final class SchemaDdlExporter {
     }
 
     private static void printUsage() {
+        List<String> names = DialectDetector.availableDialects().stream().map(SqlDialect::name).toList();
         System.out.println("用法: SchemaDdlExporter [--dialect <name|all>] [--out <dir>] [--stdout] [--list]");
-        System.out.println("支持方言: postgresql, mysql, mariadb, dm8, kingbase, oracle, h2, sqlite");
+        System.out.println("支持方言: " + String.join(", ", names));
     }
 }

@@ -6,6 +6,8 @@ import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -26,6 +28,8 @@ import java.util.Optional;
  * @since 2026-12-27
  */
 public final class JdbcDefinitionQuotaAndAlertSupport {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcDefinitionQuotaAndAlertSupport.class);
 
     private static final String LOCK_DEF_UPDATE_SQL = """
             UPDATE ateng_job_definition
@@ -279,12 +283,17 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
             return Optional.empty();
         }
 
-        // 2. 冷却窗口判定：窗内仅累计抑制次数，不重复发送告警
+        // 2. 冷却窗口判定：窗内仅累计抑制次数，不重复发送告警，同时保留结构化抑制日志便于观测
         boolean inCooldown = lastAlertAt != null
                 && cooldownMs > 0L
                 && (ctx.occurredAt() - lastAlertAt) < cooldownMs;
         if (inCooldown) {
-            updateAlertState(conn, ctx.definitionId(), nextFailures, lastAlertAt, suppressedCount + 1);
+            int nextSuppressed = suppressedCount + 1;
+            updateAlertState(conn, ctx.definitionId(), nextFailures, lastAlertAt, nextSuppressed);
+            log.info("[AtengJob][ALERT_SUPPRESSED] tenantId={}, definitionKey={}, workerGroup={}, executionId={}, "
+                            + "attempt={}, consecutiveFailures={}, suppressedAlertCount={}, cooldownMs={}",
+                    tenantId, definitionKey, workerGroup, ctx.executionId(),
+                    ctx.attempt(), nextFailures, nextSuppressed, cooldownMs);
             return Optional.empty();
         }
 

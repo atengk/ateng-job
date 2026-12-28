@@ -151,9 +151,8 @@ public final class JdbcJobLogStore implements JobLogStore {
                             int tailBatchSize) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
-        String limit = dialect.limitClause();
-        this.queryLogsSql = QUERY_LOGS_BASE_SQL + limit;
-        this.queryTailLogsSql = QUERY_TAIL_LOGS_BASE_SQL + limit;
+        this.queryLogsSql = dialect.applyLimit(QUERY_LOGS_BASE_SQL);
+        this.queryTailLogsSql = dialect.applyLimit(QUERY_TAIL_LOGS_BASE_SQL);
         if (maxLinesPerExecution <= 0) {
             throw new IllegalArgumentException("maxLinesPerExecution 必须大于 0");
         }

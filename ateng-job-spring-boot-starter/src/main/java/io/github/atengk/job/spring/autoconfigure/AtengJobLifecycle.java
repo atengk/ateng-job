@@ -35,6 +35,7 @@ public final class AtengJobLifecycle implements SmartLifecycle {
     private final JobEngine jobEngine;
     private final Clock clock;
     private final ScheduleWakeupNotifier wakeupNotifier;
+    private final AtengJobStartupDiagnosticReporter diagnosticReporter;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean handlersRegistered = new AtomicBoolean(false);
 
@@ -43,11 +44,21 @@ public final class AtengJobLifecycle implements SmartLifecycle {
                              JobEngine jobEngine,
                              Clock clock,
                              ScheduleWakeupNotifier wakeupNotifier) {
+        this(schemaMigrator, handlerRegistrar, jobEngine, clock, wakeupNotifier, null);
+    }
+
+    AtengJobLifecycle(JdbcSchemaMigrator schemaMigrator,
+                      AtengJobHandlerRegistrar handlerRegistrar,
+                      JobEngine jobEngine,
+                      Clock clock,
+                      ScheduleWakeupNotifier wakeupNotifier,
+                      AtengJobStartupDiagnosticReporter diagnosticReporter) {
         this.schemaMigrator = Objects.requireNonNull(schemaMigrator, "schemaMigrator 不能为空");
         this.handlerRegistrar = Objects.requireNonNull(handlerRegistrar, "handlerRegistrar 不能为空");
         this.jobEngine = Objects.requireNonNull(jobEngine, "jobEngine 不能为空");
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.wakeupNotifier = wakeupNotifier;
+        this.diagnosticReporter = diagnosticReporter;
     }
 
     @Override
@@ -72,6 +83,9 @@ public final class AtengJobLifecycle implements SmartLifecycle {
             }
             jobEngine.start();
             engineStarted = true;
+            if (diagnosticReporter != null) {
+                diagnosticReporter.report(jobEngine);
+            }
         } catch (Throwable ex) {
             if (engineStarted) {
                 closeEngineQuietly();

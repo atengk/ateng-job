@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.clock.DatabaseSyncedClock;
+import io.github.atengk.job.core.spi.CompositeExecutionEventSink;
 import io.github.atengk.job.core.spi.CompositeJobObservationListener;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
@@ -13,6 +14,7 @@ import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.JobObservationListener;
 import io.github.atengk.job.core.spi.JobSchemaGenerator;
+import io.github.atengk.job.core.spi.LoggingAlertExecutionEventSink;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.store.JobDefinitionStore;
@@ -37,6 +39,7 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import io.github.atengk.job.storage.jdbc.wakeup.PostgresListenWakeupNotifier;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -71,16 +74,23 @@ import java.util.List;
 @EnableConfigurationProperties(AtengJobProperties.class)
 public class AtengJobAutoConfiguration {
 
+    /**
+     * 多数据源宿主中优先绑定的专用 {@link DataSource} Bean 名称。
+     */
+    public static final String DEDICATED_DATA_SOURCE_BEAN_NAME = "atengJobDataSource";
+
     @Bean
     @ConditionalOnMissingBean
-    public ConnectionProvider atengJobConnectionProvider(DataSource dataSource) {
-        return new SpringDataSourceConnectionProvider(dataSource);
+    public ConnectionProvider atengJobConnectionProvider(ListableBeanFactory beanFactory,
+                                                         ObjectProvider<DataSource> dataSourceProvider) {
+        return new SpringDataSourceConnectionProvider(resolveAtengJobDataSource(beanFactory, dataSourceProvider));
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public SqlDialect atengJobSqlDialect(ConnectionProvider connectionProvider) {
-        return DialectDetector.detect(connectionProvider);
+    public SqlDialect atengJobSqlDialect(ConnectionProvider connectionProvider,
+                                         AtengJobProperties properties) {
+        return DialectDetector.resolve(properties.getStorage().getDialect(), connectionProvider);
     }
 
     @Bean
@@ -182,21 +192,37 @@ public class AtengJobAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ScheduleWakeupNotifier atengJobScheduleWakeupNotifier(DataSource dataSource,
+    public ScheduleWakeupNotifier atengJobScheduleWakeupNotifier(ListableBeanFactory beanFactory,
+                                                                 ObjectProvider<DataSource> dataSourceProvider,
                                                                  SqlDialect sqlDialect,
                                                                  AtengJobProperties properties) {
         if (properties.getWakeup().isPostgresListenEnabled() && "postgresql".equals(sqlDialect.name())) {
-            return PostgresListenWakeupNotifier.builder(dataSource)
+            return PostgresListenWakeupNotifier.builder(resolveAtengJobDataSource(beanFactory, dataSourceProvider))
                     .channel(properties.getWakeup().getPostgresChannel())
                     .build();
         }
         return new InMemoryScheduleWakeupNotifier();
     }
 
-    @Bean
-    @ConditionalOnMissingBean
-    public ExecutionEventSink atengJobExecutionEventSink() {
-        return ExecutionEventSink.noop();
+    @Bean(name = "atengJobAlertLoggingEventSink")
+    @ConditionalOnMissingBean(name = "atengJobAlertLoggingEventSink")
+    @ConditionalOnProperty(prefix = "ateng.job.alert", name = "log-enabled", havingValue = "true", matchIfMissing = true)
+    public ExecutionEventSink atengJobAlertLoggingEventSink() {
+        return new LoggingAlertExecutionEventSink();
+    }
+
+    private static DataSource resolveAtengJobDataSource(ListableBeanFactory beanFactory,
+                                                        ObjectProvider<DataSource> dataSourceProvider) {
+        if (beanFactory.containsBean(DEDICATED_DATA_SOURCE_BEAN_NAME)) {
+            Object candidate = beanFactory.getBean(DEDICATED_DATA_SOURCE_BEAN_NAME);
+            if (candidate instanceof DataSource dedicated) {
+                return dedicated;
+            }
+            throw new IllegalStateException("名为 " + DEDICATED_DATA_SOURCE_BEAN_NAME
+                    + " 的 Bean 必须实现 javax.sql.DataSource，实际类型: "
+                    + (candidate == null ? "null" : candidate.getClass().getName()));
+        }
+        return dataSourceProvider.getObject();
     }
 
     @Bean
@@ -276,12 +302,13 @@ public class AtengJobAutoConfiguration {
                                     ExecutionTransport executionTransport,
                                     ScheduleWakeupNotifier wakeupNotifier,
                                     JobLogStore logStore,
-                                    ExecutionEventSink eventSink,
+                                    ObjectProvider<ExecutionEventSink> eventSinks,
                                     JobJsonCodec jsonCodec,
                                     JobSchemaGenerator schemaGenerator,
                                     TraceContextProvider traceContextProvider,
                                     ObjectProvider<JobObservationListener> observationListeners) {
         List<JobObservationListener> listeners = observationListeners.orderedStream().toList();
+        List<ExecutionEventSink> sinks = eventSinks.orderedStream().toList();
         return JobEngine.builder()
                 .clock(clock)
                 .config(config)
@@ -293,7 +320,7 @@ public class AtengJobAutoConfiguration {
                 .wakeupNotifier(wakeupNotifier)
                 .transactionHookRegistry(connectionProvider)
                 .logStore(logStore)
-                .eventSink(eventSink)
+                .eventSink(CompositeExecutionEventSink.of(sinks))
                 .jsonCodec(jsonCodec)
                 .schemaGenerator(schemaGenerator)
                 .traceContextProvider(traceContextProvider)
@@ -321,7 +348,14 @@ public class AtengJobAutoConfiguration {
                                                AtengJobHandlerRegistrar handlerRegistrar,
                                                JobEngine jobEngine,
                                                Clock clock,
-                                               ScheduleWakeupNotifier wakeupNotifier) {
-        return new AtengJobLifecycle(schemaMigrator, handlerRegistrar, jobEngine, clock, wakeupNotifier);
+                                               ScheduleWakeupNotifier wakeupNotifier,
+                                               SqlDialect sqlDialect,
+                                               SchemaMigrationConfig migrationConfig,
+                                               AtengJobProperties properties,
+                                               ObjectProvider<AtengJobAuthDiagnostic> authDiagnosticProvider) {
+        AtengJobStartupDiagnosticReporter reporter = new AtengJobStartupDiagnosticReporter(
+                sqlDialect, migrationConfig, properties, authDiagnosticProvider);
+        return new AtengJobLifecycle(
+                schemaMigrator, handlerRegistrar, jobEngine, clock, wakeupNotifier, reporter);
     }
 }

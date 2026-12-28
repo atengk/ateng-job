@@ -22,7 +22,7 @@ print_help() {
 用法: bash scripts/export-ddl.sh [选项]
 
 选项:
-  --dialect <name|all>  目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|all，默认 all）
+  --dialect <name|all>  目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|ansi|<custom>|all，默认 all）
   --out <dir>           导出目录（默认 ./ddl）
   --stdout              直接输出 SQL 到标准输出（不写文件）
   --list                列出全部受支持的数据库方言

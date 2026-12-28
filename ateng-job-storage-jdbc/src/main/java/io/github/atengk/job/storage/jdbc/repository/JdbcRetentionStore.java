@@ -86,10 +86,9 @@ public final class JdbcRetentionStore implements RetentionStore {
     public JdbcRetentionStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         SqlDialect effectiveDialect = Objects.requireNonNull(dialect, "dialect 不能为空");
-        String limit = effectiveDialect.limitClause();
-        this.selectExpiredExecutionsSql = SELECT_EXPIRED_EXECUTIONS_BASE_SQL + limit;
-        this.selectExpiredLogsSql = SELECT_EXPIRED_LOGS_BASE_SQL + limit;
-        this.selectExpiredNodesSql = SELECT_EXPIRED_NODES_BASE_SQL + limit;
+        this.selectExpiredExecutionsSql = effectiveDialect.applyLimit(SELECT_EXPIRED_EXECUTIONS_BASE_SQL);
+        this.selectExpiredLogsSql = effectiveDialect.applyLimit(SELECT_EXPIRED_LOGS_BASE_SQL);
+        this.selectExpiredNodesSql = effectiveDialect.applyLimit(SELECT_EXPIRED_NODES_BASE_SQL);
     }
 
     @Override
