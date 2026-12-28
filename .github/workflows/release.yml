@@ -338,18 +338,50 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: 检测阿里云容器镜像同步开关与凭据
+        id: check-aliyun
+        env:
+          SYNC_ENABLED: ${{ vars.ENABLE_ALIYUN_REGISTRY_SYNC }}
+          ALIYUN_REG_RAW: ${{ vars.ALIYUN_REGISTRY }}
+          ALIYUN_NS_RAW: ${{ vars.ALIYUN_NAMESPACE }}
+          HAS_USER: ${{ secrets.ALIYUN_REGISTRY_USERNAME != '' }}
+          HAS_PASS: ${{ secrets.ALIYUN_REGISTRY_PASSWORD != '' }}
+        run: |
+          if [ "$SYNC_ENABLED" = "true" ] && [ -n "$ALIYUN_REG_RAW" ] && [ -n "$ALIYUN_NS_RAW" ] && [ "$HAS_USER" = "true" ] && [ "$HAS_PASS" = "true" ]; then
+            {
+              echo "enabled=true"
+              echo "registry=$ALIYUN_REG_RAW"
+              echo "namespace=$ALIYUN_NS_RAW"
+            } >> "$GITHUB_OUTPUT"
+            echo "已启用阿里云 ACR 同步推送: ${ALIYUN_REG_RAW}/${ALIYUN_NS_RAW}/ateng-job-server"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::未开启 ENABLE_ALIYUN_REGISTRY_SYNC 或缺少 ALIYUN_REGISTRY / ALIYUN_NAMESPACE / ALIYUN_REGISTRY_* 配置，本次仅推送 GHCR。"
+          fi
+
+      - name: 登录阿里云容器镜像服务 ACR (按变量开关触发)
+        if: steps.check-aliyun.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.check-aliyun.outputs.registry }}
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+
       - name: 初始化 QEMU 多架构模拟
         uses: docker/setup-qemu-action@v3
 
       - name: 初始化 Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: 计算镜像标签列表
+      - name: 计算镜像标签列表 (GHCR + 可选阿里云 ACR)
         id: tags
         env:
           OWNER_LOWER: ${{ needs.gate-test.outputs.owner_lower }}
           RAW_VERSION: ${{ needs.gate-test.outputs.raw_version }}
           IS_PRERELEASE: ${{ needs.gate-test.outputs.is_prerelease }}
+          ALIYUN_ENABLED: ${{ steps.check-aliyun.outputs.enabled }}
+          ALIYUN_REG: ${{ steps.check-aliyun.outputs.registry }}
+          ALIYUN_NS: ${{ steps.check-aliyun.outputs.namespace }}
         run: |
           IMAGE="ghcr.io/${OWNER_LOWER}/ateng-job-server"
           {
@@ -357,6 +389,13 @@ jobs:
             echo "${IMAGE}:${RAW_VERSION}"
             if [ "$IS_PRERELEASE" != "true" ]; then
               echo "${IMAGE}:latest"
+            fi
+            if [ "$ALIYUN_ENABLED" = "true" ]; then
+              ALIYUN_IMAGE="${ALIYUN_REG}/${ALIYUN_NS}/ateng-job-server"
+              echo "${ALIYUN_IMAGE}:${RAW_VERSION}"
+              if [ "$IS_PRERELEASE" != "true" ]; then
+                echo "${ALIYUN_IMAGE}:latest"
+              fi
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
@@ -420,15 +459,19 @@ jobs:
       contents: read
 
     steps:
-      - name: 检测 Maven Central 与 GPG Secrets 是否就绪
+      - name: 检测 Maven Central 开关与 GPG Secrets 是否就绪
         id: check-secrets
         env:
+          ENABLE_PUBLISH: ${{ vars.ENABLE_MAVEN_PUBLISH }}
           HAS_USER: ${{ secrets.CENTRAL_USERNAME != '' }}
           HAS_PASS: ${{ secrets.CENTRAL_PASSWORD != '' }}
           HAS_GPG_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY != '' }}
           HAS_GPG_PASS: ${{ secrets.MAVEN_GPG_PASSPHRASE != '' }}
         run: |
-          if [ "$HAS_USER" = "true" ] && [ "$HAS_PASS" = "true" ] && [ "$HAS_GPG_KEY" = "true" ] && [ "$HAS_GPG_PASS" = "true" ]; then
+          if [ "$ENABLE_PUBLISH" = "false" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::仓库变量 ENABLE_MAVEN_PUBLISH=false，本次跳过 Maven Central 发布。"
+          elif [ "$HAS_USER" = "true" ] && [ "$HAS_PASS" = "true" ] && [ "$HAS_GPG_KEY" = "true" ] && [ "$HAS_GPG_PASS" = "true" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
             echo "检测到完整 Maven Central 与 GPG Secrets，继续执行签名发布。"
           else
@@ -520,7 +563,7 @@ jobs:
             echo "| **版本类型** | ${{ needs.gate-test.outputs.is_prerelease == 'true' && '🧪 Pre-release (预发版)' || '🎉 正式稳定版' }} |"
             echo "| **前置门禁与构建** | \`${{ needs.gate-test.result }}\` |"
             echo "| **GitHub Release (Fat Jar + Checksums)** | \`${{ needs.github-release.result }}\` |"
-            echo "| **GHCR 多架构镜像 (amd64/arm64)** | \`${{ needs.publish-docker.result }}\` |"
+            echo "| **GHCR / 阿里云 ACR 多架构镜像** | \`${{ needs.publish-docker.result }}\` |"
             echo "| **GHCR Helm OCI Chart** | \`${{ needs.publish-helm.result }}\` |"
-            echo "| **Maven Central (按 Secrets 自动触发)** | \`${{ needs.publish-maven-central.result }}\` |"
+            echo "| **Maven Central (按开关与 Secrets 触发)** | \`${{ needs.publish-maven-central.result }}\` |"
           } >> "$GITHUB_STEP_SUMMARY"

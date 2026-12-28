@@ -1,0 +1,1005 @@
+<!-- 自动生成文件：源自 docs/openapi/ateng-job-admin-v1.json，请勿手工修改。更新命令：pnpm --dir website run sync:openapi -->
+
+# 控制面 REST / SSE API 契约（OpenAPI 3.1.0）
+
+> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 `ateng-job` 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [`docs/openapi/ateng-job-admin-v1.json`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。
+
+- **契约标题**：ateng-job Admin Control Plane API
+- **当前版本**：`0.1.0-SNAPSHOT`（OpenAPI `3.1.0`）
+- **默认服务前缀**：`/ateng-job/api/v1`（部署于非根 `server.servlet.context-path` 时自动拼接前缀）
+- **原始契约下载**：[ateng-job-admin-v1.json](/openapi/ateng-job-admin-v1.json){target="_blank"}（运行时端点：`/ateng-job/api/v1/openapi.json`）
+- **错误体规范**：全部非 2xx 错误统一返回 RFC 9457 `application/problem+json`（详见 [错误码与 FAQ](../reference/error-codes-and-faq.md)）
+
+## 鉴权、租户头与 6 项权限原子
+
+| 请求头 | 用途 | 说明 |
+| :--- | :--- | :--- |
+| `Authorization: Bearer YOUR_API_TOKEN` | 身份认证 | 嵌入式委派宿主鉴权 SPI；独立 `ateng-job-server` 支持 `NONE` / `STATIC_TOKEN` / `TRUSTED_HEADER` |
+| `X-Tenant-Id: tenant-a` | 多租户作用域 | 未注册 `TenantScopeResolver` 时默认 `default`；持 `ateng-job:tenant:admin` 可切换并管理 `global` |
+| `X-Forwarded-Prefix: /gw` | 反向代理前缀 | `/bootstrap` 据此动态计算 `apiPrefix` 与 `basePath`，避免硬编码路径 |
+
+| 权限原子 | 业务含义 |
+| :--- | :--- |
+| `ateng-job:definition:write` | 创建、修改、启停与删除 JobDefinition |
+| `ateng-job:execution:cancel` | 取消活跃 PENDING/RUNNING 状态执行实例 |
+| `ateng-job:execution:trigger` | 手动触发任务或人工重跑派生新 JobExecution |
+| `ateng-job:log:read` | 读取任务执行结构化日志与实时 SSE 日志流 |
+| `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
+| `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
+
+## 全量端点速查（共 21 个）
+
+| 方法 | 路径 | 所需权限 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | [`/bootstrap`](#get-bootstrap) | `authenticated` | 获取运行时引导配置、主体权限与租户域 |
+| `POST` | [`/cron/preview`](#post-previewcron) | `ateng-job:read` | 按指定时区预演 6 位 Cron 未来 N 次触发时刻 |
+| `GET` | [`/definitions`](#get-listdefinitions) | `ateng-job:read` | 分页查询 JobDefinition |
+| `POST` | [`/definitions`](#post-createdefinition) | `ateng-job:definition:write` | 新建 JobDefinition |
+| `GET` | [`/definitions/{key}`](#get-getdefinition) | `ateng-job:read` | 查询单个 JobDefinition |
+| `PUT` | [`/definitions/{key}`](#put-updatedefinition) | `ateng-job:definition:write` | 乐观锁更新 JobDefinition |
+| `DELETE` | [`/definitions/{key}`](#delete-deletedefinition) | `ateng-job:definition:write` | 删除无活跃执行的 JobDefinition |
+| `POST` | [`/definitions/{key}/disable`](#post-disabledefinition) | `ateng-job:definition:write` | 停用 JobDefinition |
+| `POST` | [`/definitions/{key}/enable`](#post-enabledefinition) | `ateng-job:definition:write` | 启用 JobDefinition 并重算下次触发时刻 |
+| `GET` | [`/definitions/{key}/schema`](#get-getdefinitionschema) | `ateng-job:read` | 获取定义入参 JSON Schema |
+| `POST` | [`/definitions/{key}/trigger`](#post-triggerdefinition) | `ateng-job:execution:trigger` | 手动触发一次 JobExecution |
+| `GET` | [`/executions`](#get-listexecutions) | `ateng-job:read` | 按多维条件与精确到秒时间窗分页查询执行历史 |
+| `GET` | [`/executions/{id}`](#get-getexecution) | `ateng-job:read` | 查询单个 JobExecution 详情 |
+| `POST` | [`/executions/{id}/cancel`](#post-cancelexecution) | `ateng-job:execution:cancel` | 取消活跃 JobExecution |
+| `GET` | [`/executions/{id}/logs`](#get-listexecutionlogs) | `ateng-job:log:read` | 按 (attempt, seq) 游标分页查询执行结构化日志 |
+| `GET` | [`/executions/{id}/logs/stream`](#get-streamexecutionlogs) | `ateng-job:log:read` | 原生鉴权 SSE 实时执行日志流（支持 Last-Event-ID 断点续传与终态收口） |
+| `POST` | [`/executions/{id}/rerun`](#post-rerunexecution) | `ateng-job:execution:trigger` | 人工重跑并派生全新不可变 JobExecution |
+| `GET` | [`/handlers`](#get-listhandlers) | `ateng-job:read` | 列出本地与在线节点注册的 JobHandler |
+| `GET` | [`/nodes`](#get-listnodes) | `ateng-job:read` | 分页查询集群 WorkerNode 存活与容量 |
+| `GET` | [`/openapi.json`](#get-openapi) | `ateng-job:read` | 导出 OpenAPI 3.1.0 文档 |
+| `GET` | [`/overview/metrics`](#get-overviewmetrics) | `ateng-job:read` | 查询大盘聚合 KPI 与时序桶趋势 |
+
+## 系统引导与运行大盘
+
+运行时引导配置、大盘聚合 KPI/趋势桶与在线节点处理器清单。
+
+### `GET /bootstrap` {#get-bootstrap}
+
+**获取运行时引导配置、主体权限与租户域** · 所需权限：`authenticated` · Operation ID：`bootstrap`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `embed` | `query` | 否 | boolean | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [BootstrapResponse](#schema-bootstrapresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/bootstrap"
+```
+
+### `GET /handlers` {#get-listhandlers}
+
+**列出本地与在线节点注册的 JobHandler** · 所需权限：`ateng-job:read` · Operation ID：`listHandlers`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → array&lt;[HandlerSummaryResponse](#schema-handlersummaryresponse)&gt; |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/handlers"
+```
+
+### `GET /overview/metrics` {#get-overviewmetrics}
+
+**查询大盘聚合 KPI 与时序桶趋势** · 所需权限：`ateng-job:read` · Operation ID：`overviewMetrics`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `from` | `query` | 否 | string | - |
+| `to` | `query` | 否 | string | - |
+| `buckets` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [OverviewMetricsResponse](#schema-overviewmetricsresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/overview/metrics"
+```
+
+## 任务定义与 Cron 预演
+
+JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区预演。
+
+### `POST /cron/preview` {#post-previewcron}
+
+**按指定时区预演 6 位 Cron 未来 N 次触发时刻** · 所需权限：`ateng-job:read` · Operation ID：`previewCron`
+
+**请求体**
+
+- `application/json`：[CronPreviewRequest](#schema-cronpreviewrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CronPreviewResponse](#schema-cronpreviewresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/cron/preview"
+```
+
+### `GET /definitions` {#get-listdefinitions}
+
+**分页查询 JobDefinition** · 所需权限：`ateng-job:read` · Operation ID：`listDefinitions`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `workerGroup` | `query` | 否 | string | - |
+| `keyword` | `query` | 否 | string | - |
+| `triggerType` | `query` | 否 | string | - |
+| `enabled` | `query` | 否 | boolean | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions"
+```
+
+### `POST /definitions` {#post-createdefinition}
+
+**新建 JobDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`createDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[CreateDefinitionRequest](#schema-createdefinitionrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [JobDefinitionResponse](#schema-jobdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions"
+```
+
+### `GET /definitions/{key}` {#get-getdefinition}
+
+**查询单个 JobDefinition** · 所需权限：`ateng-job:read` · Operation ID：`getDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [JobDefinitionResponse](#schema-jobdefinitionresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report"
+```
+
+### `PUT /definitions/{key}` {#put-updatedefinition}
+
+**乐观锁更新 JobDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`updateDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[UpdateDefinitionRequest](#schema-updatedefinitionrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [JobDefinitionResponse](#schema-jobdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X PUT \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report"
+```
+
+### `DELETE /definitions/{key}` {#delete-deletedefinition}
+
+**删除无活跃执行的 JobDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `204` | 操作成功 | - |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report"
+```
+
+### `POST /definitions/{key}/disable` {#post-disabledefinition}
+
+**停用 JobDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`disableDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [JobDefinitionResponse](#schema-jobdefinitionresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/disable"
+```
+
+### `POST /definitions/{key}/enable` {#post-enabledefinition}
+
+**启用 JobDefinition 并重算下次触发时刻** · 所需权限：`ateng-job:definition:write` · Operation ID：`enableDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [JobDefinitionResponse](#schema-jobdefinitionresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/enable"
+```
+
+### `GET /definitions/{key}/schema` {#get-getdefinitionschema}
+
+**获取定义入参 JSON Schema** · 所需权限：`ateng-job:read` · Operation ID：`getDefinitionSchema`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [DefinitionSchemaResponse](#schema-definitionschemaresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/schema"
+```
+
+### `POST /definitions/{key}/trigger` {#post-triggerdefinition}
+
+**手动触发一次 JobExecution** · 所需权限：`ateng-job:execution:trigger` · Operation ID：`triggerDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[TriggerDefinitionRequest](#schema-triggerdefinitionrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [JobExecutionResponse](#schema-jobexecutionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/trigger"
+```
+
+## 执行历史与实时 SSE 日志
+
+多维精确时间窗执行检索、协作式取消、人工重跑派生新实例与原生鉴权 SSE 日志流。
+
+### `GET /executions` {#get-listexecutions}
+
+**按多维条件与精确到秒时间窗分页查询执行历史** · 所需权限：`ateng-job:read` · Operation ID：`listExecutions`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `definitionKey` | `query` | 否 | string | - |
+| `workerGroup` | `query` | 否 | string | - |
+| `status` | `query` | 否 | string | - |
+| `triggerSource` | `query` | 否 | string | - |
+| `bizKey` | `query` | 否 | string | - |
+| `traceParent` | `query` | 否 | string | - |
+| `from` | `query` | 否 | string | - |
+| `to` | `query` | 否 | string | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions"
+```
+
+### `GET /executions/{id}` {#get-getexecution}
+
+**查询单个 JobExecution 详情** · 所需权限：`ateng-job:read` · Operation ID：`getExecution`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [JobExecutionResponse](#schema-jobexecutionresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001"
+```
+
+### `POST /executions/{id}/cancel` {#post-cancelexecution}
+
+**取消活跃 JobExecution** · 所需权限：`ateng-job:execution:cancel` · Operation ID：`cancelExecution`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CancelExecutionResponse](#schema-cancelexecutionresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/cancel"
+```
+
+### `GET /executions/{id}/logs` {#get-listexecutionlogs}
+
+**按 (attempt, seq) 游标分页查询执行结构化日志** · 所需权限：`ateng-job:log:read` · Operation ID：`listExecutionLogs`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `attempt` | `query` | 否 | integer | - |
+| `afterSeq` | `query` | 否 | integer | - |
+| `limit` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ExecutionLogPageResponse](#schema-executionlogpageresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/logs"
+```
+
+### `GET /executions/{id}/logs/stream` {#get-streamexecutionlogs}
+
+**原生鉴权 SSE 实时执行日志流（支持 Last-Event-ID 断点续传与终态收口）** · 所需权限：`ateng-job:log:read` · Operation ID：`streamExecutionLogs`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `Last-Event-ID` | `header` | 否 | string | 断点游标，格式为 &lt;attempt&gt;:&lt;seq&gt; |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `text/event-stream` → string |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `501` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `503` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -N \
+  -H "Accept: text/event-stream" \
+  -H "Last-Event-ID: 1:0" \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/logs/stream"
+```
+
+### `POST /executions/{id}/rerun` {#post-rerunexecution}
+
+**人工重跑并派生全新不可变 JobExecution** · 所需权限：`ateng-job:execution:trigger` · Operation ID：`rerunExecution`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[RerunExecutionRequest](#schema-rerunexecutionrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [RerunExecutionResponse](#schema-rerunexecutionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/rerun"
+```
+
+## 集群节点观测
+
+集群 WorkerNode 心跳存活、角色掩码与实时并发槽位容量。
+
+### `GET /nodes` {#get-listnodes}
+
+**分页查询集群 WorkerNode 存活与容量** · 所需权限：`ateng-job:read` · Operation ID：`listNodes`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `workerGroup` | `query` | 否 | string | - |
+| `status` | `query` | 否 | string | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/nodes"
+```
+
+## 契约导出
+
+运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。
+
+### `GET /openapi.json` {#get-openapi}
+
+**导出 OpenAPI 3.1.0 文档** · 所需权限：`ateng-job:read` · Operation ID：`openApi`
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/openapi.json"
+```
+
+## 核心数据模型（Components / Schemas）
+
+以下 Schema 均由后端 `VictoolsJobSchemaGenerator`（JSON Schema Draft 2020-12）自动导出，与运行时控制面逐字段一致。
+
+### BootstrapResponse {#schema-bootstrapresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `apiPrefix` | string | 否 | - |
+| `authMode` | string | 否 | - |
+| `basePath` | string | 否 | - |
+| `embedMode` | boolean | 否 | - |
+| `principal` | object | 否 | - |
+| `roles` | object | 否 | - |
+| `tenantScope` | object | 否 | - |
+| `version` | string | 否 | - |
+
+### CancelExecutionResponse {#schema-cancelexecutionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `cancelledBy` | string | 否 | - |
+| `executionId` | string | 否 | - |
+| `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
+
+### CreateDefinitionRequest {#schema-createdefinitionrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `alertCooldownMs` | integer | 否 | - |
+| `alertFailureThreshold` | integer | 否 | - |
+| `calendarKey` | string | 否 | - |
+| `defaultParams` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `enabled` | boolean | 否 | - |
+| `failoverMaxRetries` | integer | 否 | - |
+| `handlerName` | string | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `maxQueueSize` | integer | 否 | - |
+| `maxRetries` | integer | 否 | - |
+| `misfirePolicy` | string（`IGNORE` / `FIRE_ONCE`） | 否 | - |
+| `misfireThresholdMs` | integer | 否 | - |
+| `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
+| `paramsSchema` | string | 否 | - |
+| `retryBackoffMs` | integer | 否 | - |
+| `timeoutMs` | integer | 否 | - |
+| `triggerConfig` | string | 否 | - |
+| `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### CronPreviewRequest {#schema-cronpreviewrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `count` | integer | 否 | - |
+| `expression` | string | 否 | - |
+| `fromMs` | integer | 否 | - |
+| `zoneId` | string | 否 | - |
+
+### CronPreviewResponse {#schema-cronpreviewresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `expression` | string | 否 | - |
+| `nextTimes` | array&lt;object&gt; | 否 | - |
+| `zoneId` | string | 否 | - |
+
+### DefinitionSchemaResponse {#schema-definitionschemaresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `defaultParams` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `handlerName` | string | 否 | - |
+| `paramsSchema` | string | 否 | - |
+
+### ExecutionLogEndEvent {#schema-executionlogendevent}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `executionId` | string | 否 | - |
+| `lastAttempt` | integer | 否 | - |
+| `lastSeq` | integer | 否 | - |
+| `status` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
+
+### ExecutionLogHeartbeatEvent {#schema-executionlogheartbeatevent}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `ts` | integer | 否 | - |
+
+### ExecutionLogItemResponse {#schema-executionlogitemresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `attempt` | integer | 否 | - |
+| `level` | string（`INFO` / `WARN` / `ERROR` / `SYSTEM`） | 否 | - |
+| `message` | string | 否 | - |
+| `seq` | integer | 否 | - |
+| `ts` | integer | 否 | - |
+
+### ExecutionLogPageResponse {#schema-executionlogpageresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `afterSeq` | integer | 否 | - |
+| `attempt` | integer | 否 | - |
+| `executionId` | string | 否 | - |
+| `executionStatus` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
+| `hasMore` | boolean | 否 | - |
+| `items` | array&lt;object&gt; | 否 | - |
+| `latestAttempt` | integer | 否 | - |
+| `limit` | integer | 否 | - |
+| `nextAfterSeq` | integer | 否 | - |
+| `truncated` | boolean | 否 | - |
+
+### HandlerSummaryResponse {#schema-handlersummaryresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `handlerName` | string | 否 | - |
+| `onlineNodeIds` | array&lt;string&gt; | 否 | - |
+| `paramsSchema` | string | 否 | - |
+| `registeredLocally` | boolean | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### JobDefinitionResponse {#schema-jobdefinitionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `alertCooldownMs` | integer | 否 | - |
+| `alertFailureThreshold` | integer | 否 | - |
+| `calendarKey` | string | 否 | - |
+| `consecutiveFailures` | integer | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `defaultParams` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `enabled` | boolean | 否 | - |
+| `failoverMaxRetries` | integer | 否 | - |
+| `handlerName` | string | 否 | - |
+| `handlerRegistered` | boolean | 否 | - |
+| `id` | string | 否 | - |
+| `lastAlertAt` | integer | 否 | - |
+| `lastFireAt` | integer | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `maxQueueSize` | integer | 否 | - |
+| `maxRetries` | integer | 否 | - |
+| `misfirePolicy` | string（`IGNORE` / `FIRE_ONCE`） | 否 | - |
+| `misfireThresholdMs` | integer | 否 | - |
+| `nextFireAt` | integer | 否 | - |
+| `onlineWorkerCount` | integer | 否 | - |
+| `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
+| `paramsSchema` | string | 否 | - |
+| `retryBackoffMs` | integer | 否 | - |
+| `runningCount` | integer | 否 | - |
+| `source` | string（`CODE` / `CONSOLE`） | 否 | - |
+| `suppressedAlertCount` | integer | 否 | - |
+| `tenantId` | string | 否 | - |
+| `timeoutMs` | integer | 否 | - |
+| `triggerConfig` | string | 否 | - |
+| `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
+| `updatedAt` | integer | 否 | - |
+| `updatedBy` | string | 否 | - |
+| `version` | integer | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### JobExecutionResponse {#schema-jobexecutionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `active` | boolean | 否 | - |
+| `attempt` | integer | 否 | - |
+| `bizKey` | string | 否 | - |
+| `cancelRequested` | boolean | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `definitionId` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `errorCode` | string | 否 | - |
+| `errorMessage` | string | 否 | - |
+| `errorStack` | string | 否 | - |
+| `failoverAttempts` | integer | 否 | - |
+| `finishedAt` | integer | 否 | - |
+| `handlerName` | string | 否 | - |
+| `id` | string | 否 | - |
+| `leaseOwner` | string | 否 | - |
+| `maxRetries` | integer | 否 | - |
+| `paramsSnapshot` | string | 否 | - |
+| `parentExecutionId` | string | 否 | - |
+| `resultSummary` | string | 否 | - |
+| `rootExecutionId` | string | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+| `startedAt` | integer | 否 | - |
+| `status` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
+| `targetNodeId` | string | 否 | - |
+| `tenantId` | string | 否 | - |
+| `traceParent` | string | 否 | - |
+| `triggerSource` | string（`SCHEDULED` / `MANUAL` / `ONE_SHOT` / `RERUN`） | 否 | - |
+| `triggeredBy` | string | 否 | - |
+| `updatedAt` | integer | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### OverviewMetricsResponse {#schema-overviewmetricsresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `avgDurationMs` | number | 否 | - |
+| `cancelledInWindow` | integer | 否 | - |
+| `disabledDefinitions` | integer | 否 | - |
+| `discardedInWindow` | integer | 否 | - |
+| `enabledDefinitions` | integer | 否 | - |
+| `failedInWindow` | integer | 否 | - |
+| `fromMs` | integer | 否 | - |
+| `offlineNodes` | integer | 否 | - |
+| `onlineNodes` | integer | 否 | - |
+| `pendingActive` | integer | 否 | - |
+| `runningActive` | integer | 否 | - |
+| `succeededInWindow` | integer | 否 | - |
+| `successRate` | number | 否 | - |
+| `toMs` | integer | 否 | - |
+| `totalDefinitions` | integer | 否 | - |
+| `totalInWindow` | integer | 否 | - |
+| `totalNodeActiveCount` | integer | 否 | - |
+| `totalNodeCapacity` | integer | 否 | - |
+| `trend` | array&lt;object&gt; | 否 | - |
+| `unregisteredDefinitions` | integer | 否 | - |
+
+### ProblemDetail {#schema-problemdetail}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `code` | string | 否 | - |
+| `detail` | string | 否 | - |
+| `instance` | string | 否 | - |
+| `requiredPermission` | string | 否 | - |
+| `status` | integer | 否 | - |
+| `title` | string | 否 | - |
+| `type` | string | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### RerunExecutionRequest {#schema-rerunexecutionrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `delayMs` | integer | 否 | - |
+| `params` | object | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+
+### RerunExecutionResponse {#schema-rerunexecutionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `execution` | object | 否 | - |
+| `sourceExecutionId` | string | 否 | - |
+
+### TriggerDefinitionRequest {#schema-triggerdefinitionrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `conflictPolicy` | string（`IGNORE_EXISTING` / `RESCHEDULE_IF_PENDING`） | 否 | - |
+| `delayMs` | integer | 否 | - |
+| `params` | object | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+
+### UpdateDefinitionRequest {#schema-updatedefinitionrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `alertCooldownMs` | integer | 否 | - |
+| `alertFailureThreshold` | integer | 否 | - |
+| `calendarKey` | string | 否 | - |
+| `defaultParams` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `enabled` | boolean | 否 | - |
+| `failoverMaxRetries` | integer | 否 | - |
+| `handlerName` | string | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `maxQueueSize` | integer | 否 | - |
+| `maxRetries` | integer | 否 | - |
+| `misfirePolicy` | string（`IGNORE` / `FIRE_ONCE`） | 否 | - |
+| `misfireThresholdMs` | integer | 否 | - |
+| `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
+| `paramsSchema` | string | 否 | - |
+| `retryBackoffMs` | integer | 否 | - |
+| `timeoutMs` | integer | 否 | - |
+| `triggerConfig` | string | 否 | - |
+| `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
+| `version` | integer | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### WorkerNodeResponse {#schema-workernoderesponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `activeCount` | integer | 否 | - |
+| `hostName` | string | 否 | - |
+| `ipAddress` | string | 否 | - |
+| `lastHeartbeatAt` | integer | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `nodeId` | string | 否 | - |
+| `registeredHandlers` | array&lt;string&gt; | 否 | - |
+| `roles` | array&lt;string&gt; | 否 | - |
+| `rolesMask` | integer | 否 | - |
+| `startedAt` | integer | 否 | - |
+| `status` | string（`ONLINE` / `OFFLINE`） | 否 | - |
+| `workerGroup` | string | 否 | - |

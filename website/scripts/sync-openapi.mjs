@@ -1,0 +1,336 @@
+/**
+ * 从仓库根 OpenAPI 3.1.0 契约自动生成可全文检索的原生 VitePress 接口参考页，
+ * 同步原始 JSON 至 website/docs/public/openapi/，并支持 --check 零漂移校验。
+ *
+ * @author Ateng
+ * @since 2026-12-28
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const GROUP_META = [
+  { id: 'system', title: '系统引导与运行大盘', description: '运行时引导配置、大盘聚合 KPI/趋势桶与在线节点处理器清单。' },
+  { id: 'definitions', title: '任务定义与 Cron 预演', description: 'JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区预演。' },
+  { id: 'executions', title: '执行历史与实时 SSE 日志', description: '多维精确时间窗执行检索、协作式取消、人工重跑派生新实例与原生鉴权 SSE 日志流。' },
+  { id: 'cluster', title: '集群节点观测', description: '集群 WorkerNode 心跳存活、角色掩码与实时并发槽位容量。' },
+  { id: 'openapi', title: '契约导出', description: '运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。' },
+];
+
+const METHOD_ORDER = ['get', 'post', 'put', 'patch', 'delete'];
+
+/**
+ * 根据路径前缀将无 tag 的控制面端点确定性归类。
+ *
+ * @param {string} apiPath OpenAPI path 键
+ * @returns {string} 分组 ID
+ */
+export function groupOperation(apiPath) {
+  if (apiPath === '/bootstrap' || apiPath.startsWith('/overview/') || apiPath === '/handlers') {
+    return 'system';
+  }
+  if (apiPath.startsWith('/definitions') || apiPath === '/cron/preview') {
+    return 'definitions';
+  }
+  if (apiPath.startsWith('/executions')) {
+    return 'executions';
+  }
+  if (apiPath.startsWith('/nodes')) {
+    return 'cluster';
+  }
+  return 'openapi';
+}
+
+function normalizeLf(text) {
+  const unified = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  return unified.endsWith('\n') ? unified : `${unified}\n`;
+}
+
+function escapeCell(value) {
+  return String(value ?? '-')
+    .replace(/\|/g, '\\|')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, ' ')
+    .trim();
+}
+
+function resolveRefName(ref) {
+  if (!ref || typeof ref !== 'string') {
+    return null;
+  }
+  const idx = ref.lastIndexOf('/');
+  return idx >= 0 ? ref.slice(idx + 1) : ref;
+}
+
+function formatSchemaType(schema) {
+  if (!schema || typeof schema !== 'object') {
+    return 'any';
+  }
+  if (schema.$ref) {
+    const name = resolveRefName(schema.$ref);
+    return `[${name}](#schema-${name.toLowerCase()})`;
+  }
+  if (Array.isArray(schema.type)) {
+    return schema.type.join(' \\| ');
+  }
+  if (schema.type === 'array') {
+    const itemDesc = schema.items ? formatSchemaType(schema.items) : 'any';
+    return `array&lt;${itemDesc}&gt;`;
+  }
+  if (Array.isArray(schema.enum)) {
+    return `${schema.type ?? 'string'}（\`${schema.enum.join('` / `')}\`）`;
+  }
+  return schema.format ? `${schema.type}(${schema.format})` : (schema.type ?? 'object');
+}
+
+function buildCurlExample(serverUrl, method, apiPath, operation) {
+  const upper = method.toUpperCase();
+  const samplePath = apiPath
+    .replace('{key}', 'daily-report')
+    .replace('{id}', '01940000-0000-7000-8000-000000000001');
+  const lines = [];
+  const isSse = apiPath.endsWith('/logs/stream');
+  lines.push(isSse ? `curl -N \\` : `curl -X ${upper} \\`);
+  if (isSse) {
+    lines.push(`  -H "Accept: text/event-stream" \\`);
+    lines.push(`  -H "Last-Event-ID: 1:0" \\`);
+  }
+  lines.push(`  -H "Authorization: Bearer YOUR_API_TOKEN" \\`);
+  lines.push(`  -H "X-Tenant-Id: default" \\`);
+  if (operation.requestBody) {
+    lines.push(`  -H "Content-Type: application/json" \\`);
+    lines.push(`  -d '{}' \\`);
+  }
+  lines.push(`  "http://localhost:8080${serverUrl}${samplePath}"`);
+  return lines.join('\n');
+}
+
+/**
+ * 将 OpenAPI 3.1.0 契约对象确定性渲染为原生 VitePress Markdown 文档。
+ *
+ * @param {object} spec 解析后的 OpenAPI JSON 对象
+ * @returns {string} UTF-8 LF Markdown 文本
+ */
+export function buildApiMarkdown(spec, downloadHref = '/openapi/ateng-job-admin-v1.json') {
+  const serverUrl = spec.servers?.[0]?.url ?? '/ateng-job/api/v1';
+  const permissions = spec['x-permissions'] ?? {};
+  const schemas = spec.components?.schemas ?? {};
+
+  const groups = new Map(GROUP_META.map((g) => [g.id, []]));
+  const allEntries = [];
+
+  for (const apiPath of Object.keys(spec.paths ?? {}).sort()) {
+    const pathItem = spec.paths[apiPath] ?? {};
+    for (const method of Object.keys(pathItem).sort((a, b) => METHOD_ORDER.indexOf(a) - METHOD_ORDER.indexOf(b))) {
+      const op = pathItem[method];
+      const groupId = groupOperation(apiPath);
+      const entry = { method, apiPath, op, groupId };
+      if (!groups.has(groupId)) {
+        groups.set(groupId, []);
+      }
+      groups.get(groupId).push(entry);
+      allEntries.push(entry);
+    }
+  }
+
+  const out = [];
+  out.push('<!-- 自动生成文件：源自 docs/openapi/ateng-job-admin-v1.json，请勿手工修改。更新命令：pnpm --dir website run sync:openapi -->');
+  out.push('');
+  out.push('# 控制面 REST / SSE API 契约（OpenAPI 3.1.0）');
+  out.push('');
+  out.push(`> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 \`ateng-job\` 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [\`docs/openapi/ateng-job-admin-v1.json\`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。`);
+  out.push('');
+  out.push(`- **契约标题**：${spec.info?.title ?? 'ateng-job Admin Control Plane API'}`);
+  out.push(`- **当前版本**：\`${spec.info?.version ?? '0.1.0-SNAPSHOT'}\`（OpenAPI \`${spec.openapi ?? '3.1.0'}\`）`);
+  out.push(`- **默认服务前缀**：\`${serverUrl}\`（部署于非根 \`server.servlet.context-path\` 时自动拼接前缀）`);
+  out.push(`- **原始契约下载**：[ateng-job-admin-v1.json](${downloadHref}){target="_blank"}（运行时端点：\`${serverUrl}/openapi.json\`）`);
+  out.push('- **错误体规范**：全部非 2xx 错误统一返回 RFC 9457 `application/problem+json`（详见 [错误码与 FAQ](../reference/error-codes-and-faq.md)）');
+  out.push('');
+
+  out.push('## 鉴权、租户头与 6 项权限原子');
+  out.push('');
+  out.push('| 请求头 | 用途 | 说明 |');
+  out.push('| :--- | :--- | :--- |');
+  out.push('| `Authorization: Bearer YOUR_API_TOKEN` | 身份认证 | 嵌入式委派宿主鉴权 SPI；独立 `ateng-job-server` 支持 `NONE` / `STATIC_TOKEN` / `TRUSTED_HEADER` |');
+  out.push('| `X-Tenant-Id: tenant-a` | 多租户作用域 | 未注册 `TenantScopeResolver` 时默认 `default`；持 `ateng-job:tenant:admin` 可切换并管理 `global` |');
+  out.push('| `X-Forwarded-Prefix: /gw` | 反向代理前缀 | `/bootstrap` 据此动态计算 `apiPrefix` 与 `basePath`，避免硬编码路径 |');
+  out.push('');
+  out.push('| 权限原子 | 业务含义 |');
+  out.push('| :--- | :--- |');
+  for (const [code, desc] of Object.entries(permissions)) {
+    out.push(`| \`${code}\` | ${escapeCell(desc)} |`);
+  }
+  out.push('');
+
+  out.push(`## 全量端点速查（共 ${allEntries.length} 个）`);
+  out.push('');
+  out.push('| 方法 | 路径 | 所需权限 | 说明 |');
+  out.push('| :--- | :--- | :--- | :--- |');
+  for (const entry of allEntries) {
+    const perm = entry.op['x-required-permission'] ?? '-';
+    const anchor = `${entry.method}-${entry.op.operationId ?? entry.apiPath}`.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    out.push(`| \`${entry.method.toUpperCase()}\` | [\`${entry.apiPath}\`](#${anchor}) | \`${perm}\` | ${escapeCell(entry.op.summary)} |`);
+  }
+  out.push('');
+
+  for (const meta of GROUP_META) {
+    const entries = groups.get(meta.id) ?? [];
+    if (entries.length === 0) {
+      continue;
+    }
+    out.push(`## ${meta.title}`);
+    out.push('');
+    out.push(meta.description);
+    out.push('');
+
+    for (const entry of entries) {
+      const { method, apiPath, op } = entry;
+      const anchor = `${method}-${op.operationId ?? apiPath}`.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+      const perm = op['x-required-permission'] ?? '-';
+      out.push(`### \`${method.toUpperCase()} ${apiPath}\` {#${anchor}}`);
+      out.push('');
+      out.push(`**${op.summary ?? op.operationId}** · 所需权限：\`${perm}\` · Operation ID：\`${op.operationId ?? '-'}\``);
+      out.push('');
+      if (op.description) {
+        out.push(op.description);
+        out.push('');
+      }
+
+      if (Array.isArray(op.parameters) && op.parameters.length > 0) {
+        out.push('**请求参数**');
+        out.push('');
+        out.push('| 名称 | 位置 | 必填 | 类型 | 说明 |');
+        out.push('| :--- | :--- | :---: | :--- | :--- |');
+        for (const p of op.parameters) {
+          out.push(
+            `| \`${p.name}\` | \`${p.in}\` | ${p.required ? '是' : '否'} | ${formatSchemaType(p.schema)} | ${escapeCell(p.description ?? '-')} |`,
+          );
+        }
+        out.push('');
+      }
+
+      if (op.requestBody?.content) {
+        out.push('**请求体**');
+        out.push('');
+        for (const [ct, media] of Object.entries(op.requestBody.content)) {
+          out.push(`- \`${ct}\`：${formatSchemaType(media.schema)}${op.requestBody.required ? '（必填）' : '（可选）'}`);
+        }
+        out.push('');
+      }
+
+      if (op.responses && Object.keys(op.responses).length > 0) {
+        out.push('**响应状态**');
+        out.push('');
+        out.push('| 状态码 | 说明 | Content-Type / Schema |');
+        out.push('| :---: | :--- | :--- |');
+        for (const status of Object.keys(op.responses).sort()) {
+          const resp = op.responses[status];
+          const contents = resp.content
+            ? Object.entries(resp.content)
+              .map(([ct, m]) => `\`${ct}\` → ${formatSchemaType(m.schema)}`)
+              .join('；')
+            : '-';
+          out.push(`| \`${status}\` | ${escapeCell(resp.description ?? '-')} | ${contents} |`);
+        }
+        out.push('');
+      }
+
+      out.push('```bash');
+      out.push(buildCurlExample(serverUrl, method, apiPath, op));
+      out.push('```');
+      out.push('');
+    }
+  }
+
+  const schemaNames = Object.keys(schemas).sort();
+  if (schemaNames.length > 0) {
+    out.push('## 核心数据模型（Components / Schemas）');
+    out.push('');
+    out.push('以下 Schema 均由后端 `VictoolsJobSchemaGenerator`（JSON Schema Draft 2020-12）自动导出，与运行时控制面逐字段一致。');
+    out.push('');
+    for (const name of schemaNames) {
+      const schema = schemas[name] ?? {};
+      const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
+      out.push(`### ${name} {#schema-${name.toLowerCase()}}`);
+      out.push('');
+      const props = schema.properties ?? {};
+      const propNames = Object.keys(props).sort();
+      if (propNames.length === 0) {
+        out.push(`类型：${formatSchemaType(schema)}`);
+        out.push('');
+        continue;
+      }
+      out.push('| 字段 | 类型 | 必填 | 说明 |');
+      out.push('| :--- | :--- | :---: | :--- |');
+      for (const pn of propNames) {
+        const ps = props[pn] ?? {};
+        out.push(`| \`${pn}\` | ${formatSchemaType(ps)} | ${requiredSet.has(pn) ? '是' : '否'} | ${escapeCell(ps.description ?? '-')} |`);
+      }
+      out.push('');
+    }
+  }
+
+  return normalizeLf(out.join('\n'));
+}
+
+/**
+ * 同步或校验 OpenAPI 文档产物。
+ *
+ * @param {object} options 路径与模式
+ * @returns {{ ok: boolean, message: string }} 校验/写入结果
+ */
+export function syncOpenApi({ specPath, outMdPath, outJsonPath, checkOnly = false }) {
+  if (!existsSync(specPath)) {
+    return { ok: false, message: `[FAIL] 未找到源 OpenAPI 契约文件: ${specPath}` };
+  }
+  const rawJson = normalizeLf(readFileSync(specPath, 'utf8'));
+  const spec = JSON.parse(rawJson);
+  const renderedMd = buildApiMarkdown(spec, '/openapi/ateng-job-admin-v1.json');
+
+  if (checkOnly) {
+    if (!existsSync(outJsonPath) || !existsSync(outMdPath)) {
+      return {
+        ok: false,
+        message: '[FAIL] 缺少同步产物，请执行 pnpm --dir website run sync:openapi 生成。',
+      };
+    }
+    const currentJson = normalizeLf(readFileSync(outJsonPath, 'utf8'));
+    const currentMd = normalizeLf(readFileSync(outMdPath, 'utf8'));
+    if (currentJson !== rawJson || currentMd !== renderedMd) {
+      return {
+        ok: false,
+        message: '[FAIL] 官网 OpenAPI 文档页或 JSON 副本已漂移，请执行 pnpm --dir website run sync:openapi 更新。',
+      };
+    }
+    return { ok: true, message: '[OK] 官网 OpenAPI 3.1.0 文档页与 JSON 副本零漂移校验通过。' };
+  }
+
+  mkdirSync(dirname(outMdPath), { recursive: true });
+  mkdirSync(dirname(outJsonPath), { recursive: true });
+  writeFileSync(outMdPath, renderedMd, 'utf8');
+  writeFileSync(outJsonPath, rawJson, 'utf8');
+  return {
+    ok: true,
+    message: `[OK] 已同步 OpenAPI 文档页 (${Buffer.byteLength(renderedMd, 'utf8')} bytes) 与 JSON 副本。`,
+  };
+}
+
+function runCli() {
+  const websiteRoot = resolve(import.meta.dirname, '..');
+  const specPath = resolve(websiteRoot, '..', 'docs', 'openapi', 'ateng-job-admin-v1.json');
+  const outMdPath = resolve(websiteRoot, 'docs', 'api', 'index.md');
+  const outJsonPath = resolve(websiteRoot, 'docs', 'public', 'openapi', 'ateng-job-admin-v1.json');
+  const checkOnly = process.argv.includes('--check');
+  const res = syncOpenApi({ specPath, outMdPath, outJsonPath, checkOnly });
+  if (res.ok) {
+    console.log(res.message);
+  } else {
+    console.error(res.message);
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  runCli();
+}

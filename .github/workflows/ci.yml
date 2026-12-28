@@ -69,6 +69,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       code_changed: ${{ steps.filter.outputs.code }}
+      website_changed: ${{ steps.filter.outputs.website }}
+      workflows_changed: ${{ steps.filter.outputs.workflows }}
     steps:
       - name: 检出源码
         uses: actions/checkout@v7
@@ -79,8 +81,15 @@ jobs:
         with:
           filters: |
             code:
-              - '!(*.md|docs/**|.gitignore|.editorconfig|LICENSE)'
+              - '!(*.md|docs/**|website/**|.github/workflows/pages.yml|.gitignore|.editorconfig|LICENSE)'
               - 'docs/openapi/**'
+            website:
+              - 'website/**'
+              - 'docs/openapi/**'
+              - '.github/workflows/pages.yml'
+              - 'README.md'
+            workflows:
+              - '.github/workflows/**'
 
   # ----------------------------------------------------------------------------
   # Job 3: 工程自动化脚本与 Git 钩子语法分析与静态检查 (受控于路径探测)
@@ -126,7 +135,7 @@ jobs:
     name: 工作流规范扫描 (actionlint)
     runs-on: ubuntu-latest
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.code_changed != 'false'
+    if: needs.detect-changes.outputs.code_changed != 'false' || needs.detect-changes.outputs.workflows_changed == 'true'
     timeout-minutes: 5
     steps:
       - name: 检出源码
@@ -415,12 +424,47 @@ jobs:
           bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
 
   # ----------------------------------------------------------------------------
+  # Job 5e: 官方文档站轻量门禁 (OpenAPI 零漂移 / 规范与内链校验 / VitePress 生产构建)
+  # ----------------------------------------------------------------------------
+  website-check:
+    name: 官方文档站校验 (VitePress)
+    runs-on: ubuntu-latest
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.website_changed == 'true'
+    timeout-minutes: 10
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: website/package.json
+
+      - name: 安装 Node 22 并启用 pnpm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: 安装依赖并执行文档单测、OpenAPI 零漂移、规范校验与死链拦截构建
+        run: |
+          pnpm --dir website install --frozen-lockfile
+          pnpm --dir website run test
+          pnpm --dir website run check:openapi
+          pnpm --dir website run check:docs
+          pnpm --dir website run build
+
+  # ----------------------------------------------------------------------------
   # Job 6: 质量门禁终审盖戳 (分支保护规则唯一指定强绑门禁)
   # ----------------------------------------------------------------------------
   all-checks-passed:
     name: 质量门禁终审 (All Checks Passed)
     runs-on: ubuntu-latest
-    needs: [detect-changes, validate-pr-title, build-and-test, lint-workflows, java-build-and-test, testcontainers-chaos, frontend-and-e2e, distribution-smoke]
+    needs: [detect-changes, validate-pr-title, build-and-test, lint-workflows, java-build-and-test, testcontainers-chaos, frontend-and-e2e, distribution-smoke, website-check]
     if: always()
     timeout-minutes: 5
 
@@ -435,8 +479,9 @@ jobs:
           CHAOS_RESULT="${{ needs.testcontainers-chaos.result }}"
           FRONTEND_RESULT="${{ needs.frontend-and-e2e.result }}"
           DIST_RESULT="${{ needs.distribution-smoke.result }}"
+          WEBSITE_RESULT="${{ needs.website-check.result }}"
 
-          echo "任务状态汇总: PR标题=[$TITLE_RESULT], 变更探测=[$DETECT_RESULT], 脚本测试=[$TEST_RESULT], 工作流扫描=[$LINT_WF_RESULT], Java矩阵=[$JAVA_RESULT], 多库混沌=[$CHAOS_RESULT], 前端与E2E=[$FRONTEND_RESULT], 发行物冒烟=[$DIST_RESULT]"
+          echo "任务状态汇总: PR标题=[$TITLE_RESULT], 变更探测=[$DETECT_RESULT], 脚本测试=[$TEST_RESULT], 工作流扫描=[$LINT_WF_RESULT], Java矩阵=[$JAVA_RESULT], 多库混沌=[$CHAOS_RESULT], 前端与E2E=[$FRONTEND_RESULT], 发行物冒烟=[$DIST_RESULT], 文档站=[$WEBSITE_RESULT]"
 
           # 校验是否有任何必要任务失败或被取消
           if [ "$TITLE_RESULT" = "failure" ] || [ "$TITLE_RESULT" = "cancelled" ]; then
@@ -479,6 +524,11 @@ jobs:
             exit 1
           fi
 
+          if [ "$WEBSITE_RESULT" = "failure" ] || [ "$WEBSITE_RESULT" = "cancelled" ]; then
+            echo "::error::VitePress 官方文档站校验（单测 / OpenAPI 零漂移 / 规范与死链 / 生产构建）失败！"
+            exit 1
+          fi
+
           echo "✅ 全部必要质量门禁已全部通过！"
 
       - name: 生成门禁看板摘要报告
@@ -492,9 +542,12 @@ jobs:
             if [ "${{ github.event_name }}" = "pull_request" ]; then
               echo "| **PR 标题规范校验** | ${{ needs.validate-pr-title.result == 'success' && '✅ 通过' || '❌ 失败' }} | Conventional Commits 语义化规范 |"
             fi
-            echo "| **变更路径探测** | ${{ needs.detect-changes.result == 'success' && '✅ 通过' || '❌ 异常' }} | 区分文档短路与核心代码构建 |"
+            echo "| **变更路径探测** | ${{ needs.detect-changes.result == 'success' && '✅ 通过' || '❌ 异常' }} | 区分文档短路、官网独立校验与核心代码构建 |"
             if [ "${{ needs.detect-changes.outputs.code_changed }}" = "false" ]; then
-              echo "| **脚本与 Java 构建测试** | ⚡ 短路直通 | 仅涉及文档改动，自动跳过耗时测试并放行 |"
+              echo "| **脚本与 Java 构建测试** | ⚡ 短路直通 | 仅涉及文档/官网改动，自动跳过耗时后端测试并放行 |"
+              if [ "${{ needs.detect-changes.outputs.workflows_changed }}" = "true" ]; then
+                echo "| **工作流规范扫描** | ${{ needs.lint-workflows.result == 'success' && '✅ 通过' || '❌ 失败' }} | actionlint 工作流语法与依赖校验 |"
+              fi
             else
               echo "| **Shell 脚本自检** | ${{ needs.build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | ShellCheck 静态扫描与语法自检 |"
               echo "| **工作流规范扫描** | ${{ needs.lint-workflows.result == 'success' && '✅ 通过' || '❌ 失败' }} | actionlint 工作流语法与依赖校验 |"
@@ -502,6 +555,9 @@ jobs:
               echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB Testcontainers + 8 套 DDL 导出 + 信创剧本 dry-run |"
               echo "| **前端控制台与 E2E** | ${{ needs.frontend-and-e2e.result == 'success' && '✅ 通过' || '❌ 失败' }} | 依赖红线 + OpenAPI 零漂移 + Vitest + \`-Pbuild-ui\` 联编 + Playwright E2E |"
               echo "| **多形态发行物冒烟** | ${{ needs.distribution-smoke.result == 'success' && '✅ 通过' || '❌ 失败' }} | Fat Jar + SHA-256 + Docker 镜像 + Compose + Helm + K8s YAML + 集群脚本 dry-run |"
+            fi
+            if [ "${{ needs.detect-changes.outputs.website_changed }}" = "true" ]; then
+              echo "| **官方文档站 (VitePress)** | ${{ needs.website-check.result == 'success' && '✅ 通过' || '❌ 失败' }} | 单测 + OpenAPI 零漂移 + UTF-8/LF/零凭据/内链校验 + 生产构建 |"
             fi
             echo ""
             echo "> 💡 **分支保护规则建议**：请在 GitHub 仓库设置中将 \`质量门禁终审 (All Checks Passed)\` 设为唯一 Required Status Check。"

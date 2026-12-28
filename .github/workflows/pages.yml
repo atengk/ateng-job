@@ -1,0 +1,80 @@
+# ==============================================================================
+# 工作流：GitHub Pages 官方文档站自动构建与发布 (Pages)
+# 适用场景：基于 VitePress 的 website/ 静态文档站（启用 OIDC deploy-pages，零 gh-pages 分支）
+# 触发条件：
+#   - push: main 分支变动 website/**、docs/openapi/** 或本工作流
+#   - workflow_dispatch: 支持手工重发
+# 零静态凭据原则：复用短期 GITHUB_TOKEN + pages: write / id-token: write。
+# ==============================================================================
+
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'docs/openapi/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建 VitePress 文档站
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: website/package.json
+
+      - name: 安装 Node 22 并启用 pnpm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: 安装依赖并执行单测、OpenAPI 零漂移、规范校验与生产构建
+        run: |
+          pnpm --dir website install --frozen-lockfile
+          pnpm --dir website run test
+          pnpm --dir website run check:openapi
+          pnpm --dir website run check:docs
+          pnpm --dir website run build
+
+      - name: 配置 GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: 上传静态站点产物
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/docs/.vitepress/dist
+
+  deploy:
+    name: 发布至 GitHub Pages
+    runs-on: ubuntu-latest
+    needs: [build]
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 部署 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

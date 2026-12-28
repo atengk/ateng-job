@@ -1,0 +1,42 @@
+# 15 分钟迁移指南（总览与灰度切换清单）
+
+> **场景痛点**：存量生产系统通常运行着数十上百个 XXL-JOB、Quartz 或 Spring `@Scheduled` 任务，直接一刀切替换容易引发漏跑、双跑或无法回滚。本指南提供概念映射表、三类源框架复制即用对照及**生产不停机灰度双跑切换清单**。
+
+## 三大源框架核心对比与概念映射
+
+全部概念严格对齐 `ateng-job` 领域术语（详见 [核心概念与架构原理](../guide/concepts.md)）：
+
+| 维度 | XXL-JOB `3.5.0` | Quartz `v2.5.2` | Spring `@Scheduled`（+ ShedLock） | `ateng-job`（M1） |
+| :--- | :--- | :--- | :--- | :--- |
+| **可执行逻辑单元** | `@XxlJob` 方法 | `Job` 实现类 | `@Scheduled` 方法 | **`JobHandler`**（`@AtengJob`） |
+| **受管调度配置** | `xxl_job_info` | `JobDetail` + `Trigger` | 代码硬编码注解 | **`JobDefinition`**（DB-Wins） |
+| **单次执行实例** | `xxl_job_log` | 无内置历史（仅内存事件） | 无内置历史 | **`JobExecution`**（6 态不可变） |
+| **在线节点注册** | `xxl_job_registry` | `QRTZ_SCHEDULER_STATE` | 无 | **`WorkerNode`**（`ateng_job_worker_node`） |
+| **逻辑隔离分组** | `xxl_job_group` | `jobGroup` | 无 | **`WorkerGroup`** + **`TenantScope`** |
+| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **6 张**（8 套方言含达梦/金仓） |
+| **并发防重叠** | 阻塞策略 | `@DisallowConcurrentExecution` | 仅单 JVM / 锁表 | **`OverlappingPolicy`**（4 态） |
+| **执行日志** | 执行器本地磁盘文件 | 仅应用日志 | 仅应用日志 | **`JobLogStore`**（DB + 50k 裁剪 + SSE） |
+| **独立进程依赖** | 必需独立 Admin + 账号表 | 无 | 无 | **可选**（默认零额外进程嵌入） |
+| **许可证 / 商业墙** | GPL-3.0（强传染） | Apache-2.0 | Apache-2.0 | **Apache-2.0（零商业墙）** |
+
+## 分框架直达指南
+
+- [从 XXL-JOB 2.4 / 3.x 迁移 →](./from-xxl-job.md)（重点说明 `@XxlJob`、`XxlJobHelper`、日志与静态/动态分片边界）
+- [从 Quartz 迁移 →](./from-quartz.md)（11 张 `QRTZ_*` 表退场、`JobDataMap` 改造为强类型 `record` DTO）
+- [从 Spring `@Scheduled` 迁移 →](./from-scheduled.md)（告别多副本重复跑与外挂 ShedLock 表）
+
+## 15 分钟标准迁移节奏
+
+1. **第 1–3 分钟（引入 Starter 与建表）**：业务工程引入 `ateng-job-spring-boot-starter`，复用既有数据源（生产建议设 `auto-migrate: false` 并用 `scripts/export-ddl.sh` 审批建表）。
+2. **第 4–10 分钟（批量翻译 `JobHandler`）**：按下方对应框架的代码对照，将任务方法改写为 `@AtengJob` 并补齐强类型参数 `record`（`victools` 自动生成控制台表单 Schema）。
+3. **第 11–13 分钟（预登记为暂停态）**：将迁入任务在代码或控制台初始设为 `enabled = false`（避免与旧调度器双跑），核对 `cron` 与显式 `zoneId`（如 `Asia/Shanghai`）的未来 5 次触发预演。
+4. **第 14–15 分钟（逐批切流与验证）**：在控制台核验试运行（手动触发）日志与耗时无误后，按下方清单逐个关闭旧任务、启用新任务。
+
+## 生产不停机灰度双跑切换清单
+
+- [ ] **保持旧任务在线、新任务预注册为 `enabled: false`**：通过控制台逐一执行一次手动触发，验证入参 JSON Schema 表单、业务落库结果与 SSE 实时日志均正常。
+- [ ] **检查并发与漏跑策略**：对不允许重叠的财务/对账任务确认 `overlappingPolicy = SKIP` 或 `QUEUE`；对停机期间错过的窗口按业务幂等性显式选择 `misfirePolicy = IGNORE` 或 `FIRE_ONCE`。
+- [ ] **逐批切换（严禁同一任务双边同时开启）**：先暂停旧调度器中的单个任务（并确认无在途运行），立即在 `ateng-job` 控制台开启对应 `JobDefinition`。
+- [ ] **观察至少 2~3 个触发周期**：在运行大盘观察成功率、执行时长趋势与告警计数，确认 `WorkerNode` 心跳与数据库 CPU 负载平稳。
+- [ ] **保留一键回滚通道 7 天**：切流后 7 天内保留旧表/旧配置快照；如需回滚，只需在 `ateng-job` 控制台暂停定义并恢复旧调度器对应开关。
+- [ ] **清理旧依赖与表**：稳定运行并归档历史数据后，移除旧调度框架依赖及 `QRTZ_*` / `xxl_job_*` / `shedlock` 历史表。

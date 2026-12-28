@@ -1,0 +1,169 @@
+/**
+ * ateng-job 官方 VitePress 文档站配置：
+ * - GitHub Pages 项目子路径 /ateng-job/
+ * - 简体中文单语 + 内置 MiniSearch 本地中文全文检索
+ * - vitepress-plugin-mermaid 原生原理图渲染
+ * - ignoreDeadLinks: false 硬拦截全站内部死链
+ *
+ * @author Ateng
+ * @since 2026-12-28
+ */
+import { defineConfig } from 'vitepress';
+import { withMermaid } from 'vitepress-plugin-mermaid';
+
+const SITE_BASE = '/ateng-job/';
+
+export default withMermaid(
+  defineConfig({
+    lang: 'zh-CN',
+    title: 'ateng-job',
+    description: '嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台',
+    base: SITE_BASE,
+    cleanUrls: false,
+    ignoreDeadLinks: false,
+    lastUpdated: true,
+    appearance: true,
+
+    head: [
+      ['link', { rel: 'icon', type: 'image/svg+xml', href: `${SITE_BASE}favicon.svg` }],
+      ['meta', { name: 'theme-color', content: '#0284c7' }],
+    ],
+
+    themeConfig: {
+      logo: '/logo.svg',
+      siteTitle: 'ateng-job',
+
+      nav: [
+        { text: '快速指南', link: '/guide/quickstart', activeMatch: '^/guide/' },
+        { text: '生产部署', link: '/deploy/', activeMatch: '^/deploy/' },
+        { text: '迁移指南', link: '/migration/', activeMatch: '^/migration/' },
+        { text: 'API 契约', link: '/api/', activeMatch: '^/api/' },
+        { text: '参考手册', link: '/reference/configuration', activeMatch: '^/reference/' },
+      ],
+
+      sidebar: {
+        '/guide/': [
+          {
+            text: '开始了解',
+            items: [
+              { text: '为什么选择 ateng-job', link: '/guide/why-ateng-job' },
+              { text: '5 分钟快速上手', link: '/guide/quickstart' },
+              { text: '核心概念与架构原理', link: '/guide/concepts' },
+            ],
+          },
+          {
+            text: '核心实战',
+            items: [
+              { text: '@AtengJob 与同事务入队', link: '/guide/handlers-and-enqueue' },
+              { text: '纯 Java 零 Spring 嵌入', link: '/guide/pure-java' },
+              { text: '宿主权限与免登 iframe', link: '/guide/host-integration' },
+              { text: '8 库与信创 DBA 迁移', link: '/guide/databases-and-dba' },
+            ],
+          },
+        ],
+        '/deploy/': [
+          {
+            text: '服务端部署与集群',
+            items: [
+              { text: 'ateng-job-server 生产部署', link: '/deploy/' },
+            ],
+          },
+        ],
+        '/migration/': [
+          {
+            text: '15 分钟平滑迁移',
+            items: [
+              { text: '迁移总览与灰度清单', link: '/migration/' },
+              { text: '从 XXL-JOB 迁移', link: '/migration/from-xxl-job' },
+              { text: '从 Quartz 迁移', link: '/migration/from-quartz' },
+              { text: '从 @Scheduled 迁移', link: '/migration/from-scheduled' },
+            ],
+          },
+        ],
+        '/api/': [
+          {
+            text: '控制面契约',
+            items: [
+              { text: 'OpenAPI 3.1.0 参考', link: '/api/' },
+            ],
+          },
+        ],
+        '/reference/': [
+          {
+            text: '参考与排错',
+            items: [
+              { text: '全量配置参考', link: '/reference/configuration' },
+              { text: 'RFC 9457 错误码与 FAQ', link: '/reference/error-codes-and-faq' },
+            ],
+          },
+        ],
+      },
+
+      socialLinks: [
+        { icon: 'github', link: 'https://github.com/atengk/ateng-job' },
+      ],
+
+      editLink: {
+        pattern: 'https://github.com/atengk/ateng-job/edit/main/website/docs/:path',
+        text: '在 GitHub 上编辑此页',
+      },
+
+      lastUpdated: {
+        text: '最后更新',
+      },
+
+      docFooter: {
+        prev: '上一页',
+        next: '下一页',
+      },
+
+      outline: {
+        level: [2, 3],
+        label: '本页目录',
+      },
+
+      returnToTopLabel: '回到顶部',
+      sidebarMenuLabel: '菜单',
+      darkModeSwitchLabel: '外观主题',
+      lightModeSwitchTitle: '切换至浅色模式',
+      darkModeSwitchTitle: '切换至深色模式',
+
+      footer: {
+        message: '基于 Apache License 2.0 全开源发布，零商业 Pro 墙。',
+        copyright: 'Copyright © 2026 ateng-job Contributors',
+      },
+
+      search: {
+        provider: 'local',
+        options: {
+          locales: {
+            root: {
+              translations: {
+                button: {
+                  buttonText: '搜索文档',
+                  buttonAriaLabel: '搜索文档',
+                },
+                modal: {
+                  noResultsText: '未找到相关内容',
+                  resetButtonTitle: '清除查询条件',
+                  footer: {
+                    selectText: '选择',
+                    navigateText: '切换',
+                    closeText: '关闭',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+
+    mermaid: {
+      theme: 'default',
+    },
+    mermaidPlugin: {
+      class: 'mermaid-diagram',
+    },
+  }),
+);
