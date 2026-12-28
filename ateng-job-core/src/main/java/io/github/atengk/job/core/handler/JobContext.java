@@ -27,6 +27,7 @@ public final class JobContext {
     private final String traceParent;
     private final AtomicBoolean cancelled;
     private final BiConsumer<LogLevel, String> logConsumer;
+    private final BiConsumer<LogLevel, String> externalLogConsumer;
     private final JobLogger logger;
 
     public JobContext(String executionId,
@@ -38,6 +39,24 @@ public final class JobContext {
                       String traceParent,
                       AtomicBoolean cancelled,
                       BiConsumer<LogLevel, String> logConsumer) {
+        this(executionId, tenantId, definitionKey, workerGroup, attempt, scheduledAt, traceParent,
+                cancelled, logConsumer, logConsumer);
+    }
+
+    /**
+     * 构造带独立外部桥接日志消费者（仅写持久化 {@code JobLogStore}、不回写宿主 SLF4J）的执行上下文，
+     * 避免同时启用 SLF4J 镜像与 Logback MDC 桥接时产生重复输出或递归回环。
+     */
+    public JobContext(String executionId,
+                      String tenantId,
+                      String definitionKey,
+                      String workerGroup,
+                      int attempt,
+                      long scheduledAt,
+                      String traceParent,
+                      AtomicBoolean cancelled,
+                      BiConsumer<LogLevel, String> logConsumer,
+                      BiConsumer<LogLevel, String> externalLogConsumer) {
         this.executionId = Objects.requireNonNull(executionId, "executionId 不能为空");
         this.tenantId = Objects.requireNonNull(tenantId, "tenantId 不能为空");
         this.definitionKey = Objects.requireNonNull(definitionKey, "definitionKey 不能为空");
@@ -47,6 +66,7 @@ public final class JobContext {
         this.traceParent = traceParent;
         this.cancelled = Objects.requireNonNull(cancelled, "cancelled 不能为空");
         this.logConsumer = Objects.requireNonNull(logConsumer, "logConsumer 不能为空");
+        this.externalLogConsumer = Objects.requireNonNull(externalLogConsumer, "externalLogConsumer 不能为空");
         this.logger = new ContextJobLogger();
     }
 
@@ -123,6 +143,23 @@ public final class JobContext {
         }
         LogLevel effective = (level == null || level == LogLevel.SYSTEM) ? LogLevel.INFO : level;
         logConsumer.accept(effective, message);
+    }
+
+    /**
+     * 供宿主日志桥接器（如 Logback MDC 桥接）写入已由宿主 SLF4J 输出的业务日志。
+     *
+     * <p>仅写入持久化结构化日志通道（供控制台 SSE 实时查看），不会再次镜像回宿主 SLF4J，
+     * 防止双向桥接产生重复输出或递归回环。</p>
+     *
+     * @param level   日志级别
+     * @param message 日志消息，为 {@code null} 时忽略
+     */
+    public void appendExternalLog(LogLevel level, String message) {
+        if (message == null) {
+            return;
+        }
+        LogLevel effective = (level == null || level == LogLevel.SYSTEM) ? LogLevel.INFO : level;
+        externalLogConsumer.accept(effective, message);
     }
 
     private final class ContextJobLogger implements JobLogger {

@@ -571,6 +571,9 @@ public final class AdminControlPlaneService {
         String executionId = jobClient.enqueue(builder.build());
         JobExecution created = executionStore.findById(executionId)
                 .orElseThrow(() -> new AdminNotFoundException("新触发的执行实例未落库: " + executionId));
+        log.info("[AtengJob] 控制台手动触发任务: tenantId={}, definitionKey={}, executionId={}, operator={}, delayMs={}, bizKey={}",
+                existing.tenantId(), existing.definitionKey(), executionId, ctx.principal().userId(),
+                safeReq.delayMs(), trimToNull(safeReq.bizKey()));
         return JobExecutionResponse.from(created, executionStore.isActive(executionId));
     }
 

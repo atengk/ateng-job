@@ -57,29 +57,11 @@
 
 所有触发最终收敛为 6 态执行记录：**活跃态**（`PENDING`、`RUNNING`）与**终态**（`SUCCEEDED`、`FAILED`、`CANCELLED`、`DISCARDED`）。终态记录不可变——**人工重跑绝不会覆写历史结果，而是派生一条全新的 `JobExecution`（新 `execution_id`）**：
 
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING: 周期触发 / 手动触发 / ONE_SHOT 入队
-    [*] --> DISCARDED: SKIP 策略 / QUEUE 超上限（仅落冷表）
-
-    PENDING --> RUNNING: 节点抢占成功 & 签发 ExecutionLease
-    PENDING --> CANCELLED: 人工取消 / cancelByBizKey / CANCEL_PREVIOUS
-
-    RUNNING --> SUCCEEDED: 执行返回 ok（清零失败计数并触发恢复告警）
-    RUNNING --> PENDING: 业务异常退避重试（attempt+1）或租约过期 Failover
-    RUNNING --> FAILED: 达 maxRetries 上限 / 致命异常短路 / 硬超时强终
-    RUNNING --> CANCELLED: 协作式取消确认（context.isCancelled()）
-
-    SUCCEEDED --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
-    DISCARDED --> [*]
-
-    note right of FAILED
-      人工重跑不会原地修改旧行
-      而是派生全新 execution_id（trigger_source=MANUAL）
-    end note
-```
+<DocDiagram
+  src="/images/diagrams/execution-state-machine.svg"
+  alt="AtengJob 6 态不可变 JobExecution 状态机流程图"
+  caption="图 3：6 态不可变执行状态机——2 个活跃态驻留热表，4 个终态同事务删除热表并永久定格冷表，人工重跑派生新实例"
+/>
 
 ## M1 → M2 → M3 插件化演进路线
 

@@ -88,7 +88,7 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   if (!options.iframe) {
     if (!options.container) throw new Error('ateng-job embed-sdk 必须传入 container 或 iframe');
     iframe.style.cssText = 'width:100%;height:100%;border:0;display:block;';
-    iframe.setAttribute('title', 'ateng-job 调度控制台');
+    iframe.setAttribute('title', 'AtengJob 调度控制台');
     options.container.appendChild(iframe);
   }
   iframe.src = targetUrl.href;

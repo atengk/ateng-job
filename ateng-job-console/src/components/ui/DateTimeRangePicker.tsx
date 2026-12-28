@@ -1,8 +1,8 @@
 /**
- * 精确到秒的受控时间范围选择器（基于浏览器原生 datetime-local step=1，零第三方日期库依赖）。
+ * 精确到秒的受控时间范围选择器（零第三方日期库依赖）。
  *
- * <p>支持快捷时间窗预设（默认近 15m / 1h / 24h / 7d）、清空重置、起止顺序校验与最大跨度校验；
- * 所有控件均显式关联 label、aria-invalid 与 aria-describedby，并跟随根级 color-scheme 自动适配明暗。</p>
+ * <p>采用分段快捷时间窗胶囊（近 15m / 1h / 24h / 7d）+ 自定义现代月历与时/分/秒精密浮层
+ * （基于 @base-ui/react/popover，彻底替换原生 datetime-local 丑陋日历）；同时支持键盘直输与实时跨度校验。</p>
  *
  * @author Ateng
  * @since 2026-12-28
@@ -10,7 +10,7 @@
 import { useEffect, useId, useState } from 'react';
 import { CalendarClock, X } from 'lucide-react';
 import { cn } from './cn';
-import { parseDateTimeLocalSeconds, toDateTimeLocalSeconds } from '../../utils/format';
+import { DateTimePickerField } from './DateTimePickerField';
 
 export interface DateTimeRangeValue {
   fromMs?: number;
@@ -43,9 +43,6 @@ export interface DateTimeRangePickerProps {
   now?: () => number;
 }
 
-const INPUT_BASE_CLASS =
-  'console-field-input h-8 rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2 text-xs font-mono-tabular text-[var(--text-primary)] disabled:opacity-50';
-
 export function DateTimeRangePicker({
   value,
   onChange,
@@ -62,8 +59,6 @@ export function DateTimeRangePicker({
   const toId = `${idPrefix}-to`;
   const errorId = `${idPrefix}-error`;
 
-  const [fromText, setFromText] = useState(() => toDateTimeLocalSeconds(value.fromMs));
-  const [toText, setToText] = useState(() => toDateTimeLocalSeconds(value.toMs));
   const [error, setError] = useState<string | null>(null);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
 
@@ -72,10 +67,7 @@ export function DateTimeRangePicker({
     onValidationChange?.(msg);
   };
 
-  // 外部重置或切换筛选值时同步回显本地输入文本并清理历史报错/预设态
   useEffect(() => {
-    setFromText(toDateTimeLocalSeconds(value.fromMs));
-    setToText(toDateTimeLocalSeconds(value.toMs));
     updateError(null);
     if (value.fromMs === undefined && value.toMs === undefined) {
       setActivePresetId(null);
@@ -96,28 +88,21 @@ export function DateTimeRangePicker({
     return `${Math.ceil(spanMs / 1000)} 秒`;
   };
 
-  const validateAndCommit = (nextFromText: string, nextToText: string, badInput = false) => {
-    if (badInput) {
-      updateError('时间格式非法，请使用精确到秒的日期时间');
-      return;
-    }
-    const parsedFrom = parseDateTimeLocalSeconds(nextFromText);
-    const parsedTo = parseDateTimeLocalSeconds(nextToText);
-
-    if (Number.isNaN(parsedFrom)) {
+  const validateAndCommit = (nextFromMs: number | undefined, nextToMs: number | undefined) => {
+    if (nextFromMs !== undefined && Number.isNaN(nextFromMs)) {
       updateError('起始时间格式非法，请使用精确到秒的日期时间');
       return;
     }
-    if (Number.isNaN(parsedTo)) {
+    if (nextToMs !== undefined && Number.isNaN(nextToMs)) {
       updateError('截止时间格式非法，请使用精确到秒的日期时间');
       return;
     }
-    if (parsedFrom !== null && parsedTo !== null) {
-      if (parsedFrom > parsedTo) {
+    if (nextFromMs !== undefined && nextToMs !== undefined) {
+      if (nextFromMs > nextToMs) {
         updateError('起始时间不能晚于截止时间');
         return;
       }
-      if (maxSpanMs !== undefined && parsedTo - parsedFrom > maxSpanMs) {
+      if (maxSpanMs !== undefined && nextToMs - nextFromMs > maxSpanMs) {
         updateError(`查询时间跨度不能超过 ${formatMaxSpanLabel(maxSpanMs)}`);
         return;
       }
@@ -126,8 +111,8 @@ export function DateTimeRangePicker({
     updateError(null);
     setActivePresetId(null);
     onChange({
-      fromMs: parsedFrom ?? undefined,
-      toMs: parsedTo ?? undefined,
+      fromMs: nextFromMs,
+      toMs: nextToMs,
     });
   };
 
@@ -136,40 +121,29 @@ export function DateTimeRangePicker({
       updateError(`查询时间跨度不能超过 ${formatMaxSpanLabel(maxSpanMs)}`);
       return;
     }
-    // 向上取整至整秒，避免刚触发的执行记录（带毫秒尾数）被截止边界截掉
     const endMs = Math.ceil(now() / 1000) * 1000;
     const startMs = endMs - preset.spanMs;
-    setFromText(toDateTimeLocalSeconds(startMs));
-    setToText(toDateTimeLocalSeconds(endMs));
     updateError(null);
     setActivePresetId(preset.id);
     onChange({ fromMs: startMs, toMs: endMs });
   };
 
   const handleClear = () => {
-    setFromText('');
-    setToText('');
     updateError(null);
     setActivePresetId(null);
     onChange({ fromMs: undefined, toMs: undefined });
   };
 
-  const hasAnyValue = fromText.length > 0 || toText.length > 0;
+  const hasAnyValue = value.fromMs !== undefined || value.toMs !== undefined;
 
   return (
-    <fieldset
-      className={cn(
-        'rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2 space-y-2',
-        className,
-      )}
-    >
-      <legend className="px-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
-        <CalendarClock className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
-        <span>{label}</span>
-      </legend>
-
+    <div role="group" aria-label={label} className={cn('space-y-1.5', className)}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* 分段快捷时间窗胶囊 */}
+        <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-0.5">
+          <span className="inline-flex items-center px-1.5 text-[var(--text-muted)]" aria-hidden="true">
+            <CalendarClock className="size-3.5 text-[var(--brand)]" />
+          </span>
           {presets.map((preset) => {
             const pressed = activePresetId === preset.id;
             return (
@@ -180,10 +154,10 @@ export function DateTimeRangePicker({
                 aria-pressed={pressed}
                 onClick={() => applyPreset(preset)}
                 className={cn(
-                  'h-7 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
+                  'h-7 rounded-md px-2 text-xs font-medium transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
                   pressed
-                    ? 'border-[var(--brand)] bg-[var(--brand)]/15 text-[var(--brand)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+                    ? 'bg-[var(--surface-panel)] text-[var(--brand)] shadow-xs ring-1 ring-[var(--border-subtle)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                 )}
               >
                 {preset.label}
@@ -192,52 +166,43 @@ export function DateTimeRangePicker({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={fromId} className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-              起始
-            </label>
-            <input
-              id={fromId}
-              type="datetime-local"
-              step={1}
-              disabled={disabled}
-              value={fromText}
-              aria-invalid={error ? 'true' : 'false'}
-              aria-describedby={error ? errorId : undefined}
-              onChange={(e) => {
-                const next = e.target.value;
-                setFromText(next);
-                validateAndCommit(next, toText, e.target.validity?.badInput ?? false);
-              }}
-              className={INPUT_BASE_CLASS}
-            />
-          </div>
+        {/* 精确到秒起止时间输入 + 定制月历拨盘浮层 */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label htmlFor={fromId} className="text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+            起始
+          </label>
+          <DateTimePickerField
+            id={fromId}
+            label="起始时间"
+            epochMs={value.fromMs}
+            rangeStartMs={value.fromMs}
+            rangeEndMs={value.toMs}
+            disabled={disabled}
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+            now={now}
+            onCommit={(nextMs) => validateAndCommit(nextMs, value.toMs)}
+          />
 
-          <span className="text-xs text-[var(--text-muted)]" aria-hidden="true">
-            至
+          <span className="px-0.5 text-xs text-[var(--text-muted)]" aria-hidden="true">
+            →
           </span>
 
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={toId} className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-              截止
-            </label>
-            <input
-              id={toId}
-              type="datetime-local"
-              step={1}
-              disabled={disabled}
-              value={toText}
-              aria-invalid={error ? 'true' : 'false'}
-              aria-describedby={error ? errorId : undefined}
-              onChange={(e) => {
-                const next = e.target.value;
-                setToText(next);
-                validateAndCommit(fromText, next, e.target.validity?.badInput ?? false);
-              }}
-              className={INPUT_BASE_CLASS}
-            />
-          </div>
+          <label htmlFor={toId} className="text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+            截止
+          </label>
+          <DateTimePickerField
+            id={toId}
+            label="截止时间"
+            epochMs={value.toMs}
+            rangeStartMs={value.fromMs}
+            rangeEndMs={value.toMs}
+            disabled={disabled}
+            invalid={Boolean(error)}
+            describedBy={error ? errorId : undefined}
+            now={now}
+            onCommit={(nextMs) => validateAndCommit(value.fromMs, nextMs)}
+          />
 
           {hasAnyValue && (
             <button
@@ -245,9 +210,9 @@ export function DateTimeRangePicker({
               disabled={disabled}
               aria-label="清空时间范围"
               onClick={handleClear}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
             >
-              <X className="size-3" aria-hidden="true" />
+              <X className="size-3.5" aria-hidden="true" />
               清空
             </button>
           )}
@@ -259,6 +224,6 @@ export function DateTimeRangePicker({
           {error}
         </p>
       )}
-    </fieldset>
+    </div>
   );
 }

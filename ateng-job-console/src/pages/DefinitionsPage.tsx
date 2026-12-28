@@ -1,10 +1,11 @@
 /**
- * JobDefinition 管理与触发主页面（TanStack Table + 权限感知显隐 + 孤儿处理器告警）。
+ * JobDefinition 管理与触发主页面（无溢出精密表格 + 相对倒计时 + 孤儿告警 + 触发直达日志闭环）。
  *
  * @author Ateng
  * @since 2026-12-28
  */
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createColumnHelper,
@@ -14,20 +15,24 @@ import {
 } from '@tanstack/react-table';
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Trash2,
 } from 'lucide-react';
 import { adminApi, AdminApiError } from '../api/client';
 import { JOB_PERMISSIONS, type JobDefinitionResponse } from '../api/types';
 import { useConsole } from '../context/ConsoleContext';
-import { formatEpochMs, formatTriggerSummary } from '../utils/format';
+import { formatEpochMs, formatFutureCountdown, formatTriggerSummary } from '../utils/format';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Switch } from '../components/ui/Switch';
+import { cn } from '../components/ui/cn';
 import { DefinitionFormDrawer } from '../components/definitions/DefinitionFormDrawer';
 import { TriggerDefinitionDialog } from '../components/definitions/TriggerDefinitionDialog';
 import { DeleteDefinitionDialog } from '../components/definitions/DeleteDefinitionDialog';
@@ -37,6 +42,7 @@ const columnHelper = createColumnHelper<JobDefinitionResponse>();
 export function DefinitionsPage() {
   const { hasPermission, notify } = useConsole();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   const canWrite = hasPermission(JOB_PERMISSIONS.DEFINITION_WRITE);
   const canTrigger = hasPermission(JOB_PERMISSIONS.EXECUTION_TRIGGER);
@@ -72,10 +78,7 @@ export function DefinitionsPage() {
       enable ? adminApi.enableDefinition(key) : adminApi.disableDefinition(key),
     onSuccess: (updated) => {
       void queryClient.invalidateQueries({ queryKey: ['definitions'] });
-      notify(
-        'success',
-        `定义 ${updated.definitionKey} 已${updated.enabled ? '启用' : '停用'}`,
-      );
+      notify('success', `定义 ${updated.definitionKey} 已${updated.enabled ? '启用' : '停用'}`);
     },
     onError: (err) => {
       notify('error', err instanceof AdminApiError ? err.message : '切换启停状态失败');
@@ -91,9 +94,12 @@ export function DefinitionsPage() {
           const isOrphan = !def.handlerRegistered;
           const noOnlineWorker = Boolean(def.handlerRegistered) && (def.onlineWorkerCount ?? 0) === 0;
           return (
-            <div className="min-w-48 space-y-1">
+            <div className="min-w-0 max-w-[16.5rem] space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+                <span
+                  title={def.definitionKey}
+                  className="truncate font-mono-tabular text-[13px] font-semibold text-[var(--text-primary)]"
+                >
                   {def.definitionKey}
                 </span>
                 {isOrphan && (
@@ -109,10 +115,15 @@ export function DefinitionsPage() {
                   </Badge>
                 )}
               </div>
-              <p className="truncate text-xs text-[var(--text-secondary)]">
+              <p
+                title={`${def.displayName ?? def.definitionKey} · ${def.handlerName ?? ''}`}
+                className="truncate text-xs text-[var(--text-secondary)]"
+              >
                 {def.displayName ?? def.definitionKey}
-                <span className="mx-1.5 text-[var(--text-muted)]">·</span>
-                <span className="font-mono-tabular text-[var(--text-muted)]">{def.handlerName}</span>
+                <span className="mx-1.5 text-[var(--border-strong)]">·</span>
+                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                  {def.handlerName}
+                </span>
               </p>
             </div>
           );
@@ -132,9 +143,12 @@ export function DefinitionsPage() {
         cell: (info) => {
           const def = info.row.original;
           return (
-            <div className="space-y-0.5">
-              <Badge tone="info">{def.triggerType}</Badge>
-              <p className="font-mono-tabular text-xs text-[var(--text-secondary)] whitespace-nowrap">
+            <div className="space-y-1">
+              <Badge tone={def.triggerType === 'CRON' ? 'info' : 'neutral'}>{def.triggerType}</Badge>
+              <p
+                title={formatTriggerSummary(def)}
+                className="max-w-[12.5rem] truncate font-mono-tabular text-xs text-[var(--text-secondary)]"
+              >
                 {formatTriggerSummary(def)}
               </p>
             </div>
@@ -143,11 +157,16 @@ export function DefinitionsPage() {
       }),
       columnHelper.accessor('nextFireAt', {
         header: '下次触发',
-        cell: (info) => (
-          <span className="font-mono-tabular text-xs text-[var(--text-secondary)] whitespace-nowrap">
-            {formatEpochMs(info.getValue())}
-          </span>
-        ),
+        cell: (info) => {
+          const ts = info.getValue();
+          const countdown = formatFutureCountdown(ts);
+          return (
+            <div className="whitespace-nowrap">
+              <p className="font-mono-tabular text-xs text-[var(--text-primary)]">{formatEpochMs(ts)}</p>
+              {countdown && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{countdown}</p>}
+            </div>
+          );
+        },
       }),
       columnHelper.accessor('enabled', {
         header: '状态',
@@ -158,7 +177,7 @@ export function DefinitionsPage() {
             return <Badge tone={isEnabled ? 'ok' : 'neutral'}>{isEnabled ? '启用' : '停用'}</Badge>;
           }
           return (
-            <div className="flex items-center gap-2">
+            <div className="inline-flex items-center gap-2 whitespace-nowrap">
               <Switch
                 checked={isEnabled}
                 disabled={toggleMutation.isPending && toggleMutation.variables?.key === def.definitionKey}
@@ -169,7 +188,12 @@ export function DefinitionsPage() {
                   }
                 }}
               />
-              <span className="text-xs text-[var(--text-secondary)]">
+              <span
+                className={cn(
+                  'text-xs font-medium whitespace-nowrap',
+                  isEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--text-muted)]',
+                )}
+              >
                 {isEnabled ? '启用' : '停用'}
               </span>
             </div>
@@ -184,7 +208,7 @@ export function DefinitionsPage() {
               cell: (info) => {
                 const def = info.row.original;
                 return (
-                  <div className="flex items-center gap-1 whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1 whitespace-nowrap">
                     {canTrigger && (
                       <Button
                         type="button"
@@ -220,7 +244,7 @@ export function DefinitionsPage() {
                           onClick={() => setDeleteTarget(def)}
                         >
                           <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                          删除
+                          <span className="sr-only sm:not-sr-only">删除</span>
                         </Button>
                       </>
                     )}
@@ -253,23 +277,30 @@ export function DefinitionsPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+      {/* 顶部检索与主操作工具条 */}
+      <div className="console-card flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
         <search className="flex flex-wrap items-center gap-2">
-          <label htmlFor="filter-keyword" className="visually-hidden">
-            关键词搜索
-          </label>
-          <input
-            id="filter-keyword"
-            type="search"
-            value={keyword}
-            onChange={(e) => {
-              setKeyword(e.target.value);
-              setPage(1);
-            }}
-            placeholder="搜索定义键 / 展示名..."
-            className="h-9 w-56 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
-          />
+          <div className="relative">
+            <label htmlFor="filter-keyword" className="visually-hidden">
+              关键词搜索
+            </label>
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              id="filter-keyword"
+              type="search"
+              value={keyword}
+              onChange={(e) => {
+                setKeyword(e.target.value);
+                setPage(1);
+              }}
+              placeholder="搜索定义键 / 展示名..."
+              className="console-field-input h-8 w-52 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
 
           <label htmlFor="filter-group" className="visually-hidden">
             工作组筛选
@@ -283,7 +314,7 @@ export function DefinitionsPage() {
               setPage(1);
             }}
             placeholder="工作组"
-            className="h-9 w-32 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3 text-sm font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+            className="console-field-input h-8 w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
 
           <label htmlFor="filter-trigger" className="visually-hidden">
@@ -296,7 +327,7 @@ export function DefinitionsPage() {
               setTriggerType(e.target.value);
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+            className="console-field-input h-8 min-w-32 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
           >
             <option value="">全部触发类型</option>
             <option value="CRON">CRON</option>
@@ -316,17 +347,19 @@ export function DefinitionsPage() {
               setEnabledFilter(e.target.value as '' | 'true' | 'false');
               setPage(1);
             }}
-            className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+            className="console-field-input h-8 min-w-32 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
           >
             <option value="">全部状态</option>
             <option value="true">仅启用</option>
             <option value="false">仅停用</option>
           </select>
 
-          <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-            重置
-          </Button>
+          {(keyword || workerGroup || triggerType || enabledFilter) && (
+            <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              重置
+            </Button>
+          )}
         </search>
 
         <div className="flex items-center gap-2">
@@ -337,7 +370,10 @@ export function DefinitionsPage() {
             onClick={() => void listQuery.refetch()}
             disabled={listQuery.isFetching}
           >
-            <RefreshCw className={`size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw
+              className={cn('size-3.5', listQuery.isFetching && 'animate-spin')}
+              aria-hidden="true"
+            />
             刷新
           </Button>
           {canWrite && (
@@ -358,26 +394,28 @@ export function DefinitionsPage() {
       </div>
 
       {listQuery.isError && (
-        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+        <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
           加载任务定义失败：{listQuery.error instanceof Error ? listQuery.error.message : '未知错误'}
         </div>
       )}
 
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label="任务定义列表"
-        className="overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]"
-      >
-        <table className="w-full border-separate border-spacing-0 text-left text-sm">
-          <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-xs font-medium text-[var(--text-secondary)]">
+      {/* 精密高可读任务定义表（固定视口内部滚动 + 粘性表头） */}
+      <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="任务定义列表"
+          className="console-table-scroll min-h-0 flex-1 overflow-auto"
+        >
+          <table className="w-full border-separate border-spacing-0 text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => (
                   <th
                     key={header.id}
                     scope="col"
-                    className="border-b border-[var(--border-subtle)] px-4 py-3 whitespace-nowrap"
+                    className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap last:text-right"
                   >
                     {header.isPlaceholder
                       ? null
@@ -390,40 +428,48 @@ export function DefinitionsPage() {
           <tbody>
             {listQuery.isLoading ? (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-12 text-center text-sm text-[var(--text-muted)]">
+                <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
                   正在加载任务定义...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-12 text-center text-sm text-[var(--text-muted)]">
+                <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
                   暂无匹配的任务定义
                 </td>
               </tr>
             ) : (
-              table.getRowModel().rows.map((row) => (
-                <tr
-                  key={row.id}
-                  className="transition-colors hover:bg-[var(--surface-hover)]/45"
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <td
-                      key={cell.id}
-                      className="border-b border-[var(--border-subtle)] px-4 py-3 align-middle"
-                    >
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
-                  ))}
-                </tr>
-              ))
+              table.getRowModel().rows.map((row) => {
+                const isOrphan = !row.original.handlerRegistered;
+                return (
+                  <tr
+                    key={row.id}
+                    className={cn(
+                      'transition-colors hover:bg-[var(--surface-hover)]/45',
+                      isOrphan && 'bg-rose-500/[0.03]',
+                    )}
+                  >
+                    {row.getVisibleCells().map((cell) => (
+                      <td
+                        key={cell.id}
+                        className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle last:text-right"
+                      >
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })
             )}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+      {/* 分页脚（固定底栏，不随列表滚动丢失） */}
+      <div className="flex shrink-0 items-center justify-between text-xs text-[var(--text-muted)]">
         <span className="font-mono-tabular">
-          共 {total} 条 · 第 {page} / {totalPages} 页
+          共 <strong className="font-semibold text-[var(--text-primary)]">{total}</strong> 条 · 第 {page} / {totalPages} 页
         </span>
         <div className="flex items-center gap-2">
           <Button
@@ -433,6 +479,7 @@ export function DefinitionsPage() {
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
+            <ChevronLeft className="size-3.5" aria-hidden="true" />
             上一页
           </Button>
           <Button
@@ -443,6 +490,7 @@ export function DefinitionsPage() {
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
           >
             下一页
+            <ChevronRight className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -465,6 +513,9 @@ export function DefinitionsPage() {
         onTriggered={(exec) => {
           void queryClient.invalidateQueries({ queryKey: ['executions'] });
           notify('success', `已触发执行实例 ${exec.id}`);
+        }}
+        onInspectLogs={(execId) => {
+          navigate(`/executions?executionId=${encodeURIComponent(execId)}&tab=logs`);
         }}
       />
 

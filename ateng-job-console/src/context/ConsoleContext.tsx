@@ -59,21 +59,25 @@ function readInitialThemePreference(embedMode: boolean): ThemePreference {
     }
     if (!embedMode) {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'dark' || saved === 'light' || saved === 'system') {
+      if (saved === 'dark' || saved === 'light') {
         return saved;
       }
     }
   } catch {
     // 忽略受限环境下的 localStorage 读取异常
   }
-  return 'dark';
+  return 'system';
+}
+
+function readSystemTheme(): 'dark' | 'light' {
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 function resolveEffectiveTheme(pref: ThemePreference): 'dark' | 'light' {
   if (pref === 'dark' || pref === 'light') {
     return pref;
   }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return readSystemTheme();
 }
 
 function applyThemeToDocument(pref: ThemePreference): void {
@@ -100,6 +104,7 @@ export interface ConsoleContextValue {
   switchTenant: (tenantId: string) => void;
   themePreference: ThemePreference;
   effectiveTheme: 'dark' | 'light';
+  systemTheme: 'dark' | 'light';
   setThemePreference: (pref: ThemePreference) => void;
   notify: (tone: ToastMessage['tone'], text: string) => void;
   embedMode: boolean;
@@ -121,6 +126,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [themePreference, setThemePrefState] = useState<ThemePreference>(() =>
     readInitialThemePreference(embedMode),
   );
+  const [systemTheme, setSystemTheme] = useState<'dark' | 'light'>(readSystemTheme);
   const [effectiveTheme, setEffectiveTheme] = useState<'dark' | 'light'>(() =>
     resolveEffectiveTheme(readInitialThemePreference(embedMode)),
   );
@@ -420,17 +426,38 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     applyThemeToDocument(themePreference);
     setEffectiveTheme(resolveEffectiveTheme(themePreference));
-    if (themePreference !== 'system' || !window.matchMedia) {
+    if (!window.matchMedia) {
       return;
     }
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
-      applyThemeToDocument('system');
-      setEffectiveTheme(mq.matches ? 'dark' : 'light');
+      const nextSys = mq.matches ? 'dark' : 'light';
+      setSystemTheme(nextSys);
+      if (themePreference === 'system') {
+        applyThemeToDocument('system');
+        setEffectiveTheme(nextSys);
+      }
     };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, [themePreference]);
+
+  // 独立访问态下监听其他标签页的主题覆盖变更，保持实时同步
+  useEffect(() => {
+    if (embedMode) {
+      return;
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) {
+        return;
+      }
+      const next: ThemePreference =
+        event.newValue === 'light' || event.newValue === 'dark' ? event.newValue : 'system';
+      setThemePrefState(next);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [embedMode]);
 
   const setThemePreference = useCallback(
     (pref: ThemePreference) => {
@@ -512,6 +539,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     switchTenant,
     themePreference,
     effectiveTheme,
+    systemTheme,
     setThemePreference,
     notify,
     embedMode,

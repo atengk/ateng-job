@@ -416,6 +416,7 @@ class LogPipelineAndWakeupIntegrationTest {
                 .pollMinBackoff(Duration.ofMillis(20))
                 .pollMaxBackoff(Duration.ofMillis(60))
                 .logBatchSize(500)
+                .mirrorLogToSlf4j(false)
                 .build();
 
         try (JobEngine engine = JobEngine.builder()

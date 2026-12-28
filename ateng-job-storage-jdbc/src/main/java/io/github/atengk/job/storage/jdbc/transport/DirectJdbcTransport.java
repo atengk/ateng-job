@@ -9,6 +9,7 @@ import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ConnectionProvider;
@@ -77,7 +78,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             """;
 
     private static final String LOAD_CLAIM_DETAILS_SQL = """
-            SELECT e.params_snapshot, e.max_retries, e.failover_attempts, e.trace_parent,
+            SELECT e.params_snapshot, e.max_retries, e.failover_attempts, e.trace_parent, e.trigger_source,
                    d.timeout_ms, d.retry_backoff_ms
             FROM ateng_job_execution e
             LEFT JOIN ateng_job_definition d ON d.id = e.definition_id
@@ -506,7 +507,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         rs.getInt("failover_attempts"),
                         rs.getString("trace_parent"),
                         candidate.scheduledAt(),
-                        nowMs
+                        nowMs,
+                        parseTriggerSource(rs.getString("trigger_source"))
                 );
             }
         }
@@ -626,7 +628,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                 rs.getInt("failover_attempts"),
                                 rs.getString("trace_parent"),
                                 candidate.scheduledAt(),
-                                nowMs
+                                nowMs,
+                                parseTriggerSource(rs.getString("trigger_source"))
                         );
                     }
                 }
@@ -930,6 +933,17 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             ps.setLong(8, heartbeat.lastHeartbeatAt());
             ps.setString(9, heartbeat.nodeId());
             return ps.executeUpdate();
+        }
+    }
+
+    private static TriggerSource parseTriggerSource(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return TriggerSource.valueOf(raw.trim());
+        } catch (IllegalArgumentException ignored) {
+            return null;
         }
     }
 

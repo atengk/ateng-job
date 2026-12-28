@@ -81,16 +81,18 @@ final class ExecutionLogBuffer {
      *
      * @param level   日志级别（{@link LogLevel#SYSTEM} 为保留级别，业务传入时自动规范化为 {@link LogLevel#INFO}）
      * @param message 日志正文
+     * @return 当本条业务日志未触达软上限且已被接纳时返回 {@code true}，超限截断或为空时返回 {@code false}
      */
-    void append(LogLevel level, String message) {
+    boolean append(LogLevel level, String message) {
         if (message == null || truncatedFlag.get()) {
-            return;
+            return false;
         }
+        boolean accepted = false;
         boolean shouldFlush = false;
         bufferLock.lock();
         try {
             if (truncatedFlag.get()) {
-                return;
+                return false;
             }
             if (acceptedBusinessLines >= maxLines) {
                 truncatedFlag.set(true);
@@ -106,6 +108,7 @@ final class ExecutionLogBuffer {
                 ));
                 shouldFlush = true;
             } else {
+                accepted = true;
                 acceptedBusinessLines++;
                 long seq = ++nextSeq;
                 // 双重防线：业务侧不允许伪造 SYSTEM 保留级别
@@ -129,6 +132,7 @@ final class ExecutionLogBuffer {
         if (shouldFlush) {
             tryFlush();
         }
+        return accepted;
     }
 
     /**

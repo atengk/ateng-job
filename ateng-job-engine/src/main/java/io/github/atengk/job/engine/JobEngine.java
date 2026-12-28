@@ -22,6 +22,7 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.LeaseSweepResult;
+import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.RetentionCleanupResult;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -80,6 +81,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class JobEngine implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(JobEngine.class);
+    private static final String EXECUTION_LOGGER_PREFIX = "io.github.atengk.job.engine.execution.";
     private static final long TIMEOUT_WATCHDOG_TICK_MS = 100L;
 
     private final Clock clock;
@@ -1080,6 +1082,10 @@ public final class JobEngine implements AutoCloseable {
 
     private void executeClaimed(InFlightExecution inFlight) {
         ClaimedExecution execution = inFlight.execution;
+        boolean mirrorEnabled = config.mirrorLogToSlf4j();
+        Logger executionLogger = mirrorEnabled
+                ? LoggerFactory.getLogger(EXECUTION_LOGGER_PREFIX + sanitizeLoggerSegment(execution.definitionKey()))
+                : null;
         JobContext context = new JobContext(
                 execution.id(),
                 execution.tenantId(),
@@ -1089,7 +1095,13 @@ public final class JobEngine implements AutoCloseable {
                 execution.scheduledAt(),
                 execution.traceParent(),
                 inFlight.cancelled,
-                inFlight.logBuffer::append
+                (level, message) -> {
+                    boolean accepted = inFlight.logBuffer.append(level, message);
+                    if (accepted && executionLogger != null) {
+                        mirrorExecutionLog(executionLogger, execution, level, message);
+                    }
+                },
+                (level, message) -> inFlight.logBuffer.append(level, message)
         );
 
         // 若在执行器排队期间已被看门狗超时强杀或判定失权，直接跳过 Handler 调用并释放槽位
@@ -1101,6 +1113,7 @@ public final class JobEngine implements AutoCloseable {
         }
 
         inFlight.bindWorkerThread(Thread.currentThread());
+        logExecutionStarted(execution);
 
         JobResult result;
         boolean retryable = false;
@@ -1179,6 +1192,9 @@ public final class JobEngine implements AutoCloseable {
                         result.errorStack()
                 ));
                 if (rescheduled) {
+                    log.warn("[AtengJob] 任务执行失败，准备退避重试: definitionKey={}, executionId={}, attempt={}, retryDelayMs={}, errorCode={}, error={}",
+                            execution.definitionKey(), execution.id(), execution.attempt(), delayMs,
+                            result.errorCode(), result.errorMessage());
                     notifyRetriedQuietly(execution);
                     wakeupNotifier.notifyDue(execution.workerGroup());
                 } else if (!inFlight.leaseLost.get()) {
@@ -1207,6 +1223,7 @@ public final class JobEngine implements AutoCloseable {
                 null
         ));
         if (result.settled()) {
+            logExecutionSucceeded(execution, finishedAt, summary);
             emitEvent(new ExecutionEvent(
                     ExecutionEventType.EXECUTION_SUCCEEDED,
                     execution.id(),
@@ -1245,6 +1262,9 @@ public final class JobEngine implements AutoCloseable {
                 errorStack
         ));
         if (result.settled()) {
+            long durationMs = Math.max(0L, finishedAt - execution.startedAt());
+            log.error("[AtengJob] 任务执行失败进入终态: definitionKey={}, executionId={}, attempt={}, durationMs={}, errorCode={}, error={}",
+                    execution.definitionKey(), execution.id(), execution.attempt(), durationMs, errorCode, errorMessage);
             emitEvent(new ExecutionEvent(
                     ExecutionEventType.EXECUTION_FAILED,
                     execution.id(),
@@ -1282,6 +1302,9 @@ public final class JobEngine implements AutoCloseable {
                 null
         ));
         if (result.settled()) {
+            long durationMs = Math.max(0L, finishedAt - execution.startedAt());
+            log.warn("[AtengJob] 任务执行已取消: definitionKey={}, executionId={}, attempt={}, durationMs={}, reason={}",
+                    execution.definitionKey(), execution.id(), execution.attempt(), durationMs, errorMessage);
             emitEvent(new ExecutionEvent(
                     ExecutionEventType.EXECUTION_CANCELLED,
                     execution.id(),
@@ -1308,6 +1331,58 @@ public final class JobEngine implements AutoCloseable {
             concurrencySlots.release();
             signalWakeup();
         }
+    }
+
+    private void logExecutionStarted(ClaimedExecution execution) {
+        if (isExplicitTrigger(execution.triggerSource())) {
+            log.info("[AtengJob] 开始执行任务: definitionKey={}, executionId={}, source={}, attempt={}, nodeId={}",
+                    execution.definitionKey(), execution.id(), execution.triggerSource(),
+                    execution.attempt(), config.nodeId());
+        } else if (log.isDebugEnabled()) {
+            log.debug("[AtengJob] 开始执行周期任务: definitionKey={}, executionId={}, source={}, attempt={}, nodeId={}",
+                    execution.definitionKey(), execution.id(), execution.triggerSource(),
+                    execution.attempt(), config.nodeId());
+        }
+    }
+
+    private void logExecutionSucceeded(ClaimedExecution execution, long finishedAt, String summary) {
+        long durationMs = Math.max(0L, finishedAt - execution.startedAt());
+        if (isExplicitTrigger(execution.triggerSource())) {
+            log.info("[AtengJob] 任务执行成功: definitionKey={}, executionId={}, source={}, attempt={}, durationMs={}, summary={}",
+                    execution.definitionKey(), execution.id(), execution.triggerSource(),
+                    execution.attempt(), durationMs, summary);
+        } else if (log.isDebugEnabled()) {
+            log.debug("[AtengJob] 周期任务执行成功: definitionKey={}, executionId={}, source={}, attempt={}, durationMs={}, summary={}",
+                    execution.definitionKey(), execution.id(), execution.triggerSource(),
+                    execution.attempt(), durationMs, summary);
+        }
+    }
+
+    private static boolean isExplicitTrigger(TriggerSource source) {
+        return source == TriggerSource.MANUAL || source == TriggerSource.RERUN || source == TriggerSource.ONE_SHOT;
+    }
+
+    private static void mirrorExecutionLog(Logger executionLogger,
+                                           ClaimedExecution execution,
+                                           LogLevel level,
+                                           String message) {
+        if (level == LogLevel.ERROR) {
+            executionLogger.error("[AtengJob][{}][exec={}][attempt={}] {}",
+                    execution.definitionKey(), execution.id(), execution.attempt(), message);
+        } else if (level == LogLevel.WARN) {
+            executionLogger.warn("[AtengJob][{}][exec={}][attempt={}] {}",
+                    execution.definitionKey(), execution.id(), execution.attempt(), message);
+        } else {
+            executionLogger.info("[AtengJob][{}][exec={}][attempt={}] {}",
+                    execution.definitionKey(), execution.id(), execution.attempt(), message);
+        }
+    }
+
+    private static String sanitizeLoggerSegment(String definitionKey) {
+        if (definitionKey == null || definitionKey.isBlank()) {
+            return "unknown";
+        }
+        return definitionKey.trim().replaceAll("\\s+", "_");
     }
 
     private boolean isFatalException(Throwable error) {

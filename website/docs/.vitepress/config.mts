@@ -25,6 +25,7 @@ export default withMermaid(
     appearance: true,
 
     head: [
+      ['meta', { name: 'color-scheme', content: 'light dark' }],
       ['link', { rel: 'icon', type: 'image/svg+xml', href: `${SITE_BASE}favicon.svg` }],
       ['meta', { name: 'theme-color', content: '#0284c7' }],
     ],
@@ -159,9 +160,8 @@ export default withMermaid(
       },
     },
 
-    mermaid: {
-      theme: 'default',
-    },
+    // Mermaid 亮/暗双主题色板统一由 theme/MermaidCanvas.vue 交互式矢量画板管理
+    mermaid: {},
     mermaidPlugin: {
       class: 'mermaid-diagram',
     },

@@ -32,37 +32,37 @@ export function Dialog({
   return (
     <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="console-dialog-backdrop fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]" />
+        <BaseDialog.Backdrop className="console-dialog-backdrop fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-[3px]" />
         <BaseDialog.Popup
           className={cn(
-            'console-dialog-surface fixed z-50 flex flex-col border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)] shadow-2xl focus:outline-none',
+            'console-dialog-surface fixed z-50 flex flex-col border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-primary)] focus:outline-none',
             variant === 'drawer'
               ? cn('inset-y-0 right-0 w-full border-l', resolvedMaxWidth)
               : cn(
-                  'left-1/2 top-1/2 max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border',
+                  'left-1/2 top-1/2 max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border',
                   resolvedMaxWidth,
                 ),
           )}
         >
-          <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-5 py-4">
+          <div className="flex items-start justify-between gap-4 border-b border-[var(--border-subtle)] px-6 py-4">
             <div className="min-w-0">
-              <BaseDialog.Title className="text-base font-semibold leading-6 text-[var(--text-primary)]">
+              <BaseDialog.Title className="text-[15px] font-semibold leading-6 tracking-tight text-[var(--text-primary)]">
                 {title}
               </BaseDialog.Title>
               {description && (
-                <BaseDialog.Description className="mt-1 text-xs text-[var(--text-secondary)]">
+                <BaseDialog.Description className="mt-0.5 text-xs font-mono-tabular text-[var(--text-muted)]">
                   {description}
                 </BaseDialog.Description>
               )}
             </div>
             <BaseDialog.Close
               aria-label="关闭弹窗"
-              className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+              className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
             >
               <X className="size-4" aria-hidden="true" />
             </BaseDialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

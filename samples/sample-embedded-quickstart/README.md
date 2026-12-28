@@ -14,7 +14,7 @@
 
 示例启动后自动：
 1. 幂等初始化 6 张 `ateng_job_*` 表；
-2. 按 DB-Wins 发现并建档 `quickstart-heartbeat`（每 2 秒触发）与 `quickstart-order-timeout`（接收 `OrderTimeoutParam` 强类型 `record` DTO）；
+2. 按 DB-Wins 发现并建档 `quickstart-heartbeat`（默认每 30 秒触发，避免终端刷屏）与 `quickstart-order-timeout`（接收 `OrderTimeoutParam` 强类型 `record` DTO）；
 3. 为 `OrderTimeoutParam` 自动生成 Draft 2020-12 JSON Schema。
 
 ## 验证接口与预期响应

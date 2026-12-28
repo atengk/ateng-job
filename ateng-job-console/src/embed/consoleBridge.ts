@@ -79,6 +79,7 @@ export function applyPrimaryColorToDocument(raw: string | undefined | null): voi
   const root = document.documentElement;
   root.style.setProperty('--brand', safe);
   root.style.setProperty('--brand-hover', `color-mix(in srgb, ${safe} 86%, black)`);
+  root.style.setProperty('--brand-soft', `color-mix(in srgb, ${safe} 13%, transparent)`);
   root.style.setProperty('--brand-foreground', computeBrandForeground(safe));
 }
 

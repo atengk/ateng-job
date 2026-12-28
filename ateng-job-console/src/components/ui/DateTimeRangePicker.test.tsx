@@ -113,4 +113,27 @@ describe('DateTimeRangePicker', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('不能超过 2 天');
     expect(onChange).toHaveBeenCalledTimes(prevCalls);
   });
+
+  it('支持通过定制日历与时分秒浮层面板选择日期与时间', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <ControlledWrapper
+        initial={{
+          fromMs: new Date(2026, 11, 27, 10, 0, 0).getTime(),
+          toMs: new Date(2026, 11, 28, 12, 0, 0).getTime(),
+        }}
+        onChangeSpy={onChange}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: '打开起始时间日历面板' }));
+    await user.click(screen.getByRole('button', { name: '2026年12月28日' }));
+    await user.click(screen.getByRole('button', { name: '确定' }));
+
+    expect(onChange).toHaveBeenLastCalledWith({
+      fromMs: new Date(2026, 11, 28, 10, 0, 0).getTime(),
+      toMs: new Date(2026, 11, 28, 12, 0, 0).getTime(),
+    });
+  });
 });

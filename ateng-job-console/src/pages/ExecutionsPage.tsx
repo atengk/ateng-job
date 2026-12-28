@@ -1,10 +1,12 @@
 /**
- * JobExecution 多维检索与排障列表页（支持精确到秒时间窗与右侧详情/实时日志抽屉）。
+ * JobExecution 多维检索与排障列表页（支持深链 ?executionId=&tab=logs 自动展开实时日志抽屉、
+ * 紧凑折叠 ID 一键复制与无障碍完整 ID 匹配）。
  *
  * @author Ateng
  * @since 2026-12-28
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   createColumnHelper,
@@ -12,16 +14,26 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import { ChevronLeft, ChevronRight, Eye, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Eye,
+  RefreshCw,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
 import { adminApi, type ExecutionListParams } from '../api/client';
 import type {
   JobExecutionResponse,
   JobExecutionStatus,
   TriggerSource,
 } from '../api/types';
-import { formatEpochMs, formatExecutionDuration } from '../utils/format';
+import { formatEpochMs, formatExecutionDuration, formatShortId } from '../utils/format';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { cn } from '../components/ui/cn';
 import {
   DateTimeRangePicker,
   type DateTimeRangeValue,
@@ -50,6 +62,7 @@ const SOURCE_OPTIONS: TriggerSource[] = [
 ];
 
 export function ExecutionsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [draftDefKey, setDraftDefKey] = useState('');
   const [draftBizKey, setDraftBizKey] = useState('');
   const [draftWorkerGroup, setDraftWorkerGroup] = useState('');
@@ -59,30 +72,86 @@ export function ExecutionsPage() {
 
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [applied, setApplied] = useState<ExecutionListParams>({ page: 1, size: 20 });
-  const [selectedExecId, setSelectedExecId] = useState<string | null>(null);
+  const [selectedExecId, setSelectedExecId] = useState<string | null>(() =>
+    searchParams.get('executionId'),
+  );
+  const [drawerInitialTab, setDrawerInitialTab] = useState<'context' | 'logs'>(() =>
+    searchParams.get('tab') === 'logs' ? 'logs' : 'context',
+  );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // 响应外部跳转带入的 ?executionId=...&tab=logs（例如触发弹窗点击「查看实时日志」）
+  useEffect(() => {
+    const queryExecId = searchParams.get('executionId');
+    if (queryExecId) {
+      setSelectedExecId(queryExecId);
+      setDrawerInitialTab(searchParams.get('tab') === 'logs' ? 'logs' : 'context');
+    }
+  }, [searchParams]);
 
   const execQuery = useQuery({
     queryKey: ['executions', applied],
     queryFn: () => adminApi.listExecutions(applied),
   });
 
+  const handleCopyId = async (event: React.MouseEvent, id: string) => {
+    event.stopPropagation();
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1400);
+    } catch {
+      // 忽略无剪贴板权限环境
+    }
+  };
+
   const columns = useMemo(
     () => [
       columnHelper.accessor('id', {
         header: '执行 ID',
-        cell: (info) => (
-          <span className="font-mono-tabular text-xs text-[var(--text-primary)]">
-            {info.getValue()}
-          </span>
-        ),
+        cell: (info) => {
+          const fullId = info.getValue() ?? '';
+          const isCopied = copiedId === fullId && fullId.length > 0;
+          return (
+            <div className="relative inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                title={fullId}
+                className="font-mono-tabular text-xs font-medium text-[var(--text-primary)]"
+              >
+                {formatShortId(fullId)}
+              </span>
+              {/* 保留完整 ID 供读屏与端到端检索精准定位，同时保持桌面列宽清爽 */}
+              <span className="visually-hidden">{fullId}</span>
+              {fullId && (
+                <button
+                  type="button"
+                  aria-label={`复制执行 ID ${fullId}`}
+                  title="复制完整执行 ID"
+                  onClick={(e) => void handleCopyId(e, fullId)}
+                  className="rounded p-1 text-[var(--text-muted)] opacity-60 transition-all hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] hover:opacity-100 cursor-pointer"
+                >
+                  {isCopied ? (
+                    <Check className="size-3 text-emerald-500" aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        },
       }),
       columnHelper.accessor('definitionKey', {
-        header: '定义键 / 工作组',
+        header: '任务定义 / 工作组',
         cell: (info) => {
           const row = info.row.original;
           return (
-            <div className="min-w-0">
-              <p className="font-mono-tabular text-xs font-medium text-[var(--text-primary)]">
+            <div className="min-w-0 max-w-[13rem]">
+              <p
+                title={row.definitionKey}
+                className="truncate font-mono-tabular text-xs font-semibold text-[var(--text-primary)]"
+              >
                 {row.definitionKey}
               </p>
               <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
@@ -98,11 +167,21 @@ export function ExecutionsPage() {
           const status = info.getValue();
           if (!status) return '—';
           const meta = EXECUTION_STATUS_META[status];
+          const dotClass =
+            status === 'SUCCEEDED'
+              ? 'bg-emerald-500'
+              : status === 'FAILED'
+                ? 'bg-rose-500'
+                : status === 'RUNNING'
+                  ? 'bg-sky-500 animate-pulse'
+                  : status === 'PENDING'
+                    ? 'bg-sky-400'
+                    : status === 'CANCELLED'
+                      ? 'bg-amber-500'
+                      : 'bg-slate-400';
           return (
             <Badge tone={meta.tone}>
-              {status === 'RUNNING' && (
-                <span className="size-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
-              )}
+              <span className={cn('size-1.5 rounded-full', dotClass)} aria-hidden="true" />
               {status}
             </Badge>
           );
@@ -110,24 +189,42 @@ export function ExecutionsPage() {
       }),
       columnHelper.accessor('bizKey', {
         header: 'bizKey',
-        cell: (info) => (
-          <span className="font-mono-tabular text-xs text-[var(--text-secondary)]">
-            {info.getValue() || '—'}
-          </span>
-        ),
+        cell: (info) => {
+          const val = info.getValue();
+          return val ? (
+            <span
+              title={val}
+              className="inline-block max-w-36 truncate rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono-tabular text-[11px] text-[var(--text-primary)]"
+            >
+              {val}
+            </span>
+          ) : (
+            <span className="text-xs text-[var(--text-muted)]">—</span>
+          );
+        },
       }),
       columnHelper.accessor('attempt', {
-        header: 'Attempt',
-        cell: (info) => (
-          <span className="font-mono-tabular text-xs text-[var(--text-secondary)]">
-            #{info.getValue() ?? 1}
-          </span>
-        ),
+        header: '尝试',
+        cell: (info) => {
+          const att = info.getValue() ?? 1;
+          return (
+            <span
+              className={cn(
+                'font-mono-tabular text-xs',
+                att > 1 ? 'font-semibold text-amber-600 dark:text-amber-400' : 'text-[var(--text-secondary)]',
+              )}
+            >
+              #{att}
+            </span>
+          );
+        },
       }),
       columnHelper.accessor('triggerSource', {
         header: '来源',
         cell: (info) => (
-          <span className="text-xs text-[var(--text-secondary)]">{info.getValue() ?? '—'}</span>
+          <Badge tone={info.getValue() === 'MANUAL' || info.getValue() === 'RERUN' ? 'info' : 'neutral'}>
+            {info.getValue() ?? '—'}
+          </Badge>
         ),
       }),
       columnHelper.accessor('scheduledAt', {
@@ -144,7 +241,7 @@ export function ExecutionsPage() {
         cell: (info) => {
           const row = info.row.original;
           return (
-            <span className="whitespace-nowrap font-mono-tabular text-xs text-[var(--text-secondary)]">
+            <span className="whitespace-nowrap font-mono-tabular text-xs font-medium text-[var(--text-primary)]">
               {formatExecutionDuration(row.startedAt, row.finishedAt)}
             </span>
           );
@@ -163,7 +260,10 @@ export function ExecutionsPage() {
               aria-label={`查看执行 ${row.id} 详情`}
               onClick={(e) => {
                 e.stopPropagation();
-                if (row.id) setSelectedExecId(row.id);
+                if (row.id) {
+                  setDrawerInitialTab('context');
+                  setSelectedExecId(row.id);
+                }
               }}
             >
               <Eye className="size-3.5" aria-hidden="true" />
@@ -173,7 +273,7 @@ export function ExecutionsPage() {
         },
       }),
     ],
-    [],
+    [copiedId],
   );
 
   const items = execQuery.data?.items ?? [];
@@ -217,32 +317,23 @@ export function ExecutionsPage() {
     setApplied({ page: 1, size });
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-[var(--text-secondary)]">
-          点击任意执行行展开右侧上下文详情抽屉、Attempt 分段轨迹与 50,000 行原生 SSE 实时日志。
-        </p>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          onClick={() => void execQuery.refetch()}
-          disabled={execQuery.isFetching}
-        >
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-          刷新
-        </Button>
-      </div>
+  const handleCloseDrawer = () => {
+    setSelectedExecId(null);
+    if (searchParams.has('executionId') || searchParams.has('tab')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('executionId');
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
-      {/* 多维筛选表单 */}
-      <form
-        onSubmit={handleSearch}
-        className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4"
-      >
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+      {/* 多维筛选面板 */}
+      <form onSubmit={handleSearch} className="console-card shrink-0 space-y-3 rounded-2xl p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1">
-            <label htmlFor="exec-filter-def" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label htmlFor="exec-filter-def" className="block text-[11px] font-medium text-[var(--text-muted)]">
               定义键 (definitionKey)
             </label>
             <input
@@ -251,12 +342,12 @@ export function ExecutionsPage() {
               value={draftDefKey}
               onChange={(e) => setDraftDefKey(e.target.value)}
               placeholder="order-dispatch"
-              className="console-field-input h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+              className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="exec-filter-bizkey" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label htmlFor="exec-filter-bizkey" className="block text-[11px] font-medium text-[var(--text-muted)]">
               业务幂等键 (bizKey)
             </label>
             <input
@@ -265,12 +356,12 @@ export function ExecutionsPage() {
               value={draftBizKey}
               onChange={(e) => setDraftBizKey(e.target.value)}
               placeholder="ORD-202601"
-              className="console-field-input h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+              className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="exec-filter-group" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label htmlFor="exec-filter-group" className="block text-[11px] font-medium text-[var(--text-muted)]">
               工作组 (WorkerGroup)
             </label>
             <input
@@ -279,19 +370,19 @@ export function ExecutionsPage() {
               value={draftWorkerGroup}
               onChange={(e) => setDraftWorkerGroup(e.target.value)}
               placeholder="default"
-              className="console-field-input h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+              className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
             />
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="exec-filter-status" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label htmlFor="exec-filter-status" className="block text-[11px] font-medium text-[var(--text-muted)]">
               执行状态
             </label>
             <select
               id="exec-filter-status"
               value={draftStatus}
               onChange={(e) => setDraftStatus(e.target.value as JobExecutionStatus | '')}
-              className="console-field-input h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2 text-xs text-[var(--text-primary)]"
+              className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
             >
               <option value="">全部状态</option>
               {STATUS_OPTIONS.map((st) => (
@@ -303,14 +394,14 @@ export function ExecutionsPage() {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="exec-filter-source" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label htmlFor="exec-filter-source" className="block text-[11px] font-medium text-[var(--text-muted)]">
               触发来源
             </label>
             <select
               id="exec-filter-source"
               value={draftSource}
               onChange={(e) => setDraftSource(e.target.value as TriggerSource | '')}
-              className="console-field-input h-8 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2 text-xs text-[var(--text-primary)]"
+              className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
             >
               <option value="">全部来源</option>
               {SOURCE_OPTIONS.map((src) => (
@@ -322,7 +413,7 @@ export function ExecutionsPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
           <DateTimeRangePicker
             value={draftRange}
             onChange={(next) => setDraftRange(next)}
@@ -330,6 +421,16 @@ export function ExecutionsPage() {
             className="flex-1"
           />
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void execQuery.refetch()}
+              disabled={execQuery.isFetching}
+            >
+              <RefreshCw className={cn('size-3.5', execQuery.isFetching && 'animate-spin')} aria-hidden="true" />
+              刷新
+            </Button>
             <Button type="button" size="sm" variant="secondary" onClick={handleReset}>
               <RotateCcw className="size-3.5" aria-hidden="true" />
               重置
@@ -345,27 +446,29 @@ export function ExecutionsPage() {
       {execQuery.isError && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+          className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300"
         >
           加载执行历史失败：{execQuery.error instanceof Error ? execQuery.error.message : '未知错误'}
         </div>
       )}
 
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label="执行历史列表"
-        className="overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]"
-      >
-        <table className="w-full border-separate border-spacing-0 text-left text-sm">
-          <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-xs font-medium text-[var(--text-secondary)]">
+      {/* 精密执行历史表格（固定视口内部滚动 + 粘性表头） */}
+      <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="执行历史列表"
+          className="console-table-scroll min-h-0 flex-1 overflow-auto"
+        >
+          <table className="w-full border-separate border-spacing-0 text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
                 {hg.headers.map((header) => (
                   <th
                     key={header.id}
                     scope="col"
-                    className="border-b border-[var(--border-subtle)] px-4 py-3 whitespace-nowrap"
+                    className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap last:text-right"
                   >
                     {header.isPlaceholder
                       ? null
@@ -378,13 +481,13 @@ export function ExecutionsPage() {
           <tbody>
             {execQuery.isLoading ? (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-12 text-center text-sm text-[var(--text-secondary)]">
+                <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
                   正在加载执行历史...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="px-4 py-12 text-center text-sm text-[var(--text-muted)]">
+                <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
                   未检索到匹配的 JobExecution 记录
                 </td>
               </tr>
@@ -392,13 +495,18 @@ export function ExecutionsPage() {
               table.getRowModel().rows.map((row) => (
                 <tr
                   key={row.original.id}
-                  onClick={() => row.original.id && setSelectedExecId(row.original.id)}
+                  onClick={() => {
+                    if (row.original.id) {
+                      setDrawerInitialTab('context');
+                      setSelectedExecId(row.original.id);
+                    }
+                  }}
                   className="cursor-pointer transition-colors hover:bg-[var(--surface-hover)]/50"
                 >
                   {row.getVisibleCells().map((cell) => (
                     <td
                       key={cell.id}
-                      className="border-b border-[var(--border-subtle)] px-4 py-3 align-middle"
+                      className="border-b border-[var(--border-subtle)] px-2.5 py-3 align-middle last:text-right"
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
@@ -406,14 +514,15 @@ export function ExecutionsPage() {
                 </tr>
               ))
             )}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      {/* 分页器 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+      {/* 分页器（固定底栏，始终可见） */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
         <span className="font-mono-tabular">
-          共 {total} 条 · 第 {page} / {totalPages} 页
+          共 <strong className="font-semibold text-[var(--text-primary)]">{total}</strong> 条 · 第 {page} / {totalPages} 页
         </span>
         <div className="flex items-center gap-2">
           <Button
@@ -441,10 +550,14 @@ export function ExecutionsPage() {
 
       <ExecutionDetailDrawer
         executionId={selectedExecId}
+        initialTab={drawerInitialTab}
         onOpenChange={(open) => {
-          if (!open) setSelectedExecId(null);
+          if (!open) handleCloseDrawer();
         }}
-        onSelectExecution={(nextId) => setSelectedExecId(nextId)}
+        onSelectExecution={(nextId) => {
+          setDrawerInitialTab('context');
+          setSelectedExecId(nextId);
+        }}
       />
     </div>
   );

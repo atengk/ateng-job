@@ -60,8 +60,8 @@ dist/
 .next/
 .nuxt/
 .cache/
-.vitepress/cache/
-.vitepress/dist/
+**/.vitepress/cache/
+**/.vitepress/dist/
 .turbo/
 *.tsbuildinfo
 
