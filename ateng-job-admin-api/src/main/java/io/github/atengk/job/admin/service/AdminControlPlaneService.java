@@ -235,13 +235,14 @@ public final class AdminControlPlaneService {
         Map<String, HandlerBuilder> merged = new LinkedHashMap<>();
 
         for (JobHandler<?> handler : jobEngine.handlerRegistry().all()) {
-            if (!principal.isWorkerGroupAllowed(handler.workerGroup())) {
+            String effectiveGroup = jobEngine.resolveWorkerGroup(handler);
+            if (!principal.isWorkerGroupAllowed(effectiveGroup)) {
                 continue;
             }
             String schema = safeGenerateSchema(handler);
-            String key = handler.workerGroup() + "::" + handler.name();
+            String key = effectiveGroup + "::" + handler.name();
             merged.put(key, new HandlerBuilder(
-                    handler.name(), handler.workerGroup(), handler.displayName(), handler.description(), schema, true));
+                    handler.name(), effectiveGroup, handler.displayName(), handler.description(), schema, true));
         }
 
         for (WorkerNodeInfo node : nodes) {
@@ -754,8 +755,9 @@ public final class AdminControlPlaneService {
             return null;
         }
         JobHandler<?> handler = handlerOpt.get();
-        if (!Objects.equals(handler.workerGroup(), workerGroup)
-                || !principal.isWorkerGroupAllowed(handler.workerGroup())) {
+        String effectiveGroup = jobEngine.resolveWorkerGroup(handler);
+        if (!Objects.equals(effectiveGroup, workerGroup)
+                || !principal.isWorkerGroupAllowed(effectiveGroup)) {
             return null;
         }
         return safeGenerateSchema(handler);
@@ -780,7 +782,7 @@ public final class AdminControlPlaneService {
     private Set<String> collectLocalHandlerNames() {
         Set<String> names = new LinkedHashSet<>();
         for (JobHandler<?> handler : jobEngine.handlerRegistry().all()) {
-            names.add(handler.workerGroup() + "::" + handler.name());
+            names.add(jobEngine.resolveWorkerGroup(handler) + "::" + handler.name());
         }
         return names;
     }

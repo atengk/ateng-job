@@ -236,4 +236,56 @@ describe('embed/sdk 宿主桥接控制器', () => {
     expect(url.searchParams.get('auth')).toBe('cookie');
     handle.destroy();
   });
+
+  it('通过 container 自动创建的 iframe 在 destroy() 后从 DOM 移除，且重复调用幂等（兼容 StrictMode 双挂载）', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    const first = mount({
+      container,
+      consoleUrl: 'https://jobs.example.com/ateng-job/',
+    });
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
+    expect(container.contains(first.iframe)).toBe(true);
+
+    // 模拟 React <StrictMode> 首次 unmount 清理（重复调用 destroy 应保持幂等）
+    first.destroy();
+    first.destroy();
+    expect(container.contains(first.iframe)).toBe(false);
+    expect(container.querySelectorAll('iframe')).toHaveLength(0);
+
+    // 模拟二次 mount：容器内仅存在 1 个新 iframe，不会发生双 iframe 堆叠遮挡
+    const second = mount({
+      container,
+      consoleUrl: 'https://jobs.example.com/ateng-job/',
+    });
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
+    expect(container.firstElementChild).toBe(second.iframe);
+
+    second.destroy();
+    expect(container.querySelectorAll('iframe')).toHaveLength(0);
+  });
+
+  it('通过外部传入的 iframe 在 destroy() 后仅解绑监听并保留 DOM 所有权', () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+
+    const handle = mount({
+      iframe,
+      consoleUrl: 'https://jobs.example.com/ateng-job/',
+    });
+    expect(handle.iframe).toBe(iframe);
+
+    const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {});
+    handle.destroy();
+
+    expect(document.body.contains(iframe)).toBe(true);
+    dispatchFromIframe(iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'READY',
+      payload: {},
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+  });
 });

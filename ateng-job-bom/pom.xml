@@ -4,18 +4,37 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <parent>
-    <groupId>io.github.atengk</groupId>
-    <artifactId>ateng-job-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-    <relativePath>../pom.xml</relativePath>
-  </parent>
-
+  <!-- 独立纯净 BOM，不继承 ateng-job-parent，避免内部依赖版本与 test scope 泄漏给下游消费端 -->
+  <groupId>io.github.atengk</groupId>
   <artifactId>ateng-job-bom</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <name>ateng-job BOM</name>
   <description>ateng-job 对外依赖版本管控清单 (Bill of Materials)</description>
+  <url>https://github.com/atengk/ateng-job</url>
+
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
+  <developers>
+    <developer>
+      <id>atengk</id>
+      <name>Ateng</name>
+      <url>https://github.com/atengk</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:https://github.com/atengk/ateng-job.git</connection>
+    <developerConnection>scm:git:https://github.com/atengk/ateng-job.git</developerConnection>
+    <url>https://github.com/atengk/ateng-job</url>
+  </scm>
 
   <dependencyManagement>
     <dependencies>
@@ -51,4 +70,49 @@
       </dependency>
     </dependencies>
   </dependencyManagement>
+
+  <!-- 独立声明 release profile，确保 -Prelease 发布时随 Reactor 签名并汇入 Central Portal staging bundle，且不污染下游 import -->
+  <profiles>
+    <profile>
+      <id>release</id>
+      <properties>
+        <ateng.job.publish.skip>false</ateng.job.publish.skip>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.7</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <gpgArguments>
+                    <arg>--pinentry-mode</arg>
+                    <arg>loopback</arg>
+                  </gpgArguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <skipPublishing>${ateng.job.publish.skip}</skipPublishing>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

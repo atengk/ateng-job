@@ -160,7 +160,7 @@ jobs:
           RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
         run: |
           chmod +x mvnw
-          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
+          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DprocessAllModules=true -DgenerateBackupPoms=false
           ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true verify
 
       - name: 校验 SHA-256 checksums.txt 并对 Fat Jar 执行探针/鉴权/优雅停机冒烟
@@ -549,7 +549,7 @@ jobs:
           tree.write(p, encoding="utf-8", xml_declaration=True)
           PY
           pnpm --dir ateng-job-console install --frozen-lockfile
-          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
+          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DprocessAllModules=true -DgenerateBackupPoms=false
           ./mvnw -B -Prelease -Pbuild-ui -Dateng.job.ui.skip-install=true deploy -DskipTests -Dgpg.passphraseServerId=gpg.passphrase
 
   # ----------------------------------------------------------------------------

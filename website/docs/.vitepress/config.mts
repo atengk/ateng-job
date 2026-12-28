@@ -8,10 +8,30 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { defineConfig } from 'vitepress';
+import { defineConfig, type DefaultTheme } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
 
 const SITE_BASE = '/ateng-job/';
+
+/**
+ * 参考手册（/reference/ 与 /api/）共享导航分组，单源复用至顶栏下拉与左侧边栏，保持严格 1:1 对齐。
+ */
+const REFERENCE_GROUPS = [
+  {
+    text: '安装与配置',
+    items: [
+      { text: '下载、安装与官方制品仓库', link: '/reference/packages-and-releases' },
+      { text: '全量配置参考与场景模板', link: '/reference/configuration' },
+    ],
+  },
+  {
+    text: 'API 与排错',
+    items: [
+      { text: 'OpenAPI 3.1.0 契约', link: '/api/' },
+      { text: 'RFC 9457 错误码与 FAQ', link: '/reference/error-codes-and-faq' },
+    ],
+  },
+] satisfies DefaultTheme.SidebarItem[] & DefaultTheme.NavItemChildren[];
 
 export default withMermaid(
   defineConfig({
@@ -36,17 +56,12 @@ export default withMermaid(
 
       nav: [
         { text: '使用指南', link: '/guide/quickstart', activeMatch: '^/guide/' },
-        { text: '制品与下载', link: '/reference/packages-and-releases', activeMatch: '^/reference/packages-and-releases' },
-        { text: '配置参考', link: '/reference/configuration', activeMatch: '^/reference/configuration' },
         { text: '生产部署', link: '/deploy/', activeMatch: '^/deploy/' },
         { text: '迁移指南', link: '/migration/', activeMatch: '^/migration/' },
         {
-          text: 'API 与排错',
-          activeMatch: '^(/api/|/reference/error-codes-and-faq)',
-          items: [
-            { text: 'OpenAPI 3.1.0 契约', link: '/api/' },
-            { text: 'RFC 9457 错误码与 FAQ', link: '/reference/error-codes-and-faq' },
-          ],
+          text: '参考手册',
+          activeMatch: '^(/reference/|/api/)',
+          items: REFERENCE_GROUPS,
         },
       ],
 
@@ -120,24 +135,8 @@ export default withMermaid(
             ],
           },
         ],
-        '/api/': [
-          {
-            text: '控制面契约',
-            items: [
-              { text: 'OpenAPI 3.1.0 参考', link: '/api/' },
-            ],
-          },
-        ],
-        '/reference/': [
-          {
-            text: '制品、配置与排错',
-            items: [
-              { text: '下载、安装与官方制品仓库', link: '/reference/packages-and-releases' },
-              { text: '全量配置参考与场景模板', link: '/reference/configuration' },
-              { text: 'RFC 9457 错误码与 FAQ', link: '/reference/error-codes-and-faq' },
-            ],
-          },
-        ],
+        '/api/': REFERENCE_GROUPS,
+        '/reference/': REFERENCE_GROUPS,
       },
 
       socialLinks: [

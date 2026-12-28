@@ -148,7 +148,8 @@ try (DatabaseSyncedClock clock = DatabaseSyncedClock
 }
 ```
 
-> 无入参任务可直接实现更简洁的 `io.github.atengk.job.core.handler.SimpleJobHandler` 接口，只需覆写 `name()` 与 `execute(JobContext)`。
+> - 无入参任务可直接实现更简洁的 `io.github.atengk.job.core.handler.SimpleJobHandler` 接口，只需覆写 `name()` 与 `execute(JobContext)`；
+> - `JobHandler.workerGroup()` 默认返回空字符串，与 `@AtengJob(workerGroup = "")` 语义一致——未显式覆写时自动继承当前 `JobEngineConfig.workerGroup()`（如上例的 `"batch"`）；仅需为个别处理器指定独立工作组时再覆写 `workerGroup()`。
 
 ## 3. 非 Spring 手动事务绑定（`ThreadBoundConnectionProvider`）
 
