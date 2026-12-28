@@ -198,7 +198,9 @@ jobs:
           test "$AUTH_CODE" = "200"
 
           kill -TERM "$SERVER_PID"
-          wait "$SERVER_PID"
+          WAIT_RC=0
+          wait "$SERVER_PID" || WAIT_RC=$?
+          test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
           trap - EXIT
           echo "✅ Fat Jar 探针、内置控制台、STATIC_TOKEN 鉴权与优雅停机冒烟通过！"
 
@@ -475,8 +477,10 @@ jobs:
         run: |
           chmod +x mvnw
           # 通过 settings.xml 引用环境变量传递 GPG 口令，避免口令出现在进程命令行参数中
-          python3 -c '
-          import os, pathlib, xml.etree.ElementTree as ET
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
           p = pathlib.Path.home() / ".m2" / "settings.xml"
           ET.register_namespace("", "http://maven.apache.org/SETTINGS/1.0.0")
           tree = ET.parse(p)
@@ -489,7 +493,7 @@ jobs:
           ET.SubElement(srv, f"{ns}id").text = "gpg.passphrase"
           ET.SubElement(srv, f"{ns}passphrase").text = "${env.MAVEN_GPG_PASSPHRASE}"
           tree.write(p, encoding="utf-8", xml_declaration=True)
-          '
+          PY
           pnpm --dir ateng-job-console install --frozen-lockfile
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
           ./mvnw -B -Prelease -Pbuild-ui -Dateng.job.ui.skip-install=true deploy -DskipTests -Dgpg.passphraseServerId=gpg.passphrase

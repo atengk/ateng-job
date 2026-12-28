@@ -356,7 +356,9 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "401"
           test "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "200"
           kill -TERM "$SERVER_PID"
-          wait "$SERVER_PID"
+          WAIT_RC=0
+          wait "$SERVER_PID" || WAIT_RC=$?
+          test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
           trap - EXIT
 
       - name: Docker 镜像构建与容器 readiness 探针冒烟
