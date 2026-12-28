@@ -1,0 +1,1889 @@
+/**
+ * 自动生成文件：源自 docs/openapi/ateng-job-admin-v1.json，请勿手工修改。
+ * 更新方式：pnpm --dir ateng-job-console run gen:openapi
+ */
+
+export interface paths {
+    "/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取运行时引导配置、主体权限与租户域 */
+        get: operations["bootstrap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cron/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按指定时区预演 6 位 Cron 未来 N 次触发时刻 */
+        post: operations["previewCron"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询 JobDefinition */
+        get: operations["listDefinitions"];
+        put?: never;
+        /** 新建 JobDefinition */
+        post: operations["createDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单个 JobDefinition */
+        get: operations["getDefinition"];
+        /** 乐观锁更新 JobDefinition */
+        put: operations["updateDefinition"];
+        post?: never;
+        /** 删除无活跃执行的 JobDefinition */
+        delete: operations["deleteDefinition"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用 JobDefinition */
+        post: operations["disableDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用 JobDefinition 并重算下次触发时刻 */
+        post: operations["enableDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取定义入参 JSON Schema */
+        get: operations["getDefinitionSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}/trigger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动触发一次 JobExecution */
+        post: operations["triggerDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按多维条件与精确到秒时间窗分页查询执行历史 */
+        get: operations["listExecutions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单个 JobExecution 详情 */
+        get: operations["getExecution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消活跃 JobExecution */
+        post: operations["cancelExecution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/{id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 (attempt, seq) 游标分页查询执行结构化日志 */
+        get: operations["listExecutionLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/{id}/logs/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 原生鉴权 SSE 实时执行日志流（支持 Last-Event-ID 断点续传与终态收口） */
+        get: operations["streamExecutionLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/{id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工重跑并派生全新不可变 JobExecution */
+        post: operations["rerunExecution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/handlers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出本地与在线节点注册的 JobHandler */
+        get: operations["listHandlers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询集群 WorkerNode 存活与容量 */
+        get: operations["listNodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出 OpenAPI 3.1.0 文档 */
+        get: operations["openApi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/overview/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询大盘聚合 KPI 与时序桶趋势 */
+        get: operations["overviewMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
+export type webhooks = Record<string, never>;
+export interface components {
+    schemas: {
+        BootstrapResponse: {
+            apiPrefix?: string;
+            authMode?: string;
+            basePath?: string;
+            embedMode?: boolean;
+            principal?: {
+                allowedWorkerGroups?: string[];
+                displayName?: string;
+                id?: string;
+                permissions?: string[];
+            };
+            roles?: {
+                console?: boolean;
+                scheduler?: boolean;
+                worker?: boolean;
+            };
+            tenantScope?: {
+                availableTenants?: string[];
+                current?: string;
+                globalSupported?: boolean;
+                multiTenantEnabled?: boolean;
+            };
+            version?: string;
+        };
+        CancelExecutionResponse: {
+            cancelledBy?: string;
+            executionId?: string;
+            /** @enum {string} */
+            result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
+        };
+        CreateDefinitionRequest: {
+            alertCooldownMs?: number;
+            alertFailureThreshold?: number;
+            calendarKey?: string;
+            defaultParams?: string;
+            definitionKey?: string;
+            description?: string;
+            displayName?: string;
+            enabled?: boolean;
+            failoverMaxRetries?: number;
+            handlerName?: string;
+            maxConcurrency?: number;
+            maxQueueSize?: number;
+            maxRetries?: number;
+            /** @enum {string} */
+            misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+            misfireThresholdMs?: number;
+            /** @enum {string} */
+            overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+            paramsSchema?: string;
+            retryBackoffMs?: number;
+            timeoutMs?: number;
+            triggerConfig?: string;
+            /** @enum {string} */
+            triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            workerGroup?: string;
+        };
+        CronPreviewRequest: {
+            count?: number;
+            expression?: string;
+            fromMs?: number;
+            zoneId?: string;
+        };
+        CronPreviewResponse: {
+            expression?: string;
+            nextTimes?: {
+                epochMs?: number;
+                iso?: string;
+            }[];
+            zoneId?: string;
+        };
+        DefinitionSchemaResponse: {
+            defaultParams?: string;
+            definitionKey?: string;
+            handlerName?: string;
+            paramsSchema?: string;
+        };
+        ExecutionLogEndEvent: {
+            executionId?: string;
+            lastAttempt?: number;
+            lastSeq?: number;
+            /** @enum {string} */
+            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+        };
+        ExecutionLogHeartbeatEvent: {
+            ts?: number;
+        };
+        ExecutionLogItemResponse: {
+            attempt?: number;
+            /** @enum {string} */
+            level?: "INFO" | "WARN" | "ERROR" | "SYSTEM";
+            message?: string;
+            seq?: number;
+            ts?: number;
+        };
+        ExecutionLogPageResponse: {
+            afterSeq?: number;
+            attempt?: number;
+            executionId?: string;
+            /** @enum {string} */
+            executionStatus?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+            hasMore?: boolean;
+            items?: {
+                attempt?: number;
+                /** @enum {string} */
+                level?: "INFO" | "WARN" | "ERROR" | "SYSTEM";
+                message?: string;
+                seq?: number;
+                ts?: number;
+            }[];
+            latestAttempt?: number;
+            limit?: number;
+            nextAfterSeq?: number;
+            truncated?: boolean;
+        };
+        HandlerSummaryResponse: {
+            description?: string;
+            displayName?: string;
+            handlerName?: string;
+            onlineNodeIds?: string[];
+            paramsSchema?: string;
+            registeredLocally?: boolean;
+            workerGroup?: string;
+        };
+        JobDefinitionResponse: {
+            alertCooldownMs?: number;
+            alertFailureThreshold?: number;
+            calendarKey?: string;
+            consecutiveFailures?: number;
+            createdAt?: number;
+            defaultParams?: string;
+            definitionKey?: string;
+            description?: string;
+            displayName?: string;
+            enabled?: boolean;
+            failoverMaxRetries?: number;
+            handlerName?: string;
+            handlerRegistered?: boolean;
+            id?: string;
+            lastAlertAt?: number;
+            lastFireAt?: number;
+            maxConcurrency?: number;
+            maxQueueSize?: number;
+            maxRetries?: number;
+            /** @enum {string} */
+            misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+            misfireThresholdMs?: number;
+            nextFireAt?: number;
+            onlineWorkerCount?: number;
+            /** @enum {string} */
+            overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+            paramsSchema?: string;
+            retryBackoffMs?: number;
+            runningCount?: number;
+            /** @enum {string} */
+            source?: "CODE" | "CONSOLE";
+            suppressedAlertCount?: number;
+            tenantId?: string;
+            timeoutMs?: number;
+            triggerConfig?: string;
+            /** @enum {string} */
+            triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            updatedAt?: number;
+            updatedBy?: string;
+            version?: number;
+            workerGroup?: string;
+        };
+        JobExecutionResponse: {
+            active?: boolean;
+            attempt?: number;
+            bizKey?: string;
+            cancelRequested?: boolean;
+            createdAt?: number;
+            definitionId?: string;
+            definitionKey?: string;
+            errorCode?: string;
+            errorMessage?: string;
+            errorStack?: string;
+            failoverAttempts?: number;
+            finishedAt?: number;
+            handlerName?: string;
+            id?: string;
+            leaseOwner?: string;
+            maxRetries?: number;
+            paramsSnapshot?: string;
+            parentExecutionId?: string;
+            resultSummary?: string;
+            rootExecutionId?: string;
+            scheduledAt?: number;
+            startedAt?: number;
+            /** @enum {string} */
+            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+            targetNodeId?: string;
+            tenantId?: string;
+            traceParent?: string;
+            /** @enum {string} */
+            triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+            triggeredBy?: string;
+            updatedAt?: number;
+            workerGroup?: string;
+        };
+        OverviewMetricsResponse: {
+            avgDurationMs?: number;
+            cancelledInWindow?: number;
+            disabledDefinitions?: number;
+            discardedInWindow?: number;
+            enabledDefinitions?: number;
+            failedInWindow?: number;
+            fromMs?: number;
+            offlineNodes?: number;
+            onlineNodes?: number;
+            pendingActive?: number;
+            runningActive?: number;
+            succeededInWindow?: number;
+            successRate?: number;
+            toMs?: number;
+            totalDefinitions?: number;
+            totalInWindow?: number;
+            totalNodeActiveCount?: number;
+            totalNodeCapacity?: number;
+            trend?: {
+                bucketEndMs?: number;
+                bucketStartMs?: number;
+                cancelled?: number;
+                discarded?: number;
+                failed?: number;
+                succeeded?: number;
+                total?: number;
+            }[];
+            unregisteredDefinitions?: number;
+        };
+        ProblemDetail: {
+            code?: string;
+            detail?: string;
+            instance?: string;
+            requiredPermission?: string;
+            status?: number;
+            title?: string;
+            type?: string;
+            workerGroup?: string;
+        };
+        RerunExecutionRequest: {
+            bizKey?: string;
+            delayMs?: number;
+            params?: unknown;
+            scheduledAt?: number;
+        };
+        RerunExecutionResponse: {
+            execution?: {
+                active?: boolean;
+                attempt?: number;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                errorStack?: string;
+                failoverAttempts?: number;
+                finishedAt?: number;
+                handlerName?: string;
+                id?: string;
+                leaseOwner?: string;
+                maxRetries?: number;
+                paramsSnapshot?: string;
+                parentExecutionId?: string;
+                resultSummary?: string;
+                rootExecutionId?: string;
+                scheduledAt?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                targetNodeId?: string;
+                tenantId?: string;
+                traceParent?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                workerGroup?: string;
+            };
+            sourceExecutionId?: string;
+        };
+        TriggerDefinitionRequest: {
+            bizKey?: string;
+            /** @enum {string} */
+            conflictPolicy?: "IGNORE_EXISTING" | "RESCHEDULE_IF_PENDING";
+            delayMs?: number;
+            params?: unknown;
+            scheduledAt?: number;
+        };
+        UpdateDefinitionRequest: {
+            alertCooldownMs?: number;
+            alertFailureThreshold?: number;
+            calendarKey?: string;
+            defaultParams?: string;
+            description?: string;
+            displayName?: string;
+            enabled?: boolean;
+            failoverMaxRetries?: number;
+            handlerName?: string;
+            maxConcurrency?: number;
+            maxQueueSize?: number;
+            maxRetries?: number;
+            /** @enum {string} */
+            misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+            misfireThresholdMs?: number;
+            /** @enum {string} */
+            overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+            paramsSchema?: string;
+            retryBackoffMs?: number;
+            timeoutMs?: number;
+            triggerConfig?: string;
+            /** @enum {string} */
+            triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            version?: number;
+            workerGroup?: string;
+        };
+        WorkerNodeResponse: {
+            activeCount?: number;
+            hostName?: string;
+            ipAddress?: string;
+            lastHeartbeatAt?: number;
+            maxConcurrency?: number;
+            nodeId?: string;
+            registeredHandlers?: string[];
+            roles?: string[];
+            rolesMask?: number;
+            startedAt?: number;
+            /** @enum {string} */
+            status?: "ONLINE" | "OFFLINE";
+            workerGroup?: string;
+        };
+    };
+    responses: never;
+    parameters: never;
+    requestBodies: never;
+    headers: never;
+    pathItems: never;
+}
+export type $defs = Record<string, never>;
+export interface operations {
+    bootstrap: {
+        parameters: {
+            query?: {
+                embed?: boolean;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BootstrapResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    previewCron: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CronPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CronPreviewResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listDefinitions: {
+        parameters: {
+            query?: {
+                workerGroup?: string;
+                keyword?: string;
+                triggerType?: string;
+                enabled?: boolean;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["JobDefinitionResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    createDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDefinitionRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    updateDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDefinitionRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    disableDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    enableDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getDefinitionSchema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionSchemaResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    triggerDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TriggerDefinitionRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobExecutionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listExecutions: {
+        parameters: {
+            query?: {
+                definitionKey?: string;
+                workerGroup?: string;
+                status?: string;
+                triggerSource?: string;
+                bizKey?: string;
+                traceParent?: string;
+                from?: string;
+                to?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["JobExecutionResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getExecution: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobExecutionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    cancelExecution: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelExecutionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listExecutionLogs: {
+        parameters: {
+            query?: {
+                attempt?: number;
+                afterSeq?: number;
+                limit?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionLogPageResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    streamExecutionLogs: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 断点游标，格式为 <attempt>:<seq> */
+                "Last-Event-ID"?: string;
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    rerunExecution: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RerunExecutionRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunExecutionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listHandlers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandlerSummaryResponse"][];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listNodes: {
+        parameters: {
+            query?: {
+                workerGroup?: string;
+                status?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["WorkerNodeResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    openApi: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    overviewMetrics: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                buckets?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewMetricsResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+}

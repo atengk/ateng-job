@@ -435,7 +435,7 @@ public JobResult closeOrder(JobContext ctx, OrderTimeoutParam param) {
 ./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run
 ```
 
-预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① Servlet Web 宿主且 `console.enabled=true` 时自动挂载 `${contextPath}/ateng-job/api/v1` 控制面 REST API、SSE 实时日志流端点与安全响应头（静态 SPA 界面将在后续工单交付）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
+预期输出与落库形态：首次启动自动建表并按 `victools` 4.x（结合 Jackson 与 Jakarta Validation 注解）生成标准 JSON Schema Draft 2020-12 落库至 `ateng_job_definition.params_schema`；重启后绝不覆盖数据库中已修改的 Cron / 启停状态（DB-Wins），代码侧移除处理器时既有定义保留不报错并输出未注册 `WARN` 日志；业务 `@Transactional` Service 内调用 `JobClient.enqueue(...)` 同提交/同回滚，入队指标与唤醒通知仅在事务提交后触发；携带 `Micrometer` 时自动注册 `ateng.job.enqueued` / `claimed` / `completed` / `execution.duration` / `worker.slots.available` 等指标，W3C `trace_parent` 执行线程 MDC 透传独立于 `Micrometer` 开关生效。说明：① Servlet Web 宿主且 `console.enabled=true` 时自动挂载 `${contextPath}/ateng-job/api/v1` 控制面 REST API、SSE 实时日志流端点、安全响应头与单 Jar 静态 SPA 入口（`-Pbuild-ui` 条件联编）；② 开启 `log.mdc-bridge-enabled=true` 时会自动跳过内核、存储、引擎、管理端及 Spring 自动配置/日志桥接内部包日志并启用 `ThreadLocal` 重入护栏以防止刷盘期间日志回灌；③ `@AtengJob` 方法若使用 JDK 动态代理，请将方法声明到接口上或启用 `spring.aop.proxy-target-class=true`。
 
 ### 10. 控制面 REST API、零表 6 项权限委派、多租户数据域隔离与 OpenAPI 3.1
 
@@ -561,6 +561,34 @@ data: {"executionId":"EXECUTION_ID","status":"SUCCEEDED","lastAttempt":2,"lastSe
 ```
 
 权限不足（`403`）、跨租户（`404`）、工作组越权（`403 WORKER_GROUP_FORBIDDEN`）或非法 `Last-Event-ID`（`400 INVALID_LAST_EVENT_ID`）即使请求头含 `Accept: text/event-stream`，仍统一返回 RFC 9457 `application/problem+json`。
+
+### 12. React 19 控制台、单 Jar 条件联编（`-Pbuild-ui`）与本地热更新联调
+
+> **场景痛点**：纯后端开发人员不想为了跑 Maven 构建而安装 Node/pnpm；同时运维与部署又希望控制台能零 Nginx 随单个 JAR 原子交付，并在任意非根 `server.servlet.context-path` 与反向代理前缀下刷新无 404。
+
+最小命令（默认构建零 Node 依赖；发版或联编单 Jar 时显式开启 `-Pbuild-ui`）：
+
+```bash
+# 1. 默认构建（零 Node/pnpm 依赖，ateng-job-ui 仅保留 .gitkeep 空占位资源）
+./mvnw -B clean test
+
+# 2. 单 Jar 条件联编（编译 ateng-job-console 并打入 META-INF/resources/ateng-job/）
+./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-embedded-quickstart -am package -DskipTests
+
+# 3. 本地前后端热更新联调（支持自定义 --context-path 与 --base-path）
+bash scripts/dev-stack.sh --backend-port 8080 --frontend-port 5173
+
+# 4. 前端依赖白名单、OpenAPI 3.1 ↔ TS 类型零漂移与 Vitest 单测
+pnpm --dir ateng-job-console run check:deps
+pnpm --dir ateng-job-console run check:openapi
+pnpm --dir ateng-job-console run test
+
+# 5. Playwright 接缝 3 端到端测试（驱动 -Pbuild-ui 打包后的真实非根 context-path 后端）
+./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true -pl ateng-job-ui,ateng-job-spring-boot-starter -am package -DskipTests
+pnpm --dir ateng-job-console run test:e2e
+```
+
+预期产物与访问形态：未激活 `-Pbuild-ui` 访问控制台路径时返回引导式 `404` 纯文本提示；激活 `-Pbuild-ui` 后，`ateng-job-ui/target/ateng-job-ui-0.1.0-SNAPSHOT.jar` 内包含 `META-INF/resources/ateng-job/index.html` 与指纹化 `./assets/*`；可通过 `ateng.job.console.base-path`（默认 `/ateng-job`，推荐不带尾斜杠）自定义挂载路径，访问无尾斜杠地址自动 `302` 重定向至带尾斜杠地址，Hash 路由页面刷新恒返回 `200`；控制台按 `/bootstrap` 下发的 `principal.permissions` 自动显隐新建/编辑/启停/触发控件，单租户自动隐藏租户切换器，孤儿 `JobDefinition` 高亮显示「处理器未注册」告警徽标；手动触发基于自研轻薄 JSON Schema Draft 2020-12 递归表单完成字段校验、深度 ≤ 5 `$ref` 展开、超纲降级及「可视化表单 ↔ 原始 JSON」一键双向切换。
 
 ---
 
