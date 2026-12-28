@@ -4,7 +4,7 @@
 
 ## 注解与能力对照
 
-| Spring `@Scheduled` + ShedLock | `ateng-job`（M1） | 说明 |
+| Spring `@Scheduled` + ShedLock | AtengJob（M1） | 说明 |
 | :--- | :--- | :--- |
 | `@Scheduled(cron = "0 0 9 * * *", zone = "Asia/Shanghai")` | `@AtengJob(cron = "0 0 9 * * *", zoneId = "Asia/Shanghai")` | 原生支持显式时区与未来 N 次触发预演 |
 | `@Scheduled(fixedRate = 10_000)` | `fixedRateMs = 10_000L` | 支持控制台在线热调间隔 |
@@ -29,7 +29,7 @@ public class CacheWarmupTask {
 }
 ```
 
-### 迁移后（`ateng-job`）
+### 迁移后（AtengJob）
 
 ```java
 @Component

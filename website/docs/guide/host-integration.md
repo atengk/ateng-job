@@ -4,7 +4,7 @@
 
 ## 1. 零表 6 项固定语义权限原子
 
-`ateng-job` 坚守零自建账号/权限表原则，后端控制面统一强制校验以下 6 项权限原子（并通过 `/bootstrap` 下发至前端驱动按钮显隐）：
+AtengJob 坚守零自建账号/权限表原则，后端控制面统一强制校验以下 6 项权限原子（并通过 `/bootstrap` 下发至前端驱动按钮显隐）：
 
 | 权限原子 | 授权范围 |
 | :--- | :--- |
@@ -97,7 +97,7 @@ AtengJobAuthProvider saTokenAuthProvider(HostUserService users) {
 ```mermaid
 sequenceDiagram
     participant Host as 宿主门户 (embed-sdk.js)
-    participant Frame as ateng-job 控制台 (?embed=1)
+    participant Frame as AtengJob 控制台 (?embed=1)
     participant API as 控制面 REST / SSE
 
     Note over Frame: 挂起全部业务请求，防首屏 401 风暴（超时 5s 提示诊断信息）

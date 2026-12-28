@@ -1,8 +1,8 @@
-# 为什么选择 ateng-job
+# 为什么选择 AtengJob
 
 > **场景痛点**：在 Java 生态中，团队想落地可靠的可视化定时与延迟任务，往往被迫在“无 UI、无历史日志的轻量嵌入库”与“强绑独立进程、自带 RBAC 表、受困于 GPL/LGPL 协议或商业 Pro 墙的重型调度中心”之间二选一。
 
-`ateng-job` 的核心定位是：**嵌入式极简起步、插件化云原生升维、Apache-2.0 全开源零商业墙**。它默认仅需单个关系数据库即可在业务进程内完整投产，并在不推倒重写的前提下，通过四大一等插件接缝演进为跨库微服务分布式调度中心。
+AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维、Apache-2.0 全开源零商业墙**。它默认仅需单个关系数据库即可在业务进程内完整投产，并在不推倒重写的前提下，通过四大一等插件接缝演进为跨库微服务分布式调度中心。
 
 ## 主流任务调度框架全景对比
 
@@ -10,7 +10,7 @@
 
 | 框架 | 阵营 | 调研基准版本 | 许可证 / 商业墙 | 核心存储与强制中间件 | 核心表数 | 并发抢占 / 锁机制 | 多库与信创支持 | 嵌入三方后台体验 |
 | :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| **ateng-job** | 嵌入式起步 → 可选云原生中心 | `0.1.0-SNAPSHOT`（M1） | **Apache-2.0（零商业墙）** | 仅 RDBMS（零重中间件） | **6 张** | `FOR UPDATE SKIP LOCKED` / ANSI CAS | 官方 8 套方言（含达梦 DM8、人大金仓） | 单 Jar SPA + 免登 `iframe` 桥接 + 零表权限委派 |
+| **AtengJob** | 嵌入式起步 → 可选云原生中心 | `0.1.0-SNAPSHOT`（M1） | **Apache-2.0（零商业墙）** | 仅 RDBMS（零重中间件） | **6 张** | `FOR UPDATE SKIP LOCKED` / ANSI CAS | 官方 8 套方言（含达梦 DM8、人大金仓） | 单 Jar SPA + 免登 `iframe` 桥接 + 零表权限委派 |
 | **Quartz** | Java 嵌入式 | `v2.5.2` | Apache-2.0 | RDBMS | 11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 | 多方言需配 Delegate | 无官方 UI，无历史/实时日志 |
 | **db-scheduler** | Java 嵌入式 | `v17.3.0` | Apache-2.0 | RDBMS | 1 张 | `SKIP LOCKED` / 乐观锁 | 主流库（信创需自定义） | 无官方 UI，不留执行历史与日志 |
 | **JobRunr** | Java 嵌入式 | `v9.1.1` | **LGPL-3.0 + 商业 Pro**（€850/月） | RDBMS / Mongo / Redis | 4~5 张 | 乐观锁 `version` CAS | 主流库（无官方信创） | OSS 绑定独立 `8000` 端口；SSO 与嵌入锁在 Pro |
@@ -26,10 +26,10 @@
 3. **企业级嵌入零摩擦**：不自建用户表与 RBAC 表，通过 6 项固定语义权限原子与可选 `allowedWorkerGroups` 直接委派宿主 Spring Security / Sa-Token / Shiro 裁决；一套静态前端产物同时服务单 Jar 内置 SPA 与免登 `iframe` 安全嵌入。
 4. **纯 Java 17 零污染内核 + 虚拟线程一等兼容**：内核层（`core` / `storage-jdbc` / `engine`）仅依赖 JDK 17 标准库与 `slf4j-api`，全仓通过 Maven Enforcer 拦截 Hutool、Guava、Lombok、MyBatis/JPA、Flyway 与 GPL/LGPL/SSPL/FSL 依赖；所有阻塞 I/O 临界区均使用 `ReentrantLock` 与 `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程。
 
-## 什么场景不适合 ateng-job？
+## 什么场景不适合 AtengJob？
 
 保持工程诚实同样重要：
 
 - 如果你只需要单服务内的极简后台排队，且**完全不需要可视化控制台、执行历史、实时日志与在线启停**，直接采用 [`db-scheduler`](https://github.com/kagkarlsson/db-scheduler) 会更轻量；
-- 如果你需要**人工审批流、BPMN 编排或在线动态热编译脚本（GLUE）**，这属于 `ateng-job` 永久不做的高危/非目标边界；
+- 如果你需要**人工审批流、BPMN 编排或在线动态热编译脚本（GLUE）**，这属于 AtengJob 永久不做的高危/非目标边界；
 - 如果你需要**跨库 HTTP Pull 集中式调度中心、Redis 无状态唤醒、Loki/S3 日志插件、动态切片 `DynamicSharding` 或可视化 DAG `WorkflowDag`**，这些能力已通过四大插件接缝与预留列锁死在 M2 / M3 演进路线中，详见 [核心概念与架构原理](./concepts.md)。

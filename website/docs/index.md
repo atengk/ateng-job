@@ -2,12 +2,12 @@
 layout: home
 
 hero:
-  name: "ateng-job"
+  name: "AtengJob"
   text: "嵌入式极简起步，云原生插件升维"
   tagline: "Apache-2.0 全开源零商业墙 · 纯 Java 17/JDBC 零污染内核 · 单 Jar 内置现代 React 19 控制台与免登 iframe 嵌入"
   image:
     src: /logo.svg
-    alt: ateng-job Logo
+    alt: AtengJob Logo
   actions:
     - theme: brand
       text: 5 分钟快速上手
@@ -43,7 +43,7 @@ features:
 <DocShot
   src="/images/screenshots/overview-light.png"
   dark-src="/images/screenshots/overview-dark.png"
-  alt="ateng-job 运行大盘控制台预览"
+  alt="AtengJob 运行大盘控制台预览"
   caption="真实运行态控制台预览（切换页面右上角主题按钮可实时体验浅色 / 深色双主题截图）"
   hero
 />
@@ -52,7 +52,7 @@ features:
 
 | 你的目标 | 推荐阅读入口 |
 | :--- | :--- |
-| 评估与 XXL-JOB / Quartz / JobRunr / db-scheduler 的差异 | [为什么选择 ateng-job →](./guide/why-ateng-job.md) |
+| 评估与 XXL-JOB / Quartz / JobRunr / db-scheduler 的差异 | [为什么选择 AtengJob →](./guide/why-ateng-job.md) |
 | 30 秒体验 Spring Boot 3.5 + H2 嵌入式闭环 | [5 分钟快速上手 →](./guide/quickstart.md) |
 | 理解热冷双表、DB-Wins、租约自愈与 M1→M2→M3 路线 | [核心概念与架构原理 →](./guide/concepts.md) |
 | 接入 `@AtengJob`、DTO 动态表单、同事务延迟与 SSE 日志 | [@AtengJob 与同事务入队 →](./guide/handlers-and-enqueue.md) |

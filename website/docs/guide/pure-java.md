@@ -2,7 +2,7 @@
 
 > **场景痛点**：批处理 CLI、轻量工具服务、Vert.x/Micronaut/Javalin 应用或单元测试希望直接嵌入任务调度能力，但不想引入 Spring Boot 容器、ORM 或任何第三方工具包。
 
-`ateng-job` 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-job-engine`）仅依赖 **JDK 17 标准库 + `slf4j-api`**，可脱离 Spring 独立运行，并原生兼容 **JDK 21 / JDK 25 虚拟线程**。
+AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-job-engine`）仅依赖 **JDK 17 标准库 + `slf4j-api`**，可脱离 Spring 独立运行，并原生兼容 **JDK 21 / JDK 25 虚拟线程**。
 
 ## 最小 Maven 依赖
 

@@ -1,4 +1,4 @@
-# ateng-job
+# AtengJob
 
 <p align="center">
   <strong>嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台</strong>
@@ -26,14 +26,14 @@
 </p>
 
 <p align="center">
-  <img src="./website/docs/public/images/screenshots/overview-light.png" alt="ateng-job 运行大盘控制台预览" width="960" />
+  <img src="./website/docs/public/images/screenshots/overview-light.png" alt="AtengJob 运行大盘控制台预览" width="960" />
 </p>
 
 ---
 
 ## 📖 项目简介
 
-`ateng-job` 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型独立调度中心或商业阉割平台”之间的断层——**小可零额外进程细胞级嵌入三方业务系统，大可通过一等开源插件无缝升维为云原生分布式调度中心**：
+AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型独立调度中心或商业阉割平台”之间的断层——**小可零额外进程细胞级嵌入三方业务系统，大可通过一等开源插件无缝升维为云原生分布式调度中心**：
 
 - **零重中间件极简起步（M1）**：仅需单个关系数据库（PostgreSQL / MySQL 8+ / MariaDB 走 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI CAS 降级，H2 / SQLite 供开发与单测）即可组成 Active-Active 多活集群；
 - **纯 Java 17/JDBC 零污染内核**：核心三模块仅依赖 JDK 17 标准库 + `slf4j-api`，全链路 `ReentrantLock` + `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；
@@ -80,11 +80,11 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 
 ## 📚 官方文档站导航
 
-完整教程、真机截图、Draw.io 架构图、Mermaid 时序图与自动同步的 OpenAPI 3.1.0 契约均已上线 [**ateng-job 官方文档站**](https://atengk.github.io/ateng-job/)：
+完整教程、真机截图、Draw.io 架构图、Mermaid 时序图与自动同步的 OpenAPI 3.1.0 契约均已上线 [**AtengJob 官方文档站**](https://atengk.github.io/ateng-job/)：
 
 | 文档栏目 | 核心内容 |
 | :--- | :--- |
-| [**为什么选择 ateng-job**](https://atengk.github.io/ateng-job/guide/why-ateng-job.html) | 对比 XXL-JOB / PowerJob / SnailJob / Quartz / db-scheduler / JobRunr |
+| [**为什么选择 AtengJob**](https://atengk.github.io/ateng-job/guide/why-ateng-job.html) | 对比 XXL-JOB / PowerJob / SnailJob / Quartz / db-scheduler / JobRunr |
 | [**5 分钟快速上手**](https://atengk.github.io/ateng-job/guide/quickstart.html) | Starter 依赖、最小配置、第一个 `@AtengJob` 与控制台亮/暗预览 |
 | [**核心概念与架构原理**](https://atengk.github.io/ateng-job/guide/concepts.html) | 13 项领域术语、DB-Wins、热冷分表与 6 态不可变执行状态机 |
 | [**`@AtengJob` 与同事务入队**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | DTO 动态表单、6 位 Cron 预演、`bizKey` 管控与 SSE 实时日志 |

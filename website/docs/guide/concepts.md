@@ -2,13 +2,13 @@
 
 > **场景痛点**：团队在协作与排查问题时，常因混用 `JobInfo`、`JobLog`、`Executor` 等历史别名产生语义歧义，或在未理解热冷分表与 DB-Wins 规则前误判“重启为什么没覆盖在线改过的 Cron”。
 
-本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **13 个核心领域术语**，并解释 `ateng-job` 的分层架构、热冷分离持久化与不可变执行状态机。
+本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **13 个核心领域术语**，并解释 AtengJob 的分层架构、热冷分离持久化与不可变执行状态机。
 
 ## 整体三层架构与四大插件接缝
 
 <DocDiagram
   src="/images/diagrams/architecture-overview.svg"
-  alt="ateng-job 三层物理依赖隔离与四大插件接缝架构图"
+  alt="AtengJob 三层物理依赖隔离与四大插件接缝架构图"
   caption="图 1：三层物理依赖隔离与四大插件接缝（M1 首发闭环 → M2 插件化分布式中心 → M3 高阶编排）"
 />
 
@@ -32,7 +32,7 @@
 
 ## DB-Wins 运行态真源语义
 
-在 `ateng-job` 中，代码声明与运行态运维严格分层：
+在 AtengJob 中，代码声明与运行态运维严格分层：
 
 - **首次发现建档**：应用启动时扫描 `@AtengJob` 或手动注册的 `JobHandler`，若数据库中尚无对应 `(tenant_id, definition_key)`，则自动写入 `ateng_job_definition` 并推导 Draft 2020-12 JSON Schema；
 - **重启不覆盖在线配置（DB-Wins）**：如果运维已经在控制台修改了 Cron 表达式、重试次数、并发策略或暂停了该任务，服务重启或发版**不会**用代码默认值覆盖数据库记录；
@@ -42,7 +42,7 @@
 
 <DocDiagram
   src="/images/diagrams/hot-cold-storage.svg"
-  alt="ateng-job 热冷物理分表与高并发抢占架构图"
+  alt="AtengJob 热冷物理分表与高并发抢占架构图"
   caption="图 2：6 张核心表热冷分离设计——调度抢占与心跳恒定扫描活跃集，免疫千万级历史数据膨胀"
 />
 

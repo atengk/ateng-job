@@ -2,7 +2,7 @@
 
 # 控制面 REST / SSE API 契约（OpenAPI 3.1.0）
 
-> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 `ateng-job` 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [`docs/openapi/ateng-job-admin-v1.json`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。
+> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 AtengJob 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [`docs/openapi/ateng-job-admin-v1.json`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。
 
 - **契约标题**：ateng-job Admin Control Plane API
 - **当前版本**：`0.1.0-SNAPSHOT`（OpenAPI `3.1.0`）

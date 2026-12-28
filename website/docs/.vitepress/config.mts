@@ -16,7 +16,7 @@ const SITE_BASE = '/ateng-job/';
 export default withMermaid(
   defineConfig({
     lang: 'zh-CN',
-    title: 'ateng-job',
+    title: 'AtengJob',
     description: '嵌入式极简起步、插件化云原生升维的 Apache-2.0 全开源现代任务调度平台',
     base: SITE_BASE,
     cleanUrls: false,
@@ -31,7 +31,7 @@ export default withMermaid(
 
     themeConfig: {
       logo: '/logo.svg',
-      siteTitle: 'ateng-job',
+      siteTitle: 'AtengJob',
 
       nav: [
         { text: '快速指南', link: '/guide/quickstart', activeMatch: '^/guide/' },
@@ -46,7 +46,7 @@ export default withMermaid(
           {
             text: '开始了解',
             items: [
-              { text: '为什么选择 ateng-job', link: '/guide/why-ateng-job' },
+              { text: '为什么选择 AtengJob', link: '/guide/why-ateng-job' },
               { text: '5 分钟快速上手', link: '/guide/quickstart' },
               { text: '核心概念与架构原理', link: '/guide/concepts' },
             ],
@@ -130,7 +130,7 @@ export default withMermaid(
 
       footer: {
         message: '基于 Apache License 2.0 全开源发布，零商业 Pro 墙。',
-        copyright: 'Copyright © 2026 ateng-job Contributors',
+        copyright: 'Copyright © 2026 AtengJob Contributors',
       },
 
       search: {
