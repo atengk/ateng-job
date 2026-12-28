@@ -2,6 +2,7 @@ package io.github.atengk.job.server;
 
 import io.github.atengk.job.admin.web.AdminPathHelper;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -27,7 +28,7 @@ public final class ServerRootRedirectController {
     private final String normalizedBasePath;
 
     public ServerRootRedirectController(
-            @org.springframework.beans.factory.annotation.Value("${ateng.job.console.base-path:/ateng-job}")
+            @Value("${ateng.job.console.base-path:/ateng-job}")
             String configuredBasePath) {
         this.configuredBasePath = configuredBasePath;
         this.normalizedBasePath = AdminPathHelper.normalizeBasePath(configuredBasePath);

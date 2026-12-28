@@ -73,11 +73,7 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
 
     @Override
     public String mode() {
-        return switch (mode) {
-            case NONE -> "server-none";
-            case STATIC_TOKEN -> "server-static-token";
-            case TRUSTED_HEADER -> "server-trusted-header";
-        };
+        return mode.code();
     }
 
     public ServerAuthMode authMode() {

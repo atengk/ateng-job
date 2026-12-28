@@ -10,10 +10,10 @@
 # 1. 构建示例可执行 Fat Jar
 ./mvnw -B -pl samples/sample-embedded-cluster -am package -DskipTests
 
-# 2. 方式 A：Docker Compose 一键拉起 PostgreSQL 16 + 3 副本（18101/18102/18103）
+# 2. Docker Compose 模式：拉起 PostgreSQL 16 + 3 副本（18101/18102/18103）
 docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d
 
-# 2. 方式 B：本地直连已有数据库（预览命令可追加 --dry-run）
+# 3. 本地直连模式：连接已有数据库启动 3 副本（预览命令可追加 --dry-run）
 bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
 bash samples/sample-embedded-cluster/run-cluster.sh \
   --jdbc-url "jdbc:postgresql://127.0.0.1:5432/ateng_job" \

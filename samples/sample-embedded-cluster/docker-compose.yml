@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ateng_job}
       POSTGRES_USER: ${POSTGRES_USER:-ateng_job}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-YOUR_DB_PASSWORD}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ateng_job} -d $${POSTGRES_DB:-ateng_job}"]
       interval: 5s
@@ -23,13 +23,13 @@ services:
     volumes:
       - ./target:/app:ro
     working_dir: /app
-    command: ["sh", "-c", "exec java -Xms128m -Xmx256m -jar /app/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"]
+    command: ["sh", "-c", "JAR=$$(find /app -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
     environment:
       SERVER_PORT: "18101"
       ATENG_JOB_NODE_ID: cluster-node-1
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-YOUR_DB_PASSWORD}
     ports:
       - "18101:18101"
 
@@ -41,13 +41,13 @@ services:
     volumes:
       - ./target:/app:ro
     working_dir: /app
-    command: ["sh", "-c", "exec java -Xms128m -Xmx256m -jar /app/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"]
+    command: ["sh", "-c", "JAR=$$(find /app -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
     environment:
       SERVER_PORT: "18102"
       ATENG_JOB_NODE_ID: cluster-node-2
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-YOUR_DB_PASSWORD}
     ports:
       - "18102:18102"
 
@@ -59,12 +59,12 @@ services:
     volumes:
       - ./target:/app:ro
     working_dir: /app
-    command: ["sh", "-c", "exec java -Xms128m -Xmx256m -jar /app/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"]
+    command: ["sh", "-c", "JAR=$$(find /app -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
     environment:
       SERVER_PORT: "18103"
       ATENG_JOB_NODE_ID: cluster-node-3
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ateng_job}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-ateng_job}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-YOUR_DB_PASSWORD}
     ports:
       - "18103:18103"

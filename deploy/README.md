@@ -60,7 +60,7 @@ kubectl apply -f deploy/k8s/service.yaml
 ## 预期探针与鉴权响应
 
 - `GET /actuator/health/liveness` → `200 {"status":"UP"}`
-- `GET /actuator/health/readiness` → `200 {"status":"UP","components":{"atengJobEngine":{"status":"UP"},...}}`
+- `GET /actuator/health/readiness` → `200 {"status":"UP"}`（已纳入 `readinessState`、`db` 与 `atengJobEngine` 指示器；默认不向公网泄露组件明细，如需排查细节可临时开启 `management.endpoint.health.show-details=always`）
 - `GET /actuator/prometheus` → `200` 且暴露 `ateng_job_*` 指标
 - `GET /` → `302 Location: /ateng-job/`
 - `STATIC_TOKEN` 模式下未带/错带 Bearer 访问 `/ateng-job/api/v1/bootstrap` 返回 `401 UNAUTHORIZED`，携带正确令牌返回 `200`（`authMode: "server-static-token"`）

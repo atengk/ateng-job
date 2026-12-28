@@ -653,7 +653,8 @@ ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STATIC_TOKEN_MIN_32_CHARS \
 java -jar ateng-job-server/target/ateng-job-server-0.1.0-SNAPSHOT.jar
 
 # 3. Docker Compose 单机 / 双副本 + Nginx SSE 集群，或 Helm / K8s 部署（详情见 deploy/README.md）
-docker compose -f deploy/docker/docker-compose.yml up -d
+cp deploy/docker/.env.example deploy/docker/.env
+docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.yml up -d
 helm lint deploy/helm/ateng-job-server
 
 # 4. 3 副本共享库嵌入式集群（均衡抢占 + 强杀 RUNNING 节点租约自动故障转移）

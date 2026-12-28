@@ -10,11 +10,18 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-JAR_PATH="${SCRIPT_DIR}/target/sample-embedded-cluster-0.1.0-SNAPSHOT.jar"
+JAR_DIR="${SCRIPT_DIR}/target"
+resolve_jar() {
+  find "${JAR_DIR}" -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' 2>/dev/null | head -n 1 || true
+}
+JAR_PATH="$(resolve_jar)"
+if [ -z "${JAR_PATH}" ]; then
+  JAR_PATH="${JAR_DIR}/sample-embedded-cluster-*.jar"
+fi
 
 JDBC_URL="${SPRING_DATASOURCE_URL:-jdbc:postgresql://127.0.0.1:5432/ateng_job}"
 DB_USER="${SPRING_DATASOURCE_USERNAME:-ateng_job}"
-DB_PASS="${SPRING_DATASOURCE_PASSWORD:-CHANGE_ME_DB_PASSWORD}"
+DB_PASS="${SPRING_DATASOURCE_PASSWORD:-YOUR_DB_PASSWORD}"
 DRY_RUN=false
 
 print_help() {
@@ -75,6 +82,8 @@ fi
 if [ ! -f "${JAR_PATH}" ]; then
   echo "[INFO] 未检测到可执行 JAR，正在构建 sample-embedded-cluster..."
   (cd "${REPO_ROOT}" && ./mvnw -B -pl samples/sample-embedded-cluster -am package -DskipTests)
+  JAR_PATH="$(resolve_jar)"
+  [ -f "${JAR_PATH}" ] || { echo "[ERROR] 构建完成后仍未找到可执行 JAR: ${JAR_DIR}" >&2; exit 1; }
 fi
 
 PIDS=()

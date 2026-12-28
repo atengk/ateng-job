@@ -8,7 +8,7 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ateng_job}
     username: ${SPRING_DATASOURCE_USERNAME:ateng_job}
-    password: ${SPRING_DATASOURCE_PASSWORD:CHANGE_ME_DB_PASSWORD}
+    password: ${SPRING_DATASOURCE_PASSWORD:YOUR_DB_PASSWORD}
 
 management:
   endpoints:

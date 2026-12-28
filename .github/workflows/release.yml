@@ -226,12 +226,40 @@ jobs:
           retention-days: 3
 
   # ----------------------------------------------------------------------------
-  # Job 2: 创建 Tag（仅手动触发）与 GitHub Release（挂载 Fat Jar 与 checksums.txt）
+  # Job 1b: 仅手动触发模式下先创建并推送附注 Tag（Tag 推送模式跳过，四条发布链路直接并行）
+  # ----------------------------------------------------------------------------
+  create-dispatch-tag:
+    name: 创建发版 Git Tag (仅手动触发)
+    runs-on: ubuntu-latest
+    needs: [gate-test]
+    if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 创建并推送附注 Tag
+        env:
+          TAG_NAME: ${{ needs.gate-test.outputs.tag_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
+          git push origin "$TAG_NAME"
+          echo "已创建并推送标签: $TAG_NAME"
+
+  # ----------------------------------------------------------------------------
+  # Job 2: GitHub Release（挂载 Fat Jar 与 checksums.txt）
   # ----------------------------------------------------------------------------
   github-release:
     name: GitHub Release 发版与产物挂载
     runs-on: ubuntu-latest
-    needs: [gate-test]
+    needs: [gate-test, create-dispatch-tag]
+    if: always() && needs.gate-test.result == 'success' && (needs.create-dispatch-tag.result == 'success' || needs.create-dispatch-tag.result == 'skipped')
     timeout-minutes: 15
     permissions:
       contents: write
@@ -242,17 +270,6 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: 在手动触发模式下创建并推送附注 Tag
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          TAG_NAME: ${{ needs.gate-test.outputs.tag_name }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
-          git push origin "$TAG_NAME"
-          echo "已创建并推送标签: $TAG_NAME"
 
       - name: 下载 Fat Jar 与校验和制品
         uses: actions/download-artifact@v4
@@ -295,7 +312,8 @@ jobs:
   publish-docker:
     name: 推送 GHCR 多架构镜像
     runs-on: ubuntu-latest
-    needs: [gate-test, github-release]
+    needs: [gate-test, create-dispatch-tag]
+    if: always() && needs.gate-test.result == 'success' && (needs.create-dispatch-tag.result == 'success' || needs.create-dispatch-tag.result == 'skipped')
     timeout-minutes: 25
     permissions:
       contents: read
@@ -358,7 +376,8 @@ jobs:
   publish-helm:
     name: 推送 Helm OCI Chart
     runs-on: ubuntu-latest
-    needs: [gate-test, github-release]
+    needs: [gate-test, create-dispatch-tag]
+    if: always() && needs.gate-test.result == 'success' && (needs.create-dispatch-tag.result == 'success' || needs.create-dispatch-tag.result == 'skipped')
     timeout-minutes: 10
     permissions:
       contents: read
@@ -392,7 +411,8 @@ jobs:
   publish-maven-central:
     name: 发布 Maven Central (可选 Secrets 触发)
     runs-on: ubuntu-latest
-    needs: [gate-test, github-release]
+    needs: [gate-test, create-dispatch-tag]
+    if: always() && needs.gate-test.result == 'success' && (needs.create-dispatch-tag.result == 'success' || needs.create-dispatch-tag.result == 'skipped')
     timeout-minutes: 25
     permissions:
       contents: read
@@ -454,9 +474,25 @@ jobs:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
         run: |
           chmod +x mvnw
+          # 通过 settings.xml 引用环境变量传递 GPG 口令，避免口令出现在进程命令行参数中
+          python3 -c '
+          import os, pathlib, xml.etree.ElementTree as ET
+          p = pathlib.Path.home() / ".m2" / "settings.xml"
+          ET.register_namespace("", "http://maven.apache.org/SETTINGS/1.0.0")
+          tree = ET.parse(p)
+          root = tree.getroot()
+          ns = "{http://maven.apache.org/SETTINGS/1.0.0}" if root.tag.startswith("{") else ""
+          servers = root.find(f"{ns}servers")
+          if servers is None:
+              servers = ET.SubElement(root, f"{ns}servers")
+          srv = ET.SubElement(servers, f"{ns}server")
+          ET.SubElement(srv, f"{ns}id").text = "gpg.passphrase"
+          ET.SubElement(srv, f"{ns}passphrase").text = "${env.MAVEN_GPG_PASSPHRASE}"
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          '
           pnpm --dir ateng-job-console install --frozen-lockfile
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
-          ./mvnw -B -Prelease -Pbuild-ui -Dateng.job.ui.skip-install=true deploy -DskipTests -Dgpg.passphrase="$MAVEN_GPG_PASSPHRASE"
+          ./mvnw -B -Prelease -Pbuild-ui -Dateng.job.ui.skip-install=true deploy -DskipTests -Dgpg.passphraseServerId=gpg.passphrase
 
   # ----------------------------------------------------------------------------
   # Job 6: 汇总输出发版总览看板

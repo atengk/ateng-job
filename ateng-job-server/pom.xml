@@ -17,6 +17,9 @@
 
   <properties>
     <exe.suffix></exe.suffix>
+    <!-- 独立可执行 Fat Jar 通过 GitHub Release / GHCR / Helm OCI 分发，不推送至 Maven Central -->
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <ateng.job.publish.skip>true</ateng.job.publish.skip>
   </properties>
 
   <dependencies>
@@ -110,6 +113,9 @@
             <configuration>
               <executable>${java.home}/bin/java${exe.suffix}</executable>
               <arguments>
+                <argument>-Dfile.encoding=UTF-8</argument>
+                <argument>-Dstdout.encoding=UTF-8</argument>
+                <argument>-Dstderr.encoding=UTF-8</argument>
                 <argument>${project.basedir}/../scripts/sha256sum.java</argument>
                 <argument>${project.build.directory}/checksums.txt</argument>
                 <argument>${project.build.directory}/${project.build.finalName}.jar</argument>

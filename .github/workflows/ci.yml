@@ -392,9 +392,12 @@ jobs:
 
       - name: 校验 Compose 编排、Helm Chart、K8s YAML 与 3 副本集群脚本 dry-run
         run: |
-          docker compose -f deploy/docker/docker-compose.yml config -q
-          docker compose -f deploy/docker/docker-compose.cluster.yml config -q
-          docker compose -f samples/sample-embedded-cluster/docker-compose.yml config -q
+          POSTGRES_PASSWORD=ci-check-placeholder ATENG_JOB_SERVER_STATIC_TOKEN=ci-check-placeholder-token \
+            docker compose -f deploy/docker/docker-compose.yml config -q
+          POSTGRES_PASSWORD=ci-check-placeholder ATENG_JOB_SERVER_STATIC_TOKEN=ci-check-placeholder-token \
+            docker compose -f deploy/docker/docker-compose.cluster.yml config -q
+          POSTGRES_PASSWORD=ci-check-placeholder \
+            docker compose -f samples/sample-embedded-cluster/docker-compose.yml config -q
           helm lint deploy/helm/ateng-job-server
           helm template ateng-job deploy/helm/ateng-job-server >/dev/null
           python3 -c "
