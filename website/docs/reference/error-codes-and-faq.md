@@ -28,6 +28,7 @@
 | `400` | `INVALID_TRIGGER_CONFIG` | `triggerType` 与 `triggerConfig` 字段不匹配（如 `FIXED_RATE` 缺正整数间隔） | 核对触发类型对应的 `triggerConfig` JSON 结构 |
 | `400` | `INVALID_JSON` | 请求体或结构化配置 JSON 语法错误 | 检查 `Content-Type: application/json` 与载荷结构 |
 | `400` | `INVALID_PARAMS_JSON` | `defaultParams` 或手动触发/重跑入参 JSON 语法非法或超 1 MiB 上限 | 核查入参 JSON 合法性与体积上限 |
+| `400` | `INVALID_CALENDAR_RULES` | `ExclusionCalendar` 规则格式非法（如非 ISO 日期、`start >= end` 区间、非法星期名或 `start == end` 每日时段） | 核对 4 类规则 JSON 结构与半开区间边界 |
 | `400` | `INVALID_TIME_RANGE` | 查询起止时间倒挂或大盘时间窗超过 31 天 | 确保 `from <= to` 且指标查询区间 `<= 31d` |
 | `400` | `VALIDATION_FAILED` | Jakarta Bean Validation 校验失败 | 根据 `detail` 提示修正字段取值 |
 | `400` | `VERSION_REQUIRED` | `PUT /definitions/{key}` 缺失乐观锁 `version` | 先 `GET` 最新定义携带当前 `version` 提交 |
@@ -43,6 +44,8 @@
 | `409` | `EXECUTION_ALREADY_RUNNING` | 对 `RUNNING` 状态活跃 `bizKey` 发起 `RESCHEDULE_IF_PENDING` | 改为先取消或换用 `IGNORE_EXISTING` 策略 |
 | `409` | `BIZ_KEY_CONFLICT` | 重跑或触发指定的 `bizKey` 与既有活跃实例冲突 | 更换新 `bizKey` 或先取消既有活跃执行 |
 | `409` | `TARGET_NODE_OFFLINE` | 对广播子执行或定向执行发起单子重跑时，原 `targetNodeId` 节点已离线或不再持有目标处理器 | 确认目标节点重新上线并上报心跳后重试，或改对广播父实例发起重跑以按最新在线节点集重新扇出 |
+| `409` | `CALENDAR_ALREADY_EXISTS` | 新建的 `(tenantId, calendarKey)` 排除日历已存在 | 改用 `PUT /calendars/{key}` 携带乐观锁 `version` 更新，或使用 `POST /calendars/import`（`overwrite=true`） |
+| `409` | `CALENDAR_IN_USE` | 尝试删除仍被任意 `JobDefinition.calendarKey`（含跨租户引用 `global`）绑定的排除日历 | 先解绑全部引用该日历的任务定义后再执行删除 |
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |
 | `500` | `INTERNAL_ERROR` | 服务器发生未预期内部异常 | 查看服务端日志堆栈并核对数据库连接与配置 |

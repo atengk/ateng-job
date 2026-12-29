@@ -42,6 +42,9 @@ public final class JobInputValidator {
     /** 对应 {@code calendar_key VARCHAR(128)}。 */
     public static final int MAX_CALENDAR_KEY_LENGTH = 128;
 
+    /** 对应 {@code zone_id VARCHAR(64)}。 */
+    public static final int MAX_ZONE_ID_LENGTH = 64;
+
     /** 对应 {@code triggered_by} / {@code updated_by VARCHAR(128)}。 */
     public static final int MAX_ACTOR_LENGTH = 128;
 

@@ -14,6 +14,8 @@ public class JobConflictException extends AtengJobException {
     public static final String CODE_ACTIVE_EXECUTIONS_EXIST = "ACTIVE_EXECUTIONS_EXIST";
     public static final String CODE_BIZ_KEY_CONFLICT = "BIZ_KEY_CONFLICT";
     public static final String CODE_TARGET_NODE_OFFLINE = "TARGET_NODE_OFFLINE";
+    public static final String CODE_CALENDAR_ALREADY_EXISTS = "CALENDAR_ALREADY_EXISTS";
+    public static final String CODE_CALENDAR_IN_USE = "CALENDAR_IN_USE";
 
     private final String errorCode;
 

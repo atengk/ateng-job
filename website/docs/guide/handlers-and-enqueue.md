@@ -343,6 +343,70 @@ curl -X GET \
   3. **按父汇总聚合告警**：子执行终态绝不单独触发 `ALERT_TRIGGERED`，仅在父实例收口时按定义级三阶防风暴规则评估一次；
   4. **级联取消与父/子重跑**：取消活跃父实例原子级联取消全部活跃子实例；重跑父实例按最新在线节点集重新扇出；单子重跑沿用原 `target_node_id`，若目标节点已离线返回 RFC 9457 `409 TARGET_NODE_OFFLINE`。
 
+## 6. `ExclusionCalendar` 业务排除日历与 Cron 预演联动
+
+> **场景痛点**：结算、对账、推送等周期任务需要在法定节假日、周末或深夜发布封窗期间暂停自动触发；手工改写复杂 Cron 表达式极易出错，临时手动停用又常忘记恢复。通过 `ExclusionCalendar`（业务排除日历），可将结构化排除规则与 `JobDefinition` 解耦复用，且支持平台级 `global` 公共节假日日历与租户专属覆盖。
+
+### 最小配置与代码示例（复制即用）
+
+1. **通过 `JobClient` 创建排除日历并绑定至周期定义**：
+
+```java
+import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
+import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.ExclusionCalendarRules;
+import java.time.ZoneId;
+import java.util.List;
+
+// 1. 创建平台级 global 公共日历（覆盖 4 类可组合规则：固定日期、精确区间、星期、跨午夜每日时段）
+jobClient.createCalendar(
+        CreateExclusionCalendarRequest.builder("cn-holidays-2026")
+                .global()
+                .displayName("2026 中国法定节假日与深夜封窗")
+                .zoneId("Asia/Shanghai")
+                .rules(new ExclusionCalendarRules(
+                        List.of("2026-05-01", "2026-10-01", "2026-10-02"),
+                        List.of(new ExclusionCalendarRules.DateTimeRange(
+                                "2026-06-18T00:00:00", "2026-06-18T04:00:00")),
+                        List.of("SATURDAY", "SUNDAY"),
+                        List.of(new ExclusionCalendarRules.DailyTimeWindow("22:00:00", "06:00:00"))
+                ))
+                .build()
+);
+
+// 2. 创建周期定义并绑定 calendarKey（CRON / FIXED_RATE / FIXED_DELAY 均自动生效）
+jobClient.createDefinition(
+        CreateJobDefinitionRequest.builder("daily-settlement", "settlement-handler")
+                .cron("0 0 9 * * *", ZoneId.of("Asia/Shanghai"))
+                .calendarKey("cn-holidays-2026")
+                .build()
+);
+```
+
+2. **通过控制面 REST API 预览剔除排除窗口后的未来触发时刻与年度节假日导入导出**：
+
+```bash
+# 预览绑定排除日历后的未来 5 次合法触发时刻
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{"expression":"0 0 9 * * *","zoneId":"Asia/Shanghai","count":5,"calendarKey":"cn-holidays-2026"}' \
+  "http://localhost:8080/ateng-job/api/v1/cron/preview"
+
+# 导出与批量导入年度法定节假日 JSON
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/calendars/export?includeGlobal=true"
+```
+
+### 预期响应、落库形态与治理不变量
+
+- **租户优先于 `global` 复用**：日历持久化在 `ateng_job_calendar`（唯一键 `(tenant_id, calendar_key)`）。调度计算与 `POST /cron/preview` 解析 `calendarKey` 时优先匹配当前 `tenantId`，未命中自动回落平台级 `global` 域；普通租户对 `global` 日历只读（`readOnly = true`），修改/删除/导入 `global` 域强制要求 `ateng-job:tenant:admin`（否则返回 `403 PERMISSION_DENIED`）。
+- **周期跳过与人工不阻拦**：仅自动周期调度（`CRON` / `FIXED_RATE` / `FIXED_DELAY`，含 `FIXED_DELAY` 终态回填）命中排除窗口时自动跃迁前推至下一合法时刻（内置 **366 天 / 1000 次**探查上限防死循环，超限则将 `next_fire_at` 置空暂停推进并记录 `WARN` 日志）；人工手动触发、人工重跑与业务 `ONE_SHOT` 显式入队不受排除日历阻拦。
+- **引用删除保护与规则变更联动重算**：任意 `JobDefinition.calendar_key` 有效引用该日历（含跨租户引用 `global`）时，尝试删除返回 RFC 9457 `409 CALENDAR_IN_USE`；更新日历规则后，所有受影响的启用中周期定义立即同步重算 `next_fire_at`。
+
 ## 下一步
 
 - 深入了解 4 态并发防重叠、退避重试、宕机 Failover 与时钟校准 → [并发控制、重试超时与自愈](./resilience-and-concurrency.md)

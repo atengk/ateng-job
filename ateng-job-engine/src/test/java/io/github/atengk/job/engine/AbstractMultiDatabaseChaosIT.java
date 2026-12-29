@@ -4,15 +4,19 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
+import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.SimpleJobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
+import io.github.atengk.job.core.model.ExclusionCalendar;
+import io.github.atengk.job.core.model.ExclusionCalendarRules;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
@@ -25,8 +29,11 @@ import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
+import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerTransportMode;
@@ -41,6 +48,7 @@ import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import io.github.atengk.job.storage.jdbc.migration.SchemaDdlExporter;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
+import io.github.atengk.job.storage.jdbc.repository.JdbcExclusionCalendarStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
@@ -792,6 +800,86 @@ abstract class AbstractMultiDatabaseChaosIT {
         };
     }
 
+    @Test
+    void exclusionCalendarTenantOverrideDeleteProtectionAndGlobalRecomputeAcrossDialects() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-08-01T00:00:00Z"));
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        SimpleJobHandler noopHandler = new SimpleJobHandler() {
+            @Override
+            public String name() {
+                return "cal-chaos-handler";
+            }
+
+            @Override
+            public boolean autoRegisterDefinition() {
+                return false;
+            }
+
+            @Override
+            public JobResult execute(JobContext ctx) {
+                return JobResult.ok("done");
+            }
+        };
+
+        try (JobEngine engine = buildEngine("cal-chaos-node", clock, wakeup, noopHandler, true, false, 1)) {
+            JobClient client = engine.client();
+            // 1. 创建 global 日历与 tenant-a 覆盖日历
+            ExclusionCalendar globalCal = client.createCalendar(CreateExclusionCalendarRequest.builder("chaos-holiday")
+                    .global()
+                    .displayName("跨库公共日历")
+                    .zoneId("UTC")
+                    .rules(new ExclusionCalendarRules(List.of("2026-08-01"), List.of(), List.of(), List.of()))
+                    .build());
+            client.createCalendar(CreateExclusionCalendarRequest.builder("chaos-holiday")
+                    .tenantId("tenant-a")
+                    .displayName("租户A覆盖日历")
+                    .zoneId("UTC")
+                    .rules(new ExclusionCalendarRules(List.of("2026-08-01"), List.of(), List.of(), List.of()))
+                    .build());
+
+            // tenant-b 引用 global；tenant-a 使用自有覆盖
+            JobDefinition defB = client.createDefinition(CreateJobDefinitionRequest.builder("cal-job-b", "cal-chaos-handler")
+                    .tenantId("tenant-b")
+                    .cron("0 0 9 * * *", ZoneId.of("UTC"))
+                    .calendarKey("chaos-holiday")
+                    .build());
+            JobDefinition defA = client.createDefinition(CreateJobDefinitionRequest.builder("cal-job-a", "cal-chaos-handler")
+                    .tenantId("tenant-a")
+                    .cron("0 0 9 * * *", ZoneId.of("UTC"))
+                    .calendarKey("chaos-holiday")
+                    .build());
+            assertThat(defB.nextFireAt()).isEqualTo(Instant.parse("2026-08-02T09:00:00Z").toEpochMilli());
+            assertThat(defA.nextFireAt()).isEqualTo(Instant.parse("2026-08-02T09:00:00Z").toEpochMilli());
+
+            // 2. 删除被跨租户引用的 global 日历（验证真实 PG / MySQL 8 / MariaDB 零 Error 1093 且精确拦 409）
+            assertThatThrownBy(() -> client.deleteCalendar(TenantScope.GLOBAL_ID, "chaos-holiday"))
+                    .isInstanceOf(JobConflictException.class)
+                    .extracting(ex -> ((JobConflictException) ex).errorCode())
+                    .isEqualTo(JobConflictException.CODE_CALENDAR_IN_USE);
+
+            // 3. 更新 global 日历扩展至 08-02 -> 仅 tenant-b 联动重算至 08-03，tenant-a 保持 08-02
+            client.updateCalendar(UpdateExclusionCalendarRequest.builder("chaos-holiday", globalCal.version())
+                    .global()
+                    .rules(new ExclusionCalendarRules(
+                            List.of("2026-08-01", "2026-08-02"), List.of(), List.of(), List.of()))
+                    .build());
+            assertThat(client.findDefinition("tenant-b", "cal-job-b").orElseThrow().nextFireAt())
+                    .isEqualTo(Instant.parse("2026-08-03T09:00:00Z").toEpochMilli());
+            assertThat(client.findDefinition("tenant-a", "cal-job-a").orElseThrow().nextFireAt())
+                    .isEqualTo(Instant.parse("2026-08-02T09:00:00Z").toEpochMilli());
+
+            // 4. 解绑 tenant-b 后安全删除 global 日历（tenant-a 仍保持独立覆盖）
+            JobDefinition latestDefB = client.findDefinition("tenant-b", "cal-job-b").orElseThrow();
+            client.updateDefinition(UpdateJobDefinitionRequest.builder("cal-job-b", latestDefB.version())
+                    .tenantId("tenant-b")
+                    .calendarKey("")
+                    .build());
+            client.deleteCalendar(TenantScope.GLOBAL_ID, "chaos-holiday");
+            assertThat(client.findCalendar(TenantScope.GLOBAL_ID, "chaos-holiday")).isEmpty();
+            assertThat(client.findCalendar("tenant-a", "chaos-holiday")).isPresent();
+        }
+    }
+
     protected JobEngine buildEngine(String nodeId,
                                     Clock clock,
                                     InMemoryScheduleWakeupNotifier wakeup,
@@ -813,9 +901,10 @@ abstract class AbstractMultiDatabaseChaosIT {
         return JobEngine.builder()
                 .clock(clock)
                 .config(config)
-                .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec))
-                .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec))
+                .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
+                .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
                 .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
                 .executionTransport(transport)
                 .wakeupNotifier(wakeup)
                 .logStore(logStore)

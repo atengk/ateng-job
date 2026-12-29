@@ -1,5 +1,6 @@
 package io.github.atengk.job.engine;
 
+import io.github.atengk.job.core.calendar.ExclusionCalendarEvaluator;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.handler.JobContext;
@@ -11,6 +12,7 @@ import io.github.atengk.job.core.model.BroadcastDispatchResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
@@ -42,6 +44,7 @@ import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
+import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.RetentionStore;
@@ -101,6 +104,7 @@ public final class JobEngine implements AutoCloseable {
     private final JobLogStore logStore;
     private final WorkerNodeStore workerNodeStore;
     private final RetentionStore retentionStore;
+    private final ExclusionCalendarStore calendarStore;
     private final ExecutionTransport executionTransport;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
@@ -159,6 +163,7 @@ public final class JobEngine implements AutoCloseable {
         }
         this.workerNodeStore = builder.workerNodeStore != null ? builder.workerNodeStore : WorkerNodeStore.noop();
         this.retentionStore = builder.retentionStore != null ? builder.retentionStore : RetentionStore.noop();
+        this.calendarStore = builder.calendarStore != null ? builder.calendarStore : ExclusionCalendarStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
@@ -192,6 +197,7 @@ public final class JobEngine implements AutoCloseable {
                     wakeupNotifier,
                     transactionHookRegistry,
                     workerNodeStore,
+                    calendarStore,
                     jsonCodec,
                     traceContextProvider,
                     observationListener,
@@ -496,18 +502,27 @@ public final class JobEngine implements AutoCloseable {
                 continue;
             }
             try {
+                ExclusionCalendarEvaluator calendarEvaluator = resolveCalendarEvaluator(definition);
                 TriggerScheduleCalculator.ScheduleDecision decision = scheduleCalculator.evaluateDue(
                         definition.triggerType(),
                         definition.triggerConfig(),
                         definition.misfirePolicy(),
                         definition.misfireThresholdMs(),
                         definition.nextFireAt(),
-                        nowMs
+                        nowMs,
+                        calendarEvaluator
                 );
+                if (decision.calendarLimitExceeded()) {
+                    log.warn("ateng-job 周期调度推进命中排除日历 366 天 / 1000 次探查上限，已暂停自动推进: "
+                                    + "tenantId={}, definitionKey={}, calendarKey={}",
+                            definition.tenantId(), definition.definitionKey(), definition.calendarKey());
+                }
                 JobExecution executionToDispatch = decision.dispatch()
                         ? buildScheduledExecution(definition, decision.scheduledAt(), nowMs)
                         : null;
-                Long nextLastFireAt = decision.dispatch() ? decision.scheduledAt() : definition.lastFireAt();
+                Long nextLastFireAt = decision.dispatch()
+                        ? Long.valueOf(decision.scheduledAt())
+                        : definition.lastFireAt();
 
                 AdvanceScheduleResult result = definitionStore.advanceScheduleWithPolicy(
                         definition,
@@ -707,6 +722,29 @@ public final class JobEngine implements AutoCloseable {
      */
     public JobLogStore logStore() {
         return logStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link ExclusionCalendarStore} 排除日历存储 SPI。
+     *
+     * @return 排除日历存储实现
+     */
+    public ExclusionCalendarStore calendarStore() {
+        return calendarStore;
+    }
+
+    private ExclusionCalendarEvaluator resolveCalendarEvaluator(JobDefinition definition) {
+        String calendarKey = definition.calendarKey();
+        if (calendarKey == null || calendarKey.isBlank() || calendarStore.isNoop()) {
+            return null;
+        }
+        Optional<ExclusionCalendar> resolved = calendarStore.resolveForTenant(definition.tenantId(), calendarKey);
+        if (resolved.isEmpty()) {
+            log.warn("ateng-job 定义绑定的排除日历不存在，按未排除放行本次调度: tenantId={}, definitionKey={}, calendarKey={}",
+                    definition.tenantId(), definition.definitionKey(), calendarKey);
+            return null;
+        }
+        return ExclusionCalendarEvaluator.fromCalendar(resolved.get(), jsonCodec);
     }
 
     /**
@@ -1949,6 +1987,7 @@ public final class JobEngine implements AutoCloseable {
         private JobExecutionStore executionStore;
         private WorkerNodeStore workerNodeStore = WorkerNodeStore.noop();
         private RetentionStore retentionStore = RetentionStore.noop();
+        private ExclusionCalendarStore calendarStore = ExclusionCalendarStore.noop();
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier = new InMemoryScheduleWakeupNotifier();
         private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
@@ -1992,6 +2031,11 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder retentionStore(RetentionStore retentionStore) {
             this.retentionStore = retentionStore;
+            return this;
+        }
+
+        public Builder calendarStore(ExclusionCalendarStore calendarStore) {
+            this.calendarStore = calendarStore;
             return this;
         }
 

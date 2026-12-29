@@ -549,7 +549,7 @@ public final class JdbcBroadcastSupport {
                     dialect
             ).ifPresent(events::add);
             if (scheduleCalculator != null) {
-                JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, parent.id(), nowMs);
+                JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parent.id(), nowMs);
             }
             return ActivationOutcome.failedNoWorkers(events);
         }
@@ -772,7 +772,7 @@ public final class JdbcBroadcastSupport {
         ).ifPresent(events::add);
 
         if (scheduleCalculator != null) {
-            JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, parent.id(), settledAtMs);
+            JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parent.id(), settledAtMs);
         }
 
         // 5. 槽位释放后立即推进同定义下已到期排队的 PENDING 广播父实例（实现 QUEUE / CANCEL_PREVIOUS 零延迟无重叠接力）
@@ -825,7 +825,7 @@ public final class JdbcBroadcastSupport {
                 ps.executeUpdate();
             }
             if (scheduleCalculator != null) {
-                JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, parentExecutionId, nowMs);
+                JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parentExecutionId, nowMs);
             }
             List<ExecutionEvent> events = new ArrayList<>(1);
             if (parent != null) {

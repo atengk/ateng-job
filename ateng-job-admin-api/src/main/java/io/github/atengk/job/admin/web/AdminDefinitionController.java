@@ -135,7 +135,7 @@ public final class AdminDefinitionController implements AdminApiControllerMarker
 
     @PostMapping("/cron/preview")
     public CronPreviewResponse previewCron(HttpServletRequest request, @RequestBody CronPreviewRequest body) {
-        contextResolver.requirePermission(request, JobPermission.READ);
-        return service.previewCron(body);
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
+        return service.previewCron(ctx, body);
     }
 }

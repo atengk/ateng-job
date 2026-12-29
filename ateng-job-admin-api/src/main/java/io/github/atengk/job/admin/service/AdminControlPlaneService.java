@@ -3,32 +3,40 @@ package io.github.atengk.job.admin.service;
 import io.github.atengk.job.admin.dto.BatchToggleDefinitionsRequest;
 import io.github.atengk.job.admin.dto.BatchToggleDefinitionsResponse;
 import io.github.atengk.job.admin.dto.BootstrapResponse;
+import io.github.atengk.job.admin.dto.CalendarExportResponse;
 import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.CreateCalendarRequest;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.ExclusionCalendarResponse;
 import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
+import io.github.atengk.job.admin.dto.ImportCalendarsRequest;
+import io.github.atengk.job.admin.dto.ImportCalendarsResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
+import io.github.atengk.job.admin.dto.UpdateCalendarRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.exception.AdminBadRequestException;
 import io.github.atengk.job.admin.exception.AdminNotFoundException;
+import io.github.atengk.job.admin.exception.AdminPermissionDeniedException;
 import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AdminRequestContext;
 import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.admin.security.JobPrincipal;
 import io.github.atengk.job.admin.web.AdminPathHelper;
+import io.github.atengk.job.core.calendar.ExclusionCalendarEvaluator;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.exception.JobConflictException;
@@ -37,10 +45,14 @@ import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.ExclusionCalendar;
+import io.github.atengk.job.core.model.ExclusionCalendarQuery;
+import io.github.atengk.job.core.model.ExclusionCalendarRules;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
 import io.github.atengk.job.core.model.ExecutionQuery;
@@ -56,12 +68,15 @@ import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerNodeStatus;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
+import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
@@ -80,6 +95,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * 控制面核心业务编排服务，统一收口权限、{@link TenantScope}、{@code allowedWorkerGroups} 数据域、
@@ -95,6 +111,7 @@ public final class AdminControlPlaneService {
     private static final long MAX_METRICS_WINDOW_MS = Duration.ofDays(31).toMillis();
     private static final int MAX_LOG_PAGE_LIMIT = 1000;
     private static final int MAX_BATCH_DEFINITION_KEYS = 100;
+    private static final int MAX_IMPORT_CALENDARS = 500;
 
     private final JobEngine jobEngine;
     private final AdminContextResolver contextResolver;
@@ -105,6 +122,8 @@ public final class AdminControlPlaneService {
     private final JobExecutionStore executionStore;
     private final JobLogStore logStore;
     private final WorkerNodeStore workerNodeStore;
+    private final ExclusionCalendarStore calendarStore;
+    private final JobJsonCodec jsonCodec;
     private final JobClient jobClient;
 
     public AdminControlPlaneService(JobEngine jobEngine,
@@ -120,6 +139,8 @@ public final class AdminControlPlaneService {
         this.executionStore = jobEngine.executionStore();
         this.logStore = jobEngine.logStore();
         this.workerNodeStore = jobEngine.workerNodeStore();
+        this.calendarStore = jobEngine.calendarStore();
+        this.jsonCodec = jobEngine.jsonCodec();
         this.jobClient = jobEngine.client();
     }
 
@@ -557,15 +578,307 @@ public final class AdminControlPlaneService {
     }
 
     public CronPreviewResponse previewCron(CronPreviewRequest req) {
+        return previewCron(TenantScope.DEFAULT_ID, req);
+    }
+
+    public CronPreviewResponse previewCron(AdminRequestContext ctx, CronPreviewRequest req) {
+        String tenantId = ctx == null ? TenantScope.DEFAULT_ID : ctx.effectiveTenantId();
+        return previewCron(tenantId, req);
+    }
+
+    private CronPreviewResponse previewCron(String tenantId, CronPreviewRequest req) {
         if (req == null) {
             throw new AdminBadRequestException("INVALID_CRON", "cron expression 不能为空");
         }
         int count = req.count() == null ? JobDefinitionLifecycleCoordinator.DEFAULT_CRON_PREVIEW_COUNT : req.count();
-        CronPreviewResult result = jobClient.previewCron(req.expression(), req.zoneId(), count, req.fromMs());
+        CronPreviewResult result = jobClient.previewCron(
+                tenantId, req.expression(), req.zoneId(), count, req.fromMs(), trimToNull(req.calendarKey()));
         List<CronPreviewResponse.FireTimeItem> items = result.nextTimes().stream()
                 .map(ft -> new CronPreviewResponse.FireTimeItem(ft.isoTime(), ft.epochMs()))
                 .toList();
-        return new CronPreviewResponse(result.expression(), result.zoneId(), items);
+        return new CronPreviewResponse(
+                result.expression(), result.zoneId(), items, result.calendarKey(), result.truncated());
+    }
+
+    // ===== 2b. ExclusionCalendar 管理与年度节假日批量导入导出 =====
+
+    public PageResult<ExclusionCalendarResponse> listCalendars(AdminRequestContext ctx,
+                                                               boolean includeGlobal,
+                                                               String keyword,
+                                                               int page,
+                                                               int size) {
+        PageResult<ExclusionCalendar> raw = calendarStore.query(new ExclusionCalendarQuery(
+                ctx.effectiveTenantId(), includeGlobal, trimToNull(keyword), page, size));
+        Map<String, Long> refCounts = calendarStore.countReferencingDefinitionsBatch(raw.items());
+        List<ExclusionCalendarResponse> items = raw.items().stream()
+                .map(cal -> toCalendarResponse(ctx, cal, refCounts.getOrDefault(cal.id(), 0L)))
+                .toList();
+        return new PageResult<>(raw.page(), raw.size(), raw.total(), items);
+    }
+
+    public ExclusionCalendarResponse getCalendar(AdminRequestContext ctx, String calendarKey, String scope) {
+        String normalizedKey = JobInputValidator.requireNonBlankWithinLength(
+                calendarKey, "calendarKey", JobInputValidator.MAX_CALENDAR_KEY_LENGTH);
+        CalendarReadScope readScope = parseCalendarReadScope(scope);
+        Optional<ExclusionCalendar> found = switch (readScope) {
+            case TENANT -> calendarStore.findByKey(ctx.effectiveTenantId(), normalizedKey);
+            case GLOBAL -> calendarStore.findByKey(TenantScope.GLOBAL_ID, normalizedKey);
+            case RESOLVED -> calendarStore.resolveForTenant(ctx.effectiveTenantId(), normalizedKey);
+        };
+        ExclusionCalendar calendar = found.orElseThrow(
+                () -> new AdminNotFoundException("未找到 ExclusionCalendar: " + normalizedKey));
+        return toCalendarResponse(ctx, calendar);
+    }
+
+    public ExclusionCalendarResponse createCalendar(AdminRequestContext ctx, CreateCalendarRequest req) {
+        if (req == null) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "请求体不能为空");
+        }
+        String targetTenant = resolveCalendarWriteTenant(ctx, req.global());
+        CreateExclusionCalendarRequest coreReq = CreateExclusionCalendarRequest.builder(req.calendarKey())
+                .tenantId(targetTenant)
+                .displayName(req.displayName())
+                .description(req.description())
+                .zoneId(req.zoneId())
+                .rules(req.rules())
+                .rulesJson(req.rulesJson())
+                .updatedBy(ctx.principal().userId())
+                .build();
+        ExclusionCalendar created = jobClient.createCalendar(coreReq);
+        log.info("[AtengJob][Audit] 控制面新建 ExclusionCalendar: tenantId={}, calendarKey={}, actor={}",
+                created.tenantId(), created.calendarKey(), ctx.principal().userId());
+        return toCalendarResponse(ctx, created);
+    }
+
+    public ExclusionCalendarResponse updateCalendar(AdminRequestContext ctx,
+                                                    String calendarKey,
+                                                    UpdateCalendarRequest req) {
+        if (req == null) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "请求体不能为空");
+        }
+        if (req.version() == null) {
+            throw new AdminBadRequestException("VERSION_REQUIRED", "version 不能为空");
+        }
+        String normalizedKey = JobInputValidator.requireNonBlankWithinLength(
+                calendarKey, "calendarKey", JobInputValidator.MAX_CALENDAR_KEY_LENGTH);
+        String targetTenant = resolveCalendarWriteTenant(ctx, req.global());
+        rejectNonAdminMutatingGlobalFallback(ctx, targetTenant, normalizedKey);
+
+        UpdateExclusionCalendarRequest coreReq = UpdateExclusionCalendarRequest.builder(normalizedKey, req.version())
+                .tenantId(targetTenant)
+                .displayName(req.displayName())
+                .description(req.description())
+                .zoneId(req.zoneId())
+                .rules(req.rules())
+                .rulesJson(req.rulesJson())
+                .updatedBy(ctx.principal().userId())
+                .build();
+        ExclusionCalendar updated = jobClient.updateCalendar(coreReq);
+        log.info("[AtengJob][Audit] 控制面更新 ExclusionCalendar: tenantId={}, calendarKey={}, version={}, actor={}",
+                updated.tenantId(), updated.calendarKey(), updated.version(), ctx.principal().userId());
+        return toCalendarResponse(ctx, updated);
+    }
+
+    public void deleteCalendar(AdminRequestContext ctx, String calendarKey, String scope) {
+        String normalizedKey = JobInputValidator.requireNonBlankWithinLength(
+                calendarKey, "calendarKey", JobInputValidator.MAX_CALENDAR_KEY_LENGTH);
+        CalendarWriteScope writeScope = parseCalendarWriteScope(scope);
+        String targetTenant = resolveCalendarWriteTenant(ctx, writeScope == CalendarWriteScope.GLOBAL);
+        rejectNonAdminMutatingGlobalFallback(ctx, targetTenant, normalizedKey);
+        jobClient.deleteCalendar(targetTenant, normalizedKey);
+        log.info("[AtengJob][Audit] 控制面删除 ExclusionCalendar: tenantId={}, calendarKey={}, actor={}",
+                targetTenant, normalizedKey, ctx.principal().userId());
+    }
+
+    public CalendarExportResponse exportCalendars(AdminRequestContext ctx,
+                                                  boolean includeGlobal,
+                                                  String keysCsv) {
+        Set<String> keyFilter = parseKeysFilter(keysCsv);
+        List<ExclusionCalendar> found = calendarStore.findAllByTenant(ctx.effectiveTenantId(), includeGlobal);
+        // 遵循 TenantScope 租户优先于 global 契约：同名 calendarKey 存在租户覆盖时仅导出生效租户版本，确保导出包可直接回传导入
+        Map<String, ExclusionCalendar> effectiveByKey = new TreeMap<>();
+        for (ExclusionCalendar cal : found) {
+            if (!keyFilter.isEmpty() && !keyFilter.contains(cal.calendarKey())) {
+                continue;
+            }
+            ExclusionCalendar prev = effectiveByKey.get(cal.calendarKey());
+            if (prev == null || (prev.isGlobal() && !cal.isGlobal())) {
+                effectiveByKey.put(cal.calendarKey(), cal);
+            }
+        }
+        List<CalendarExportResponse.CalendarBundleItem> bundles = new ArrayList<>(effectiveByKey.size());
+        for (ExclusionCalendar cal : effectiveByKey.values()) {
+            ExclusionCalendarRules rules = ExclusionCalendarEvaluator.parseRulesJson(cal.rulesJson(), jsonCodec);
+            bundles.add(new CalendarExportResponse.CalendarBundleItem(
+                    cal.calendarKey(), cal.displayName(), cal.description(), cal.zoneId(), rules));
+        }
+        return new CalendarExportResponse(
+                CalendarExportResponse.FORMAT_VERSION,
+                clock.millis(),
+                ctx.effectiveTenantId(),
+                bundles
+        );
+    }
+
+    public ImportCalendarsResponse importCalendars(AdminRequestContext ctx, ImportCalendarsRequest req) {
+        if (req == null || req.calendars() == null || req.calendars().isEmpty()) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "calendars 不能为空");
+        }
+        if (req.calendars().size() > MAX_IMPORT_CALENDARS) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "单次批量导入日历不能超过 " + MAX_IMPORT_CALENDARS + " 条");
+        }
+        String targetTenant = resolveCalendarWriteTenant(ctx, req.global());
+        boolean overwrite = req.overwrite() == null || req.overwrite();
+
+        // 1. 前置全量去重、规则编译与规范化 JSON 长度校验，防止部分非法条目导致半截落库
+        Set<String> seenKeys = new LinkedHashSet<>();
+        List<CreateExclusionCalendarRequest> validatedRequests = new ArrayList<>(req.calendars().size());
+        for (CalendarExportResponse.CalendarBundleItem item : req.calendars()) {
+            if (item == null) {
+                throw new AdminBadRequestException("INVALID_ARGUMENT", "calendars 包含空条目");
+            }
+            CreateExclusionCalendarRequest coreReq = CreateExclusionCalendarRequest.builder(item.calendarKey())
+                    .tenantId(targetTenant)
+                    .displayName(item.displayName())
+                    .description(item.description())
+                    .zoneId(item.zoneId())
+                    .rules(item.rules())
+                    .updatedBy(ctx.principal().userId())
+                    .build();
+            if (!seenKeys.add(coreReq.calendarKey())) {
+                throw new AdminBadRequestException("INVALID_ARGUMENT",
+                        "批量导入存在重复 calendarKey: " + coreReq.calendarKey());
+            }
+            ExclusionCalendarEvaluator compiled = ExclusionCalendarEvaluator.compile(
+                    ExclusionCalendarEvaluator.parseZoneId(coreReq.zoneId()),
+                    coreReq.rules() == null ? ExclusionCalendarRules.empty() : coreReq.rules()
+            );
+            String normalizedRulesJson = jsonCodec.toJson(compiled.normalizedRules());
+            JobInputValidator.requireWithinLength(
+                    normalizedRulesJson, "rulesJson", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
+            validatedRequests.add(coreReq);
+        }
+
+        // 2. 逐项按 overwrite 策略原子落库并联动重算受影响定义（消除预查 TOCTOU 竞态与 overwrite=false 误覆盖）
+        int createdCount = 0;
+        int updatedCount = 0;
+        int skippedCount = 0;
+        List<ExclusionCalendar> persistedItems = new ArrayList<>(validatedRequests.size());
+        for (CreateExclusionCalendarRequest coreReq : validatedRequests) {
+            if (!overwrite) {
+                try {
+                    ExclusionCalendar created = jobClient.createCalendar(coreReq);
+                    createdCount++;
+                    persistedItems.add(created);
+                } catch (JobConflictException ex) {
+                    if (!JobConflictException.CODE_CALENDAR_ALREADY_EXISTS.equals(ex.errorCode())) {
+                        throw ex;
+                    }
+                    skippedCount++;
+                    calendarStore.findByKey(targetTenant, coreReq.calendarKey()).ifPresent(persistedItems::add);
+                }
+            } else {
+                ExclusionCalendar saved = jobClient.saveOrUpdateCalendar(coreReq);
+                // 新建记录初始版本恒为 0，覆盖更新后版本严格 >= 1，无需额外前置查询即可精准计数
+                if (saved.version() == 0L) {
+                    createdCount++;
+                } else {
+                    updatedCount++;
+                }
+                persistedItems.add(saved);
+            }
+        }
+        Map<String, Long> refCounts = calendarStore.countReferencingDefinitionsBatch(persistedItems);
+        List<ExclusionCalendarResponse> resultItems = persistedItems.stream()
+                .map(cal -> toCalendarResponse(ctx, cal, refCounts.getOrDefault(cal.id(), 0L)))
+                .toList();
+        log.info("[AtengJob][Audit] 控制面批量导入 ExclusionCalendar: tenantId={}, total={}, created={}, updated={}, skipped={}, actor={}",
+                targetTenant, validatedRequests.size(), createdCount, updatedCount, skippedCount, ctx.principal().userId());
+        return new ImportCalendarsResponse(
+                targetTenant, validatedRequests.size(), createdCount, updatedCount, skippedCount, resultItems);
+    }
+
+    private String resolveCalendarWriteTenant(AdminRequestContext ctx, Boolean requestGlobal) {
+        String targetTenant = Boolean.TRUE.equals(requestGlobal)
+                ? TenantScope.GLOBAL_ID
+                : ctx.effectiveTenantId();
+        contextResolver.requireGlobalAdminIfNeeded(ctx, targetTenant);
+        return targetTenant;
+    }
+
+    /**
+     * 无 {@code TENANT_ADMIN} 权限的普通租户若尝试修改或删除仅存在于 {@code global} 公共域的日历，
+     * 显式拒绝为 403；已持 {@code TENANT_ADMIN} 的超管按正常 404 语义交由内核处理。
+     */
+    private void rejectNonAdminMutatingGlobalFallback(AdminRequestContext ctx,
+                                                      String targetTenant,
+                                                      String calendarKey) {
+        if (!TenantScope.GLOBAL_ID.equals(targetTenant)
+                && !ctx.principal().hasPermission(JobPermission.TENANT_ADMIN)
+                && calendarStore.findByKey(targetTenant, calendarKey).isEmpty()
+                && calendarStore.findByKey(TenantScope.GLOBAL_ID, calendarKey).isPresent()) {
+            throw new AdminPermissionDeniedException(JobPermission.TENANT_ADMIN);
+        }
+    }
+
+    private ExclusionCalendarResponse toCalendarResponse(AdminRequestContext ctx, ExclusionCalendar cal) {
+        long refs = calendarStore.countReferencingDefinitions(cal.tenantId(), cal.calendarKey());
+        return toCalendarResponse(ctx, cal, refs);
+    }
+
+    private ExclusionCalendarResponse toCalendarResponse(AdminRequestContext ctx, ExclusionCalendar cal, long refs) {
+        boolean readOnly = cal.isGlobal() && !ctx.principal().hasPermission(JobPermission.TENANT_ADMIN);
+        return ExclusionCalendarResponse.from(cal, jsonCodec, readOnly, refs);
+    }
+
+    private static CalendarReadScope parseCalendarReadScope(String scope) {
+        String trimmed = trimToNull(scope);
+        if (trimmed == null) {
+            return CalendarReadScope.RESOLVED;
+        }
+        return switch (trimmed.toLowerCase(java.util.Locale.ROOT)) {
+            case "resolved" -> CalendarReadScope.RESOLVED;
+            case "tenant" -> CalendarReadScope.TENANT;
+            case "global" -> CalendarReadScope.GLOBAL;
+            default -> throw new AdminBadRequestException("INVALID_ARGUMENT",
+                    "非法 scope 参数（查询支持 resolved / tenant / global）: " + trimmed);
+        };
+    }
+
+    private static CalendarWriteScope parseCalendarWriteScope(String scope) {
+        String trimmed = trimToNull(scope);
+        if (trimmed == null) {
+            return CalendarWriteScope.TENANT;
+        }
+        return switch (trimmed.toLowerCase(java.util.Locale.ROOT)) {
+            case "tenant" -> CalendarWriteScope.TENANT;
+            case "global" -> CalendarWriteScope.GLOBAL;
+            default -> throw new AdminBadRequestException("INVALID_ARGUMENT",
+                    "非法 scope 参数（删除仅支持 tenant / global）: " + trimmed);
+        };
+    }
+
+    private enum CalendarReadScope {
+        RESOLVED, TENANT, GLOBAL
+    }
+
+    private enum CalendarWriteScope {
+        TENANT, GLOBAL
+    }
+
+    private static Set<String> parseKeysFilter(String keysCsv) {
+        String trimmed = trimToNull(keysCsv);
+        if (trimmed == null) {
+            return Set.of();
+        }
+        Set<String> keys = new LinkedHashSet<>();
+        for (String part : trimmed.split(",")) {
+            String k = trimToNull(part);
+            if (k != null) {
+                keys.add(k);
+            }
+        }
+        return keys;
     }
 
     // ===== 3. JobExecution 查询、取消与人工重跑 =====

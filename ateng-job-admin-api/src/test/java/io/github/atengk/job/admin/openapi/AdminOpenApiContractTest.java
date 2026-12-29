@@ -3,6 +3,7 @@ package io.github.atengk.job.admin.openapi;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.admin.security.JobPermission;
+import io.github.atengk.job.admin.web.AdminCalendarController;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
@@ -33,6 +34,7 @@ class AdminOpenApiContractTest {
     private static final List<Class<?>> CONTROLLERS = List.of(
             AdminSystemController.class,
             AdminDefinitionController.class,
+            AdminCalendarController.class,
             AdminExecutionController.class
     );
 
@@ -64,8 +66,23 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(25);
+        assertThat(controllerOps).hasSize(32);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+
+        JsonNode calendarsGet = paths.path("/calendars").path("get");
+        assertThat(calendarsGet.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
+        JsonNode calendarsPost = paths.path("/calendars").path("post");
+        assertThat(calendarsPost.path("x-required-permission").asText()).isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        JsonNode calendarsImport = paths.path("/calendars/import").path("post");
+        assertThat(calendarsImport.path("x-required-permission").asText()).isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        JsonNode calendarsExport = paths.path("/calendars/export").path("get");
+        assertThat(calendarsExport.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
+        assertThat(root.path("components").path("schemas").has("ExclusionCalendarResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("CalendarExportResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("ImportCalendarsRequest")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CronPreviewRequest").path("properties").has("calendarKey")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CronPreviewResponse").path("properties").has("calendarKey")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CronPreviewResponse").path("properties").has("truncated")).isTrue();
 
         JsonNode childrenGet = paths.path("/executions/{id}/children").path("get");
         assertThat(childrenGet.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());

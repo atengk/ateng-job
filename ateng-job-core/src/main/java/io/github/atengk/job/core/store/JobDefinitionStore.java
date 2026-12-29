@@ -167,6 +167,17 @@ public interface JobDefinitionStore {
     }
 
     /**
+     * 统计指定定义在活跃热表中由自动周期调度派发（{@code trigger_source = 'SCHEDULED'}）的
+     * {@code PENDING}/{@code RUNNING} 执行实例数量（供 {@code FIXED_DELAY} 日历重算精准判定是否处于周期执行期）。
+     *
+     * @param definitionId 定义 ID
+     * @return 活跃周期执行实例数
+     */
+    default long countActiveScheduledExecutions(String definitionId) {
+        return countActiveExecutions(definitionId);
+    }
+
+    /**
      * 按租户域与定义键删除 {@code JobDefinition}（调用方应先校验无活跃执行实例）。
      *
      * @param tenantId      租户隔离域标识
@@ -195,5 +206,32 @@ public interface JobDefinitionStore {
      */
     default List<String> findDistinctTenants() {
         return List.of();
+    }
+
+    /**
+     * 查询受指定排除日历变更影响的启用中周期 {@code JobDefinition} 列表。
+     *
+     * <p>普通租户日历仅返回该租户下绑定 {@code calendarKey} 的启用定义；
+     * {@code global} 公共日历返回绑定 {@code calendarKey} 且所在租户未建立同名覆盖日历的全部启用定义。</p>
+     *
+     * @param calendarTenantId 日历所属租户域（普通租户或 {@code global}）
+     * @param calendarKey      日历业务键
+     * @return 受影响的启用中周期定义列表
+     */
+    default List<JobDefinition> findEnabledByCalendarKey(String calendarTenantId, String calendarKey) {
+        return List.of();
+    }
+
+    /**
+     * 基于乐观锁版本原子更新单条启用中定义的 {@code next_fire_at}（供排除日历变更联动重算）。
+     *
+     * @param definitionId    定义 ID
+     * @param expectedVersion 预期乐观锁版本
+     * @param nextFireAt      重算后的下次触发 UTC 毫秒时间戳（探查超限时为 {@code null}）
+     * @param updatedAt       更新 UTC 毫秒时间戳
+     * @return 更新成功返回 {@code true}；版本冲突或已停用返回 {@code false}
+     */
+    default boolean updateNextFireAt(String definitionId, long expectedVersion, Long nextFireAt, long updatedAt) {
+        return false;
     }
 }

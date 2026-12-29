@@ -8,10 +8,12 @@ import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelOutcome;
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
+import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
@@ -28,9 +30,11 @@ import io.github.atengk.job.core.model.RerunJobRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
+import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerNodeStatus;
+import io.github.atengk.job.core.schedule.ExclusionCalendarLifecycleCoordinator;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
@@ -41,6 +45,7 @@ import io.github.atengk.job.core.spi.LogTailListener;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
+import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
@@ -73,10 +78,12 @@ final class DefaultJobClient implements JobClient {
     private final JobJsonCodec jsonCodec;
     private final TransactionHookRegistry transactionHookRegistry;
     private final WorkerNodeStore workerNodeStore;
+    private final ExclusionCalendarStore calendarStore;
     private final TraceContextProvider traceContextProvider;
     private final JobObservationListener observationListener;
     private final ExecutionEventSink eventSink;
     private final JobDefinitionLifecycleCoordinator definitionCoordinator;
+    private final ExclusionCalendarLifecycleCoordinator calendarCoordinator;
 
     DefaultJobClient(Clock clock,
                      UuidV7Generator idGenerator,
@@ -88,7 +95,7 @@ final class DefaultJobClient implements JobClient {
                      WorkerNodeStore workerNodeStore,
                      JobJsonCodec jsonCodec) {
         this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
-                transactionHookRegistry, workerNodeStore, jsonCodec,
+                transactionHookRegistry, workerNodeStore, ExclusionCalendarStore.noop(), jsonCodec,
                 TraceContextProvider.noop(), JobObservationListener.noop(), ExecutionEventSink.noop());
     }
 
@@ -104,7 +111,7 @@ final class DefaultJobClient implements JobClient {
                      TraceContextProvider traceContextProvider,
                      JobObservationListener observationListener) {
         this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
-                transactionHookRegistry, workerNodeStore, jsonCodec,
+                transactionHookRegistry, workerNodeStore, ExclusionCalendarStore.noop(), jsonCodec,
                 traceContextProvider, observationListener, ExecutionEventSink.noop());
     }
 
@@ -116,6 +123,7 @@ final class DefaultJobClient implements JobClient {
                      ScheduleWakeupNotifier wakeupNotifier,
                      TransactionHookRegistry transactionHookRegistry,
                      WorkerNodeStore workerNodeStore,
+                     ExclusionCalendarStore calendarStore,
                      JobJsonCodec jsonCodec,
                      TraceContextProvider traceContextProvider,
                      JobObservationListener observationListener,
@@ -129,16 +137,27 @@ final class DefaultJobClient implements JobClient {
         this.transactionHookRegistry = Objects.requireNonNull(
                 transactionHookRegistry, "transactionHookRegistry 不能为空");
         this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
+        this.calendarStore = calendarStore != null ? calendarStore : ExclusionCalendarStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.traceContextProvider = traceContextProvider != null ? traceContextProvider : TraceContextProvider.noop();
         this.observationListener = observationListener != null ? observationListener : JobObservationListener.noop();
         this.eventSink = eventSink != null ? eventSink : ExecutionEventSink.noop();
+        TriggerScheduleCalculator scheduleCalculator = new TriggerScheduleCalculator(this.jsonCodec);
         this.definitionCoordinator = new JobDefinitionLifecycleCoordinator(
                 this.clock,
                 this.idGenerator,
                 this.definitionStore,
+                this.calendarStore,
                 this.jsonCodec,
-                new TriggerScheduleCalculator(this.jsonCodec)
+                scheduleCalculator
+        );
+        this.calendarCoordinator = new ExclusionCalendarLifecycleCoordinator(
+                this.clock,
+                this.idGenerator,
+                this.calendarStore,
+                this.definitionStore,
+                this.jsonCodec,
+                scheduleCalculator
         );
     }
 
@@ -479,6 +498,51 @@ final class DefaultJobClient implements JobClient {
     @Override
     public CronPreviewResult previewCron(String expression, String zoneId, int count, Long fromMs) {
         return definitionCoordinator.previewCron(expression, zoneId, count, fromMs);
+    }
+
+    @Override
+    public CronPreviewResult previewCron(String tenantId,
+                                         String expression,
+                                         String zoneId,
+                                         int count,
+                                         Long fromMs,
+                                         String calendarKey) {
+        return definitionCoordinator.previewCron(tenantId, expression, zoneId, count, fromMs, calendarKey);
+    }
+
+    @Override
+    public ExclusionCalendar createCalendar(CreateExclusionCalendarRequest request) {
+        return calendarCoordinator.createCalendar(request);
+    }
+
+    @Override
+    public ExclusionCalendar updateCalendar(UpdateExclusionCalendarRequest request) {
+        return calendarCoordinator.updateCalendar(request);
+    }
+
+    @Override
+    public ExclusionCalendar saveOrUpdateCalendar(CreateExclusionCalendarRequest request) {
+        return calendarCoordinator.saveOrUpdateCalendar(request).calendar();
+    }
+
+    @Override
+    public void deleteCalendar(String tenantId, String calendarKey) {
+        calendarCoordinator.deleteCalendar(tenantId, calendarKey);
+    }
+
+    @Override
+    public Optional<ExclusionCalendar> findCalendar(String tenantId, String calendarKey) {
+        return calendarStore.findByKey(tenantId, calendarKey);
+    }
+
+    @Override
+    public Optional<ExclusionCalendar> resolveCalendar(String tenantId, String calendarKey) {
+        return calendarStore.resolveForTenant(tenantId, calendarKey);
+    }
+
+    @Override
+    public List<ExclusionCalendar> listCalendars(String tenantId, boolean includeGlobal) {
+        return calendarStore.findAllByTenant(tenantId, includeGlobal);
     }
 
     private record PlannedEnqueue(String plannedExecutionId, EnqueueOutcome outcome) {

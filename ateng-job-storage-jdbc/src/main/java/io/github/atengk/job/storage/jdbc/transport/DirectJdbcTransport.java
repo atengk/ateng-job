@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 
@@ -57,7 +58,7 @@ import java.util.function.Supplier;
  */
 public final class DirectJdbcTransport implements ExecutionTransport {
 
-    private static final int MAX_TRANSIENT_RETRIES = 5;
+    private static final int MAX_TRANSIENT_RETRIES = 8;
 
     private static final String CLAIM_UPDATE_ACTIVE_SQL = """
             UPDATE ateng_job_execution_active
@@ -218,8 +219,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         || !dialect.isTransientConcurrencyFailure(sqlEx)) {
                     throw ex;
                 }
-                // 使用 LockSupport 轻量退避吸收瞬时死锁/锁等待，兼容虚拟线程且不触发 Carrier Pinning
-                LockSupport.parkNanos(attempt * 5_000_000L);
+                // 使用 LockSupport 轻量退避 + 抖动吸收瞬时死锁/锁等待，兼容虚拟线程且防同相位共振
+                long jitterNanos = ThreadLocalRandom.current().nextLong(3_000_000L);
+                LockSupport.parkNanos(attempt * 8_000_000L + jitterNanos);
             }
         }
     }
@@ -375,12 +377,13 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         sqlBuilder.append("ORDER BY a.scheduled_at ASC, a.id ASC LIMIT ? FOR UPDATE SKIP LOCKED");
 
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
             // InnoDB 在 REPEATABLE READ 下会保留非匹配行锁与间隙锁，易与终态 DELETE 形成 AB-BA 死锁；
-            // 短事务临时切换 READ COMMITTED 使 SKIP LOCKED 仅锁定命中的 PENDING 行并在结束时还原连接隔离级别
-            int prevIsolation = conn.getTransactionIsolation();
-            boolean switchedIsolation = false;
+            // 短事务临时切换 READ COMMITTED 使 SKIP LOCKED 仅锁定命中的 PENDING 行，外层 finally 必还原连接隔离级别
+            prevIsolation = conn.getTransactionIsolation();
             if (prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
                 conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
                 switchedIsolation = true;
@@ -470,13 +473,13 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 throw new AtengJobException("MySQL/MariaDB SKIP LOCKED 认领执行实例失败", e);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
-                if (switchedIsolation) {
-                    restoreTransactionIsolationQuietly(conn, prevIsolation);
-                }
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
         }
     }
@@ -786,8 +789,17 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             return CompleteResult.notSettled();
         }
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                // MySQL/MariaDB 终态结算短事务切至 READ COMMITTED，消除 InnoDB 二级索引间隙锁与并发 SKIP LOCKED 的死锁
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -847,7 +859,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
 
                     // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
                     JdbcFixedDelaySupport.rearmIfNeeded(
-                            conn, scheduleCalculator, completion.executionId(), completion.finishedAt());
+                            conn, scheduleCalculator, jsonCodec, completion.executionId(), completion.finishedAt());
 
                     // 释放槽位后若同定义存在排队等待的到期 BROADCAST_PARENT，同事务立即接力扇出
                     JdbcBroadcastSupport.ActivationBatch activated =
@@ -867,6 +879,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
         }
     }

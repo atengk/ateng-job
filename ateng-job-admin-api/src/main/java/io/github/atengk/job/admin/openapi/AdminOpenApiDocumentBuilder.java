@@ -9,25 +9,31 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import io.github.atengk.job.admin.dto.BatchToggleDefinitionsRequest;
 import io.github.atengk.job.admin.dto.BatchToggleDefinitionsResponse;
 import io.github.atengk.job.admin.dto.BootstrapResponse;
+import io.github.atengk.job.admin.dto.CalendarExportResponse;
 import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.CreateCalendarRequest;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.ExclusionCalendarResponse;
 import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogEndEvent;
 import io.github.atengk.job.admin.dto.ExecutionLogHeartbeatEvent;
 import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
+import io.github.atengk.job.admin.dto.ImportCalendarsRequest;
+import io.github.atengk.job.admin.dto.ImportCalendarsResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
+import io.github.atengk.job.admin.dto.UpdateCalendarRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
@@ -213,11 +219,63 @@ public final class AdminOpenApiDocumentBuilder {
                         List.of("401", "403", "404"))
         ));
         paths.put("/cron/preview", Map.of(
-                "post", op("previewCron", "按指定时区预演 6 位 Cron 未来 N 次触发时刻", JobPermission.READ.code(),
+                "post", op("previewCron", "按指定时区与可选排除日历预演 6 位 Cron 未来 N 次触发时刻", JobPermission.READ.code(),
                         ref("CronPreviewRequest"), true, ref("CronPreviewResponse"), "200",
-                        List.of(),
-                        List.of("400", "401", "403"))
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403", "404"))
         ));
+
+        Map<String, Object> calendarsOps = new LinkedHashMap<>();
+        calendarsOps.put("get", op("listCalendars", "分页查询当前租户及可选平台公共 ExclusionCalendar", JobPermission.READ.code(),
+                null, false, pageOf("ExclusionCalendarResponse"), "200",
+                withTenantHeader(List.of(
+                        queryParam("includeGlobal", "boolean", false),
+                        queryParam("keyword", "string", false),
+                        queryParam("page", "integer", false),
+                        queryParam("size", "integer", false))),
+                List.of("400", "401", "403")));
+        calendarsOps.put("post", op("createCalendar", "新建 ExclusionCalendar（写 global 域须 TENANT_ADMIN）",
+                JobPermission.DEFINITION_WRITE.code(),
+                ref("CreateCalendarRequest"), true, ref("ExclusionCalendarResponse"), "201",
+                withTenantHeader(List.of()),
+                List.of("400", "401", "403", "409")));
+        paths.put("/calendars", calendarsOps);
+
+        paths.put("/calendars/export", Map.of(
+                "get", op("exportCalendars", "导出 ExclusionCalendar 年度节假日批量 JSON", JobPermission.READ.code(),
+                        null, false, ref("CalendarExportResponse"), "200",
+                        withTenantHeader(List.of(
+                                queryParam("includeGlobal", "boolean", false),
+                                queryParam("keys", "string", false))),
+                        List.of("401", "403"))
+        ));
+        paths.put("/calendars/import", Map.of(
+                "post", op("importCalendars", "批量导入 ExclusionCalendar JSON（写 global 域须 TENANT_ADMIN）",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("ImportCalendarsRequest"), true, ref("ImportCalendarsResponse"), "200",
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403", "409"))
+        ));
+
+        Map<String, Object> calItemOps = new LinkedHashMap<>();
+        calItemOps.put("get", op("getCalendar", "查询单个 ExclusionCalendar（默认租户优先回落 global）",
+                JobPermission.READ.code(), null, false, ref("ExclusionCalendarResponse"), "200",
+                withTenantHeader(List.of(
+                        pathParam("key"),
+                        queryEnumParam("scope", false, List.of("resolved", "tenant", "global")))),
+                List.of("400", "401", "403", "404")));
+        calItemOps.put("put", op("updateCalendar", "乐观锁更新 ExclusionCalendar 并联动重算受影响启用定义",
+                JobPermission.DEFINITION_WRITE.code(),
+                ref("UpdateCalendarRequest"), true, ref("ExclusionCalendarResponse"), "200",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("400", "401", "403", "404", "409")));
+        calItemOps.put("delete", op("deleteCalendar", "删除未被任意 JobDefinition 引用的 ExclusionCalendar",
+                JobPermission.DEFINITION_WRITE.code(), null, false, null, "204",
+                withTenantHeader(List.of(
+                        pathParam("key"),
+                        queryEnumParam("scope", false, List.of("tenant", "global")))),
+                List.of("400", "401", "403", "404", "409")));
+        paths.put("/calendars/{key}", calItemOps);
 
         paths.put("/executions", Map.of(
                 "get", op("listExecutions", "按多维条件与精确到秒时间窗分页查询执行历史", JobPermission.READ.code(), null, false,
@@ -313,6 +371,12 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("DefinitionSchemaResponse", schemaOf(DefinitionSchemaResponse.class));
         schemas.put("CronPreviewRequest", schemaOf(CronPreviewRequest.class));
         schemas.put("CronPreviewResponse", schemaOf(CronPreviewResponse.class));
+        schemas.put("ExclusionCalendarResponse", schemaOf(ExclusionCalendarResponse.class));
+        schemas.put("CreateCalendarRequest", schemaOf(CreateCalendarRequest.class));
+        schemas.put("UpdateCalendarRequest", schemaOf(UpdateCalendarRequest.class));
+        schemas.put("CalendarExportResponse", schemaOf(CalendarExportResponse.class));
+        schemas.put("ImportCalendarsRequest", schemaOf(ImportCalendarsRequest.class));
+        schemas.put("ImportCalendarsResponse", schemaOf(ImportCalendarsResponse.class));
         schemas.put("WorkerNodeResponse", schemaOf(WorkerNodeResponse.class));
         schemas.put("ProblemDetail", problemDetailSchema());
 
@@ -514,6 +578,13 @@ public final class AdminOpenApiDocumentBuilder {
 
     private static Map<String, Object> queryParam(String name, String type, boolean required) {
         return Map.of("name", name, "in", "query", "required", required, "schema", Map.of("type", type));
+    }
+
+    private static Map<String, Object> queryEnumParam(String name, boolean required, List<String> enumValues) {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "string");
+        schema.put("enum", enumValues);
+        return Map.of("name", name, "in", "query", "required", required, "schema", schema);
     }
 
     private static Map<String, Object> headerParam(String name, boolean required, String description) {
