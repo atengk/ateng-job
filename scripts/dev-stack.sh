@@ -116,7 +116,7 @@ echo "[INFO] 后端地址: ${BACKEND_ORIGIN}${EFFECTIVE_BASE}/api/v1"
 echo "[INFO] 前端热更新: ${CONSOLE_URL}"
 
 if [ "${DRY_RUN}" = "true" ]; then
-  echo "[DRY-RUN] 后端命令: ./mvnw -B -pl samples/sample-embedded-quickstart -am package -DskipTests && java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.1.0-SNAPSHOT.jar ${BACKEND_ARGS}"
+  echo "[DRY-RUN] 后端命令: ./mvnw -B -pl samples/sample-embedded-quickstart -am package -DskipTests && java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.2.0-SNAPSHOT.jar ${BACKEND_ARGS}"
   echo "[DRY-RUN] 前端命令: VITE_BACKEND_ORIGIN=\"${BACKEND_ORIGIN}\" VITE_CONSOLE_BASE_PATH=\"${EFFECTIVE_BASE}\" VITE_DEV_PORT=\"${FRONTEND_PORT}\" pnpm --dir \"${CONSOLE_DIR}\" run dev"
   exit 0
 fi

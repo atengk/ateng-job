@@ -5,7 +5,7 @@
 > **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 AtengJob 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [`docs/openapi/ateng-job-admin-v1.json`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。
 
 - **契约标题**：ateng-job Admin Control Plane API
-- **当前版本**：`0.1.0-SNAPSHOT`（OpenAPI `3.1.0`）
+- **当前版本**：`0.2.0-SNAPSHOT`（OpenAPI `3.1.0`）
 - **默认服务前缀**：`/ateng-job/api/v1`（部署于非根 `server.servlet.context-path` 时自动拼接前缀）
 - **原始契约下载**：[ateng-job-admin-v1.json](/openapi/ateng-job-admin-v1.json){target="_blank"}（运行时端点：`/ateng-job/api/v1/openapi.json`）
 - **错误体规范**：全部非 2xx 错误统一返回 RFC 9457 `application/problem+json`（详见 [错误码与 FAQ](../reference/error-codes-and-faq.md)）
