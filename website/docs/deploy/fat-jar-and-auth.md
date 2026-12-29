@@ -67,7 +67,7 @@ ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
 java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
 ```
 
-> 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全部 43 项显式服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
+> 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全部 53 项显式服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
 
 ## 3. 无表三态轻鉴权模式
 
@@ -214,6 +214,34 @@ curl -s \
 - `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`；其中 `AtengJobEngineHealthIndicator` 暴露 `nodeId`、`workerGroup`、`roles`、`activeExecutions`、`maxConcurrency`、`authMode` 6 项明细，引擎停机或未就绪时返回 `OUT_OF_SERVICE`）；
 - 未认证或共享密钥不匹配返回 `401 application/problem+json`（`code: "UNAUTHORIZED"`）；
 - 认证通过返回 `200`，JSON 中准确包含当前主体 `principal.id`、`principal.permissions`、`principal.allowedWorkerGroups`、`tenantScope.current` 与 `authMode`（`server-static-token` 或 `server-trusted-header`）。
+
+## 6. 跨库远程执行节点 `/internal/worker/*` 独立机器鉴权
+
+> **场景痛点**：跨库微服务执行节点与人类运维控制台分属不同的信任域，混用人机令牌会放大凭据泄露面并丧失工作组隔离。`ateng-job-server` 为 `/internal/worker/*` 非阻塞长轮询端点提供与人机控制台完全隔离的三态机器鉴权。
+
+| 模式（`ATENG_JOB_SERVER_WORKER_AUTH_MODE`） | 安全语义与适用场景 |
+| :--- | :--- |
+| **`NONE`** | 仅限本地开发体验；启动输出显著 `[SECURITY WARNING]` 横幅，**严禁暴露至生产** |
+| **`STATIC_TOKEN`** | 校验独立机器 `Authorization: Bearer` 令牌（绝不接受人机控制台令牌，反之亦然）；令牌为空启动快速失败 |
+| **`HMAC_SHA256`**（生产推荐） | 校验请求方法、标准路径、`X-Ateng-Worker-Timestamp` 防重放时间窗、`X-Ateng-Worker-Nonce` 有界去重、`X-Ateng-Worker-Group` 与原始请求体 SHA-256 摘要签名；支持按 `WorkerGroup` 独立配置密钥并强核验目标载荷与执行归属工作组，越权立即返回 `403 WORKER_GROUP_FORBIDDEN` |
+
+生产推荐按 `WorkerGroup` 独立下发 HMAC 密钥启动中心：
+
+```bash
+ATENG_JOB_SERVER_AUTH_MODE="TRUSTED_HEADER" \
+ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_WORKER_AUTH_MODE="HMAC_SHA256" \
+ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS="YOUR_ORDERS_HMAC_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING="YOUR_BILLING_HMAC_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT="20s" \
+ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT="30s" \
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
+```
+
+预期安全边界验证：
+- 使用控制台人机令牌请求 `/internal/worker/claim` 返回 `401 UNAUTHORIZED`；使用机器凭证请求 `/ateng-job/api/v1/bootstrap` 同样返回 `401 UNAUTHORIZED`；
+- 使用 `orders` 组密钥尝试认领或结算 `billing` 组执行实例返回 `403 {"code":"WORKER_GROUP_FORBIDDEN"}`；
+- 篡改报文返回 `401 AUTH_INVALID_SIGNATURE`，过期时间戳返回 `401 AUTH_TIMESTAMP_EXPIRED`，重复 Nonce 重放返回 `401 AUTH_NONCE_REPLAYED`。
 
 ## 下一步：接入业务执行端（Worker-Only）
 

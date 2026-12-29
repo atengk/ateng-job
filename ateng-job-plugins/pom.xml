@@ -24,6 +24,7 @@
          - 接缝三：ateng-job-plugin-log-loki、ateng-job-plugin-log-s3
          - 接缝四：ateng-job-plugin-event-webhook、ateng-job-plugin-event-kafka、
                   ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq -->
+    <module>ateng-job-transport-http</module>
   </modules>
 
   <build>

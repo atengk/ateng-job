@@ -337,7 +337,7 @@ ateng:
 
 ### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
-独立服务端 `ateng-job-server` 在 `application.yml` 中预置了 **43 项显式环境变量绑定**（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS`：
+独立服务端 `ateng-job-server` 在 `application.yml` 中预置了 **53 项显式环境变量绑定**（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker-transport.enabled=true`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` 与按工作组隔离 HMAC 密钥前缀：
 
 | 环境变量 | 映射配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -385,8 +385,19 @@ ateng:
 | `ATENG_JOB_SERVER_TRUSTED_SECRET` | `ateng.job.server.auth.trusted-header.shared-secret` | `""` | 启用后使用恒定时间比对校验共享密钥 |
 | `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED` | `ateng.job.server.multi-tenant.enabled` | `false` | 独立服务端是否启用多租户切换 |
 | `ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS` | `ateng.job.server.multi-tenant.available-tenants` | `[]` | 可切换的租户标识列表（逗号分隔） |
+| `ATENG_JOB_SERVER_WORKER_AUTH_MODE` | `ateng.job.server.worker-auth.mode` | `NONE` | `/internal/worker/*` 独立机器鉴权模式：`NONE`（启动告警）、`STATIC_TOKEN`、`HMAC_SHA256`（生产推荐） |
+| `ATENG_JOB_SERVER_WORKER_AUTH_STATIC_TOKEN` | `ateng.job.server.worker-auth.static-token` | `""` | 机器 `STATIC_TOKEN` 模式下必填，与人机控制台令牌完全隔离 |
+| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GLOBAL_SECRET` | `ateng.job.server.worker-auth.hmac.global-secret` | `""` | `HMAC_SHA256` 全局回退密钥（已配置组专属密钥的 `WorkerGroup` 严禁回退） |
+| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>` | `ateng.job.server.worker-auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 独立配置 HMAC 密钥（走 Spring Boot Relaxed Binding，强校验防跨组越权） |
+| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CLOCK_SKEW` | `ateng.job.server.worker-auth.hmac.max-clock-skew` | `5m` | `X-Ateng-Worker-Timestamp` 允许的最大时间偏移防重放窗口 |
+| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CACHED_NONCES` | `ateng.job.server.worker-auth.hmac.max-cached-nonces` | `100000` | 时间窗内有界 Nonce 防重放缓存容量上限 |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED` | `ateng.job.server.worker-transport.enabled` | `true` | 是否挂载 `/internal/worker/*` 跨库长轮询机器传输端点 |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT` | `ateng.job.server.worker-transport.default-long-poll-wait` | `20s` | `/internal/worker/claim` 未显式传参时的默认非阻塞挂起时长 |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT` | `ateng.job.server.worker-transport.max-long-poll-wait` | `30s` | `/internal/worker/claim` 单次长轮询挂起时长硬上限 |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 43 项显式绑定外，表中第 1~4 及第 8 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~9 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -418,3 +429,42 @@ ateng:
 | `ateng.job.http-job.ssrf.allow-cidrs` | `[]` | 显式放行的受信任内网 CIDR 白名单（如 `10.20.0.0/16`、`172.16.10.0/24`） |
 | `ateng.job.http-job.ssrf.allow-hosts` | `[]` | 显式放行的受信任主机名白名单（支持精确主机名与 `*.svc.cluster.local` 前缀通配符，禁止纯 `*`） |
 | `ateng.job.http-job.ssrf.block-cloud-metadata` | `true` | 云厂商元数据地址硬阻断（AWS/GCP/Azure/阿里云/腾讯云等），默认即使配置了宽泛白名单亦不可意外放通 |
+
+### 9. 跨库 HTTP 长轮询传输与机器鉴权（`ateng-job-transport-http`）
+
+> **场景痛点**：跨库微服务集群按限界上下文独立建库，不允许业务节点直连调度中心数据库，也拒绝为任务调度开放双向入站端口或引入重型 Netty/gRPC 依赖。通过 `ateng-job-transport-http`（纯 JDK 17 `HttpClient` 零三方依赖）对接 `ateng-job-server` 的 `/internal/worker/*` 非阻塞长轮询端点，即可仅凭单向出站 HTTP/HTTPS 完成零 DB 远程执行闭环。
+
+#### 复制即用最小代码（纯 Java 零数据库远程 Worker）
+
+```java
+HttpPullTransportConfig transportConfig = HttpPullTransportConfig
+        .builder("https://hub1.internal:8080,https://hub2.internal:8080")
+        .defaultWorkerGroup("orders")
+        .authConfig(WorkerAuthConfig.hmacSha256ForGroup("orders", "YOUR_ORDERS_HMAC_SECRET_MIN_32_CHARS"))
+        .maxRetries(3)
+        .gzipLogsEnabled(true)
+        .build();
+
+try (HttpPullTransport transport = new HttpPullTransport(transportConfig);
+     JobEngine remoteWorker = JobEngine.builder()
+             .config(JobEngineConfig.builder()
+                     .nodeId("order-worker-01")
+                     .workerGroup("orders")
+                     .schedulerEnabled(false)
+                     .workerEnabled(true)
+                     .consoleEnabled(false)
+                     .claimLongPollWait(Duration.ofSeconds(20))
+                     .build())
+             .executionTransport(transport)
+             .jsonCodec(new DefaultJobJsonCodec())
+             .registerHandler(myOrderHandler)
+             .build()) {
+    remoteWorker.start();
+}
+```
+
+#### 预期运行态与落库形态
+- 启动期远程节点自动将本地 `JobHandler` 元数据与 DTO JSON Schema 上报至 `POST /internal/worker/handlers/register`，中心按 DB-Wins 规则幂等建档（不覆盖运维在线配置）；
+- `ateng_job_worker_node` 登记为 `status = 'ONLINE'`、`transport_mode = 'HTTP_PULL'`，优雅停机后主动注销为 `OFFLINE`；
+- 全部认领、租约续期、退避重试与终态结算时间一律由中心 `DatabaseSyncedClock` 裁决，忽略远程节点墙上时钟；
+- `complete`/`retry`/`logs` 遇网络瞬时错误或 5xx 自动携 `Idempotency-Key` 指数退避重试（≤3 次）并在多 Hub 故障时短熔断切流；跨 `WorkerGroup` 越权操作直接返回 `403 WORKER_GROUP_FORBIDDEN`。

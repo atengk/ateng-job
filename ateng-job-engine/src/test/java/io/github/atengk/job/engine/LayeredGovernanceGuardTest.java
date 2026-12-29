@@ -46,6 +46,7 @@ class LayeredGovernanceGuardTest {
 
         assertThat(pluginsPom)
                 .contains("<artifactId>ateng-job-plugins</artifactId>")
+                .contains("<module>ateng-job-transport-http</module>")
                 .contains("<id>enforce-plugin-isolation</id>")
                 .contains("<exclude>io.github.atengk:ateng-job-spring-boot-starter:*:*:compile</exclude>")
                 .contains("<exclude>io.github.atengk:ateng-job-server:*:*:compile</exclude>");
@@ -53,6 +54,7 @@ class LayeredGovernanceGuardTest {
         for (String pomRelative : List.of(
                 "pom.xml",
                 "ateng-job-plugins/pom.xml",
+                "ateng-job-plugins/ateng-job-transport-http/pom.xml",
                 "ateng-job-core/pom.xml",
                 "ateng-job-storage-jdbc/pom.xml",
                 "ateng-job-engine/pom.xml",
