@@ -85,4 +85,6 @@ ateng:
 - **`@AtengJob` 自动继承工作组**：当 `@AtengJob(name = "order-timeout")` 未显式设置 `workerGroup`（保持空字符串默认值）时，自动装配层会自动继承 `ateng.job.worker-group`（缺省为 `default`），无需在每个任务注解上重复书写微服务分组名。
 - **并发防重叠与退避默认护栏**：全链路默认 `OverlappingPolicy.SKIP`（防止慢任务重入打爆下游）与 `retryBackoffMs = 5000ms`（避免瞬时抖动立刻打满重试风暴）。
 - **优雅停机排空**：业务副本滚动发布收到 `SIGTERM` 时，引擎会立即停止认领新任务，等待在途任务在 `ateng.job.worker.shutdown-timeout` 内自然完成并将节点状态标记为 `OFFLINE`；请保证 `shutdown-timeout < spring.lifecycle.timeout-per-shutdown-phase < K8s terminationGracePeriodSeconds`。
+- **数据库连接池与节点规模核算**：高并发虚拟线程执行下（如 `worker.max-concurrency: 64`），双节点压测实测 PostgreSQL 活跃连接可达 `44~60`。生产规划须满足 `连接池上限 × 节点副本数 < 数据库 max_connections`（并预留业务自身与运维连接余量）。
+- **避免单定义热点行争抢**：即使开启 `OverlappingPolicy.CONCURRENT`，同一 `definition_key` 下的所有并发 Worker 仍需竞争更新同一行 `ateng_job_definition.running_count`（双节点实测单定义 `CONCURRENT` 2,000 并发吞吐约 `37 exec/s`，低于 1,000 个独立定义的 `50 exec/s`）。超高吞吐场景建议按业务分片拆分多个定义键，或合理调大 `worker.claim-batch-size` 摊薄锁竞争。
 - **控制台与业务流量解耦**：若不希望每个业务副本都对外暴露控制台页面，可在普通业务副本关闭 `ateng.job.console.enabled: false`，仅在管理后台网关节点（或独立 `ateng-job-server`）开启控制台与调度巡检，并继续通过宿主 Spring Security / Sa-Token 与免登 `iframe` 接入（详见 [宿主权限、独立鉴权与免登 iframe](../guide/host-integration.md)）。

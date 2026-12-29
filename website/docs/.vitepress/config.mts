@@ -37,7 +37,7 @@ export default withMermaid(
   defineConfig({
     lang: 'zh-CN',
     title: 'AtengJob',
-    description: '嵌入式极简起步、插件化云原生升维的现代 Java 可视化任务调度平台',
+    description: '现代 Java 定时与延迟任务调度框架：仅需关系数据库即可运行，内置可视化控制台与实时日志，支持嵌入式接入与独立集群部署',
     base: SITE_BASE,
     cleanUrls: false,
     ignoreDeadLinks: false,
@@ -169,7 +169,7 @@ export default withMermaid(
       darkModeSwitchTitle: '切换至深色模式',
 
       footer: {
-        message: '嵌入式极简起步，云原生插件升维 · AtengJob 官方文档',
+        message: '现代 Java 定时与延迟任务调度框架 · AtengJob 官方文档',
         copyright: 'Copyright © 2026 AtengJob Contributors',
       },
 

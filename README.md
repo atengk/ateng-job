@@ -5,7 +5,7 @@
 <h1 align="center">AtengJob</h1>
 
 <p align="center">
-  <strong>嵌入式极简起步、插件化云原生升维的现代 Java 可视化任务调度平台</strong>
+  <strong>现代 Java 定时与延迟任务调度框架 —— 仅需关系数据库，内置可视化控制台、实时日志与免登嵌入</strong>
 </p>
 
 <p align="center">
