@@ -9,6 +9,7 @@ import { NavLink, useLocation } from 'react-router';
 import {
   Activity,
   CalendarClock,
+  CalendarOff,
   Layers3,
   LogOut,
   Monitor,
@@ -31,6 +32,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/overview', label: '运行大盘', icon: Activity },
       { to: '/definitions', label: '任务定义', icon: CalendarClock },
+      { to: '/calendars', label: '排除日历', icon: CalendarOff },
       { to: '/executions', label: '执行历史', icon: Layers3 },
     ],
   },
@@ -47,7 +49,11 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   },
   '/definitions': {
     title: '任务定义',
-    subtitle: 'DB-Wins 运行态编排、6 位 Cron 预演与强类型参数触发',
+    subtitle: 'DB-Wins 运行态编排、6 位 Cron 预演、HttpJob 与版本回滚治理',
+  },
+  '/calendars': {
+    title: '排除日历',
+    subtitle: '法定节假日、封网区间与每日维护时段治理（支持批量 JSON 导入导出）',
   },
   '/executions': {
     title: '执行历史',

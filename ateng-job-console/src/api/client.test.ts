@@ -108,4 +108,62 @@ describe('resolveBootstrapUrl & 同源安全校验', () => {
     refreshSpy.mockResolvedValueOnce(null);
     await expect(adminApi.listDefinitions({})).rejects.toMatchObject({ status: 401 });
   });
+
+  it('正确拼装 M2 排除日历、修订回滚与广播子执行查询请求', async () => {
+    const seen: Array<{ url: string; method: string; body?: string }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if ((init?.method ?? 'GET') === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    await adminApi.listCalendars({ includeGlobal: true, keyword: 'cn', page: 2, size: 10 });
+    await adminApi.createCalendar({ calendarKey: 'cn-2026', zoneId: 'Asia/Shanghai', rules: {} });
+    await adminApi.updateCalendar('cn-2026', { version: 0, zoneId: 'Asia/Shanghai', rules: {} });
+    await adminApi.importCalendars({ calendars: [{ calendarKey: 'cn-2026', zoneId: 'Asia/Shanghai', rules: {} }], overwrite: true });
+    await adminApi.exportCalendars({ includeGlobal: true, keys: ['cn-2026', 'us-2026'] });
+    await adminApi.deleteCalendar('cn-2026', 'global');
+    await adminApi.listDefinitionRevisions('order-dispatch', { action: 'UPDATE', page: 1, size: 15 });
+    await adminApi.getDefinitionRevision('order-dispatch', 2);
+    await adminApi.rollbackDefinition('order-dispatch', 2, { version: 3, reason: '恢复正常 Cron' });
+    await adminApi.listExecutionChildren('exec-parent-1');
+
+    expect(seen).toEqual([
+      { url: '/ateng-job/api/v1/calendars?includeGlobal=true&keyword=cn&page=2&size=10', method: 'GET', body: undefined },
+      {
+        url: '/ateng-job/api/v1/calendars',
+        method: 'POST',
+        body: JSON.stringify({ calendarKey: 'cn-2026', zoneId: 'Asia/Shanghai', rules: {} }),
+      },
+      {
+        url: '/ateng-job/api/v1/calendars/cn-2026',
+        method: 'PUT',
+        body: JSON.stringify({ version: 0, zoneId: 'Asia/Shanghai', rules: {} }),
+      },
+      {
+        url: '/ateng-job/api/v1/calendars/import',
+        method: 'POST',
+        body: JSON.stringify({ calendars: [{ calendarKey: 'cn-2026', zoneId: 'Asia/Shanghai', rules: {} }], overwrite: true }),
+      },
+      { url: '/ateng-job/api/v1/calendars/export?includeGlobal=true&keys=cn-2026%2Cus-2026', method: 'GET', body: undefined },
+      { url: '/ateng-job/api/v1/calendars/cn-2026?scope=global', method: 'DELETE', body: undefined },
+      { url: '/ateng-job/api/v1/definitions/order-dispatch/revisions?action=UPDATE&page=1&size=15', method: 'GET', body: undefined },
+      { url: '/ateng-job/api/v1/definitions/order-dispatch/revisions/2', method: 'GET', body: undefined },
+      {
+        url: '/ateng-job/api/v1/definitions/order-dispatch/revisions/2/rollback',
+        method: 'POST',
+        body: JSON.stringify({ version: 3, reason: '恢复正常 Cron' }),
+      },
+      { url: '/ateng-job/api/v1/executions/exec-parent-1/children', method: 'GET', body: undefined },
+    ]);
+  });
 });

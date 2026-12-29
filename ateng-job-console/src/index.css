@@ -324,6 +324,33 @@ html.dark .console-calendar-popup {
   }
 }
 
+/* 原生 <progress> 跨浏览器定制样式（严格分离 WebKit 与 Firefox 伪元素规则） */
+progress.console-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  border-radius: 9999px;
+  background: var(--surface-elevated);
+  height: 0.4375rem;
+  width: 100%;
+}
+
+progress.console-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.console-progress::-webkit-progress-value {
+  background: var(--progress-fill, var(--brand));
+  border-radius: 9999px;
+  transition: inline-size 260ms ease;
+}
+
+progress.console-progress::-moz-progress-bar {
+  background: var(--progress-fill, var(--brand));
+  border-radius: 9999px;
+  transition: inline-size 260ms ease;
+}
+
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
   clip-path: inset(50%) !important;

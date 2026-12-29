@@ -96,7 +96,7 @@ const MESSAGE_TYPES = new Set<string>([
   'NAVIGATE',
 ]);
 
-const ALLOWED_ROUTE_PATHS = new Set<string>(['/overview', '/definitions', '/executions', '/nodes']);
+const ALLOWED_ROUTE_PATHS = new Set<string>(['/overview', '/definitions', '/calendars', '/executions', '/nodes']);
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const FUNC_COLOR_PATTERN = /^(?:rgb|rgba|hsl|hsla|oklch)\(\s*[0-9.%\s,/-]+\s*\)$/i;
@@ -171,7 +171,7 @@ export function sanitizePrimaryColor(value: unknown): string | undefined {
 }
 
 /**
- * 严格净化控制台内部路由深链，仅放行已知 4 大视图及其单层查询参数。
+ * 严格净化控制台内部路由深链，仅放行已知主视图及其单层查询参数。
  */
 export function sanitizeRoutePath(value: unknown): string | undefined {
   if (typeof value !== 'string' || CONTROL_CHAR_PATTERN.test(value)) {

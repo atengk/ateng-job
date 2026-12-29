@@ -4,12 +4,13 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import type {
   CreateDefinitionRequest,
+  ExecutionMode,
   JobDefinitionResponse,
   MisfirePolicy,
   OverlappingPolicy,
@@ -18,9 +19,15 @@ import type {
   UpdateDefinitionRequest,
 } from '../../api/types';
 import { parseTriggerConfig } from '../../utils/format';
+import {
+  HTTP_JOB_HANDLER_NAME,
+  parseHttpJobParamsJson,
+  serializeHttpJobDraft,
+} from '../../utils/httpJobParams';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { CronPreviewPanel } from './CronPreviewPanel';
+import { HttpJobParamsEditor } from './HttpJobParamsEditor';
 
 export interface DefinitionFormDrawerProps {
   open: boolean;
@@ -48,14 +55,50 @@ export function DefinitionFormDrawer({
     enabled: open && isNew,
   });
 
+  const calendarsQuery = useQuery({
+    queryKey: ['calendars', 'picker'],
+    queryFn: () => adminApi.listCalendars({ includeGlobal: true, page: 1, size: 100 }),
+    enabled: open,
+  });
+
+  // 同名 calendarKey 按 TenantScope 租户优先于 global 归并，避免下拉框出现重复 value
+  const resolvedCalendarOptions = useMemo(() => {
+    const map = new Map<string, { calendarKey: string; displayName: string; isGlobal: boolean; overridesGlobal: boolean }>();
+    for (const cal of calendarsQuery.data?.items ?? []) {
+      if (!cal.calendarKey) continue;
+      const existing = map.get(cal.calendarKey);
+      const isGlobal = cal.tenantId === 'global';
+      if (!existing) {
+        map.set(cal.calendarKey, {
+          calendarKey: cal.calendarKey,
+          displayName: cal.displayName ?? cal.calendarKey,
+          isGlobal,
+          overridesGlobal: false,
+        });
+      } else if (existing.isGlobal && !isGlobal) {
+        map.set(cal.calendarKey, {
+          calendarKey: cal.calendarKey,
+          displayName: cal.displayName ?? cal.calendarKey,
+          isGlobal: false,
+          overridesGlobal: true,
+        });
+      } else if (!existing.isGlobal && isGlobal) {
+        existing.overridesGlobal = true;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.calendarKey.localeCompare(b.calendarKey));
+  }, [calendarsQuery.data]);
+
   const [definitionKey, setDefinitionKey] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
   const [workerGroup, setWorkerGroup] = useState('default');
   const [handlerName, setHandlerName] = useState('');
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>('CLUSTER');
   const [triggerType, setTriggerType] = useState<TriggerType>('CRON');
   const [cronExpr, setCronExpr] = useState('0 */10 * * * *');
   const [zoneId, setZoneId] = useState('Asia/Shanghai');
+  const [calendarKey, setCalendarKey] = useState('');
   const [intervalMs, setIntervalMs] = useState(60_000);
   const [delayMs, setDelayMs] = useState(60_000);
   const [overlappingPolicy, setOverlappingPolicy] = useState<OverlappingPolicy>('SKIP');
@@ -64,6 +107,7 @@ export function DefinitionFormDrawer({
   const [maxRetries, setMaxRetries] = useState(0);
   const [timeoutMs, setTimeoutMs] = useState(0);
   const [defaultParams, setDefaultParams] = useState('');
+  const [reason, setReason] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -82,9 +126,11 @@ export function DefinitionFormDrawer({
       setDescription(editing.description ?? '');
       setWorkerGroup(editing.workerGroup ?? 'default');
       setHandlerName(editing.handlerName ?? '');
+      setExecutionMode(editing.executionMode ?? 'CLUSTER');
       setTriggerType(editing.triggerType ?? 'MANUAL');
       setCronExpr(cfg.cron ?? '0 */10 * * * *');
       setZoneId(cfg.zoneId ?? 'UTC');
+      setCalendarKey(editing.calendarKey ?? '');
       setIntervalMs(cfg.intervalMs ?? 60_000);
       setDelayMs(cfg.delayMs ?? 60_000);
       setOverlappingPolicy(editing.overlappingPolicy ?? 'SKIP');
@@ -93,6 +139,7 @@ export function DefinitionFormDrawer({
       setMaxRetries(editing.maxRetries ?? 0);
       setTimeoutMs(editing.timeoutMs ?? 0);
       setDefaultParams(editing.defaultParams ?? '');
+      setReason('');
       setEnabled(Boolean(editing.enabled));
     } else {
       setDefinitionKey('');
@@ -100,9 +147,11 @@ export function DefinitionFormDrawer({
       setDescription('');
       setWorkerGroup('default');
       setHandlerName('');
+      setExecutionMode('CLUSTER');
       setTriggerType('CRON');
       setCronExpr('0 */10 * * * *');
       setZoneId('Asia/Shanghai');
+      setCalendarKey('');
       setIntervalMs(60_000);
       setDelayMs(60_000);
       setOverlappingPolicy('SKIP');
@@ -111,6 +160,7 @@ export function DefinitionFormDrawer({
       setMaxRetries(0);
       setTimeoutMs(0);
       setDefaultParams('');
+      setReason('');
       setEnabled(true);
     }
   }, [open, editing]);
@@ -190,7 +240,21 @@ export function DefinitionFormDrawer({
       nextErrors.timeoutMs = '硬超时毫秒数必须为非负整数';
     }
     const trimmedParams = defaultParams.trim();
-    if (trimmedParams.length > 0) {
+    const isHttpJob = handlerName.trim() === HTTP_JOB_HANDLER_NAME;
+    let normalizedParamsToSave = trimmedParams;
+    if (isHttpJob) {
+      const parsedHttp = parseHttpJobParamsJson(trimmedParams);
+      if (!parsedHttp.ok) {
+        nextErrors.defaultParams = parsedHttp.error;
+      } else {
+        const serializedHttp = serializeHttpJobDraft(parsedHttp.draft);
+        if (!serializedHttp.ok) {
+          nextErrors.defaultParams = Object.values(serializedHttp.fieldErrors)[0];
+        } else {
+          normalizedParamsToSave = serializedHttp.json;
+        }
+      }
+    } else if (trimmedParams.length > 0) {
       try {
         JSON.parse(trimmedParams);
       } catch (err) {
@@ -214,14 +278,17 @@ export function DefinitionFormDrawer({
           description: description.trim() || undefined,
           workerGroup: workerGroup.trim() || 'default',
           handlerName: handlerName.trim(),
+          executionMode,
           triggerType,
           triggerConfig: buildTriggerConfig(),
-          defaultParams: trimmedParams || undefined,
+          calendarKey: calendarKey.trim() || undefined,
+          defaultParams: normalizedParamsToSave || undefined,
           overlappingPolicy,
           misfirePolicy,
           maxConcurrency: Number(maxConcurrency),
           maxRetries: Number(maxRetries),
           timeoutMs: Number(timeoutMs),
+          reason: reason.trim() || undefined,
           enabled,
         };
         const created = await adminApi.createDefinition(body);
@@ -233,14 +300,17 @@ export function DefinitionFormDrawer({
           description: description.trim(),
           workerGroup: workerGroup.trim() || 'default',
           handlerName: handlerName.trim(),
+          executionMode,
           triggerType,
           triggerConfig: buildTriggerConfig(),
-          defaultParams: trimmedParams,
+          calendarKey: calendarKey.trim(),
+          defaultParams: normalizedParamsToSave,
           overlappingPolicy,
           misfirePolicy,
           maxConcurrency: Number(maxConcurrency),
           maxRetries: Number(maxRetries),
           timeoutMs: Number(timeoutMs),
+          reason: reason.trim() || undefined,
           enabled,
           version: editing.version,
         };
@@ -390,17 +460,34 @@ export function DefinitionFormDrawer({
           </div>
         </div>
 
-        <div className="space-y-1">
-          <label htmlFor="def-description" className="block text-xs font-medium text-[var(--text-primary)]">
-            任务说明
-          </label>
-          <input
-            id="def-description"
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className={INPUT_CLASS}
-          />
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="def-execution-mode" className="block text-xs font-medium text-[var(--text-primary)]">
+              执行模式 (ExecutionMode)
+            </label>
+            <select
+              id="def-execution-mode"
+              value={executionMode}
+              onChange={(e) => setExecutionMode(e.target.value as ExecutionMode)}
+              className={INPUT_CLASS}
+            >
+              <option value="CLUSTER">CLUSTER（集群抢占，仅单节点执行）</option>
+              <option value="BROADCAST">BROADCAST（全节点广播，扇出至所有在线节点）</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="def-description" className="block text-xs font-medium text-[var(--text-primary)]">
+              任务说明
+            </label>
+            <input
+              id="def-description"
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className={INPUT_CLASS}
+            />
+          </div>
         </div>
 
         <fieldset className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
@@ -472,9 +559,38 @@ export function DefinitionFormDrawer({
                   <p id="def-cron-err" className="text-xs text-[var(--status-danger)]">{fieldErrors.cronExpr}</p>
                 )}
               </div>
-              <CronPreviewPanel expression={cronExpr} zoneId={zoneId} count={5} />
+              <CronPreviewPanel
+                expression={cronExpr}
+                zoneId={zoneId}
+                calendarKey={calendarKey}
+                count={5}
+              />
             </div>
           )}
+
+          <div className="space-y-1">
+            <label htmlFor="def-calendar-key" className="block text-xs font-medium text-[var(--text-secondary)]">
+              绑定排除日历 (calendarKey，可选)
+            </label>
+            <select
+              id="def-calendar-key"
+              value={calendarKey}
+              onChange={(e) => setCalendarKey(e.target.value)}
+              className={`${INPUT_CLASS} font-mono-tabular`}
+            >
+              <option value="">（不绑定排除日历）</option>
+              {calendarKey &&
+                !resolvedCalendarOptions.some((c) => c.calendarKey === calendarKey) && (
+                  <option value={calendarKey}>{calendarKey}（已绑定）</option>
+                )}
+              {resolvedCalendarOptions.map((cal) => (
+                <option key={cal.calendarKey} value={cal.calendarKey}>
+                  {cal.calendarKey} — {cal.displayName}
+                  {cal.isGlobal ? ' [global]' : cal.overridesGlobal ? ' [租户覆写]' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
 
           {triggerType === 'FIXED_RATE' && (
             <div className="space-y-1">
@@ -644,27 +760,52 @@ export function DefinitionFormDrawer({
           </div>
         </fieldset>
 
-        <div className="space-y-1">
-          <label htmlFor="def-default-params" className="block text-xs font-medium text-[var(--text-secondary)]">
-            默认入参 JSON（可选）
-          </label>
-          <textarea
-            id="def-default-params"
-            rows={4}
-            spellCheck={false}
+        {handlerName.trim() === HTTP_JOB_HANDLER_NAME ? (
+          <HttpJobParamsEditor
             value={defaultParams}
-            aria-invalid={fieldErrors.defaultParams ? 'true' : 'false'}
-            aria-describedby={fieldErrors.defaultParams ? 'def-default-params-err' : undefined}
-            onChange={(e) => {
-              setDefaultParams(e.target.value);
+            onChange={(nextJson) => {
+              setDefaultParams(nextJson);
               clearFieldError('defaultParams');
             }}
-            className={`${INPUT_CLASS} font-mono-tabular text-xs`}
-            placeholder='{"orderNo": "ORD-0001"}'
+            externalError={fieldErrors.defaultParams}
           />
-          {fieldErrors.defaultParams && (
-            <p id="def-default-params-err" className="text-xs text-[var(--status-danger)]">{fieldErrors.defaultParams}</p>
-          )}
+        ) : (
+          <div className="space-y-1">
+            <label htmlFor="def-default-params" className="block text-xs font-medium text-[var(--text-secondary)]">
+              默认入参 JSON（可选）
+            </label>
+            <textarea
+              id="def-default-params"
+              rows={4}
+              spellCheck={false}
+              value={defaultParams}
+              aria-invalid={fieldErrors.defaultParams ? 'true' : 'false'}
+              aria-describedby={fieldErrors.defaultParams ? 'def-default-params-err' : undefined}
+              onChange={(e) => {
+                setDefaultParams(e.target.value);
+                clearFieldError('defaultParams');
+              }}
+              className={`${INPUT_CLASS} font-mono-tabular text-xs`}
+              placeholder='{"orderNo": "ORD-0001"}'
+            />
+            {fieldErrors.defaultParams && (
+              <p id="def-default-params-err" className="text-xs text-[var(--status-danger)]">{fieldErrors.defaultParams}</p>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <label htmlFor="def-change-reason" className="block text-xs font-medium text-[var(--text-secondary)]">
+            变更原因（可选，记入 DefinitionRevision 审计历史）
+          </label>
+          <input
+            id="def-change-reason"
+            type="text"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder={isNew ? '例如：初始化业务调度任务' : '例如：调整 Cron 频率并绑定节假日排除日历'}
+            className={INPUT_CLASS}
+          />
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">

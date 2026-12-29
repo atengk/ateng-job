@@ -12,9 +12,9 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import { Cpu, Gauge, RefreshCw, Server, ServerOff } from 'lucide-react';
+import { Cpu, Database, Gauge, Globe, RefreshCw, Server, ServerOff } from 'lucide-react';
 import { adminApi } from '../api/client';
-import type { WorkerNodeResponse, WorkerNodeStatus } from '../api/types';
+import type { WorkerNodeResponse, WorkerNodeStatus, WorkerTransportMode } from '../api/types';
 import { formatEpochMs, formatRelativeAge } from '../utils/format';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -25,6 +25,7 @@ const columnHelper = createColumnHelper<WorkerNodeResponse>();
 export function NodesPage() {
   const [workerGroup, setWorkerGroup] = useState('');
   const [statusFilter, setStatusFilter] = useState<WorkerNodeStatus | ''>('');
+  const [transportFilter, setTransportFilter] = useState<WorkerTransportMode | ''>('');
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const nodesQuery = useQuery({
@@ -39,7 +40,27 @@ export function NodesPage() {
     refetchInterval: autoRefresh ? 10_000 : false,
   });
 
-  const items = nodesQuery.data?.items ?? [];
+  const rawItems = nodesQuery.data?.items ?? [];
+  const items = useMemo(
+    () =>
+      transportFilter === ''
+        ? rawItems
+        : rawItems.filter((n) => (n.transportMode ?? 'DIRECT_JDBC') === transportFilter),
+    [rawItems, transportFilter],
+  );
+
+  const transportCounts = useMemo(() => {
+    let directJdbc = 0;
+    let httpPull = 0;
+    for (const node of rawItems) {
+      if ((node.transportMode ?? 'DIRECT_JDBC') === 'HTTP_PULL') {
+        httpPull++;
+      } else {
+        directJdbc++;
+      }
+    }
+    return { directJdbc, httpPull };
+  }, [rawItems]);
 
   const summary = useMemo(() => {
     let online = 0;
@@ -56,8 +77,16 @@ export function NodesPage() {
       }
     }
     const loadPct = capacity > 0 ? Math.min(100, Math.round((active / capacity) * 100)) : 0;
-    return { online, offline, capacity, active, loadPct };
-  }, [items]);
+    return {
+      online,
+      offline,
+      capacity,
+      active,
+      loadPct,
+      directJdbc: transportCounts.directJdbc,
+      httpPull: transportCounts.httpPull,
+    };
+  }, [items, transportCounts]);
 
   const columns = useMemo(
     () => [
@@ -96,6 +125,26 @@ export function NodesPage() {
             {info.getValue() ?? 'default'}
           </Badge>
         ),
+      }),
+      columnHelper.accessor('transportMode', {
+        header: '接入模式',
+        cell: (info) => {
+          const mode = info.getValue() ?? 'DIRECT_JDBC';
+          if (mode === 'HTTP_PULL') {
+            return (
+              <Badge tone="info" className="font-mono-tabular">
+                <Globe className="size-3" aria-hidden="true" />
+                HTTP_PULL · 跨库长轮询
+              </Badge>
+            );
+          }
+          return (
+            <Badge tone="neutral" className="font-mono-tabular">
+              <Database className="size-3" aria-hidden="true" />
+              DIRECT_JDBC · 嵌入式直连
+            </Badge>
+          );
+        },
       }),
       columnHelper.accessor('roles', {
         header: '角色',
@@ -301,6 +350,22 @@ export function NodesPage() {
               <option value="">全部</option>
               <option value="ONLINE">ONLINE（在线）</option>
               <option value="OFFLINE">OFFLINE（离线）</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="node-filter-transport" className="text-xs text-[var(--text-muted)]">
+              接入模式
+            </label>
+            <select
+              id="node-filter-transport"
+              value={transportFilter}
+              onChange={(e) => setTransportFilter(e.target.value as WorkerTransportMode | '')}
+              className="console-field-input h-8 min-w-44 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
+            >
+              <option value="">全部模式（直连 {summary.directJdbc} / 远程 {summary.httpPull}）</option>
+              <option value="DIRECT_JDBC">DIRECT_JDBC（嵌入式直连）</option>
+              <option value="HTTP_PULL">HTTP_PULL（跨库长轮询）</option>
             </select>
           </div>
         </div>

@@ -5,17 +5,24 @@
  * @since 2026-12-28
  */
 import { useEffect, useState } from 'react';
-import { AlertCircle, Clock } from 'lucide-react';
+import { AlertCircle, CalendarOff, Clock } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import type { CronPreviewResponse } from '../../api/types';
+import { Badge } from '../ui/Badge';
 
 export interface CronPreviewPanelProps {
   expression: string;
   zoneId: string;
+  calendarKey?: string;
   count?: number;
 }
 
-export function CronPreviewPanel({ expression, zoneId, count = 5 }: CronPreviewPanelProps) {
+export function CronPreviewPanel({
+  expression,
+  zoneId,
+  calendarKey,
+  count = 5,
+}: CronPreviewPanelProps) {
   const [preview, setPreview] = useState<CronPreviewResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -33,7 +40,12 @@ export function CronPreviewPanel({ expression, zoneId, count = 5 }: CronPreviewP
     const timer = window.setTimeout(() => {
       setLoading(true);
       adminApi
-        .previewCron({ expression: trimmed, zoneId: zoneId || 'UTC', count })
+        .previewCron({
+          expression: trimmed,
+          zoneId: zoneId || 'UTC',
+          calendarKey: calendarKey?.trim() || undefined,
+          count,
+        })
         .then((res) => {
           if (!cancelled) {
             setPreview(res);
@@ -57,20 +69,32 @@ export function CronPreviewPanel({ expression, zoneId, count = 5 }: CronPreviewP
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [expression, zoneId, count]);
+  }, [expression, zoneId, calendarKey, count]);
 
   return (
     <div
       data-testid="cron-preview-panel"
       className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 space-y-2"
     >
-      <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[var(--text-secondary)]">
         <span className="inline-flex items-center gap-1.5">
           <Clock className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
           未来 {count} 次触发预览
+          {calendarKey?.trim() && (
+            <Badge tone="info" className="font-mono-tabular">
+              <CalendarOff className="size-3" aria-hidden="true" />
+              已排除：{calendarKey.trim()}
+            </Badge>
+          )}
         </span>
         {loading && <span className="text-[11px] text-[var(--text-muted)]">计算中...</span>}
       </div>
+
+      {!error && preview?.truncated && (
+        <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">
+          提示：排除日历封窗跨度较大，已触及最大探查上限，仅返回部分有效触发时刻。
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="flex items-start gap-1.5 text-xs text-[var(--status-danger)]">
