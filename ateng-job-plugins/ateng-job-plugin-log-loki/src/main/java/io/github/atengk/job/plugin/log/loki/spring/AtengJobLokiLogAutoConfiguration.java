@@ -1,0 +1,88 @@
+package io.github.atengk.job.plugin.log.loki.spring;
+
+import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.plugin.log.loki.LokiExecutionMetadataProvider;
+import io.github.atengk.job.plugin.log.loki.LokiJobLogStore;
+import io.github.atengk.job.plugin.log.loki.LokiLogStoreConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+
+/**
+ * 接缝三 Grafana Loki 3.0+ 纯 JDK 零 SDK 日志存储插件 Spring Boot 自动装配入口。
+ *
+ * <p>严格在 {@code AtengJobAutoConfiguration} 之前注册 {@link LokiJobLogStore}，
+ * 仅在全局 {@code ateng.job.enabled=true} 且显式开启 {@code ateng.job.log.loki.enabled=true} 时生效；
+ * 通过懒加载 {@link ObjectProvider}{@code <JobExecutionStore>} 零循环依赖地获取低基数工作组标签与执行终态探测能力。</p>
+ *
+ * @author Ateng
+ * @since 2026-12-29
+ */
+@AutoConfiguration(beforeName = "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration")
+@ConditionalOnClass(JobLogStore.class)
+@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ateng.job.log.loki", name = "enabled", havingValue = "true")
+@EnableConfigurationProperties(AtengJobLokiLogProperties.class)
+public class AtengJobLokiLogAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(AtengJobLokiLogAutoConfiguration.class);
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(JobLogStore.class)
+    public LokiJobLogStore atengJobLokiJobLogStore(
+            AtengJobLokiLogProperties properties,
+            ObjectProvider<JobExecutionStore> executionStoreProvider,
+            ObjectProvider<Clock> clockProvider) {
+        LokiLogStoreConfig config = properties.toConfig();
+        LokiExecutionMetadataProvider metadataProvider = LokiExecutionMetadataProvider
+                .fromExecutionStore(executionStoreProvider::getIfAvailable);
+        Clock lazyClock = new LazyDelegateClock(clockProvider);
+        log.info("已启用 ateng-job Grafana Loki 3.0+ 日志存储插件 [endpoint={}, gzip={}, wsTail={}, auth={}]",
+                config.sanitizedEndpoint(), config.gzipEnabled(), config.websocketTailEnabled(), config.authMode());
+        return new LokiJobLogStore(config, metadataProvider, lazyClock);
+    }
+
+    /**
+     * 懒委托集群 {@link Clock}（复用 {@code DatabaseSyncedClock} 避免节点时钟偏移影响查询与回溯窗，且不引入循环依赖）。
+     */
+    private static final class LazyDelegateClock extends Clock {
+
+        private final ObjectProvider<Clock> clockProvider;
+
+        private LazyDelegateClock(ObjectProvider<Clock> clockProvider) {
+            this.clockProvider = clockProvider;
+        }
+
+        private Clock resolve() {
+            Clock found = clockProvider.getIfAvailable();
+            return found != null ? found : Clock.systemUTC();
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return resolve().getZone();
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return resolve().withZone(zone == null ? ZoneOffset.UTC : zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return resolve().instant();
+        }
+    }
+}

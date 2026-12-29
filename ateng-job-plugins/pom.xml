@@ -26,6 +26,7 @@
                   ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq -->
     <module>ateng-job-transport-http</module>
     <module>ateng-job-plugin-wakeup-redis</module>
+    <module>ateng-job-plugin-log-loki</module>
   </modules>
 
   <build>

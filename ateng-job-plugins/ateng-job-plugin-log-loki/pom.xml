@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-plugins</artifactId>
+    <version>0.2.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>ateng-job-plugin-log-loki</artifactId>
+  <name>ateng-job Plugin Log Loki</name>
+  <description>接缝三 Grafana Loki 3.0+ 纯 JDK 17 零 SDK 日志存储插件：Structured Metadata 写入、游标分页与 WebSocket/轮询自适应尾看</description>
+
+  <dependencies>
+    <!-- 核心运行时最小依赖：仅 JDK 17 标准库（HttpClient + WebSocket）+ ateng-job-core + SLF4J API，严格零三方 HTTP/Loki/JSON SDK -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+
+    <!-- 可选 Spring Boot 自动装配软依赖（零强制传递） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- 测试期依赖（可控本地 HTTP/WebSocket 桩、Spring 自动装配测试与 Testcontainers 真实 Grafana Loki 3.0+ 集成测试） -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-storage-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-engine</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-spring-boot-starter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-log-loki-pure-jdk</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发 Loki 日志插件纯 JDK 零 SDK 白名单硬门禁（ADR-0010）：非 test 作用域严禁引入任何第三方 HTTP/WebSocket/Loki/JSON SDK、Spring Web 或 Netty，仅允许 JDK 17 标准库、ateng-job-core、slf4j-api 及可选 Spring Boot 自动装配基础依赖。</message>
+                  <excludes>
+                    <!-- 非 test 作用域全量拦截，仅放行下方最小白名单 -->
+                    <exclude>*:*:*:*:compile</exclude>
+                    <exclude>*:*:*:*:runtime</exclude>
+                    <exclude>*:*:*:*:provided</exclude>
+                  </excludes>
+                  <includes>
+                    <include>io.github.atengk:ateng-job-core</include>
+                    <include>org.slf4j:slf4j-api</include>
+                    <!-- 可选 Spring Boot 自动装配软依赖（pom 中声明 optional=true，不传递至业务方） -->
+                    <include>org.springframework.boot:spring-boot-autoconfigure</include>
+                    <include>org.springframework.boot:spring-boot-configuration-processor</include>
+                    <include>org.springframework.boot:spring-boot</include>
+                    <include>org.springframework:spring-core</include>
+                    <include>org.springframework:spring-jcl</include>
+                    <include>org.springframework:spring-beans</include>
+                    <include>org.springframework:spring-context</include>
+                    <include>org.springframework:spring-aop</include>
+                    <include>org.springframework:spring-expression</include>
+                    <include>io.micrometer:micrometer-observation</include>
+                    <include>io.micrometer:micrometer-commons</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

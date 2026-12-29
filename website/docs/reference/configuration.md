@@ -312,6 +312,7 @@ ateng:
 | `ateng.job.log.tail-poll-interval` | `500ms` | SSE 实时日志尾随数据库轮询间隔 |
 | `ateng.job.log.mirror-to-slf4j` | `true` | 是否将 `ctx.log()` 同步镜像输出至宿主 SLF4J 控制台（自动规避 MDC 回环） |
 | `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 Service SLF4J 日志（零 `synchronized` 防回环） |
+| `ateng.job.log.loki.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-loki` 的 Grafana Loki 3.0+ 纯 JDK 零 SDK 外置日志存储配置（详见下文第 11 节） |
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
 | `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
@@ -400,7 +401,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~10 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~11 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -562,3 +563,86 @@ INFO  RedisScheduleWakeupNotifier -- Redis 无状态唤醒通道已就绪 [STAND
 - **正常态**：节点 A `TransactionalEnqueue` 提交或周期扫描后零延迟唤醒本 JVM 并异步 `PUBLISH`/`SPUBLISH`，跨节点在亚 10ms 级收到信号立刻认领执行；
 - **Redis 宕机 / 重启降级态**：`notifyDue()` 与调度扫描捕获异常并按 `error-log-interval` 限频记录 `WARN`，**绝不抛出未受控异常中断业务事务**；底层采用 `DisconnectedBehavior.REJECT_COMMANDS` 防止断连期命令积压 OOM；各 Worker 节点静默依赖数据库自适应轮询零丢任务继续消费；
 - **自动恢复态**：Redis 恢复后 Lettuce 自动重连，后台协调线程自动重订阅全部活跃 `WorkerGroup` 频道并在切换回 `LISTENING` 前执行一次本地补偿唤醒，恢复即时触发体验。
+
+### 11. Grafana Loki 3.0+ 纯 JDK 零 SDK 日志存储插件（`ateng-job-plugin-log-loki`）
+
+> **场景痛点**：高频批量任务每次运行可产生数万行结构化执行日志，若全部长期写入关系数据库 `ateng_job_execution_log` 表会显著放大主库写入 IOPS 与磁盘容量；而直接引入第三方 Loki SDK 或将 `execution_id` 写入 Loki Stream Label，又会带来额外依赖体积、许可证风险或索引基数爆炸。引入物理隔离的接缝三插件 **`ateng-job-plugin-log-loki`**（100% 纯 JDK 17 `HttpClient` + `WebSocket`，零第三方 HTTP/JSON/Loki SDK 依赖），可将执行日志无缝外置至 Grafana Loki 3.0+（高基数字段全部落入 Structured Metadata），并支持实时 WebSocket 尾随与反代受阻自动降级短轮询。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；仅要求目标 Grafana Loki 为 **3.0+ 版本且开启 `limits_config.allow_structured_metadata: true`**（搭配 `tsdb v13` Schema）。在嵌入式业务应用或自定义服务端中按需声明以下坐标并开启开关即可自动接管默认 `JdbcJobLogStore`（独立发行版 `ateng-job-server` 可经 `-Dloader.path=./plugins` 外挂启用）。
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-log-loki</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（Spring Boot 自动装配，默认关闭须显式开启）
+
+```yaml
+ateng:
+  job:
+    log:
+      loki:
+        enabled: true                    # 显式开启后自动在 AtengJobAutoConfiguration 之前接管 JobLogStore
+        endpoint: "https://loki.internal:3100"
+        scope-org-id: "ateng-prod"       # 多租户 Loki 写入 X-Scope-OrgID 请求头（单租户可省略）
+        auth-mode: BEARER                # NONE / BASIC / BEARER
+        bearer-token: "${LOKI_API_TOKEN}"
+        service-label: "ateng-job"
+        default-worker-group: "default"
+        gzip-enabled: true               # Push 请求体开启 GZIP 压缩节省带宽
+        websocket-tail-enabled: true     # 优先走纯 JDK WebSocket /loki/api/v1/tail，受阻自动降级短轮询
+```
+
+#### 全量属性表（`ateng.job.log.loki.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.log.loki.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `JobLogStore`（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.log.loki.endpoint` | `http://127.0.0.1:3100` | Loki 服务根地址（支持 `http`/`https` 及网关子路径，禁止查询串与片段；日志中自动脱敏内嵌凭据） |
+| `ateng.job.log.loki.scope-org-id` | `""` | 可选 Loki 多租户请求头 `X-Scope-OrgID`，非空时自动注入 Push、QueryRange 与 WebSocket Tail 全部请求 |
+| `ateng.job.log.loki.auth-mode` | `NONE` | 鉴权模式：`NONE`（无鉴权头）、`BASIC`（需填 `username`/`password`）、`BEARER`（需填 `bearer-token`） |
+| `ateng.job.log.loki.username` / `password` | `""` | `BASIC` 模式凭据（日志与 `toString()` 严格脱敏） |
+| `ateng.job.log.loki.bearer-token` | `""` | `BEARER` 模式令牌（日志与 `toString()` 严格脱敏） |
+| `ateng.job.log.loki.service-label` | `ateng-job` | 低基数 `service` Stream Label 值（≤128 字符，禁含控制字符） |
+| `ateng.job.log.loki.default-worker-group` | `default` | 独立模式或无法解析执行元数据时兜底写入的低基数 `worker_group` 标签值 |
+| `ateng.job.log.loki.gzip-enabled` | `true` | `POST /loki/api/v1/push` 是否开启 GZIP 请求体压缩 |
+| `ateng.job.log.loki.websocket-tail-enabled` | `true` | `tail()` 是否优先通过纯 JDK `WebSocket` 订阅 `/loki/api/v1/tail`；设为 `false` 时直接走 `query_range` 短轮询 |
+| `ateng.job.log.loki.connect-timeout` / `request-timeout` | `5s` / `10s` | HTTP/WebSocket 建连超时与单次 Push/QueryRange 请求超时 |
+| `ateng.job.log.loki.max-push-retries` | `3` | Push 遇网络抖动、HTTP `429` 或 `5xx` 时的最大重试次数（`0..10`；`4xx` 除 `429` 外快速失败不重试） |
+| `ateng.job.log.loki.retry-initial-backoff` | `100ms` | Push 指数退避重试初始等待间隔（逐次翻倍，封顶 `5s`） |
+| `ateng.job.log.loki.max-lines-per-execution` | `50000` | 单次 `JobExecution` 日志软上限，超限时自动追加唯一一条 `SYSTEM` 截断提示并静默丢弃后续行（若需调大至 >50000，须同步调大引擎侧 `ateng.job.log.max-lines-per-execution`） |
+| `ateng.job.log.loki.query-lookback` | `7d` | 无法获取执行创建时间元数据时向后回溯查询的历史时间窗口 |
+| `ateng.job.log.loki.max-query-limit` | `5000` | 单次向 Loki `/loki/api/v1/query_range` 申请的最大条目数上限（`1..50000`，超限时自动多窗口推进翻页） |
+| `ateng.job.log.loki.tail-poll-interval` | `500ms` | 尾随执行终态探测周期及 WebSocket 降级为短轮询时的轮询间隔（最小 `10ms`） |
+| `ateng.job.log.loki.tail-batch-size` | `200` | 尾随订阅单批回调 `LogTailListener.onLogs` 的最大条目数（`1..5000`） |
+| `ateng.job.log.loki.terminal-drain-delay` | `150ms` | 探测到执行进入终态后等待 Loki Ingester 内存索引可见并排空尾批日志的宽限时长 |
+
+#### 预期运行态日志与 Loki 3.0+ 落库形态
+
+```text
+INFO  AtengJobLokiLogAutoConfiguration -- 已启用 ateng-job Grafana Loki 3.0+ 日志存储插件 [endpoint=https://loki.internal:3100, gzip=true, wsTail=true, auth=BEARER]
+```
+
+- **严格低基数标签 + Structured Metadata 落库形态**：推送至 `/loki/api/v1/push` 的 Stream Labels 仅包含 `service`、`tenant_id`、`worker_group` 三个低基数维度；高基数字段均写入三元组第 3 个元素的 Structured Metadata 对象中：
+  ```json
+  {
+    "streams": [
+      {
+        "stream": { "service": "ateng-job", "tenant_id": "default", "worker_group": "orders" },
+        "values": [
+          [
+            "1798540800123000001",
+            "order settled successfully",
+            { "execution_id": "019c...", "attempt": "1", "seq": "1", "level": "INFO", "logged_at_ms": "1798540800123" }
+          ]
+        ]
+      }
+    ]
+  }
+  ```
+- **实时尾随与自动降级**：`tail()` 先经 `query_range` 完成断点历史补齐，再优先建立纯 JDK `WebSocket` 订阅 `/loki/api/v1/tail`（支持多帧文本重组与 `(attempt, seq)` 严格去重排序）；当反向代理或网关拒绝 WebSocket 升级（如 HTTP `426`/`429`）或长连接运行期断开时，自动记录 `WARN` 并无缝切换至 `query_range` 短轮询续跑；探测到任务进入终态并排空尾批日志后回调唯一一次 `onComplete()`，取消订阅即刻释放 WebSocket 与后台线程。
