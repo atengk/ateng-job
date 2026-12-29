@@ -44,6 +44,19 @@ ateng:
       auto-migrate: ${ATENG_JOB_SCHEMA_AUTO_MIGRATE:true}
     alert:
       log-enabled: ${ATENG_JOB_ALERT_LOG_ENABLED:true}
+    http-job:
+      # 内置零代码 HttpJob（ateng.http）默认关闭，按需开启并建议配置独立出口工作组隔离出网流量
+      enabled: ${ATENG_JOB_HTTP_JOB_ENABLED:false}
+      worker-group: ${ATENG_JOB_HTTP_JOB_WORKER_GROUP:}
+      connect-timeout: ${ATENG_JOB_HTTP_JOB_CONNECT_TIMEOUT:5s}
+      read-timeout: ${ATENG_JOB_HTTP_JOB_READ_TIMEOUT:30s}
+      max-redirects: ${ATENG_JOB_HTTP_JOB_MAX_REDIRECTS:5}
+      max-response-body-bytes: ${ATENG_JOB_HTTP_JOB_MAX_RESPONSE_BODY_BYTES:1048576}
+      log-body-preview-chars: ${ATENG_JOB_HTTP_JOB_LOG_BODY_PREVIEW_CHARS:512}
+      ssrf:
+        allow-cidrs: ${ATENG_JOB_HTTP_JOB_SSRF_ALLOW_CIDRS:}
+        allow-hosts: ${ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS:}
+        block-cloud-metadata: ${ATENG_JOB_HTTP_JOB_SSRF_BLOCK_CLOUD_METADATA:true}
     scheduler:
       enabled: ${ATENG_JOB_SCHEDULER_ENABLED:true}
     worker:

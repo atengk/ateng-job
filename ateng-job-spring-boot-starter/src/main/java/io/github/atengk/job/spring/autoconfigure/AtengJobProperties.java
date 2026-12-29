@@ -1,5 +1,6 @@
 package io.github.atengk.job.spring.autoconfigure;
 
+import io.github.atengk.job.core.http.HttpJobConfig;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
@@ -55,6 +56,7 @@ public class AtengJobProperties {
     private final Log log = new Log();
     private final Alert alert = new Alert();
     private final Metrics metrics = new Metrics();
+    private final HttpJob httpJob = new HttpJob();
 
     public boolean isEnabled() {
         return enabled;
@@ -130,6 +132,10 @@ public class AtengJobProperties {
 
     public Metrics getMetrics() {
         return metrics;
+    }
+
+    public HttpJob getHttpJob() {
+        return httpJob;
     }
 
     /**
@@ -709,6 +715,180 @@ public class AtengJobProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /**
+     * 内置零代码 {@code HttpJob}（{@code ateng.http}）与防 SSRF 纵深护栏配置。
+     */
+    public static class HttpJob {
+
+        /**
+         * 是否启用内置 {@code ateng.http} 处理器（出于最小权限安全原则默认 {@code false}，需按需显式开启）。
+         */
+        private boolean enabled = false;
+
+        /**
+         * {@code ateng.http} 专属隔离出口 {@code WorkerGroup}；留空时默认继承 {@code ateng.job.worker-group}。
+         */
+        private String workerGroup = "";
+
+        /**
+         * 默认 HTTP 建连超时（默认 5s）。
+         */
+        private Duration connectTimeout = HttpJobConfig.DEFAULT_CONNECT_TIMEOUT;
+
+        /**
+         * 允许单任务覆盖的最大建连超时上限（默认 60s）。
+         */
+        private Duration maxConnectTimeout = HttpJobConfig.DEFAULT_MAX_CONNECT_TIMEOUT;
+
+        /**
+         * 默认单次 HTTP 请求读超时（默认 30s）。
+         */
+        private Duration readTimeout = HttpJobConfig.DEFAULT_READ_TIMEOUT;
+
+        /**
+         * 允许单任务覆盖的最大读超时上限（默认 5m）。
+         */
+        private Duration maxReadTimeout = HttpJobConfig.DEFAULT_MAX_READ_TIMEOUT;
+
+        /**
+         * 允许跟随重定向的最大跳数上限（默认 5，范围 0..20）。
+         */
+        private int maxRedirects = HttpJobConfig.DEFAULT_MAX_REDIRECTS;
+
+        /**
+         * 单次响应体最大允许读取字节数（默认 1 MiB，防大响应体导致内存溢出）。
+         */
+        private int maxResponseBodyBytes = HttpJobConfig.DEFAULT_MAX_RESPONSE_BODY_BYTES;
+
+        /**
+         * 执行日志中输出的响应体预览最大字符数（默认 512；设为 0 表示不输出响应体预览）。
+         */
+        private int logBodyPreviewChars = HttpJobConfig.DEFAULT_LOG_BODY_PREVIEW_CHARS;
+
+        private final Ssrf ssrf = new Ssrf();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getWorkerGroup() {
+            return workerGroup;
+        }
+
+        public void setWorkerGroup(String workerGroup) {
+            this.workerGroup = workerGroup == null ? "" : workerGroup.trim();
+        }
+
+        public Duration getConnectTimeout() {
+            return connectTimeout;
+        }
+
+        public void setConnectTimeout(Duration connectTimeout) {
+            this.connectTimeout = connectTimeout;
+        }
+
+        public Duration getMaxConnectTimeout() {
+            return maxConnectTimeout;
+        }
+
+        public void setMaxConnectTimeout(Duration maxConnectTimeout) {
+            this.maxConnectTimeout = maxConnectTimeout;
+        }
+
+        public Duration getReadTimeout() {
+            return readTimeout;
+        }
+
+        public void setReadTimeout(Duration readTimeout) {
+            this.readTimeout = readTimeout;
+        }
+
+        public Duration getMaxReadTimeout() {
+            return maxReadTimeout;
+        }
+
+        public void setMaxReadTimeout(Duration maxReadTimeout) {
+            this.maxReadTimeout = maxReadTimeout;
+        }
+
+        public int getMaxRedirects() {
+            return maxRedirects;
+        }
+
+        public void setMaxRedirects(int maxRedirects) {
+            this.maxRedirects = maxRedirects;
+        }
+
+        public int getMaxResponseBodyBytes() {
+            return maxResponseBodyBytes;
+        }
+
+        public void setMaxResponseBodyBytes(int maxResponseBodyBytes) {
+            this.maxResponseBodyBytes = maxResponseBodyBytes;
+        }
+
+        public int getLogBodyPreviewChars() {
+            return logBodyPreviewChars;
+        }
+
+        public void setLogBodyPreviewChars(int logBodyPreviewChars) {
+            this.logBodyPreviewChars = logBodyPreviewChars;
+        }
+
+        public Ssrf getSsrf() {
+            return ssrf;
+        }
+    }
+
+    /**
+     * 内核防 SSRF 纵深护栏白名单与云元数据保护配置。
+     */
+    public static class Ssrf {
+
+        /**
+         * 显式放行的受信任内网 CIDR 白名单（例如 {@code 10.20.0.0/16}、{@code 172.16.10.0/24}）。
+         */
+        private List<String> allowCidrs = new ArrayList<>();
+
+        /**
+         * 显式放行的受信任内网主机名白名单（支持精确主机名与 {@code *.svc.cluster.local} 子域前缀，禁止纯 {@code *}）。
+         */
+        private List<String> allowHosts = new ArrayList<>();
+
+        /**
+         * 是否强制硬阻断云厂商元数据地址（默认 {@code true}，即使白名单覆盖该网段仍优先拦截）。
+         */
+        private boolean blockCloudMetadata = true;
+
+        public List<String> getAllowCidrs() {
+            return allowCidrs;
+        }
+
+        public void setAllowCidrs(List<String> allowCidrs) {
+            this.allowCidrs = allowCidrs == null ? new ArrayList<>() : new ArrayList<>(allowCidrs);
+        }
+
+        public List<String> getAllowHosts() {
+            return allowHosts;
+        }
+
+        public void setAllowHosts(List<String> allowHosts) {
+            this.allowHosts = allowHosts == null ? new ArrayList<>() : new ArrayList<>(allowHosts);
+        }
+
+        public boolean isBlockCloudMetadata() {
+            return blockCloudMetadata;
+        }
+
+        public void setBlockCloudMetadata(boolean blockCloudMetadata) {
+            this.blockCloudMetadata = blockCloudMetadata;
         }
     }
 }

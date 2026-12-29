@@ -187,6 +187,72 @@ sequenceDiagram
 3. **原子取消（`cancelByBizKey` / `cancelById`）**：对 `PENDING` 立即删除热表并置冷表 `CANCELLED`；对 `RUNNING` 双表原子置位 `cancel_requested = 1`，随下次租约心跳透传给执行节点触发 `ctx.isCancelled() == true`；
 4. **终态可重入与空键并发**：任务进入终态后热表行已删除，相同 `bizKey` 可立即重新入队；`biz_key` 为 `NULL` 或全空白时，热表单列 `active_biz_key_hash` 置 `NULL`，跨 8 种数据库均允许多行并发写入。
 
+## 4. 内置零代码 `HttpJob`（`ateng.http`）、防 SSRF 护栏与 JSONPath 断言
+
+> **场景痛点**：团队存在大量跨语言微服务接口（Go / Python / Node.js）、第三方 Webhook 探活或定时运维回调，若为每个 HTTP 调用都手写 Java `JobHandler` 并引入额外 HTTP 客户端既繁琐又容易埋下 SSRF 打穿内网、明文 Token 落库泄露、以及 HTTP `200 OK` 但业务码失败却误判成功的安全与稳定性隐患。
+
+### 最小安全启用配置（复制即用）
+
+出于最小权限安全原则，内置 `ateng.http` 处理器默认关闭（`enabled: false`）；推荐在专用出口节点上开启并配置独立 `WorkerGroup` 隔离出网流量：
+
+```yaml
+ateng:
+  job:
+    http-job:
+      enabled: true
+      worker-group: http-egress          # 仅部署了该出口组的节点认领 HttpJob
+      connect-timeout: 5s
+      read-timeout: 30s
+      max-redirects: 5
+      max-response-body-bytes: 1048576   # 默认 1 MiB 上限防大响应体 OOM
+      ssrf:
+        allow-cidrs:
+          - 10.20.0.0/16                 # 按需放行受信任内网微服务网段
+        allow-hosts:
+          - "*.svc.cluster.local"        # 支持精确主机名或子域前缀，禁止纯 "*"
+        block-cloud-metadata: true       # 默认强拦截云厂商元数据地址，不受宽泛白名单豁免
+```
+
+### 动态创建并触发带 `${ENV_VAR}` 与确定性 JSONPath 断言的 HTTP 任务
+
+```java
+HttpJobParams params = HttpJobParams.builder("https://billing.svc.cluster.local/v1/reconcile")
+        .method("POST")
+        .queryParams(Map.of("env", "prod", "token", "${BILLING_QUERY_TOKEN}"))
+        .headers(Map.of(
+                "Authorization", "Bearer ${BILLING_API_TOKEN}",
+                "X-Api-Key", "${BILLING_API_KEY}",
+                "X-App", "ateng-job"
+        ))
+        .body("{\"mode\":\"daily\"}")
+        .expectedStatusRange(200, 299)
+        .assertions(List.of(
+                JsonPathAssertion.of("$.code", "==", 0),
+                JsonPathAssertion.of("$.status", "==", "OK"),
+                JsonPathAssertion.of("$.items.length()", ">=", 1),
+                JsonPathAssertion.of("$.items[*].state", "==", "DONE"),
+                JsonPathAssertion.notNull("$.traceId")
+        ))
+        .build();
+
+jobClient.createDefinition(
+        CreateJobDefinitionRequest.builder("daily-billing-reconcile", HttpJobHandler.HANDLER_NAME)
+                .workerGroup("http-egress")
+                .triggerType(TriggerType.CRON)
+                .triggerConfig("{\"cron\":\"0 0 2 * * ?\",\"timeZone\":\"Asia/Shanghai\"}")
+                .defaultParams(jobJsonCodec.toJson(params))
+                .maxRetries(2)
+                .build()
+);
+```
+
+### 预期输出、脱敏日志与落库形态
+
+- **零脏定义建档**：`ateng.http` 作为通用内置模板处理器，启动期不会在 `ateng_job_definition` 中写入空白同名定义，但会在 `GET /ateng-job/api/v1/handlers` 自动暴露标准 Draft 2020-12 参数 Schema；
+- **凭证零落盘与日志自动脱敏**：`ateng_job_definition.default_params` 与 `ateng_job_execution.params_snapshot` 永久保留原始 `${BILLING_API_TOKEN}` 占位符，仅在执行期内存替换；执行日志自动将 `Authorization`、`Cookie`、`X-Api-Key`、`*Secret*`/`*Token*` 请求头及敏感查询参数脱敏为 `***`，并擦除响应预览与异常消息中的已解析明文；
+- **防 SSRF 纵深拦截**：每次建连与每一次 `301`/`302`/`303`/`307`/`308` 重定向前均执行实时全量 DNS 解析，阻断回环、私有内网、链路本地、云厂商元数据（`169.254.169.254` 等）、多播及保留地址段，跨域重定向自动剥离敏感头；命中拦截后抛出不可重试的 `SSRF_BLOCKED`（短路进入终态 `FAILED`，不消耗业务重试）；
+- **确定性 JSONPath 断言闭环**：支持 `$`、`.a.b`、`['a.b']`、`[0]`、`[*]`、`.length()` 以及 `==`/`!=`/`>`/`>=`/`<`/`<=`/`contains`/`regex`/`exists`/`notNull` 共 10 类操作符；断言失败时在执行日志与 `error_message` 中明确输出失败路径、期望值与实际值（如 `path=$.status, op===, expected="OK", actual="PENDING"`），并按定义配置的 `maxRetries` 触发退避重试。
+
 ## 下一步
 
 - 深入了解 4 态并发防重叠、退避重试、宕机 Failover 与时钟校准 → [并发控制、重试超时与自愈](./resilience-and-concurrency.md)
