@@ -33,7 +33,7 @@ AtengJob 采用**三层可扩展数据库方言架构**（详见 [ADR-0009](http
 | **OceanBase**（Oracle 租户） | Oracle 协议 | `oracle` | 使用 `export-ddl.sh --dialect oracle` 导出并核验 PL/SQL 包装语句 |
 | **TiDB**（v6.5+） | MySQL 8 协议 | `mysql`（或 `ansi`） | 若未开启悲观锁 `SKIP LOCKED` 或期望乐观锁路径，显式配置 `ansi` |
 | **PolarDB MySQL / PolarDB-X** | MySQL 8 协议 | `mysql` | 兼容 InnoDB `SKIP LOCKED` 与 `INSERT IGNORE` |
-| **TDSQL-C / GoldenDB** | MySQL 8 协议 | `mysql` | 确认 `ateng_job_*` 6 张表同库/同分片以保证同事务原子性 |
+| **TDSQL-C / GoldenDB** | MySQL 8 协议 | `mysql` | 确认 `ateng_job_*` 8 张表同库/同分片以保证同事务原子性 |
 | **GaussDB / openGauss / MogDB** | PostgreSQL 协议 | `postgresql`（或 `ansi`） | 若驱动或版本与 PG `CTE SKIP LOCKED RETURNING` 有语法差异，切换为 `ansi` |
 | **PolarDB PG / CockroachDB / YugabyteDB** | PostgreSQL 协议 | `postgresql` | 建议保持 `wakeup.postgres-listen-enabled: false`（自动走自适应轮询） |
 | **其他 ANSI SQL:2008 关系库**（如 SQL Server 2012+ / DB2 / Derby 等） | 标准 ANSI SQL | `ansi`（快速验证）或自定义 `SqlDialectProvider` | 先用 `scripts/export-ddl.sh --dialect ansi` 导出标准 DDL 供 DBA 校验微调 |
@@ -200,15 +200,19 @@ ateng:
 # 查看当前所有可用方言（含内置 8 套、ansi 与已挂载 SPI）
 bash scripts/export-ddl.sh --list
 
-# 导出全部内置方言 DDL（输出 ateng-job-<dialect>-V001.sql；修改源码后可追加 --rebuild 强制重编译）
+# 导出全部可用方言全量 DDL（含 V001 + V002，输出 ateng-job-<dialect>-V002.sql；修改源码后可追加 --rebuild）
 bash scripts/export-ddl.sh --dialect all --out ./ddl
+
+# 存量 V001 数据库平滑升级：仅导出 V002 增量脚本（输出 ateng-job-<dialect>-V002-incremental.sql）
+bash scripts/export-ddl.sh --dialect all --version V002 --out ./ddl
 
 # 按需导出单套方言（如 postgresql / dm8 / oracle / ansi）至标准输出交 DBA 审批
 bash scripts/export-ddl.sh --dialect postgresql --stdout
+bash scripts/export-ddl.sh --dialect postgresql --version V002 --stdout
 bash scripts/export-ddl.sh --dialect ansi --out ./ddl
 ```
 
-预期产物包含 6 张 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`）、全部索引以及末尾与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句。
+预期产物包含 8 张 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`、`calendar`、`definition_revision`）、全部索引以及与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句（`V001` 与 `V002`）。
 
 ### 步骤 B：创建独立 Schema 并授予应用账号最小 DML 权限（零 DDL）
 
@@ -219,11 +223,11 @@ bash scripts/export-ddl.sh --dialect ansi --out ./ddl
 CREATE SCHEMA IF NOT EXISTS ateng_job;
 CREATE ROLE ateng_job_app LOGIN PASSWORD 'YOUR_DB_PASSWORD';
 
--- 2. 在 ateng_job Schema 中执行导出的 ateng-job-postgresql-V001.sql
+-- 2. 在 ateng_job Schema 中执行导出的全量 ateng-job-postgresql-V002.sql（存量库执行 V002 增量脚本）
 SET search_path TO ateng_job;
--- \i ./ddl/ateng-job-postgresql-V001.sql
+-- \i ./ddl/ateng-job-postgresql-V002.sql
 
--- 3. 仅授予 Schema USAGE 与 6 张表的最小 DML 权限（零 CREATE / ALTER / DROP 权限）
+-- 3. 仅授予 Schema USAGE 与 8 张表的最小 DML 权限（零 CREATE / ALTER / DROP 权限）
 GRANT USAGE ON SCHEMA ateng_job TO ateng_job_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   ateng_job.ateng_job_schema_version,
@@ -231,7 +235,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   ateng_job.ateng_job_execution,
   ateng_job.ateng_job_execution_active,
   ateng_job.ateng_job_execution_log,
-  ateng_job.ateng_job_worker_node
+  ateng_job.ateng_job_worker_node,
+  ateng_job.ateng_job_calendar,
+  ateng_job.ateng_job_definition_revision
 TO ateng_job_app;
 ```
 
@@ -242,7 +248,7 @@ TO ateng_job_app;
 ```sql
 CREATE DATABASE IF NOT EXISTS ateng_job DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'ateng_job_app'@'%' IDENTIFIED BY 'YOUR_DB_PASSWORD';
--- 先由 DBA 导入 ./ddl/ateng-job-mysql-V001.sql，再仅授最小 DML 权限（零 DDL）
+-- 先由 DBA 导入 ./ddl/ateng-job-mysql-V002.sql（存量库导入 V002 增量脚本），再仅授最小 DML 权限（零 DDL）
 GRANT SELECT, INSERT, UPDATE, DELETE ON ateng_job.* TO 'ateng_job_app'@'%';
 FLUSH PRIVILEGES;
 ```
@@ -251,7 +257,7 @@ FLUSH PRIVILEGES;
 
 ## 5. 达梦 DM8 / 人大金仓 / Oracle 本地验证剧本
 
-仓库提供无真实凭据、支持参数与环境变量覆写的四阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖建表幂等、双空 `bizKey` 共存 + 重复非空拦截、双连接并发 CAS 抢占及 `SAVEPOINT` 冲突不中止外层事务）：
+仓库提供无真实凭据、支持参数与环境变量覆写的五阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖 `V001 → V002` 平滑升级与存量默认值生效、双空 `bizKey` 共存 + 重复非空拦截、双连接并发 CAS 抢占、`SAVEPOINT` 冲突不中止外层事务及 `V002` 新表唯一约束校验）：
 
 ```bash
 # 1. 预览全部目标执行步骤并导出三套 DDL（零数据库与 Docker 依赖）

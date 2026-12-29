@@ -38,7 +38,25 @@ class AllDialectsAndDdlTest {
             "ateng_job_execution_active",
             "ateng_job_execution",
             "ateng_job_execution_log",
-            "ateng_job_worker_node"
+            "ateng_job_worker_node",
+            "ateng_job_calendar",
+            "ateng_job_definition_revision"
+    );
+
+    private static final List<String> REQUIRED_M2_TOKENS = List.of(
+            "execution_mode",
+            "execution_kind",
+            "idx_ateng_job_exec_parent",
+            "transport_mode",
+            "ateng_job_calendar",
+            "uk_ateng_job_cal_tenant_key",
+            "rules_json",
+            "ateng_job_definition_revision",
+            "uk_ateng_job_def_rev_no",
+            "idx_ateng_job_def_rev_key",
+            "rollback_from_revision",
+            "snapshot_json",
+            "diff_summary"
     );
 
     private static final List<String> REQUIRED_RESERVED_COLUMNS = List.of(
@@ -98,6 +116,7 @@ class AllDialectsAndDdlTest {
         assertThat(pg.clobSqlType()).isEqualTo(Types.VARCHAR);
         assertThat(pg.isUniqueConstraintViolation(new SQLException("dup", "23505"))).isTrue();
         assertThat(pg.isTableAlreadyExists(new SQLException("exists", "42P07"))).isTrue();
+        assertThat(pg.isColumnAlreadyExists(new SQLException("dup col", "42701"))).isTrue();
         assertThat(pg.isTransientConcurrencyFailure(new SQLException("deadlock", "40P01"))).isTrue();
 
         SqlDialect mysql = new MySqlDialect();
@@ -105,11 +124,13 @@ class AllDialectsAndDdlTest {
         assertThat(mysql.activeInsertConflictStrategy()).isEqualTo(SqlDialect.ActiveInsertConflictStrategy.INSERT_IGNORE);
         assertThat(mysql.isUniqueConstraintViolation(new SQLException("dup", "23000", 1062))).isTrue();
         assertThat(mysql.isIndexAlreadyExists(new SQLException("dup idx", "42000", 1061))).isTrue();
+        assertThat(mysql.isColumnAlreadyExists(new SQLException("dup col", "42S21", 1060))).isTrue();
         assertThat(mysql.isTransientConcurrencyFailure(new SQLException("deadlock", "40001", 1213))).isTrue();
 
         SqlDialect maria = new MariaDbDialect();
         assertThat(maria.claimStrategy()).isEqualTo(SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED);
         assertThat(maria.activeInsertConflictStrategy()).isEqualTo(SqlDialect.ActiveInsertConflictStrategy.INSERT_IGNORE);
+        assertThat(maria.isColumnAlreadyExists(new SQLException("dup col", "42S21", 1060))).isTrue();
 
         SqlDialect dm8 = new Dm8Dialect();
         assertThat(dm8.claimStrategy()).isEqualTo(SqlDialect.ClaimStrategy.OPTIMISTIC_CAS);
@@ -117,10 +138,14 @@ class AllDialectsAndDdlTest {
         assertThat(dm8.clobSqlType()).isEqualTo(Types.CLOB);
         assertThat(dm8.isUniqueConstraintViolation(new SQLException("dup", "HY000", -6602))).isTrue();
         assertThat(dm8.isIndexAlreadyExists(new SQLException("dup idx", "HY000", -3215))).isTrue();
+        assertThat(dm8.isColumnAlreadyExists(new SQLException("dup col", "HY000", -2116))).isTrue();
+        assertThat(dm8.isColumnAlreadyExists(new SQLException("dup col name", "HY000", -2114))).isTrue();
+        assertThat(dm8.isColumnAlreadyExists(new SQLException("invalid cursor", "HY000", -2123))).isFalse();
 
         SqlDialect kingbase = new KingbaseDialect();
         assertThat(kingbase.claimStrategy()).isEqualTo(SqlDialect.ClaimStrategy.OPTIMISTIC_CAS);
         assertThat(kingbase.activeInsertConflictStrategy()).isEqualTo(SqlDialect.ActiveInsertConflictStrategy.SAVEPOINT);
+        assertThat(kingbase.isColumnAlreadyExists(new SQLException("dup col", "42701"))).isTrue();
 
         SqlDialect oracle = new OracleDialect();
         assertThat(oracle.claimStrategy()).isEqualTo(SqlDialect.ClaimStrategy.OPTIMISTIC_CAS);
@@ -130,6 +155,7 @@ class AllDialectsAndDdlTest {
         assertThat(oracle.isUniqueConstraintViolation(new SQLException("ORA-00001", "23000", 1))).isTrue();
         assertThat(oracle.isTableAlreadyExists(new SQLException("ORA-00955", "42000", 955))).isTrue();
         assertThat(oracle.isIndexAlreadyExists(new SQLException("ORA-01408", "42000", 1408))).isTrue();
+        assertThat(oracle.isColumnAlreadyExists(new SQLException("ORA-01430", "42000", 1430))).isTrue();
 
         SqlDialect sqlite = new SqliteDialect();
         assertThat(sqlite.claimStrategy()).isEqualTo(SqlDialect.ClaimStrategy.OPTIMISTIC_CAS);
@@ -137,46 +163,89 @@ class AllDialectsAndDdlTest {
         assertThat(sqlite.supportsSelectForUpdate()).isFalse();
         assertThat(sqlite.isUniqueConstraintViolation(
                 new SQLException("[SQLITE_CONSTRAINT_UNIQUE] UNIQUE constraint failed", "23000", 19))).isTrue();
+        assertThat(sqlite.isColumnAlreadyExists(
+                new SQLException("[SQLITE_ERROR] duplicate column name: execution_mode", "HY000", 1))).isTrue();
         assertThat(sqlite.isTransientConcurrencyFailure(new SQLException("busy", "HY000", 5))).isTrue();
     }
 
     @Test
-    void exportsAllEightIdempotentDdlsWithMatchingChecksumsAndContracts(@TempDir Path tempDir) throws IOException {
-        List<Path> exportedFiles = SchemaDdlExporter.exportAll(tempDir);
-        assertThat(exportedFiles).hasSize(8);
+    void exportsAllNineFullAndIncrementalIdempotentDdlsWithMatchingChecksumsAndContracts(@TempDir Path tempDir)
+            throws IOException {
+        List<Path> exportedBuiltIn = SchemaDdlExporter.exportAll(tempDir.resolve("builtin"));
+        assertThat(exportedBuiltIn).hasSize(8);
 
-        for (SqlDialect dialect : DialectDetector.allDialects()) {
-            Path file = tempDir.resolve("ateng-job-" + dialect.name() + "-V001.sql");
-            assertThat(file).exists();
+        Path fullDir = tempDir.resolve("full");
+        Path incDir = tempDir.resolve("incremental");
+        Path baseDir = tempDir.resolve("baseline");
+        List<Path> fullFiles = SchemaDdlExporter.exportAllAvailable(fullDir);
+        List<Path> incFiles = SchemaDdlExporter.exportAllAvailableVersion("V002", incDir);
+        assertThat(fullFiles).hasSizeGreaterThanOrEqualTo(9);
+        assertThat(incFiles).hasSizeGreaterThanOrEqualTo(9);
 
-            String sql = Files.readString(file, StandardCharsets.UTF_8);
-            assertThat(sql).doesNotContain("\r\n");
+        for (SqlDialect dialect : DialectDetector.availableDialects()) {
+            Path fullFile = fullDir.resolve("ateng-job-" + dialect.name() + "-V002.sql");
+            Path incFile = incDir.resolve("ateng-job-" + dialect.name() + "-V002-incremental.sql");
+            Path v1File = SchemaDdlExporter.exportVersionToFile(dialect, "V001", baseDir);
+            assertThat(fullFile).exists();
+            assertThat(incFile).exists();
+            assertThat(v1File).exists().hasFileName("ateng-job-" + dialect.name() + "-V001.sql");
+
+            String fullSql = Files.readString(fullFile, StandardCharsets.UTF_8);
+            String incSql = Files.readString(incFile, StandardCharsets.UTF_8);
+            String v1Sql = Files.readString(v1File, StandardCharsets.UTF_8);
+            assertThat(fullSql).doesNotContain("\r\n");
+            assertThat(incSql).doesNotContain("\r\n");
+            assertThat(v1Sql).doesNotContain("\r\n");
+
             for (String table : REQUIRED_TABLES) {
-                assertThat(sql).as("%s DDL 必须包含表 %s", dialect.name(), table).contains(table);
+                assertThat(fullSql).as("%s 全量 DDL 必须包含表 %s", dialect.name(), table).contains(table);
             }
             for (String col : REQUIRED_RESERVED_COLUMNS) {
-                assertThat(sql).as("%s DDL 必须包含预留列 %s", dialect.name(), col).contains(col);
+                assertThat(fullSql).as("%s 全量 DDL 必须包含预留列 %s", dialect.name(), col).contains(col);
             }
-            String expectedChecksum = JdbcSchemaMigrator.computeChecksum(dialect, "V001");
-            assertThat(sql).contains(expectedChecksum);
-            assertThat(sql).contains("uk_ateng_job_exec_active_biz");
+            for (String token : REQUIRED_M2_TOKENS) {
+                assertThat(fullSql).as("%s 全量 DDL 必须包含 M2 契约 %s", dialect.name(), token).contains(token);
+                assertThat(incSql).as("%s 增量 V002 DDL 必须包含 M2 契约 %s", dialect.name(), token).contains(token);
+            }
+
+            String v1Checksum = JdbcSchemaMigrator.computeChecksum(dialect, "V001");
+            String v2Checksum = JdbcSchemaMigrator.computeChecksum(dialect, "V002");
+            assertThat(v1Checksum).isNotEqualTo(v2Checksum);
+            assertThat(fullSql).contains(v1Checksum).contains(v2Checksum);
+            assertThat(incSql).contains(v2Checksum).doesNotContain(v1Checksum)
+                    .doesNotContain("CREATE TABLE IF NOT EXISTS ateng_job_definition (")
+                    .doesNotContain("CREATE TABLE ateng_job_definition (");
+            assertThat(v1Sql).contains(v1Checksum).doesNotContain(v2Checksum);
+            assertThat(fullSql).contains("uk_ateng_job_exec_active_biz");
 
             if ("oracle".equals(dialect.name())) {
-                assertThat(sql).contains("VARCHAR2(36)").contains("NUMBER(19)").contains("NUMBER(5)")
-                        .contains("BEGIN\n    EXECUTE IMMEDIATE").contains("MERGE INTO ateng_job_schema_version");
+                assertThat(fullSql).contains("VARCHAR2(36)").contains("NUMBER(19)").contains("NUMBER(5)")
+                        .contains("BEGIN\n    EXECUTE IMMEDIATE")
+                        .contains("IF SQLCODE NOT IN (-955, -1408, -1430) THEN")
+                        .contains("MERGE INTO ateng_job_schema_version");
+                assertThat(incSql).contains("VARCHAR2(32) DEFAULT ''CLUSTER'' NOT NULL")
+                        .contains("IF SQLCODE NOT IN (-955, -1408, -1430) THEN");
             } else {
-                assertThat(sql).contains("VARCHAR(36)").contains("BIGINT").contains("SMALLINT");
+                assertThat(fullSql).contains("VARCHAR(36)").contains("BIGINT").contains("SMALLINT");
             }
             if ("mysql".equals(dialect.name()) || "mariadb".equals(dialect.name())) {
-                assertThat(sql).doesNotContain("CREATE INDEX IF NOT EXISTS")
+                assertThat(fullSql).doesNotContain("CREATE INDEX IF NOT EXISTS")
                         .contains("INDEX idx_ateng_job_active_claim")
+                        .contains("INSERT IGNORE INTO ateng_job_schema_version");
+                assertThat(incSql).doesNotContain("CREATE INDEX IF NOT EXISTS")
                         .contains("INSERT IGNORE INTO ateng_job_schema_version");
             }
             if ("postgresql".equals(dialect.name()) || "sqlite".equals(dialect.name())) {
-                assertThat(sql).contains("ON CONFLICT (version) DO NOTHING");
+                assertThat(fullSql).contains("ON CONFLICT (version) DO NOTHING");
+                assertThat(incSql).contains("ON CONFLICT (version) DO NOTHING");
             }
             if ("dm8".equals(dialect.name())) {
-                assertThat(sql).contains("MERGE INTO ateng_job_schema_version");
+                String nonCommentIncSql = incSql.lines()
+                        .filter(line -> !line.trim().startsWith("--"))
+                        .reduce("", (a, b) -> a + "\n" + b);
+                assertThat(fullSql).contains("MERGE INTO ateng_job_schema_version");
+                assertThat(nonCommentIncSql).doesNotContain("ADD COLUMN IF NOT EXISTS")
+                        .contains("MERGE INTO ateng_job_schema_version");
             }
         }
     }

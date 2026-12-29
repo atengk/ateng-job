@@ -43,4 +43,9 @@ public final class H2Dialect implements SqlDialect {
         }
         return false;
     }
+
+    @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        return SqlStateMatcher.hasSqlState(ex, "42S21") || SqlStateMatcher.hasErrorCode(ex, 42121);
+    }
 }

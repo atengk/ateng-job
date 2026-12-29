@@ -32,12 +32,13 @@ package io.github.atengk.job.core.model;
  * @param alertCooldownMs      告警冷却窗口（毫秒），默认 300,000
  * @param lastAlertAt          上次告警 UTC 毫秒时间戳，可为空
  * @param suppressedAlertCount 冷却期内抑制的告警次数
- * @param calendarKey          M2 预留：业务排除日历标识，可为空
+ * @param calendarKey          业务排除日历标识，可为空
  * @param source               建档来源（{@code CODE} / {@code CONSOLE} / {@code API}）
  * @param updatedBy            最后更新操作人，可为空
  * @param version              乐观锁版本号
  * @param createdAt            创建 UTC 毫秒时间戳
  * @param updatedAt            更新 UTC 毫秒时间戳
+ * @param executionMode        执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -76,6 +77,64 @@ public record JobDefinition(
         String updatedBy,
         long version,
         long createdAt,
-        long updatedAt
+        long updatedAt,
+        ExecutionMode executionMode
 ) {
+
+    public JobDefinition {
+        executionMode = executionMode != null ? executionMode : ExecutionMode.CLUSTER;
+    }
+
+    /**
+     * 向后兼容构造器（默认 {@link ExecutionMode#CLUSTER}）。
+     */
+    public JobDefinition(
+            String id,
+            String tenantId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            long misfireThresholdMs,
+            int maxConcurrency,
+            int maxQueueSize,
+            int runningCount,
+            int maxRetries,
+            long retryBackoffMs,
+            int failoverMaxRetries,
+            long timeoutMs,
+            boolean enabled,
+            Long nextFireAt,
+            Long lastFireAt,
+            int consecutiveFailures,
+            int alertFailureThreshold,
+            long alertCooldownMs,
+            Long lastAlertAt,
+            int suppressedAlertCount,
+            String calendarKey,
+            DefinitionSource source,
+            String updatedBy,
+            long version,
+            long createdAt,
+            long updatedAt
+    ) {
+        this(
+                id, tenantId, definitionKey, workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, runningCount,
+                maxRetries, retryBackoffMs, failoverMaxRetries, timeoutMs,
+                enabled, nextFireAt, lastFireAt,
+                consecutiveFailures, alertFailureThreshold, alertCooldownMs, lastAlertAt, suppressedAlertCount,
+                calendarKey, source, updatedBy, version, createdAt, updatedAt,
+                ExecutionMode.CLUSTER
+        );
+    }
 }

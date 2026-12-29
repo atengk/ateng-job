@@ -174,7 +174,8 @@ public final class JobDefinitionLifecycleCoordinator {
                 request.updatedBy() == null ? existing.updatedBy() : request.updatedBy(),
                 expectedVersion + 1L,
                 existing.createdAt(),
-                nowMs
+                nowMs,
+                existing.executionMode()
         );
         if (!definitionStore.update(updated, expectedVersion)) {
             throw new JobConflictException(
@@ -242,7 +243,8 @@ public final class JobDefinitionLifecycleCoordinator {
                     spec.updatedBy() != null ? spec.updatedBy() : existing.updatedBy(),
                     expectedVersion + 1L,
                     existing.createdAt(),
-                    nowMs
+                    nowMs,
+                    existing.executionMode()
             );
             if (definitionStore.update(updated, expectedVersion)) {
                 return definitionStore.findByKey(existing.tenantId(), existing.definitionKey()).orElse(updated);

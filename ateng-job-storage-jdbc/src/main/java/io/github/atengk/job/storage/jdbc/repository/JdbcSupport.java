@@ -26,6 +26,22 @@ public final class JdbcSupport {
         return rs.wasNull() ? null : value;
     }
 
+    /**
+     * 安全解析数据库枚举列文本；为空或全空白时回落至指定默认值。
+     *
+     * @param raw          列原始文本，可为空
+     * @param enumType     目标枚举类型
+     * @param defaultValue 缺省回落值
+     * @param <E>          枚举类型参数
+     * @return 解析后的枚举常量
+     */
+    public static <E extends Enum<E>> E parseEnumOrDefault(String raw, Class<E> enumType, E defaultValue) {
+        if (raw == null || raw.isBlank()) {
+            return defaultValue;
+        }
+        return Enum.valueOf(enumType, raw.trim());
+    }
+
     public static void setNullableString(PreparedStatement ps, int index, String value) throws SQLException {
         if (value == null) {
             ps.setNull(index, Types.VARCHAR);

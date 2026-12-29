@@ -57,6 +57,11 @@ public final class PostgresDialect implements SqlDialect {
     }
 
     @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        return SqlStateMatcher.hasSqlState(ex, "42701");
+    }
+
+    @Override
     public boolean isTransientConcurrencyFailure(SQLException ex) {
         return SqlStateMatcher.hasSqlState(ex, "40P01", "40001");
     }

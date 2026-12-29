@@ -28,6 +28,11 @@ public abstract class AbstractAnsiSqlDialect implements SqlDialect {
     }
 
     @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        return hasSqlState(ex, "42S21", "42701") || hasErrorCode(ex, 42121);
+    }
+
+    @Override
     public boolean isTransientConcurrencyFailure(SQLException ex) {
         return hasSqlState(ex, "40001", "40P01");
     }

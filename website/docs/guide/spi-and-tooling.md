@@ -84,8 +84,8 @@ docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d
 | 脚本 | 核心用途 | 常用参数 / 演练入口 |
 | :--- | :--- | :--- |
 | **`scripts/dev-stack.sh`** | 并行拉起示例后端与 Vite React 19 控制台热更新，支持自定义端口与非根 `context-path` | `--backend-port` / `--frontend-port` / `--context-path` / `--dry-run` |
-| **`scripts/export-ddl.sh`** | 导出全部或指定方言的幂等建表 SQL 与 `V001` 校验和账本供 DBA 审批 | `--list` / `--dialect <name>` / `--stdout` / `--out ./ddl --rebuild` |
-| **`scripts/verify-xinchuang.sh`** | 达梦 DM8 / 人大金仓 / Oracle 四阶段兼容性验证剧本（建表幂等、双空 `bizKey`、并发 CAS、`SAVEPOINT`） | `--target all\|dm8\|kingbase\|oracle` / `--dry-run` / `--driver-jar` |
+| **`scripts/export-ddl.sh`** | 导出全部或指定方言的幂等全量（`V001 + V002`）或增量（`--version V002`）建表 SQL 与校验和账本供 DBA 审批 | `--list` / `--dialect <name>` / `--version all\|V001\|V002` / `--stdout` / `--out ./ddl --rebuild` |
+| **`scripts/verify-xinchuang.sh`** | 达梦 DM8 / 人大金仓 / Oracle 五阶段兼容性验证剧本（`V001 → V002` 平滑升级、双空 `bizKey`、并发 CAS、`SAVEPOINT` 与新表约束） | `--target all\|dm8\|kingbase\|oracle` / `--dry-run` / `--driver-jar` |
 | **`samples/sample-embedded-cluster/run-cluster.sh`** | 免 Docker Compose，直连任意外部 PG/MySQL/达梦实例拉起 3 个嵌入式 JVM 副本演练集群抢占 | `--dry-run` |
 | **`scripts/commit.sh`** | Conventional Commits 规范化提交门面（支持 `-n` 演练、`-l` 条目、`-c`/`-i` 关单） | `-t feat -s core -m "说明" -n` |
 | **`scripts/release.sh`** | 语义化版本发版防呆脚本（主干检查、工作区洁净检查、Tag 唯一性检查、`-n` 演练） | `v0.1.0-rc.1 --dry-run` |
@@ -97,12 +97,13 @@ docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d
 bash scripts/dev-stack.sh --backend-port 8080 --frontend-port 5173 --context-path /biz-app --base-path /ops-job
 bash scripts/dev-stack.sh --dry-run
 
-# 导出 DBA 审批 DDL（列表 / 单库输出 / 全库重建）
+# 导出 DBA 审批 DDL（列表 / 单库输出 / 存量 V002 增量 / 全库重建）
 bash scripts/export-ddl.sh --list
 bash scripts/export-ddl.sh --dialect postgresql --stdout
+bash scripts/export-ddl.sh --dialect all --version V002 --out ./ddl
 bash scripts/export-ddl.sh --dialect all --out ./ddl --rebuild
 
-# 信创 / Oracle 四阶段兼容性剧本（干跑与直连达梦实测）
+# 信创 / Oracle 五阶段兼容性剧本（干跑与直连达梦实测）
 bash scripts/verify-xinchuang.sh --target all --dry-run
 ATENG_JOB_DB_PASS=YOUR_DB_PASSWORD bash scripts/verify-xinchuang.sh \
   --target dm8 \
@@ -118,16 +119,19 @@ bash scripts/release.sh v0.1.0-rc.1 --dry-run
 
 ### 预期脚本演练输出示例
 
-执行 `bash scripts/verify-xinchuang.sh --target dm8 --dry-run` 时，无需先拉取达梦镜像即可验证 DDL 导出与四阶段剧本：
+执行 `bash scripts/verify-xinchuang.sh --target dm8 --dry-run` 时，无需先拉取达梦镜像即可验证 V001/V002 DDL 导出与五阶段剧本：
 
 ```text
-[INFO] 导出 dm8 幂等 DDL -> /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V001.sql
+[INFO] 导出 dm8 V001 基线、V002 增量与全量幂等 DDL -> /tmp/ateng-job-xinchuang.XXXXXX
 ==================================================================
 [DRY-RUN] 目标方言: dm8（镜像占位: dm8:latest）
-  DDL 文件: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V001.sql (182 行)
-  验证步骤 1: 连续两次执行导出的 DDL 并校验 ateng_job_schema_version(V001, success=1)
+  V001 基线 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V001.sql (182 行)
+  V002 增量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V002-incremental.sql (67 行)
+  V002 全量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V002.sql (244 行)
+  验证步骤 1: 执行 V001 + 写入存量行 + 两次执行 V002 增量，校验默认列与版本账本(V001/V002, success=1)
   验证步骤 2: 插入两行 active_biz_key_hash=NULL 共存 + 重复非空 hash 拦截
   验证步骤 3: 执行标准 ANSI version=0 乐观锁 CAS 抢占（1 -> 0）
   验证步骤 4: 外层业务事务内 SAVEPOINT 局部回滚冲突并完整提交宿主业务行
+  验证步骤 5: 验证 ateng_job_calendar 与 ateng_job_definition_revision 唯一约束及索引查询
 [SUCCESS] 信创/Oracle 验证剧本执行完成（target=dm8, dryRun=true）。
 ```

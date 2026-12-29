@@ -1,8 +1,28 @@
 package io.github.atengk.job.storage.jdbc.migration;
 
 import io.github.atengk.job.core.exception.SchemaMigrationException;
+import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.ExecutionKind;
+import io.github.atengk.job.core.model.ExecutionMode;
+import io.github.atengk.job.core.model.JobDefinition;
+import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.MisfirePolicy;
+import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.TriggerSource;
+import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.model.WorkerNodeInfo;
+import io.github.atengk.job.core.model.WorkerTransportMode;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DataSourceConnectionProvider;
+import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
+import io.github.atengk.job.storage.jdbc.dialect.H2Dialect;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
+import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
 
@@ -11,18 +31,22 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,7 +70,7 @@ class JdbcSchemaMigratorTest {
     }
 
     @Test
-    void migratesAllSixTablesWithReservedColumnsAndChecksum() throws SQLException {
+    void migratesAllEightTablesWithV001AndV002ColumnsAndChecksums() throws SQLException {
         JdbcDataSource ds = newH2DataSource();
         ConnectionProvider provider = new DataSourceConnectionProvider(ds);
         JdbcSchemaMigrator migrator = new JdbcSchemaMigrator(provider, FIXED_CLOCK);
@@ -61,7 +85,9 @@ class JdbcSchemaMigratorTest {
                     "ateng_job_execution_active",
                     "ateng_job_execution",
                     "ateng_job_execution_log",
-                    "ateng_job_worker_node"
+                    "ateng_job_worker_node",
+                    "ateng_job_calendar",
+                    "ateng_job_definition_revision"
             );
 
             assertThat(listColumns(conn, "ateng_job_definition")).contains(
@@ -69,7 +95,7 @@ class JdbcSchemaMigratorTest {
                     "trigger_type", "trigger_config", "running_count", "max_concurrency", "max_queue_size",
                     "max_retries", "failover_max_retries", "timeout_ms", "consecutive_failures",
                     "last_alert_at", "suppressed_alert_count", "calendar_key", "source", "version",
-                    "created_at", "updated_at"
+                    "created_at", "updated_at", "execution_mode"
             );
             assertThat(listColumns(conn, "ateng_job_execution_active")).contains(
                     "id", "tenant_id", "definition_id", "definition_key", "worker_group",
@@ -82,18 +108,249 @@ class JdbcSchemaMigratorTest {
                     "handler_name", "trigger_source", "status", "scheduled_at", "started_at",
                     "finished_at", "attempt", "failover_attempts", "biz_key", "params_snapshot",
                     "result_summary", "error_code", "error_message", "error_stack", "trace_parent",
-                    "target_node_id", "parent_execution_id", "root_execution_id", "created_at", "updated_at"
+                    "target_node_id", "parent_execution_id", "root_execution_id", "created_at", "updated_at",
+                    "execution_kind"
+            );
+            assertThat(listColumns(conn, "ateng_job_worker_node")).contains(
+                    "node_id", "worker_group", "roles_mask", "registered_handlers",
+                    "status", "started_at", "last_heartbeat_at", "transport_mode"
+            );
+            assertThat(listColumns(conn, "ateng_job_calendar")).containsExactlyInAnyOrder(
+                    "id", "tenant_id", "calendar_key", "display_name", "description",
+                    "zone_id", "rules_json", "updated_by", "version", "created_at", "updated_at"
+            );
+            assertThat(listColumns(conn, "ateng_job_definition_revision")).containsExactlyInAnyOrder(
+                    "id", "tenant_id", "definition_id", "definition_key", "revision_no",
+                    "action", "rollback_from_revision", "reason", "operator",
+                    "snapshot_json", "diff_summary", "created_at"
             );
 
+            Map<String, String> versions = new LinkedHashMap<>();
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT version, checksum, success FROM ateng_job_schema_version");
+                    "SELECT version, checksum, success FROM ateng_job_schema_version ORDER BY version ASC");
                  ResultSet rs = ps.executeQuery()) {
-                assertThat(rs.next()).isTrue();
-                assertThat(rs.getString("version")).isEqualTo("V001");
-                assertThat(rs.getString("checksum")).hasSize(64).matches("[0-9a-f]{64}");
-                assertThat(rs.getInt("success")).isEqualTo(1);
-                assertThat(rs.next()).isFalse();
+                while (rs.next()) {
+                    assertThat(rs.getString("checksum")).hasSize(64).matches("[0-9a-f]{64}");
+                    assertThat(rs.getInt("success")).isEqualTo(1);
+                    versions.put(rs.getString("version"), rs.getString("checksum"));
+                }
             }
+            H2Dialect h2 = new H2Dialect();
+            assertThat(versions).containsExactly(
+                    Map.entry("V001", JdbcSchemaMigrator.computeChecksum(h2, "V001")),
+                    Map.entry("V002", JdbcSchemaMigrator.computeChecksum(h2, "V002"))
+            );
+        }
+    }
+
+    @Test
+    void upgradesFromV001PreservingLegacyRowsAndMatchesFreshV002Schema() throws SQLException {
+        // 路径 1：先仅应用 V001 并写入 M1 存量记录，再平滑升级至 V002
+        JdbcDataSource upgradedDs = newH2DataSource();
+        ConnectionProvider upgradedProvider = new DataSourceConnectionProvider(upgradedDs);
+        H2Dialect h2 = new H2Dialect();
+        JdbcSchemaMigrator upgradedMigrator = new JdbcSchemaMigrator(upgradedProvider, h2, FIXED_CLOCK);
+
+        upgradedMigrator.migrateUpTo("V001");
+        try (Connection conn = upgradedDs.getConnection()) {
+            assertThat(listTables(conn)).doesNotContain("ateng_job_calendar", "ateng_job_definition_revision");
+            assertThat(listColumns(conn, "ateng_job_definition")).doesNotContain("execution_mode");
+            assertThat(listColumns(conn, "ateng_job_execution")).doesNotContain("execution_kind");
+            assertThat(listColumns(conn, "ateng_job_worker_node")).doesNotContain("transport_mode");
+
+            try (Statement st = conn.createStatement()) {
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_definition (
+                            id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
+                            trigger_type, trigger_config, default_params, params_schema,
+                            overlapping_policy, misfire_policy, misfire_threshold_ms,
+                            max_concurrency, max_queue_size, running_count,
+                            max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
+                            enabled, next_fire_at, last_fire_at,
+                            consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                            calendar_key, source, updated_by, version, created_at, updated_at
+                        ) VALUES (
+                            'legacy-def-1', 'default', 'legacy-job', 'default', 'legacy-handler', 'Legacy Job', 'v1 desc',
+                            'MANUAL', '{}', NULL, NULL,
+                            'SKIP', 'IGNORE', 60000,
+                            0, 0, 0,
+                            0, 5000, 1, 0,
+                            1, NULL, NULL,
+                            0, 1, 300000, NULL, 0,
+                            NULL, 'CODE', 'm1-user', 2, 1000, 1000
+                        )
+                        """);
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_execution (
+                            id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                            trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+                            attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+                            biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                            trace_parent, target_node_id, parent_execution_id, root_execution_id,
+                            created_at, updated_at
+                        ) VALUES (
+                            'legacy-exec-1', 'default', 'legacy-def-1', 'legacy-job', 'default', 'legacy-handler',
+                            'MANUAL', 'm1-user', 'SUCCEEDED', 1000, 1001, 1010,
+                            1, 0, 0, 'legacy-node-1', 0,
+                            NULL, NULL, 'ok', NULL, NULL, NULL,
+                            NULL, NULL, NULL, NULL,
+                            1000, 1010
+                        )
+                        """);
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_worker_node (
+                            node_id, worker_group, host_name, ip_address, roles_mask,
+                            registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at
+                        ) VALUES (
+                            'legacy-node-1', 'default', 'host-1', '127.0.0.1', 7,
+                            '["legacy-handler"]', 8, 0, 'ONLINE', 1000, 1500
+                        )
+                        """);
+            }
+        }
+
+        // 平滑升级至 V002，并重复调用验证幂等
+        upgradedMigrator.migrate();
+        upgradedMigrator.migrate();
+
+        DefaultJobJsonCodec codec = new DefaultJobJsonCodec();
+        JdbcJobDefinitionStore defStore = new JdbcJobDefinitionStore(upgradedProvider, h2, codec);
+        JdbcJobExecutionStore execStore = new JdbcJobExecutionStore(upgradedProvider, h2, codec);
+        JdbcWorkerNodeStore nodeStore = new JdbcWorkerNodeStore(upgradedProvider, codec);
+        DirectJdbcTransport transport = new DirectJdbcTransport(
+                upgradedProvider, h2, new JdbcJobLogStore(upgradedProvider, h2), codec);
+
+        // 1. 存量行默认值自动生效且全部业务字段无损可读
+        JobDefinition legacyDef = defStore.findByKey("default", "legacy-job").orElseThrow();
+        assertThat(legacyDef.id()).isEqualTo("legacy-def-1");
+        assertThat(legacyDef.executionMode()).isEqualTo(ExecutionMode.CLUSTER);
+        assertThat(legacyDef.version()).isEqualTo(2L);
+
+        JobExecution legacyExec = execStore.findById("legacy-exec-1").orElseThrow();
+        assertThat(legacyExec.executionKind()).isEqualTo(ExecutionKind.STANDARD);
+        assertThat(legacyExec.resultSummary()).isEqualTo("ok");
+
+        WorkerNodeInfo legacyNode = nodeStore.findByNodeId("legacy-node-1").orElseThrow();
+        assertThat(legacyNode.transportMode()).isEqualTo(WorkerTransportMode.DIRECT_JDBC);
+        assertThat(legacyNode.registeredHandlers()).containsExactly("legacy-handler");
+
+        // 2. 新 M2 枚举值（BROADCAST / BROADCAST_PARENT / BROADCAST_CHILD / HTTP_PULL）端到端读写透传
+        JobDefinition broadcastDef = new JobDefinition(
+                "bc-def-1", "default", "cache-refresh", "default", "cache-refresh",
+                "Cache Refresh", null, TriggerType.MANUAL, "{}", null, null,
+                OverlappingPolicy.SKIP, MisfirePolicy.IGNORE, 60_000L, 0, 0, 0,
+                0, 5_000L, 1, 0L, true, null, null,
+                0, 1, 300_000L, null, 0, null, DefinitionSource.CONSOLE, "admin",
+                0L, 2000L, 2000L, ExecutionMode.BROADCAST
+        );
+        assertThat(defStore.insertIfAbsent(broadcastDef)).isTrue();
+        assertThat(defStore.findByKey("default", "cache-refresh").orElseThrow().executionMode())
+                .isEqualTo(ExecutionMode.BROADCAST);
+
+        // 校验 UPDATE 路径完整透传 executionMode 切换（BROADCAST -> CLUSTER -> BROADCAST）
+        JobDefinition switchedToCluster = new JobDefinition(
+                broadcastDef.id(), broadcastDef.tenantId(), broadcastDef.definitionKey(),
+                broadcastDef.workerGroup(), broadcastDef.handlerName(), broadcastDef.displayName(),
+                broadcastDef.description(), broadcastDef.triggerType(), broadcastDef.triggerConfig(),
+                broadcastDef.defaultParams(), broadcastDef.paramsSchema(), broadcastDef.overlappingPolicy(),
+                broadcastDef.misfirePolicy(), broadcastDef.misfireThresholdMs(), broadcastDef.maxConcurrency(),
+                broadcastDef.maxQueueSize(), broadcastDef.runningCount(), broadcastDef.maxRetries(),
+                broadcastDef.retryBackoffMs(), broadcastDef.failoverMaxRetries(), broadcastDef.timeoutMs(),
+                broadcastDef.enabled(), broadcastDef.nextFireAt(), broadcastDef.lastFireAt(),
+                broadcastDef.consecutiveFailures(), broadcastDef.alertFailureThreshold(),
+                broadcastDef.alertCooldownMs(), broadcastDef.lastAlertAt(), broadcastDef.suppressedAlertCount(),
+                broadcastDef.calendarKey(), broadcastDef.source(), "admin", 1L, 2000L, 2100L,
+                ExecutionMode.CLUSTER
+        );
+        assertThat(defStore.update(switchedToCluster, 0L)).isTrue();
+        assertThat(defStore.findByKey("default", "cache-refresh").orElseThrow().executionMode())
+                .isEqualTo(ExecutionMode.CLUSTER);
+
+        JobExecution parentExec = new JobExecution(
+                "bc-parent-1", "default", "bc-def-1", "cache-refresh", "default", "cache-refresh",
+                TriggerSource.MANUAL, "admin", JobExecutionStatus.RUNNING, 2000L, 2000L, null,
+                1, 0, 0, null, false, null, null, null, null, null, null,
+                null, null, null, "bc-parent-1", 2000L, 2000L, ExecutionKind.BROADCAST_PARENT
+        );
+        JobExecution childExec = new JobExecution(
+                "bc-child-1", "default", "bc-def-1", "cache-refresh", "default", "cache-refresh",
+                TriggerSource.MANUAL, "admin", JobExecutionStatus.PENDING, 2000L, null, null,
+                1, 0, 0, null, false, null, null, null, null, null, null,
+                null, "remote-node-1", "bc-parent-1", "bc-parent-1", 2001L, 2001L, ExecutionKind.BROADCAST_CHILD
+        );
+        execStore.enqueue(parentExec, null);
+        execStore.enqueue(childExec, null);
+        assertThat(execStore.findById("bc-parent-1").orElseThrow().executionKind())
+                .isEqualTo(ExecutionKind.BROADCAST_PARENT);
+        assertThat(execStore.findById("bc-child-1").orElseThrow().executionKind())
+                .isEqualTo(ExecutionKind.BROADCAST_CHILD);
+
+        transport.registerNodeHeartbeat(new WorkerNodeHeartbeat(
+                "remote-node-1", "default", "remote-host", "10.0.0.2", 2,
+                List.of("cache-refresh"), 16, 1, 2000L, 2500L, WorkerTransportMode.HTTP_PULL
+        ));
+        assertThat(nodeStore.findByNodeId("remote-node-1").orElseThrow().transportMode())
+                .isEqualTo(WorkerTransportMode.HTTP_PULL);
+        // 校验节点心跳 UPDATE 路径透传 transportMode 变更
+        transport.registerNodeHeartbeat(new WorkerNodeHeartbeat(
+                "legacy-node-1", "default", "host-1", "127.0.0.1", 7,
+                List.of("legacy-handler"), 8, 1, 1000L, 2600L, WorkerTransportMode.HTTP_PULL
+        ));
+        assertThat(nodeStore.findByNodeId("legacy-node-1").orElseThrow().transportMode())
+                .isEqualTo(WorkerTransportMode.HTTP_PULL);
+
+        // 3. 验证两张新表的唯一约束（ateng_job_calendar 与 ateng_job_definition_revision）
+        try (Connection conn = upgradedDs.getConnection(); Statement st = conn.createStatement()) {
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_calendar (
+                        id, tenant_id, calendar_key, display_name, description,
+                        zone_id, rules_json, updated_by, version, created_at, updated_at
+                    ) VALUES (
+                        'cal-1', 'global', 'cn-holidays', '法定节假日', '2026',
+                        'Asia/Shanghai', '{"excludedDates":["2026-01-01"]}', 'admin', 0, 2000, 2000
+                    )
+                    """);
+            assertThatThrownBy(() -> st.executeUpdate("""
+                    INSERT INTO ateng_job_calendar (
+                        id, tenant_id, calendar_key, display_name, description,
+                        zone_id, rules_json, updated_by, version, created_at, updated_at
+                    ) VALUES (
+                        'cal-2', 'global', 'cn-holidays', '重复日历', NULL,
+                        'Asia/Shanghai', '{}', 'admin', 0, 2001, 2001
+                    )
+                    """)).isInstanceOf(SQLException.class);
+
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_definition_revision (
+                        id, tenant_id, definition_id, definition_key, revision_no,
+                        action, rollback_from_revision, reason, operator, snapshot_json, diff_summary, created_at
+                    ) VALUES (
+                        'rev-1', 'default', 'bc-def-1', 'cache-refresh', 1,
+                        'CREATE', NULL, '初始化', 'admin', '{}', '[]', 2000
+                    )
+                    """);
+            assertThatThrownBy(() -> st.executeUpdate("""
+                    INSERT INTO ateng_job_definition_revision (
+                        id, tenant_id, definition_id, definition_key, revision_no,
+                        action, rollback_from_revision, reason, operator, snapshot_json, diff_summary, created_at
+                    ) VALUES (
+                        'rev-2', 'default', 'bc-def-1', 'cache-refresh', 1,
+                        'UPDATE', NULL, '重复版本号', 'admin', '{}', '[]', 2001
+                    )
+                    """)).isInstanceOf(SQLException.class);
+        }
+
+        // 路径 2：全新空库直接从 V001 连续迁移至 V002，表与列结构必须与升级路径完全一致
+        JdbcDataSource freshDs = newH2DataSource();
+        new JdbcSchemaMigrator(new DataSourceConnectionProvider(freshDs), h2, FIXED_CLOCK).migrate();
+
+        try (Connection upgradedConn = upgradedDs.getConnection();
+             Connection freshConn = freshDs.getConnection()) {
+            assertThat(snapshotSchema(upgradedConn)).isEqualTo(snapshotSchema(freshConn));
+            assertThat(listIndexes(upgradedConn, "ateng_job_execution")).contains("idx_ateng_job_exec_parent");
+            assertThat(listIndexes(freshConn, "ateng_job_execution")).contains("idx_ateng_job_exec_parent");
+            assertThat(listIndexes(upgradedConn, "ateng_job_definition_revision")).contains("idx_ateng_job_def_rev_key");
+            assertThat(listIndexes(freshConn, "ateng_job_definition_revision")).contains("idx_ateng_job_def_rev_key");
         }
     }
 
@@ -153,7 +410,7 @@ class JdbcSchemaMigratorTest {
              PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM ateng_job_schema_version");
              ResultSet rs = ps.executeQuery()) {
             assertThat(rs.next()).isTrue();
-            assertThat(rs.getInt(1)).isEqualTo(1);
+            assertThat(rs.getInt(1)).isEqualTo(2);
         }
     }
 
@@ -174,6 +431,36 @@ class JdbcSchemaMigratorTest {
         assertThatThrownBy(migrator::migrate)
                 .isInstanceOf(SchemaMigrationException.class)
                 .hasMessageContaining("校验和不匹配");
+    }
+
+    @Test
+    void failsFastWhenV002StoredChecksumDoesNotMatchScript() throws SQLException {
+        JdbcDataSource ds = newH2DataSource();
+        ConnectionProvider provider = new DataSourceConnectionProvider(ds);
+        JdbcSchemaMigrator migrator = new JdbcSchemaMigrator(provider, FIXED_CLOCK);
+        migrator.migrate();
+
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE ateng_job_schema_version SET checksum = ? WHERE version = 'V002'")) {
+            ps.setString(1, "f".repeat(64));
+            ps.executeUpdate();
+        }
+
+        assertThatThrownBy(migrator::migrate)
+                .isInstanceOf(SchemaMigrationException.class)
+                .hasMessageContaining("V002")
+                .hasMessageContaining("校验和不匹配");
+    }
+
+    private Map<String, Set<String>> snapshotSchema(Connection conn) throws SQLException {
+        Map<String, Set<String>> schema = new TreeMap<>();
+        for (String table : listTables(conn)) {
+            if (table.startsWith("ateng_job_")) {
+                schema.put(table, listColumns(conn, table));
+            }
+        }
+        return schema;
     }
 
     private void insertActiveRow(Connection conn, String id, String activeBizKeyHash) throws SQLException {
@@ -205,6 +492,20 @@ class JdbcSchemaMigratorTest {
         try (ResultSet rs = meta.getColumns(null, null, tableName.toUpperCase(), null)) {
             while (rs.next()) {
                 result.add(rs.getString("COLUMN_NAME").toLowerCase());
+            }
+        }
+        return result;
+    }
+
+    private Set<String> listIndexes(Connection conn, String tableName) throws SQLException {
+        Set<String> result = new HashSet<>();
+        DatabaseMetaData meta = conn.getMetaData();
+        try (ResultSet rs = meta.getIndexInfo(null, null, tableName.toUpperCase(), false, false)) {
+            while (rs.next()) {
+                String indexName = rs.getString("INDEX_NAME");
+                if (indexName != null) {
+                    result.add(indexName.toLowerCase());
+                }
             }
         }
         return result;

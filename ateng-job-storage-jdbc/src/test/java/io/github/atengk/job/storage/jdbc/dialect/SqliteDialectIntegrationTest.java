@@ -6,7 +6,9 @@ import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.ExecutionCompletion;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
@@ -15,6 +17,8 @@ import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.model.WorkerTransportMode;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.JobJsonCodec;
@@ -26,6 +30,7 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -68,8 +73,8 @@ class SqliteDialectIntegrationTest {
 
         // 1. 导出 SQLite DDL 连续执行两次（幂等）并验证迁移器校验和一致
         String exportedDdl = SchemaDdlExporter.exportDdl(dialect);
-        executeSqlScript(provider, exportedDdl);
-        executeSqlScript(provider, exportedDdl);
+        executeSqlScript(provider, dialect, exportedDdl);
+        executeSqlScript(provider, dialect, exportedDdl);
         new JdbcSchemaMigrator(provider, dialect, FIXED_CLOCK).migrate();
 
         // 2. 验证数据库 UTC 毫秒时钟合理性
@@ -155,6 +160,81 @@ class SqliteDialectIntegrationTest {
         assertThat(retentionStore.deleteExpiredTerminalExecutions(6000L, 10)).isGreaterThanOrEqualTo(1);
     }
 
+    @Test
+    void upgradesRealSqliteFromV001ToV002AndPersistsM2Fields(@TempDir Path tempDir) throws Exception {
+        SQLiteDataSource ds = new SQLiteDataSource();
+        ds.setUrl("jdbc:sqlite:" + tempDir.resolve("ateng-job-upgrade.db"));
+        ThreadBoundConnectionProvider provider = new ThreadBoundConnectionProvider(ds);
+        JobJsonCodec codec = new DefaultJobJsonCodec();
+        SqlDialect dialect = DialectDetector.detect(provider);
+
+        JdbcSchemaMigrator migrator = new JdbcSchemaMigrator(provider, dialect, FIXED_CLOCK);
+        migrator.migrateUpTo("V001");
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_definition (
+                        id, tenant_id, definition_key, worker_group, handler_name, display_name, description,
+                        trigger_type, trigger_config, default_params, params_schema,
+                        overlapping_policy, misfire_policy, misfire_threshold_ms,
+                        max_concurrency, max_queue_size, running_count,
+                        max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
+                        enabled, next_fire_at, last_fire_at,
+                        consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                        calendar_key, source, updated_by, version, created_at, updated_at
+                    ) VALUES (
+                        'sq-legacy-def', 'default', 'sq-legacy', 'default', 'sq-legacy', 'SQLite Legacy', NULL,
+                        'MANUAL', '{}', NULL, NULL,
+                        'SKIP', 'IGNORE', 60000,
+                        0, 0, 0,
+                        0, 5000, 1, 0,
+                        1, NULL, NULL,
+                        0, 1, 300000, NULL, 0,
+                        NULL, 'CODE', NULL, 0, 1000, 1000
+                    )
+                    """);
+        }
+
+        migrator.migrate();
+        migrator.migrate();
+
+        JdbcJobDefinitionStore defStore = new JdbcJobDefinitionStore(provider, dialect, codec);
+        JdbcJobExecutionStore execStore = new JdbcJobExecutionStore(provider, dialect, codec);
+        JdbcWorkerNodeStore nodeStore = new JdbcWorkerNodeStore(provider, codec);
+        DirectJdbcTransport transport = new DirectJdbcTransport(
+                provider, dialect, new JdbcJobLogStore(provider, dialect), codec);
+
+        assertThat(defStore.findByKey("default", "sq-legacy").orElseThrow().executionMode())
+                .isEqualTo(ExecutionMode.CLUSTER);
+
+        JobDefinition bcDef = new JobDefinition(
+                "sq-bc-def", "default", "sq-bc", "default", "sq-bc",
+                "SQLite Broadcast", null, TriggerType.MANUAL, "{}", null, null,
+                OverlappingPolicy.SKIP, MisfirePolicy.IGNORE, 60_000L, 0, 0, 0,
+                0, 5_000L, 1, 0L, true, null, null, 0, 1, 300_000L, null, 0,
+                null, DefinitionSource.CONSOLE, null, 0L, 2000L, 2000L, ExecutionMode.BROADCAST
+        );
+        assertThat(defStore.insertIfAbsent(bcDef)).isTrue();
+        assertThat(defStore.findByKey("default", "sq-bc").orElseThrow().executionMode())
+                .isEqualTo(ExecutionMode.BROADCAST);
+
+        JobExecution child = new JobExecution(
+                "sq-bc-child", "default", "sq-bc-def", "sq-bc", "default", "sq-bc",
+                TriggerSource.MANUAL, null, JobExecutionStatus.PENDING, 2000L, null, null,
+                1, 0, 0, null, false, null, null, null, null, null, null,
+                null, "sq-http-node", "sq-bc-parent", "sq-bc-parent", 2000L, 2000L, ExecutionKind.BROADCAST_CHILD
+        );
+        execStore.enqueue(child, null);
+        assertThat(execStore.findById("sq-bc-child").orElseThrow().executionKind())
+                .isEqualTo(ExecutionKind.BROADCAST_CHILD);
+
+        transport.registerNodeHeartbeat(new WorkerNodeHeartbeat(
+                "sq-http-node", "default", "host-sq", "127.0.0.1", 2,
+                List.of("sq-bc"), 4, 0, 2000L, 2100L, WorkerTransportMode.HTTP_PULL
+        ));
+        assertThat(nodeStore.findByNodeId("sq-http-node").orElseThrow().transportMode())
+                .isEqualTo(WorkerTransportMode.HTTP_PULL);
+    }
+
     private static JobExecution buildExec(String id, String bizKey, long scheduledAt) {
         return new JobExecution(
                 id, "default", "def-sqlite-1", "sqlite-job", "default", "sqlite-job",
@@ -164,7 +244,7 @@ class SqliteDialectIntegrationTest {
         );
     }
 
-    private static void executeSqlScript(ConnectionProvider provider, String sql) throws Exception {
+    private static void executeSqlScript(ConnectionProvider provider, SqlDialect dialect, String sql) throws Exception {
         Connection conn = provider.getConnection();
         try {
             StringBuilder buf = new StringBuilder();
@@ -179,6 +259,11 @@ class SqliteDialectIntegrationTest {
                     stmtSql = stmtSql.substring(0, stmtSql.length() - 1).trim();
                     try (Statement st = conn.createStatement()) {
                         st.execute(stmtSql);
+                    } catch (java.sql.SQLException ex) {
+                        // SQLite 不支持 ADD COLUMN IF NOT EXISTS，重复执行增量脚本时按方言重复列容错跳过
+                        if (!dialect.isColumnAlreadyExists(ex)) {
+                            throw ex;
+                        }
                     }
                     buf.setLength(0);
                 }
