@@ -251,13 +251,13 @@ Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
 ateng-job-server-0.1.0.jar: OK
 ```
 
-详细启动命令、`-Dloader.path=./drivers` 外挂 JDBC 驱动与三态无表鉴权见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
+详细启动命令、相对路径 `-Dloader.path=./drivers,./plugins` 外挂驱动/插件与三态无表鉴权见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
 
 ---
 
 ## 五、多架构容器镜像（GHCR + 阿里云 ACR）
 
-官方镜像默认基于 `eclipse-temurin:21-jre-alpine`，以非 root 用户 `10001:10001` 运行，内置 `/app/drivers` 外置扩展目录，同时发布 **`linux/amd64`** 与 **`linux/arm64`** 双架构清单（GHCR 与阿里云 ACR 均为公开拉取，无需登录）：
+官方镜像默认基于 `eclipse-temurin:21-jre-alpine`，以非 root 用户 `10001:10001` 运行于 `/app`，默认启用相对路径 `LOADER_PATH=./drivers,./plugins` 外置扩展目录，同时发布 **`linux/amd64`** 与 **`linux/arm64`** 双架构清单（GHCR 与阿里云 ACR 均为公开拉取，无需登录）：
 
 ```bash
 # GitHub Container Registry（海外与 CI 环境推荐）

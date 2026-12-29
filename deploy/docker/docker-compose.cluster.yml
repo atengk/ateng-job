@@ -37,6 +37,7 @@ services:
       ATENG_JOB_CONSOLE_ENABLED: "true"
       ATENG_JOB_SERVER_AUTH_MODE: STATIC_TOKEN
       ATENG_JOB_SERVER_STATIC_TOKEN: ${ATENG_JOB_SERVER_STATIC_TOKEN:?请通过 .env 或环境变量设置高熵 ATENG_JOB_SERVER_STATIC_TOKEN}
+      LOADER_PATH: ${LOADER_PATH:-./drivers,./plugins}
     stop_grace_period: 35s
 
   ateng-job-server-2:
@@ -59,6 +60,7 @@ services:
       ATENG_JOB_CONSOLE_ENABLED: "true"
       ATENG_JOB_SERVER_AUTH_MODE: STATIC_TOKEN
       ATENG_JOB_SERVER_STATIC_TOKEN: ${ATENG_JOB_SERVER_STATIC_TOKEN:?请通过 .env 或环境变量设置高熵 ATENG_JOB_SERVER_STATIC_TOKEN}
+      LOADER_PATH: ${LOADER_PATH:-./drivers,./plugins}
     stop_grace_period: 35s
 
   nginx:

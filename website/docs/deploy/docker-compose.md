@@ -20,7 +20,7 @@ docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0
 docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.1.0
 ```
 
-镜像默认以非 root 用户 `10001` 运行，内置 `/app/drivers` 外置扩展目录（对应 `-Dloader.path=/app/drivers`），容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动以及自定义 `SqlDialectProvider` SPI JAR。
+镜像默认以非 root 用户 `10001` 运行，工作目录为 `/app`，内置 `./drivers` 与 `./plugins` 两个外置扩展目录（默认对应相对路径 `-Dloader.path=./drivers,./plugins`，可通过 `LOADER_PATH` 覆盖）；容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动、自定义 `SqlDialectProvider` SPI JAR 及三方扩展插件。
 
 ### 单容器快速直启（连接已有 PostgreSQL）
 

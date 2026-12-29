@@ -47,7 +47,7 @@
       <groupId>io.micrometer</groupId>
       <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
-    <!-- 内置 H2 支持单命令零外部依赖体验；PostgreSQL（BSD-2-Clause）供 Docker/Helm 开箱直连；其他驱动通过 /app/drivers 动态加载 -->
+    <!-- 内置 H2 支持单命令零外部依赖体验；PostgreSQL（BSD-2-Clause）供 Docker/Helm 开箱直连；其他驱动与三方插件通过相对路径 ./drivers,./plugins 动态加载 -->
     <dependency>
       <groupId>com.h2database</groupId>
       <artifactId>h2</artifactId>
@@ -87,7 +87,7 @@
         <artifactId>spring-boot-maven-plugin</artifactId>
         <version>${spring-boot.version}</version>
         <configuration>
-          <!-- ZIP 布局启用 PropertiesLauncher，同时支持直接 java -jar 与 -Dloader.path=/app/drivers 挂载外置 JDBC 驱动 -->
+          <!-- ZIP 布局启用 PropertiesLauncher，同时支持直接 java -jar 与相对路径 -Dloader.path=./drivers,./plugins 挂载外置 JDBC 驱动与扩展插件 -->
           <layout>ZIP</layout>
         </configuration>
         <executions>

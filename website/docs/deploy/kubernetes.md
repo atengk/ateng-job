@@ -84,7 +84,7 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
 
 ### 在 Kubernetes 中注入外置 JDBC 驱动与自定义方言 JAR
 
-官方镜像已内置 H2 与 PostgreSQL JDBC 驱动，并在 `/app/drivers` 启用 `-Dloader.path=/app/drivers`。如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 或加载自定义 `SqlDialectProvider` SPI 插件，按部署方式任选其一：
+官方镜像已内置 H2 与 PostgreSQL JDBC 驱动，并在工作目录 `/app` 下默认启用相对路径 `-Dloader.path=./drivers,./plugins`（对应容器内 `/app/drivers` 与 `/app/plugins`，可通过 Helm `config.loaderPath` 或 `LOADER_PATH` 环境变量覆盖）。如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle、加载自定义 `SqlDialectProvider` SPI 或三方扩展插件，按部署方式任选其一：
 
 - **搭配官方 Helm Chart（推荐不可变衍生镜像）**：通过 3 行 `Dockerfile` 将审批通过的 JDBC 驱动与方言插件打入企业私有镜像，再通过 `--set image.repository=<私仓镜像>` 安装，兼顾只读根文件系统与零模板侵入：
 

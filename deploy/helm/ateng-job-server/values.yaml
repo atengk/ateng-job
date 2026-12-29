@@ -53,6 +53,7 @@ config:
   trustedWorkerGroupsHeader: "X-Forwarded-Worker-Groups"
   trustedTenantHeader: "X-Forwarded-Tenant"
   multiTenantEnabled: "false"
+  loaderPath: "./drivers,./plugins"
   javaOpts: "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
   extraEnv: []
 

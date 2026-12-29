@@ -52,7 +52,7 @@ Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
 
 ## 2. 外置驱动、自定义方言与生产启动命令
 
-将目标数据库 JDBC 驱动（MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 等）及可选的自定义方言扩展 JAR（含 `META-INF/services/io.github.atengk.job.storage.jdbc.dialect.SqlDialectProvider`）放入 `./drivers` 目录后启动：
+将目标数据库 JDBC 驱动（MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 等）及可选自定义方言扩展 JAR 放入 `./drivers`（三方扩展插件放入 `./plugins`）后，使用相对路径 `-Dloader.path=./drivers,./plugins` 启动：
 
 ```bash
 # 生产示例：连接 PostgreSQL 16 + 启用 STATIC_TOKEN 鉴权 + 生产关闭自动建表
@@ -64,7 +64,7 @@ ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
 ATENG_JOB_NODE_ID="job-server-01" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
 ```
 
 > 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全部 33 项显式服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
@@ -114,7 +114,7 @@ ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER="X-Forwarded-Worker-Groups" \
 ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER="X-Forwarded-Tenant" \
 ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
-java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
 ```
 
 ### 步骤 B：Nginx + `oauth2-proxy` 反向代理配置（含 SSE 长连接保障）
