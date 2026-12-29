@@ -8,16 +8,31 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 > 以下事实整理自仓库内的一手源码与架构调研 [市面主流任务调度框架全景剖析](https://github.com/atengk/ateng-job/blob/main/docs/research/scheduler-frameworks-landscape.md)（调研基准日期：2026-12-27）。
 
-| 框架 | 阵营 | 调研基准版本 | 开源协议 / 版本分层 | 核心存储与强制中间件 | 核心表数 | 并发抢占 / 锁机制 | 多库与信创支持 | 嵌入三方后台体验 |
-| :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |
-| **AtengJob** | 嵌入式起步 → 可选云原生中心 | `0.1.0`（M1） | Apache-2.0（全功能单版） | 仅 RDBMS（零重中间件） | **6 张** | `FOR UPDATE SKIP LOCKED` / ANSI CAS | 8 套内置方言（含达梦 DM8、人大金仓）+ `ansi` / SPI 扩展 | 单 Jar SPA + `@atengk/job-embed` 免登 `iframe` + 零表权限委派 |
-| **Quartz** | Java 嵌入式 | `v2.5.2` | Apache-2.0 | RDBMS | 11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 | 多方言需配 Delegate | 无官方 UI，无历史/实时日志 |
-| **db-scheduler** | Java 嵌入式 | `v17.3.0` | Apache-2.0 | RDBMS | 1 张 | `SKIP LOCKED` / 乐观锁 | 主流库（信创需自定义） | 无官方 UI，不留执行历史与日志 |
-| **JobRunr** | Java 嵌入式 | `v9.1.1` | LGPL-3.0 / 付费 Pro | RDBMS / Mongo / Redis | 4~5 张 | 乐观锁 `version` CAS | 主流库（无官方信创） | OSS 绑定独立 `8000` 端口；SSO 与嵌入仅 Pro 版提供 |
-| **XXL-JOB** | Java 独立中心 | `3.5.0` | GPL-3.0 | MySQL | 8 张 | `xxl_job_lock` 单行悲观锁 | **官方仅 MySQL** | 独立 FreeMarker + `xxl-sso` |
-| **PowerJob** | Java 独立中心 | `v5.1.7` | Apache-2.0 | RDBMS + **Worker 内置 H2** | 14 张 | `oms_lock` 唯一键超时锁 | JPA 适配主流库 | 独立 Server + 自建 RBAC/Namespace |
-| **SnailJob** | Java 独立中心 | `vsj2.0.2` | Apache-2.0 / 付费 PRO | RDBMS（PRO 换 Redis） | 23 张 | 分桶 + 分布式锁表 | 内置 6 库（含 DM8/金仓） | 独立平台较重，部分高并发能力归 PRO |
-| **ElasticJob** | Java 去中心化 | `3.0.5` | Apache-2.0 | **强制 ZooKeeper** | 0（追踪 2） | ZK 选主 + 底层 Quartz | 强绑 ZK | 独立 UI 直连 ZK，无延迟任务 |
+### 核心架构、存储与协议对比
+
+| 框架（基准版本） | 定位阵营 | 协议 / 版本分层 | 核心存储与表数 | 并发抢占 / 锁机制 |
+| :--- | :--- | :--- | :--- | :--- |
+| **AtengJob** `0.1.0`（M1） | 嵌入式起步 → 可选云原生中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**6 张表**（零重中间件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
+| **Quartz** `v2.5.2` | Java 嵌入式 | Apache-2.0 | RDBMS，11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 |
+| **db-scheduler** `v17.3.0` | Java 嵌入式 | Apache-2.0 | RDBMS，1 张表 | `SKIP LOCKED` / 乐观锁 |
+| **JobRunr** `v9.1.1` | Java 嵌入式 | LGPL-3.0 / 付费 Pro | RDBMS / Mongo / Redis，4~5 张表 | 乐观锁 `version` CAS |
+| **XXL-JOB** `3.5.0` | Java 独立中心 | GPL-3.0 | MySQL，8 张表 | `xxl_job_lock` 单行悲观锁 |
+| **PowerJob** `v5.1.7` | Java 独立中心 | Apache-2.0 | RDBMS + **Worker 内置 H2**，14 张表 | `oms_lock` 唯一键超时锁 |
+| **SnailJob** `vsj2.0.2` | Java 独立中心 | Apache-2.0 / 付费 PRO | RDBMS（PRO 换 Redis），23 张表 | 分桶 + 分布式锁表 |
+| **ElasticJob** `3.0.5` | Java 去中心化 | Apache-2.0 | **强制 ZooKeeper**，0 张（追踪 2 张） | ZK 选主 + 底层 Quartz |
+
+### 多库信创与嵌入三方后台体验
+
+| 框架 | 多库与信创支持 | 控制台与日志形态 | 嵌入三方后台体验 |
+| :--- | :--- | :--- | :--- |
+| **AtengJob** | 8 套内置方言（含达梦 DM8、人大金仓）+ `ansi` / SPI 扩展 | 单 Jar 内置 React 19 SPA + DB 日志与 SSE 实时流 | `@atengk/job-embed` 免登 `iframe` + 零表权限委派 |
+| **Quartz** | 多方言需配 Delegate | 无官方 UI，无执行历史与实时日志 | 无内置控制台，需完全自研 |
+| **db-scheduler** | 主流库（信创需自定义） | 无官方 UI，不留执行历史与日志 | 无内置控制台，适合纯后台队列 |
+| **JobRunr** | 主流库（无官方信创） | OSS 绑定独立 `8000` 端口看板 | SSO 与嵌入能力仅付费 Pro 版提供 |
+| **XXL-JOB** | **官方仅 MySQL** | 独立 FreeMarker 管理台 + 执行器本地磁盘日志 | 独立进程 + `xxl-sso` 与自建账号表 |
+| **PowerJob** | JPA 适配主流库 | 独立 Server 控制台 + 内置存储 | 独立 Server + 自建 RBAC / Namespace |
+| **SnailJob** | 内置 6 库（含 DM8 / 人大金仓） | 独立管控平台 | 独立平台较重，部分高并发能力归付费 PRO |
+| **ElasticJob** | 强绑 ZooKeeper | 独立 UI 直连 ZK，无延迟任务 | 独立运维面板，非业务内嵌形态 |
 
 ## 四大核心工程优势
 
