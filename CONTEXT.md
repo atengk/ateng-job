@@ -48,6 +48,14 @@ _Avoid_: CatchupMode, MissedTriggerPolicy, CompensationStrategy
 挂接于 `JobDefinition` 的业务排除时间规则集合（如法定节假日与发布维护窗口），用于在触发计算阶段跳过不应执行的日期或时段。
 _Avoid_: HolidayRule, BlackoutWindow, CronFilter, MaintenanceSchedule
 
+**DefinitionRevision**:
+`JobDefinition` 受管配置每次人工或 API 变更产生的不可变顺序快照记录，承载配置全量快照、变更摘要与操作归因，支持按历史版本追加式回滚。
+_Avoid_: AuditLog, JobHistory, ConfigSnapshot, VersionRecord
+
+**HttpJob**:
+内置于引擎的零代码受管 HTTP 回调 `JobHandler`（固定标识 `ateng.http`），受防 SSRF 护栏约束并支持响应状态码与结构化路径断言。
+_Avoid_: WebhookTask, RestJob, CurlJob, UrlTrigger
+
 **DynamicSharding**:
 由父 `JobExecution` 将大批量作业动态拆分为多个子分片 `JobExecution` 供集群节点并发认领的分布式批处理模式，原生支持实时分片进度追踪、单片重试与终态汇总。
 _Avoid_: MapReduceEngine, StaticShard, PartitionTask, SubJobBatch

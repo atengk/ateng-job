@@ -79,13 +79,13 @@ flowchart LR
   - `ateng-job-server` 原位升级挂载 `/internal/worker/*` 端点，原有 Docker 镜像名、Helm Chart 与环境变量平滑兼容。
 - **经评估批准的官方开源中间件插件（物理独立模块，绝不污染默认 Starter）**：
   - **触发唤醒（接缝二）**：`ateng-job-plugin-wakeup-redis`，基于 MIT 协议 **`Lettuce`** 仅承担无状态 Pub/Sub 唤醒广播（实现亚 10ms 响应并削减 90%+ 空轮询 DB 压力；Redis 宕机零丢任务自动退回 DB 轮询）；
-  - **云原生海量日志（接缝三）**：第一梯队 **`ateng-job-plugin-log-loki`**（Loki 3.0+ Structured Metadata + 纯 JDK `HttpClient`/WS 零第三方 SDK、零 AGPL 传染）与 **`ateng-job-plugin-log-s3`**（运行期热缓冲 + 终态 S3/MinIO 分段冷归档）；
-  - **只读旁路事件总线（接缝四）**：可选 Kafka / RocketMQ / RabbitMQ / Webhook `ExecutionEventSink` 插件，仅单向异步广播终态与告警，绝不介入调度派发主链路。
-- **高频运维与治理能力**：
-  - `BROADCAST` 广播执行模式（依托 `WorkerNode` 在线列表按 `target_node_id` 扇出子执行记录，复用 Pull 管线）；
-  - 业务排除日历（`ExclusionCalendar`：节假日与维护窗口跳过）；
-  - 零代码 HTTP 任务（`HttpJob`：内置严格防 SSRF 内网/重定向护栏与 JSONPath 断言）；
-  - `JobDefinition` 配置变更审计与历史版本一键回滚。
+  - **云原生海量日志（接缝三）**：第一梯队 **`ateng-job-plugin-log-loki`**（Loki 3.0+ Structured Metadata + 纯 JDK `HttpClient`/WS 零第三方 SDK、零 AGPL 传染）与 **`ateng-job-plugin-log-s3`**（纯 JDK `HttpClient` + 轻量 AWS SigV4 零 SDK，多副本 JDBC 短命热缓 + 终态 `.jsonl.gz` 冷归档与周期兜底补归）；
+  - **只读旁路事件总线（接缝四）**：M2 同期交付 **`ateng-job-plugin-event-webhook`**（纯 JDK 零依赖 + 防 SSRF/HMAC）、**`ateng-job-plugin-event-kafka`**、**`ateng-job-plugin-event-rabbitmq`** 与 **`ateng-job-plugin-event-rocketmq`**（RocketMQ 5.x 官方 Shaded `rocketmq-client-java`，零黑名单暴露），统一有界异步队列仅单向广播终态与告警，绝不介入调度派发主链路。
+- **高频运维与治理能力（同步交付 9 方言 `V002` 增量迁移与控制台增量视图）**：
+  - `BROADCAST` 广播执行模式（父子轻聚合模型：父汇总实例零改造驻留热表防重叠与聚合告警，按 `WorkerNode` 在线列表以 `target_node_id` 扇出子执行，节点离线自动收口不跨节点漂移）；
+  - 业务排除日历（`ExclusionCalendar`：支持 4 类结构化 JSON 规则、`TenantScope` 含 `global` 复用、Cron 预演联动与引用删除保护）；
+  - 零代码 HTTP 任务（`HttpJob`：内置 `ateng.http` 受管处理器，默认拒内网/云元数据/防重定向与 DNS Rebinding + 显式白名单、自研零依赖确定性 JSONPath 断言与 `${ENV_VAR}` 密钥占位符脱敏）；
+  - `JobDefinition` 配置变更审计与历史版本一键回滚（Append-Only `DefinitionRevision` 快照 Diff 与追加式回滚，复用既有 6 项权限原子）。
 - **集群示例与公开压测**：
   - 新增 `sample-distributed-cluster`（2+ 副本 `ateng-job-server` + 多 `WorkerGroup` 微服务 + Redis 唤醒 + Loki/MinIO 日志插件一键集群编排）；
   - 完善 `benchmarks/` 公开可复现性能压测报告（纯 RDBMS 吞吐/延迟基线与开启 Redis 唤醒前后 DB 负载对比）。
@@ -131,6 +131,8 @@ flowchart LR
   - [ADR-0007：工程坐标、Monorepo 分层结构、服务端发行物与开源全链路交付标准](./adr/0007-project-coordinates-server-distribution-and-dx-standards.md)
   - [ADR-0008：热冷物理分表、跨库活跃唯一键、时钟并发配额与零表权限委派不变量](./adr/0008-storage-schema-clock-and-auth-invariants.md)
   - [ADR-0009：二维隔离边界（拒绝 `Namespace`）、三层数据库方言扩展、内核动态编排与独立控制台解锁约束](./adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md)
+  - [ADR-0010：M2 跨库 HTTP 长轮询传输、插件分层依赖治理与云原生中间件插件架构](./adr/0010-m2-distributed-transport-plugin-governance-and-middleware-architecture.md)
+  - [ADR-0011：M2 父子广播执行状态机、`ExclusionCalendar`、变更审计回滚与零代码 `HttpJob` 安全契约](./adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)
