@@ -337,7 +337,7 @@ ateng:
 
 ### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
-独立服务端 `ateng-job-server` 在 `application.yml` 中预置了 **33 项显式环境变量绑定**（默认 `worker.enabled=false`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS`：
+独立服务端 `ateng-job-server` 在 `application.yml` 中预置了 **43 项显式环境变量绑定**（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS`：
 
 | 环境变量 | 映射配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -352,6 +352,16 @@ ateng:
 | `ATENG_JOB_STORAGE_DIALECT` | `ateng.job.storage.dialect` | `auto` | 数据库方言（`auto` / 8 套内置名 / `ansi` / 自定义 SPI 名） |
 | `ATENG_JOB_SCHEMA_AUTO_MIGRATE` | `ateng.job.schema.auto-migrate` | `true` | 是否自动幂等建表 |
 | `ATENG_JOB_ALERT_LOG_ENABLED` | `ateng.job.alert.log-enabled` | `true` | 告警/恢复事件默认日志留痕 |
+| `ATENG_JOB_HTTP_JOB_ENABLED` | `ateng.job.http-job.enabled` | `false` | 内置零代码 `HttpJob`（`ateng.http`）开关（最小权限默认关闭） |
+| `ATENG_JOB_HTTP_JOB_WORKER_GROUP` | `ateng.job.http-job.worker-group` | `""` | `ateng.http` 独立出口 `WorkerGroup`（留空继承 `ateng.job.worker-group`） |
+| `ATENG_JOB_HTTP_JOB_CONNECT_TIMEOUT` | `ateng.job.http-job.connect-timeout` | `5s` | 默认 HTTP 建连超时 |
+| `ATENG_JOB_HTTP_JOB_READ_TIMEOUT` | `ateng.job.http-job.read-timeout` | `30s` | 默认单次 HTTP 请求读超时 |
+| `ATENG_JOB_HTTP_JOB_MAX_REDIRECTS` | `ateng.job.http-job.max-redirects` | `5` | 最大重定向跳数上限（每跳强制经 SSRF 护栏校验） |
+| `ATENG_JOB_HTTP_JOB_MAX_RESPONSE_BODY_BYTES` | `ateng.job.http-job.max-response-body-bytes` | `1048576` | 单次响应体最大读取字节数（默认 1 MiB） |
+| `ATENG_JOB_HTTP_JOB_LOG_BODY_PREVIEW_CHARS` | `ateng.job.http-job.log-body-preview-chars` | `512` | 执行日志中输出的响应体预览字符上限（`0` 表示关闭） |
+| `ATENG_JOB_HTTP_JOB_SSRF_ALLOW_CIDRS` | `ateng.job.http-job.ssrf.allow-cidrs` | `[]` | 显式放行的受信任内网 CIDR 白名单（逗号分隔） |
+| `ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS` | `ateng.job.http-job.ssrf.allow-hosts` | `[]` | 显式放行的受信任主机名白名单（支持精确名与 `*.domain`，禁止纯 `*`） |
+| `ATENG_JOB_HTTP_JOB_SSRF_BLOCK_CLOUD_METADATA` | `ateng.job.http-job.ssrf.block-cloud-metadata` | `true` | 云厂商元数据地址硬阻断（开启时优先级高于宽泛白名单） |
 | `ATENG_JOB_SCHEDULER_ENABLED` | `ateng.job.scheduler.enabled` | `true` | 周期调度与过期租约巡检开关 |
 | `ATENG_JOB_WORKER_ENABLED` | `ateng.job.worker.enabled` | `false` | 独立服务端本地执行开关（默认关闭） |
 | `ATENG_JOB_WORKER_MAX_CONCURRENCY` | `ateng.job.worker.max-concurrency` | `8` | 启用本地执行时的并发槽位上限 |
@@ -376,7 +386,7 @@ ateng:
 | `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED` | `ateng.job.server.multi-tenant.enabled` | `false` | 独立服务端是否启用多租户切换 |
 | `ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS` | `ateng.job.server.multi-tenant.available-tenants` | `[]` | 可切换的租户标识列表（逗号分隔） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 33 项显式绑定外，表中第 1~4 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 43 项显式绑定外，表中第 1~4 及第 8 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -389,3 +399,22 @@ ateng:
 | **执行器与自愈（10 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`shutdownTimeout`（`10s`）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
 | **历史 Retention（7 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
 | **结构化日志（4 项）** | `logBatchSize`（`100`）、`logFlushInterval`（`250ms`）、`logMaxLinesPerExecution`（`50000`）、`mirrorLogToSlf4j`（`true`） |
+
+### 8. 内置零代码 `HttpJob` 与防 SSRF 纵深护栏（`http-job.*`）
+
+详见专题 [处理器、动态管控与同事务入队](../guide/handlers-and-enqueue.md#_4-内置零代码-httpjob-ateng-http-防-ssrf-护栏与-jsonpath-断言)。
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.http-job.enabled` | `false` | 是否启用内置 `ateng.http` 处理器（默认关闭，需显式按需开启） |
+| `ateng.job.http-job.worker-group` | `""` | 独立出口 `WorkerGroup`（留空继承 `ateng.job.worker-group`；推荐设为 `http-egress` 隔离出网节点） |
+| `ateng.job.http-job.connect-timeout` | `5s` | 默认 HTTP 建连超时 |
+| `ateng.job.http-job.max-connect-timeout` | `60s` | 允许单任务覆写的最大建连超时上限 |
+| `ateng.job.http-job.read-timeout` | `30s` | 默认单次 HTTP 请求读超时 |
+| `ateng.job.http-job.max-read-timeout` | `5m` | 允许单任务覆写的最大读超时上限 |
+| `ateng.job.http-job.max-redirects` | `5` | 允许跟随重定向的最大跳数上限（`0..20`，每跳建连前实时 DNS 校验 SSRF） |
+| `ateng.job.http-job.max-response-body-bytes` | `1048576` | 单次响应体最大读取字节数（默认 1 MiB，超限立即终止防 OOM） |
+| `ateng.job.http-job.log-body-preview-chars` | `512` | 执行日志中输出的响应体预览字符上限（`0` 表示关闭） |
+| `ateng.job.http-job.ssrf.allow-cidrs` | `[]` | 显式放行的受信任内网 CIDR 白名单（如 `10.20.0.0/16`、`172.16.10.0/24`） |
+| `ateng.job.http-job.ssrf.allow-hosts` | `[]` | 显式放行的受信任主机名白名单（支持精确主机名与 `*.svc.cluster.local` 前缀通配符，禁止纯 `*`） |
+| `ateng.job.http-job.ssrf.block-cloud-metadata` | `true` | 云厂商元数据地址硬阻断（AWS/GCP/Azure/阿里云/腾讯云等），默认即使配置了宽泛白名单亦不可意外放通 |

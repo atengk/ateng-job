@@ -4,6 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.clock.DatabaseSyncedClock;
+import io.github.atengk.job.core.http.HttpJobConfig;
+import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.security.DnsResolver;
+import io.github.atengk.job.core.security.SsrfGuard;
+import io.github.atengk.job.core.security.SsrfPolicy;
 import io.github.atengk.job.core.spi.CompositeExecutionEventSink;
 import io.github.atengk.job.core.spi.CompositeJobObservationListener;
 import io.github.atengk.job.core.spi.ConnectionProvider;
@@ -209,6 +214,45 @@ public class AtengJobAutoConfiguration {
     @ConditionalOnProperty(prefix = "ateng.job.alert", name = "log-enabled", havingValue = "true", matchIfMissing = true)
     public ExecutionEventSink atengJobAlertLoggingEventSink() {
         return new LoggingAlertExecutionEventSink();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SsrfPolicy atengJobSsrfPolicy(AtengJobProperties properties) {
+        AtengJobProperties.Ssrf ssrf = properties.getHttpJob().getSsrf();
+        return SsrfPolicy.builder()
+                .allowCidrs(ssrf.getAllowCidrs())
+                .allowHosts(ssrf.getAllowHosts())
+                .blockCloudMetadata(ssrf.isBlockCloudMetadata())
+                .build();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SsrfGuard atengJobSsrfGuard(SsrfPolicy ssrfPolicy,
+                                       ObjectProvider<DnsResolver> dnsResolverProvider) {
+        DnsResolver resolver = dnsResolverProvider.getIfAvailable(DnsResolver::systemDefault);
+        return new SsrfGuard(ssrfPolicy, resolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HttpJobHandler.class)
+    @ConditionalOnProperty(prefix = "ateng.job.http-job", name = "enabled", havingValue = "true")
+    public HttpJobHandler atengJobHttpJobHandler(AtengJobProperties properties,
+                                                 SsrfGuard ssrfGuard) {
+        AtengJobProperties.HttpJob httpJob = properties.getHttpJob();
+        HttpJobConfig config = HttpJobConfig.builder()
+                .workerGroup(httpJob.getWorkerGroup())
+                .ssrfGuard(ssrfGuard)
+                .defaultConnectTimeout(httpJob.getConnectTimeout())
+                .maxConnectTimeout(httpJob.getMaxConnectTimeout())
+                .defaultReadTimeout(httpJob.getReadTimeout())
+                .maxReadTimeout(httpJob.getMaxReadTimeout())
+                .maxRedirects(httpJob.getMaxRedirects())
+                .maxResponseBodyBytes(httpJob.getMaxResponseBodyBytes())
+                .logBodyPreviewChars(httpJob.getLogBodyPreviewChars())
+                .build();
+        return new HttpJobHandler(config);
     }
 
     private static DataSource resolveAtengJobDataSource(ListableBeanFactory beanFactory,

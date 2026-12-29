@@ -850,6 +850,9 @@ public final class JobEngine implements AutoCloseable {
             // 纯远程 Worker 模式：按工作组归类本地 JobHandler 元数据并经 ExecutionTransport 上报中心 DB-Wins 建档
             Map<String, List<HandlerRegistration>> byGroup = new LinkedHashMap<>();
             for (JobHandler<?> handler : handlerRegistry.all()) {
+                if (!handler.autoRegisterDefinition()) {
+                    continue;
+                }
                 HandlerRegistration registration = buildValidatedHandlerRegistration(handler);
                 byGroup.computeIfAbsent(registration.workerGroup(), ignored -> new ArrayList<>()).add(registration);
             }
@@ -859,6 +862,9 @@ public final class JobEngine implements AutoCloseable {
             return;
         }
         for (JobHandler<?> handler : handlerRegistry.all()) {
+            if (!handler.autoRegisterDefinition()) {
+                continue;
+            }
             HandlerRegistration registration = buildValidatedHandlerRegistration(handler);
             Long initialNextFireAt = scheduleCalculator.computeInitialNextFireAt(
                     registration.triggerType(), registration.triggerConfig(), nowMs);

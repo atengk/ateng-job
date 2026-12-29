@@ -63,6 +63,19 @@ public interface JobHandler<P> {
     }
 
     /**
+     * 启动期是否自动按本处理器名称建档为同名 {@code JobDefinition}。
+     *
+     * <p>普通业务处理器默认返回 {@code true}（Code-First 自动建档）；内置通用模板处理器
+     * （如 {@code ateng.http}）可覆写为 {@code false}，避免启动期向数据库写入无意义的空白同名定义，
+     * 同时仍保留在注册表与 {@code GET /handlers} 参数 Schema 列表中供用户按需创建多个具名任务定义。</p>
+     *
+     * @return 默认 {@code true}
+     */
+    default boolean autoRegisterDefinition() {
+        return true;
+    }
+
+    /**
      * 执行单次任务逻辑。
      *
      * @param context 本次执行上下文（含取消标志与结构化日志入口）
