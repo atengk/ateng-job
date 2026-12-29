@@ -87,3 +87,17 @@ ateng:
       multi-tenant:
         enabled: ${ATENG_JOB_SERVER_MULTI_TENANT_ENABLED:false}
         available-tenants: ${ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS:}
+      # 跨库 /internal/worker/* 独立机器鉴权（与上方人机控制台鉴权完全隔离）
+      worker-auth:
+        mode: ${ATENG_JOB_SERVER_WORKER_AUTH_MODE:NONE}
+        static-token: ${ATENG_JOB_SERVER_WORKER_AUTH_STATIC_TOKEN:}
+        hmac:
+          global-secret: ${ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GLOBAL_SECRET:}
+          max-clock-skew: ${ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CLOCK_SKEW:5m}
+          max-cached-nonces: ${ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CACHED_NONCES:100000}
+      worker-transport:
+        enabled: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED:true}
+        default-long-poll-wait: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT:20s}
+        max-long-poll-wait: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT:30s}
+        max-active-long-polls: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS:1000}
+        max-decompressed-body-bytes: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES:8388608}

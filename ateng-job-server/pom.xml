@@ -20,12 +20,18 @@
     <!-- 独立可执行 Fat Jar 通过 GitHub Release / GHCR / Helm OCI 分发，不推送至 Maven Central -->
     <maven.deploy.skip>true</maven.deploy.skip>
     <ateng.job.publish.skip>true</ateng.job.publish.skip>
+    <!-- 终端发行壳原位挂载 /internal/worker/* 并复用纯 JDK ateng-job-transport-http 协议与签名基座（ADR-0010） -->
+    <ateng.job.enforcer.allow-remote-transport>true</ateng.job.enforcer.allow-remote-transport>
   </properties>
 
   <dependencies>
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-spring-boot-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-transport-http</artifactId>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
