@@ -11,7 +11,7 @@
 | 插件接缝接口 | 包路径 | M1 默认实现 | 扩展方向与约束 |
 | :--- | :--- | :--- | :--- |
 | **`ExecutionTransport`** | `io.github.atengk.job.core.spi` | `DirectJdbcTransport` | M2 经 `HttpPullTransport` 升级跨库微服务集群；引擎源码物理隔离禁止绕过此接口直连 DB |
-| **`ScheduleWakeupNotifier`** | `io.github.atengk.job.core.spi` | `InMemoryScheduleWakeupNotifier` / `PostgresListenWakeupNotifier` | M2 接入 `Lettuce` Redis Pub/Sub 无状态唤醒（宕机零丢任务退回 DB 轮询） |
+| **`ScheduleWakeupNotifier`** | `io.github.atengk.job.core.spi` | `InMemoryScheduleWakeupNotifier` / `PostgresListenWakeupNotifier` | 已交付独立插件 `ateng-job-plugin-wakeup-redis`（MIT 协议 `Lettuce` 无状态 Pub/Sub + Redis 7 分片广播，宕机零丢任务退回 DB 轮询，详见 [配置参考](../reference/configuration.md#_10-redis-无状态-pub-sub-唤醒插件-ateng-job-plugin-wakeup-redis)） |
 | **`JobLogStore`** | `io.github.atengk.job.core.spi` | `JdbcJobLogStore` | M2/M3 外置至 `Loki 3.0+` / `S3` / `ES`，日志永远脱离执行器本地磁盘 |
 | **`ExecutionEventSink`** | `io.github.atengk.job.core.spi` | `LoggingAlertExecutionEventSink`（多 Bean 自动经 `CompositeExecutionEventSink` 聚合） | 只读旁路推送飞书/钉钉/企微/Webhook/MQ，异常严格隔离不阻断主状态机 |
 

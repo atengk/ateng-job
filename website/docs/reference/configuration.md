@@ -305,6 +305,7 @@ ateng:
 | `ateng.job.clock.max-jump-threshold` | `5m` | 异常时间跳变保护阈值（连续 3 次同窗口确认） |
 | `ateng.job.wakeup.postgres-listen-enabled` | `false` | 是否启用 PostgreSQL 原生 `LISTEN/NOTIFY` 跨节点唤醒 |
 | `ateng.job.wakeup.postgres-channel` | `ateng_job_wakeup` | PostgreSQL 通知频道名称（强制全小写 `^[a-z_][a-z0-9_]{0,62}$`） |
+| `ateng.job.wakeup.redis.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-wakeup-redis` 的 Redis 无状态 Pub/Sub 唤醒配置（详见下文第 10 节） |
 | `ateng.job.log.batch-size` | `100` | 结构化日志攒批刷盘行数阈值 |
 | `ateng.job.log.flush-interval` | `250ms` | 结构化日志攒批刷盘时间阈值 |
 | `ateng.job.log.max-lines-per-execution` | `50000` | 单次执行日志软上限（超限自动写入唯一 `SYSTEM` 截断提示） |
@@ -399,7 +400,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~9 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~10 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -470,3 +471,94 @@ try (HttpPullTransport transport = new HttpPullTransport(transportConfig);
 - `ateng_job_worker_node` 登记为 `status = 'ONLINE'`、`transport_mode = 'HTTP_PULL'`，优雅停机后主动注销为 `OFFLINE`；
 - 全部认领、租约续期、退避重试与终态结算时间一律由中心 `DatabaseSyncedClock` 裁决，忽略远程节点墙上时钟；
 - `complete`/`retry`/`logs` 遇网络瞬时错误或 5xx 自动携 `Idempotency-Key` 指数退避重试（≤3 次）并在多 Hub 故障时短熔断切流；跨 `WorkerGroup` 越权操作直接返回 `403 WORKER_GROUP_FORBIDDEN`。
+
+### 10. Redis 无状态 Pub/Sub 唤醒插件（`ateng-job-plugin-wakeup-redis`）
+
+> **场景痛点**：在 MySQL / 达梦 / 多副本大集群场景中，各节点若仅依赖短间隔数据库轮询会持续消耗连接池与 CPU，而拉长轮询间隔又会牺牲实时入队触发延迟；直接把任务塞进 Redis ZSet 则会破坏关系数据库唯一事实源与事务一致性。引入物理隔离的接缝二插件 **`ateng-job-plugin-wakeup-redis`**（仅依赖 MIT 协议 Lettuce）后，任务数据仍 100% 落库 RDBMS，Redis 仅承载极简无状态广播信号，跨节点唤醒延迟压降至亚 10ms，且 Redis 宕机或重启时自动静默降级回数据库轮询、零丢任务。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；在嵌入式业务应用或自定义整合服务端中按需声明以下坐标后开启开关即可生效（独立发行版 `ateng-job-server` 默认零外置中间件起步，如需在 `ateng-job-server` 启用可通过 `-Dloader.path=./plugins` 外挂或在后续总装版本按需激活）。
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-wakeup-redis</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（Spring Boot 自动装配，默认关闭须显式开启）
+
+**复用宿主已有的 `LettuceConnectionFactory`（推荐，零重复配地址与凭据）**
+
+```yaml
+ateng:
+  job:
+    worker:
+      poll-min-backoff: 2s       # 启用 Redis 唤醒后可安心拉长数据库空轮询间隔
+      poll-max-backoff: 10s
+    wakeup:
+      redis:
+        enabled: true            # 显式开启后自动在 AtengJobAutoConfiguration 之前接管 ScheduleWakeupNotifier
+        reuse-host-connection: true
+        channel-prefix: "ateng:job:wakeup:"
+        sharded-pub-sub: false   # Redis 7.0+ Cluster 推荐置 true 启用 SPUBLISH/SSUBSCRIBE 分片广播
+```
+
+**独立 Redis URI / Sentinel / Cluster 连接配置（脱离 Spring Data Redis 亦可用）**
+
+```yaml
+ateng:
+  job:
+    wakeup:
+      redis:
+        enabled: true
+        reuse-host-connection: false
+        mode: CLUSTER            # 可选 STANDALONE / SENTINEL / CLUSTER
+        nodes:
+          - "10.0.0.11:7001"
+          - "10.0.0.12:7002"
+        username: "YOUR_REDIS_USER"
+        password: "${REDIS_WAKEUP_PASSWORD}"
+        ssl: true
+        sharded-pub-sub: true    # 按频道槽位路由至分片主节点，避免集群全节点广播风暴
+        channel-prefix: "ateng:job:wakeup:"
+        command-timeout: 2s
+        connect-timeout: 2s
+        initial-reconnect-backoff: 1s
+        max-reconnect-backoff: 30s
+        error-log-interval: 30s
+```
+
+#### 全量属性表（`ateng.job.wakeup.redis.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.wakeup.redis.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `ScheduleWakeupNotifier` |
+| `ateng.job.wakeup.redis.reuse-host-connection` | `true` | 宿主存在 `LettuceConnectionFactory` 且未显式指定 `uri`/`nodes` 时，自动复用宿主拓扑、认证、TLS 与共享 `ClientResources`（插件停机绝不误关宿主资源） |
+| `ateng.job.wakeup.redis.channel-prefix` | `ateng:job:wakeup:` | 无状态 Pub/Sub 频道前缀（最终频道名为 `<channel-prefix><workerGroup>`，禁含空白或控制字符） |
+| `ateng.job.wakeup.redis.sharded-pub-sub` | `false` | 开启 Redis 7.0+ 分片广播（`SPUBLISH`/`SSUBSCRIBE`/`SUNSUBSCRIBE`） |
+| `ateng.job.wakeup.redis.mode` | `STANDALONE` | 独立连接拓扑：`STANDALONE` / `SENTINEL` / `CLUSTER` |
+| `ateng.job.wakeup.redis.uri` | `""` | 独立 Redis URI（如 `redis://127.0.0.1:6379/0`、`rediss://...`、`redis-sentinel://...`） |
+| `ateng.job.wakeup.redis.nodes` | `[]` | 独立节点地址列表（`host:port` 或 IPv6 `[::1]:6379`） |
+| `ateng.job.wakeup.redis.sentinel-master` | `""` | `SENTINEL` 模式主节点名 |
+| `ateng.job.wakeup.redis.username` / `password` | `""` | 数据节点 ACL 用户名与密码（日志与 `toString()` 自动脱敏） |
+| `ateng.job.wakeup.redis.sentinel-username` / `sentinel-password` | `""` | `SENTINEL` 哨兵节点独立认证凭据 |
+| `ateng.job.wakeup.redis.database` | `0`（或继承 URI/宿主） | 逻辑库编号（`CLUSTER` 模式自动忽略） |
+| `ateng.job.wakeup.redis.ssl` / `verify-peer` | `false` / `true` | 是否开启 TLS 与证书主机名校验 |
+| `ateng.job.wakeup.redis.command-timeout` / `connect-timeout` | `2s` / `2s` | 单条命令与 TCP 建连超时 |
+| `ateng.job.wakeup.redis.initial-reconnect-backoff` / `max-reconnect-backoff` | `1s` / `30s` | 启动期建连失败、重订阅协调循环及插件自有 Lettuce 客户端的指数退避重试区间（复用宿主共享 `ClientResources` 时，底层连接重连退避遵循宿主配置） |
+| `ateng.job.wakeup.redis.error-log-interval` | `30s` | 故障降级期间限频 `WARN` 告警窗口（`0s` 表示不限频），防高并发入队日志风暴 |
+| `ateng.job.wakeup.redis.shutdown-quiet-period` / `shutdown-timeout` | `100ms` / `2s` | 停机释放插件自有 Lettuce 客户端的静默期与总超时 |
+
+#### 预期运行态日志与故障零损形态
+
+```text
+INFO  AtengJobRedisWakeupAutoConfiguration -- 已启用 ateng-job Redis 无状态唤醒插件（复用宿主 LettuceConnectionFactory 配置: STANDALONE(nodes=[10.0.0.10:6379]), sharedClientResources=true）
+INFO  RedisScheduleWakeupNotifier -- Redis 无状态唤醒通道已就绪 [STANDALONE(nodes=[10.0.0.10:6379])]，模式=STANDARD(PUBLISH/SUBSCRIBE)，活跃工作组数=1
+```
+
+- **正常态**：节点 A `TransactionalEnqueue` 提交或周期扫描后零延迟唤醒本 JVM 并异步 `PUBLISH`/`SPUBLISH`，跨节点在亚 10ms 级收到信号立刻认领执行；
+- **Redis 宕机 / 重启降级态**：`notifyDue()` 与调度扫描捕获异常并按 `error-log-interval` 限频记录 `WARN`，**绝不抛出未受控异常中断业务事务**；底层采用 `DisconnectedBehavior.REJECT_COMMANDS` 防止断连期命令积压 OOM；各 Worker 节点静默依赖数据库自适应轮询零丢任务继续消费；
+- **自动恢复态**：Redis 恢复后 Lettuce 自动重连，后台协调线程自动重订阅全部活跃 `WorkerGroup` 频道并在切换回 `LISTENING` 前执行一次本地补偿唤醒，恢复即时触发体验。

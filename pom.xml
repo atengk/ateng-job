@@ -478,6 +478,7 @@
               <licenseMerges>
                 <licenseMerge>Apache-2.0|Apache License, Version 2.0|Apache License 2.0|The Apache Software License, Version 2.0|The Apache License, Version 2.0|Apache 2.0|Apache 2|Apache v2|ASL 2.0|Apache-2.0 License</licenseMerge>
                 <licenseMerge>MIT|MIT License|The MIT License|The MIT License (MIT)</licenseMerge>
+                <licenseMerge>MIT-0|MIT No Attribution</licenseMerge>
                 <licenseMerge>BSD-2-Clause|BSD 2-Clause License|Simplified BSD License</licenseMerge>
                 <licenseMerge>BSD-3-Clause|BSD 3-Clause License|The BSD 3-Clause License|New BSD License|BSD-3-Clause License</licenseMerge>
                 <licenseMerge>ISC|ISC License</licenseMerge>
@@ -489,6 +490,7 @@
               <includedLicenses>
                 <includedLicense>Apache-2.0</includedLicense>
                 <includedLicense>MIT</includedLicense>
+                <includedLicense>MIT-0</includedLicense>
                 <includedLicense>BSD-2-Clause</includedLicense>
                 <includedLicense>BSD-3-Clause</includedLicense>
                 <includedLicense>ISC</includedLicense>
