@@ -290,6 +290,7 @@ class JobEngineSeamContractTest {
         AtomicInteger retryCalls = new AtomicInteger(0);
         AtomicInteger completeCalls = new AtomicInteger(0);
         AtomicInteger nodeHeartbeatCalls = new AtomicInteger(0);
+        AtomicInteger nodeDeregisterCalls = new AtomicInteger(0);
         AtomicInteger directLogStoreBypassCount = new AtomicInteger(0);
         AtomicInteger tailDelegationCalls = new AtomicInteger(0);
         AtomicInteger workerLoopStoreWriteBypassCount = new AtomicInteger(0);
@@ -568,6 +569,11 @@ class JobEngineSeamContractTest {
             public void registerNodeHeartbeat(WorkerNodeHeartbeat heartbeat) {
                 nodeHeartbeatCalls.incrementAndGet();
             }
+
+            @Override
+            public void deregisterNode(String nodeId, long offlineAtMs) {
+                nodeDeregisterCalls.incrementAndGet();
+            }
         };
 
         SimpleJobHandler handler = new SimpleJobHandler() {
@@ -660,6 +666,9 @@ class JobEngineSeamContractTest {
         assertThat(retryCalls.get()).isEqualTo(1);
         assertThat(completeCalls.get()).isEqualTo(1);
         assertThat(nodeHeartbeatCalls.get()).isGreaterThan(0);
+        assertThat(nodeDeregisterCalls.get())
+                .as("引擎优雅停机必须经 ExecutionTransport.deregisterNode 主动注销下线")
+                .isEqualTo(1);
         assertThat(directLogStoreBypassCount.get())
                 .as("引擎写日志必须 100% 经过 ExecutionTransport.appendLogs，禁止直接调用 JobLogStore.appendBatch")
                 .isZero();

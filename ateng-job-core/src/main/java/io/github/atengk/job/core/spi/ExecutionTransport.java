@@ -89,4 +89,16 @@ public interface ExecutionTransport {
      * @param heartbeat 节点心跳载荷
      */
     void registerNodeHeartbeat(WorkerNodeHeartbeat heartbeat);
+
+    /**
+     * 优雅停机时主动注销工作节点，将其状态标记为 {@code OFFLINE} 并清零在途并发计数。
+     *
+     * <p>M1 默认实现为 {@code DirectJdbcTransport}，M2 远程模式由 {@code HttpPullTransport} 经 HTTP 通知中心。
+     * 提供默认空实现以保持自定义及测试传输实现的向后兼容。</p>
+     *
+     * @param nodeId      待注销节点唯一标识
+     * @param offlineAtMs 节点下线 UTC 毫秒时间戳（同时用于防乱序 Fencing 与离线清理基准）
+     */
+    default void deregisterNode(String nodeId, long offlineAtMs) {
+    }
 }

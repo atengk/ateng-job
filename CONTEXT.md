@@ -33,7 +33,7 @@ _Avoid_: AppGroup, ExecutorCluster, JobNamespace, ServiceTag
 _Avoid_: JobLock, WorkerLock, RunningToken, HeartbeatLock
 
 **WorkerNode**:
-归属于某个 `WorkerGroup` 的具体运行进程实例，通过周期心跳登记在线存活状态，支撑节点健康观测与定向广播扇出。
+归属于某个 `WorkerGroup` 的具体运行进程实例，通过周期心跳登记在线存活状态并在优雅停机时主动注销下线，支撑节点健康观测与定向广播扇出。
 _Avoid_: ExecutorInstance, MachineNode, HostAgent, ServerInstance
 
 **OverlappingPolicy**:
