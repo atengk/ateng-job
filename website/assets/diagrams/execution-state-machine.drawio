@@ -24,7 +24,7 @@
         </mxCell>
 
         <!-- 状态 1：PENDING -->
-        <mxCell id="st-pending" value="&lt;b style=&quot;font-size:14px;&quot;&gt;PENDING&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px;color:#0369a1;&quot;&gt;待执行（已入队）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.55;&quot;&gt;· 写入热冷双表与 active_biz_key_hash&lt;br&gt;· 等待到期（due_at）与 Worker 认领&lt;br&gt;· 支持按 bizKey 改期或即时取消&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="active-zone">
+        <mxCell id="st-pending" value="&lt;b style=&quot;font-size:14px;&quot;&gt;PENDING&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px;color:#0369a1;&quot;&gt;待执行（已入队）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.55;&quot;&gt;· 写入热冷双表与 active_biz_key_hash&lt;br&gt;· 等待到期（scheduled_at）与 Worker 认领&lt;br&gt;· 支持按 bizKey 改期或即时取消&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="active-zone">
           <mxGeometry x="34" y="64" width="290" height="132" as="geometry"/>
         </mxCell>
 

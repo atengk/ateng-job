@@ -17,7 +17,7 @@
           <mxGeometry x="36" y="112" width="280" height="214" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-node" value="&lt;b&gt;ateng_job_worker_node&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;集群存活心跳登记&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.5;&quot;&gt;· node_id / worker_group&lt;br&gt;· role_mask / handlers_json&lt;br&gt;· active_count / max_concurrency&lt;br&gt;· last_heartbeat_at / status&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="1">
+        <mxCell id="t-node" value="&lt;b&gt;ateng_job_worker_node&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;集群存活心跳登记&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.5;&quot;&gt;· node_id / worker_group&lt;br&gt;· roles_mask / registered_handlers&lt;br&gt;· active_count / max_concurrency&lt;br&gt;· last_heartbeat_at / status (OFFLINE 优雅注销)&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="1">
           <mxGeometry x="36" y="366" width="280" height="156" as="geometry"/>
         </mxCell>
 
@@ -26,11 +26,11 @@
           <mxGeometry x="436" y="96" width="380" height="314" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-active" value="&lt;b&gt;ateng_job_execution_active&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;仅存 PENDING / RUNNING 活跃实例&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.5;&quot;&gt;· execution_id (UUIDv7)&lt;br&gt;· &lt;b&gt;active_biz_key_hash VARCHAR(64)&lt;/b&gt;&lt;br&gt;&amp;nbsp;&amp;nbsp;单列 UNIQUE（8 库允许多行 NULL）&lt;br&gt;· lease_owner / lease_until / attempt&lt;br&gt;· cancel_requested / due_at&lt;br&gt;· target_node_id / parent / root 预留列&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="hot-zone">
+        <mxCell id="t-active" value="&lt;b&gt;ateng_job_execution_active&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;仅存 PENDING / RUNNING 活跃实例&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.5;&quot;&gt;· id (UUIDv7) / definition_id&lt;br&gt;· &lt;b&gt;active_biz_key_hash VARCHAR(64)&lt;/b&gt;&lt;br&gt;&amp;nbsp;&amp;nbsp;单列 UNIQUE（多库允许多行 NULL）&lt;br&gt;· lease_owner / lease_until / attempt&lt;br&gt;· cancel_requested / scheduled_at&lt;br&gt;· target_node_id / version (CAS)&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="hot-zone">
           <mxGeometry x="25" y="44" width="330" height="184" as="geometry"/>
         </mxCell>
 
-        <mxCell id="fast-path" value="PG / MySQL 8 / MariaDB：FOR UPDATE SKIP LOCKED 快路径&lt;br&gt;DM8 / 金仓 / Oracle / H2 / SQLite：ANSI SQL + version CAS + Savepoint" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#f97316;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;spacing=6;" vertex="1" parent="hot-zone">
+        <mxCell id="fast-path" value="PG / MySQL 8 / MariaDB：FOR UPDATE SKIP LOCKED 快路径&lt;br&gt;DM8 / 金仓 / Oracle / ansi + SPI：ANSI CAS + Savepoint" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#f97316;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;spacing=6;" vertex="1" parent="hot-zone">
           <mxGeometry x="25" y="244" width="330" height="50" as="geometry"/>
         </mxCell>
 
@@ -44,7 +44,7 @@
           <mxGeometry x="936" y="96" width="388" height="426" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-exec" value="&lt;b&gt;ateng_job_execution&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;全量 6 态不可变历史冷表&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.5;&quot;&gt;· 入参快照 params_json / result_summary&lt;br&gt;· trigger_source / triggered_by / biz_key&lt;br&gt;· 终态 SUCCEEDED / FAILED / CANCELLED / DISCARDED&lt;br&gt;· 人工重跑派生全新 execution_id&lt;br&gt;· 默认保留 30 天（500 条/批低冲击淘汰）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="cold-zone">
+        <mxCell id="t-exec" value="&lt;b&gt;ateng_job_execution&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;全量 6 态不可变历史冷表&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:11px;line-height:1.5;&quot;&gt;· params_snapshot / result_summary / trace_parent&lt;br&gt;· trigger_source / triggered_by / biz_key&lt;br&gt;· 终态 SUCCEEDED / FAILED / CANCELLED / DISCARDED&lt;br&gt;· parent_execution_id / root_execution_id 预留列&lt;br&gt;· 默认保留 30 天（500 条/批低冲击淘汰）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=10;" vertex="1" parent="cold-zone">
           <mxGeometry x="22" y="44" width="344" height="174" as="geometry"/>
         </mxCell>
 
