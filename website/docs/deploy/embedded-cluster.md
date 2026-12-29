@@ -28,8 +28,8 @@ curl -s -X POST "http://127.0.0.1:18101/cluster/dispatch-batch?count=18&sleepMs=
 
 <DocShot
   src="/images/screenshots/nodes-cluster.png"
-  alt="Docker Compose 实跑 3 副本嵌入式集群节点监控视图"
-  caption="图 1：集群节点页——3 个直连 PostgreSQL 16 的嵌入式副本实时展示 ONLINE 心跳、角色掩码与并发槽位"
+  alt="PostgreSQL 16 多工作组集群节点监控视图"
+  caption="图 1：集群节点页——直连 PostgreSQL 16 的多工作组集群实时展示 ONLINE 心跳、优雅停机 OFFLINE 状态、角色掩码、并发槽位水位与处理器清单"
 />
 
 ### 免 Docker Compose 直连外部数据库运行 3 副本（`run-cluster.sh`）
