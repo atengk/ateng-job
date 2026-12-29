@@ -4,12 +4,17 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
@@ -185,6 +190,13 @@ public interface JobClient {
     }
 
     /**
+     * 启用指定 {@code JobDefinition} 并立即重算下次触发时刻（可选记录变更原因）。
+     */
+    default JobDefinition enableDefinition(String tenantId, String definitionKey, String updatedBy, String reason) {
+        return enableDefinition(tenantId, definitionKey, updatedBy);
+    }
+
+    /**
      * 停用指定 {@code JobDefinition} 并清空下次触发时刻。
      *
      * @param tenantId      租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
@@ -208,6 +220,78 @@ public interface JobClient {
      */
     default JobDefinition disableDefinition(String definitionKey) {
         return disableDefinition(TenantScope.DEFAULT_ID, definitionKey, null);
+    }
+
+    /**
+     * 停用指定 {@code JobDefinition} 并清空下次触发时刻（可选记录变更原因）。
+     */
+    default JobDefinition disableDefinition(String tenantId, String definitionKey, String updatedBy, String reason) {
+        return disableDefinition(tenantId, definitionKey, updatedBy);
+    }
+
+    /**
+     * 分页查询指定 {@code JobDefinition} 的 {@link DefinitionRevision} 变更历史（按 {@code revision_no DESC} 倒序）。
+     *
+     * @param tenantId      租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
+     * @param definitionKey 定义键
+     * @param action        可选变更动作过滤
+     * @param page          1-based 页码
+     * @param size          每页条数
+     * @return 分页修订列表
+     */
+    default PageResult<DefinitionRevision> queryDefinitionRevisions(String tenantId,
+                                                                    String definitionKey,
+                                                                    DefinitionRevisionAction action,
+                                                                    int page,
+                                                                    int size) {
+        return PageResult.empty(page <= 0 ? 1 : page, size <= 0 ? 20 : size);
+    }
+
+    /**
+     * 在缺省租户域下分页查询指定 {@code JobDefinition} 的 {@link DefinitionRevision} 变更历史。
+     */
+    default PageResult<DefinitionRevision> queryDefinitionRevisions(String definitionKey, int page, int size) {
+        return queryDefinitionRevisions(TenantScope.DEFAULT_ID, definitionKey, null, page, size);
+    }
+
+    /**
+     * 按版本号精确查询指定 {@code JobDefinition} 的单条 {@link DefinitionRevision}。
+     */
+    default Optional<DefinitionRevision> findDefinitionRevision(String tenantId,
+                                                                String definitionKey,
+                                                                long revisionNo) {
+        return Optional.empty();
+    }
+
+    /**
+     * 在缺省租户域下按版本号查询单条 {@link DefinitionRevision}。
+     */
+    default Optional<DefinitionRevision> findDefinitionRevision(String definitionKey, long revisionNo) {
+        return findDefinitionRevision(TenantScope.DEFAULT_ID, definitionKey, revisionNo);
+    }
+
+    /**
+     * 列出指定 {@code JobDefinition} 的全部 {@link DefinitionRevision}（按 {@code revision_no ASC} 升序）。
+     */
+    default List<DefinitionRevision> listDefinitionRevisions(String tenantId, String definitionKey) {
+        return List.of();
+    }
+
+    /**
+     * 在缺省租户域下列出指定 {@code JobDefinition} 的全部 {@link DefinitionRevision}。
+     */
+    default List<DefinitionRevision> listDefinitionRevisions(String definitionKey) {
+        return listDefinitionRevisions(TenantScope.DEFAULT_ID, definitionKey);
+    }
+
+    /**
+     * 基于乐观锁将 {@code JobDefinition} 追加式回滚至历史版本 {@code R}，并联动重算 {@code next_fire_at}。
+     *
+     * @param request 回滚请求
+     * @return 回滚后的最新定义与追加的 {@code ROLLBACK} 修订记录
+     */
+    default RollbackDefinitionResult rollbackDefinition(RollbackJobDefinitionRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 rollbackDefinition");
     }
 
     /**

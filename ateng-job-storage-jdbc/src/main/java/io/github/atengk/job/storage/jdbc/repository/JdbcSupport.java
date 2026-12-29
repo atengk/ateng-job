@@ -6,6 +6,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Types;
 import java.util.Collection;
 import java.util.List;
@@ -84,6 +85,34 @@ public final class JdbcSupport {
             conn.rollback();
         } catch (SQLException ignored) {
             // 保留原始业务或数据库异常
+        }
+    }
+
+    /**
+     * 静默回滚至指定 JDBC {@link Savepoint}，用于外部事务内局部隔离失败而不污染外层事务。
+     */
+    public static void rollbackToSavepointQuietly(Connection conn, Savepoint sp) {
+        if (conn == null || sp == null) {
+            return;
+        }
+        try {
+            conn.rollback(sp);
+        } catch (SQLException ignored) {
+            // 保留原始业务或数据库异常
+        }
+    }
+
+    /**
+     * 静默释放 JDBC {@link Savepoint}（忽略 Oracle 等不支持显式释放的方言异常）。
+     */
+    public static void releaseSavepointQuietly(Connection conn, Savepoint sp) {
+        if (conn == null || sp == null) {
+            return;
+        }
+        try {
+            conn.releaseSavepoint(sp);
+        } catch (SQLException ignored) {
+            // 部分方言（如 Oracle）不支持显式释放 Savepoint，静默忽略
         }
     }
 

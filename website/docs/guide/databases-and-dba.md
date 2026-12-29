@@ -311,11 +311,12 @@ ateng:
       execution-retention: 30d
       log-retention: 7d
       offline-node-retention: 24h
+      definition-revision-max-count: 100
       batch-size: 500
       batch-pause: 100ms
 ```
 
 **清理顺序与安全保护原理（`JdbcRetentionStore`）**：
-1. 依次清理三类历史数据：**过期终态 `JobExecution`（`execution-retention`） → 非活跃执行日志（`log-retention`） → 过期 `OFFLINE` 节点（`offline-node-retention`）**；
-2. 采用**先查主键（`FETCH FIRST ? ROWS ONLY`）再同事务按主键小批删除**策略（并规避 Oracle 1000-IN 上限与大范围长锁）；
-3. 删除日志与执行行时**二次附加 `NOT EXISTS (SELECT 1 FROM ateng_job_execution_active ...)` 谓词**，严格跳过仍处活跃态的长耗时任务日志与记录；每批最多删除 `500` 条并主动休眠 `100ms`，防止 WAL / Binlog 写放大与主从延迟尖峰。
+1. 依次清理四类历史数据：**过期终态 `JobExecution`（`execution-retention`） → 非活跃执行日志（`log-retention`） → 过期 `OFFLINE` 节点（`offline-node-retention`） → 超额 `DefinitionRevision` 审计修订（按单个定义保留最新 `definition-revision-max-count` 条，默认 `100` 条，最旧版本优先裁剪）**；
+2. 采用**先查主键（`FETCH FIRST ? ROWS ONLY`）再同事务按主键小批删除**策略（并规避 Oracle 1000-IN 上限、MySQL/MariaDB 同表子查询 1093 限制与大范围长锁）；
+3. 删除日志与执行行时**二次附加 `NOT EXISTS (SELECT 1 FROM ateng_job_execution_active ...)` 谓词**，裁剪修订行时二次附加 `revision_no < cutoff` 谓词，严格跳过活跃态任务与最新保留窗口内版本；每批最多删除 `500` 条并主动休眠 `100ms`，防止 WAL / Binlog 写放大与主从延迟尖峰。

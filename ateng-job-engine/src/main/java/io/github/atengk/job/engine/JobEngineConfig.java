@@ -43,8 +43,9 @@ import java.util.UUID;
  * @param logBatchSize           结构化日志攒批大小阈值，默认 {@code 100}，必须 > 0
  * @param logFlushInterval        结构化日志定时刷写周期，默认 {@code 250ms}，必须为正数
  * @param logMaxLinesPerExecution 单次执行日志软上限，默认 {@code 50,000}，必须 > 0
- * @param mirrorLogToSlf4j        是否将 {@code ctx.log()} 同步镜像输出到宿主 SLF4J（默认 {@code true}）
- * @param claimLongPollWait       跨库长轮询认领单次挂起等待上限，默认 {@link Duration#ZERO}（立即返回），不能为负
+ * @param mirrorLogToSlf4j               是否将 {@code ctx.log()} 同步镜像输出到宿主 SLF4J（默认 {@code true}）
+ * @param claimLongPollWait              跨库长轮询认领单次挂起等待上限，默认 {@link Duration#ZERO}（立即返回），不能为负
+ * @param definitionRevisionRetentionCount 单个定义保留的最新 {@code DefinitionRevision} 修订条数上限，默认 {@code 100}，必须 > 0
  * @author Ateng
  * @since 2026-12-27
  */
@@ -80,11 +81,63 @@ public record JobEngineConfig(
         Duration logFlushInterval,
         int logMaxLinesPerExecution,
         boolean mirrorLogToSlf4j,
-        Duration claimLongPollWait
+        Duration claimLongPollWait,
+        int definitionRevisionRetentionCount
 ) {
 
     /**
-     * 兼容 M1 31 参构造器（缺省 {@code claimLongPollWait = Duration.ZERO}）。
+     * 单个 {@code JobDefinition} 默认保留的最新审计修订版本数上限。
+     */
+    public static final int DEFAULT_DEFINITION_REVISION_RETENTION_COUNT = 100;
+
+    /**
+     * 兼容 M2-04 32 参构造器（缺省 {@code definitionRevisionRetentionCount = 100}）。
+     */
+    public JobEngineConfig(String nodeId,
+                           String workerGroup,
+                           boolean schedulerEnabled,
+                           boolean workerEnabled,
+                           boolean consoleEnabled,
+                           Duration schedulerScanInterval,
+                           int schedulerBatchSize,
+                           int maxConcurrency,
+                           int claimBatchSize,
+                           Duration leaseDuration,
+                           Duration heartbeatInterval,
+                           Duration leaseSweepInterval,
+                           int leaseSweepBatchSize,
+                           Duration timeoutGracePeriod,
+                           Duration workerOfflineThreshold,
+                           Duration pollMinBackoff,
+                           Duration pollMaxBackoff,
+                           Duration shutdownTimeout,
+                           boolean virtualThreads,
+                           Set<Class<? extends Throwable>> fatalExceptions,
+                           boolean retentionEnabled,
+                           Duration retentionInterval,
+                           Duration executionRetention,
+                           Duration logRetention,
+                           Duration offlineNodeRetention,
+                           int retentionBatchSize,
+                           Duration retentionBatchPause,
+                           int logBatchSize,
+                           Duration logFlushInterval,
+                           int logMaxLinesPerExecution,
+                           boolean mirrorLogToSlf4j,
+                           Duration claimLongPollWait) {
+        this(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
+                schedulerScanInterval, schedulerBatchSize, maxConcurrency, claimBatchSize,
+                leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                DEFAULT_DEFINITION_REVISION_RETENTION_COUNT);
+    }
+
+    /**
+     * 兼容 M1 31 参构造器（缺省 {@code claimLongPollWait = Duration.ZERO}、{@code definitionRevisionRetentionCount = 100}）。
      */
     public JobEngineConfig(String nodeId,
                            String workerGroup,
@@ -124,7 +177,8 @@ public record JobEngineConfig(
                 shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
                 retentionInterval, executionRetention, logRetention, offlineNodeRetention,
                 retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
-                logMaxLinesPerExecution, mirrorLogToSlf4j, Duration.ZERO);
+                logMaxLinesPerExecution, mirrorLogToSlf4j, Duration.ZERO,
+                DEFAULT_DEFINITION_REVISION_RETENTION_COUNT);
     }
 
     public JobEngineConfig {
@@ -186,6 +240,9 @@ public record JobEngineConfig(
         if (claimLongPollWait.isNegative()) {
             throw new IllegalArgumentException("claimLongPollWait 不能为负数");
         }
+        if (definitionRevisionRetentionCount <= 0) {
+            throw new IllegalArgumentException("definitionRevisionRetentionCount 必须大于 0");
+        }
     }
 
     private static void requirePositive(Duration value, String name) {
@@ -232,6 +289,7 @@ public record JobEngineConfig(
         private int logMaxLinesPerExecution = JobLogStore.DEFAULT_MAX_LINES_PER_EXECUTION;
         private boolean mirrorLogToSlf4j = true;
         private Duration claimLongPollWait = Duration.ZERO;
+        private int definitionRevisionRetentionCount = DEFAULT_DEFINITION_REVISION_RETENTION_COUNT;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -401,6 +459,11 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder definitionRevisionRetentionCount(int definitionRevisionRetentionCount) {
+            this.definitionRevisionRetentionCount = definitionRevisionRetentionCount;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -410,7 +473,8 @@ public record JobEngineConfig(
                     shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
                     retentionInterval, executionRetention, logRetention, offlineNodeRetention,
                     retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
-                    logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait);
+                    logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                    definitionRevisionRetentionCount);
         }
     }
 }

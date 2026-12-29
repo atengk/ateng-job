@@ -22,6 +22,7 @@ import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.LoggingAlertExecutionEventSink;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -38,6 +39,7 @@ import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
+import io.github.atengk.job.storage.jdbc.repository.JdbcDefinitionRevisionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcExclusionCalendarStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
@@ -199,6 +201,13 @@ public class AtengJobAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public DefinitionRevisionStore atengJobDefinitionRevisionStore(ConnectionProvider connectionProvider,
+                                                                   SqlDialect sqlDialect) {
+        return new JdbcDefinitionRevisionStore(connectionProvider, sqlDialect);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public ExecutionTransport atengJobExecutionTransport(ConnectionProvider connectionProvider,
                                                          SqlDialect sqlDialect,
                                                          JobLogStore logStore,
@@ -334,6 +343,7 @@ public class AtengJobAutoConfiguration {
                 .executionRetention(ret.getExecutionRetention())
                 .logRetention(ret.getLogRetention())
                 .offlineNodeRetention(ret.getOfflineNodeRetention())
+                .definitionRevisionRetentionCount(ret.getDefinitionRevisionMaxCount())
                 .retentionBatchSize(ret.getBatchSize())
                 .retentionBatchPause(ret.getBatchPause())
                 .logBatchSize(logProps.getBatchSize())
@@ -356,6 +366,7 @@ public class AtengJobAutoConfiguration {
                                     WorkerNodeStore workerNodeStore,
                                     RetentionStore retentionStore,
                                     ExclusionCalendarStore calendarStore,
+                                    DefinitionRevisionStore definitionRevisionStore,
                                     ExecutionTransport executionTransport,
                                     ScheduleWakeupNotifier wakeupNotifier,
                                     JobLogStore logStore,
@@ -374,6 +385,7 @@ public class AtengJobAutoConfiguration {
                 .workerNodeStore(workerNodeStore)
                 .retentionStore(retentionStore)
                 .calendarStore(calendarStore)
+                .definitionRevisionStore(definitionRevisionStore)
                 .executionTransport(executionTransport)
                 .wakeupNotifier(wakeupNotifier)
                 .transactionHookRegistry(connectionProvider)

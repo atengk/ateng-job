@@ -32,6 +32,7 @@ import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.RetentionCleanupResult;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.schedule.RetryBackoffCalculator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
@@ -44,6 +45,7 @@ import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -105,6 +107,7 @@ public final class JobEngine implements AutoCloseable {
     private final WorkerNodeStore workerNodeStore;
     private final RetentionStore retentionStore;
     private final ExclusionCalendarStore calendarStore;
+    private final DefinitionRevisionStore definitionRevisionStore;
     private final ExecutionTransport executionTransport;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
@@ -113,6 +116,7 @@ public final class JobEngine implements AutoCloseable {
     private final JobObservationListener observationListener;
     private final TraceContextProvider traceContextProvider;
     private final TriggerScheduleCalculator scheduleCalculator;
+    private final JobDefinitionLifecycleCoordinator definitionCoordinator;
     private final boolean pureRemoteWorkerMode;
     private final JobClient jobClient;
     private final String hostName;
@@ -164,6 +168,9 @@ public final class JobEngine implements AutoCloseable {
         this.workerNodeStore = builder.workerNodeStore != null ? builder.workerNodeStore : WorkerNodeStore.noop();
         this.retentionStore = builder.retentionStore != null ? builder.retentionStore : RetentionStore.noop();
         this.calendarStore = builder.calendarStore != null ? builder.calendarStore : ExclusionCalendarStore.noop();
+        this.definitionRevisionStore = builder.definitionRevisionStore != null
+                ? builder.definitionRevisionStore
+                : DefinitionRevisionStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
@@ -178,6 +185,11 @@ public final class JobEngine implements AutoCloseable {
                 ? builder.traceContextProvider
                 : TraceContextProvider.noop();
         this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
+        this.definitionCoordinator = this.pureRemoteWorkerMode
+                ? null
+                : new JobDefinitionLifecycleCoordinator(
+                        clock, idGenerator, definitionStore, calendarStore,
+                        definitionRevisionStore, jsonCodec, scheduleCalculator);
         this.concurrencySlots = new Semaphore(config.maxConcurrency());
         String[] localHost = resolveLocalHost();
         this.hostName = localHost[0];
@@ -198,6 +210,7 @@ public final class JobEngine implements AutoCloseable {
                     transactionHookRegistry,
                     workerNodeStore,
                     calendarStore,
+                    definitionRevisionStore,
                     jsonCodec,
                     traceContextProvider,
                     observationListener,
@@ -431,12 +444,18 @@ public final class JobEngine implements AutoCloseable {
                         nowMs - config.offlineNodeRetention().toMillis(), batchSize),
                 batchSize,
                 pauseMs);
+        int[] revisionStats = cleanupInBatches(
+                () -> retentionStore.deleteExcessDefinitionRevisions(
+                        config.definitionRevisionRetentionCount(), batchSize),
+                batchSize,
+                pauseMs);
 
         return new RetentionCleanupResult(
                 execStats[0],
                 logStats[0],
                 nodeStats[0],
-                execStats[1] + logStats[1] + nodeStats[1]
+                revisionStats[0],
+                execStats[1] + logStats[1] + nodeStats[1] + revisionStats[1]
         );
     }
 
@@ -733,6 +752,15 @@ public final class JobEngine implements AutoCloseable {
         return calendarStore;
     }
 
+    /**
+     * 获取引擎绑定的 {@link DefinitionRevisionStore} 定义变更审计存储 SPI。
+     *
+     * @return 定义修订存储实现
+     */
+    public DefinitionRevisionStore definitionRevisionStore() {
+        return definitionRevisionStore;
+    }
+
     private ExclusionCalendarEvaluator resolveCalendarEvaluator(JobDefinition definition) {
         String calendarKey = definition.calendarKey();
         if (calendarKey == null || calendarKey.isBlank() || calendarStore.isNoop()) {
@@ -959,7 +987,7 @@ public final class JobEngine implements AutoCloseable {
                     nowMs,
                     registration.executionMode()
             );
-            definitionStore.insertIfAbsent(definition);
+            definitionCoordinator.registerCodeDefinitionIfAbsent(definition, "system:code");
         }
     }
 
@@ -1988,6 +2016,7 @@ public final class JobEngine implements AutoCloseable {
         private WorkerNodeStore workerNodeStore = WorkerNodeStore.noop();
         private RetentionStore retentionStore = RetentionStore.noop();
         private ExclusionCalendarStore calendarStore = ExclusionCalendarStore.noop();
+        private DefinitionRevisionStore definitionRevisionStore = DefinitionRevisionStore.noop();
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier = new InMemoryScheduleWakeupNotifier();
         private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
@@ -2036,6 +2065,11 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder calendarStore(ExclusionCalendarStore calendarStore) {
             this.calendarStore = calendarStore;
+            return this;
+        }
+
+        public Builder definitionRevisionStore(DefinitionRevisionStore definitionRevisionStore) {
+            this.definitionRevisionStore = definitionRevisionStore;
             return this;
         }
 

@@ -11,6 +11,8 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExclusionCalendar;
@@ -27,6 +29,8 @@ import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -45,6 +49,7 @@ import io.github.atengk.job.core.spi.LogTailListener;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -79,6 +84,7 @@ final class DefaultJobClient implements JobClient {
     private final TransactionHookRegistry transactionHookRegistry;
     private final WorkerNodeStore workerNodeStore;
     private final ExclusionCalendarStore calendarStore;
+    private final DefinitionRevisionStore revisionStore;
     private final TraceContextProvider traceContextProvider;
     private final JobObservationListener observationListener;
     private final ExecutionEventSink eventSink;
@@ -95,7 +101,8 @@ final class DefaultJobClient implements JobClient {
                      WorkerNodeStore workerNodeStore,
                      JobJsonCodec jsonCodec) {
         this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
-                transactionHookRegistry, workerNodeStore, ExclusionCalendarStore.noop(), jsonCodec,
+                transactionHookRegistry, workerNodeStore, ExclusionCalendarStore.noop(),
+                DefinitionRevisionStore.noop(), jsonCodec,
                 TraceContextProvider.noop(), JobObservationListener.noop(), ExecutionEventSink.noop());
     }
 
@@ -111,7 +118,8 @@ final class DefaultJobClient implements JobClient {
                      TraceContextProvider traceContextProvider,
                      JobObservationListener observationListener) {
         this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
-                transactionHookRegistry, workerNodeStore, ExclusionCalendarStore.noop(), jsonCodec,
+                transactionHookRegistry, workerNodeStore, ExclusionCalendarStore.noop(),
+                DefinitionRevisionStore.noop(), jsonCodec,
                 traceContextProvider, observationListener, ExecutionEventSink.noop());
     }
 
@@ -128,6 +136,26 @@ final class DefaultJobClient implements JobClient {
                      TraceContextProvider traceContextProvider,
                      JobObservationListener observationListener,
                      ExecutionEventSink eventSink) {
+        this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
+                transactionHookRegistry, workerNodeStore, calendarStore,
+                DefinitionRevisionStore.noop(), jsonCodec,
+                traceContextProvider, observationListener, eventSink);
+    }
+
+    DefaultJobClient(Clock clock,
+                     UuidV7Generator idGenerator,
+                     JobDefinitionStore definitionStore,
+                     JobExecutionStore executionStore,
+                     JobLogStore logStore,
+                     ScheduleWakeupNotifier wakeupNotifier,
+                     TransactionHookRegistry transactionHookRegistry,
+                     WorkerNodeStore workerNodeStore,
+                     ExclusionCalendarStore calendarStore,
+                     DefinitionRevisionStore revisionStore,
+                     JobJsonCodec jsonCodec,
+                     TraceContextProvider traceContextProvider,
+                     JobObservationListener observationListener,
+                     ExecutionEventSink eventSink) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
@@ -138,6 +166,7 @@ final class DefaultJobClient implements JobClient {
                 transactionHookRegistry, "transactionHookRegistry 不能为空");
         this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
         this.calendarStore = calendarStore != null ? calendarStore : ExclusionCalendarStore.noop();
+        this.revisionStore = revisionStore != null ? revisionStore : DefinitionRevisionStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.traceContextProvider = traceContextProvider != null ? traceContextProvider : TraceContextProvider.noop();
         this.observationListener = observationListener != null ? observationListener : JobObservationListener.noop();
@@ -148,6 +177,7 @@ final class DefaultJobClient implements JobClient {
                 this.idGenerator,
                 this.definitionStore,
                 this.calendarStore,
+                this.revisionStore,
                 this.jsonCodec,
                 scheduleCalculator
         );
@@ -378,8 +408,52 @@ final class DefaultJobClient implements JobClient {
     }
 
     @Override
+    public JobDefinition enableDefinition(String tenantId, String definitionKey, String updatedBy, String reason) {
+        return definitionCoordinator.setDefinitionEnabled(tenantId, definitionKey, true, updatedBy, reason);
+    }
+
+    @Override
     public JobDefinition disableDefinition(String tenantId, String definitionKey, String updatedBy) {
         return definitionCoordinator.setDefinitionEnabled(tenantId, definitionKey, false, updatedBy);
+    }
+
+    @Override
+    public JobDefinition disableDefinition(String tenantId, String definitionKey, String updatedBy, String reason) {
+        return definitionCoordinator.setDefinitionEnabled(tenantId, definitionKey, false, updatedBy, reason);
+    }
+
+    @Override
+    public PageResult<DefinitionRevision> queryDefinitionRevisions(String tenantId,
+                                                                   String definitionKey,
+                                                                   DefinitionRevisionAction action,
+                                                                   int page,
+                                                                   int size) {
+        return definitionCoordinator.queryRevisions(tenantId, definitionKey, action, page, size);
+    }
+
+    @Override
+    public Optional<DefinitionRevision> findDefinitionRevision(String tenantId,
+                                                               String definitionKey,
+                                                               long revisionNo) {
+        if (revisionNo < 1L) {
+            return Optional.empty();
+        }
+        String effectiveTenant = JobInputValidator.defaultOrWithinLength(
+                tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+        String effectiveKey = JobInputValidator.requireNonBlankWithinLength(
+                definitionKey, "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
+        return definitionStore.findByKey(effectiveTenant, effectiveKey)
+                .flatMap(def -> revisionStore.findByRevisionNo(def.id(), revisionNo));
+    }
+
+    @Override
+    public List<DefinitionRevision> listDefinitionRevisions(String tenantId, String definitionKey) {
+        return definitionCoordinator.listRevisions(tenantId, definitionKey);
+    }
+
+    @Override
+    public RollbackDefinitionResult rollbackDefinition(RollbackJobDefinitionRequest request) {
+        return definitionCoordinator.rollbackDefinition(request);
     }
 
     @Override

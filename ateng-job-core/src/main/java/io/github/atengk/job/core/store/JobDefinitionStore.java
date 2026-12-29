@@ -2,6 +2,8 @@ package io.github.atengk.job.core.store;
 
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionDraft;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.PageResult;
@@ -220,6 +222,84 @@ public interface JobDefinitionStore {
      */
     default List<JobDefinition> findEnabledByCalendarKey(String calendarTenantId, String calendarKey) {
         return List.of();
+    }
+
+    /**
+     * 指示当前存储实现是否支持在写 {@code JobDefinition} 的同一数据库事务内原子追加 {@code DefinitionRevision}。
+     *
+     * @return 支持同事务原子追加返回 {@code true}；内存测试替身默认返回 {@code false}
+     */
+    default boolean supportsAtomicRevision() {
+        return false;
+    }
+
+    /**
+     * 仅在 {@code (tenantId, definitionKey)} 尚不存在时插入新定义，并在同一数据库事务内追加初始 {@code CREATE} 修订。
+     *
+     * @param definition 待首次建档的定义快照
+     * @param revision   待同事务落库的修订草稿（可为空，为空时行为等同 {@link #insertIfAbsent(JobDefinition)}）
+     * @return 实际新插入返回 {@code true}；已存在跳过（DB-Wins）返回 {@code false} 且不写修订
+     */
+    default boolean insertIfAbsentWithRevision(JobDefinition definition, DefinitionRevisionDraft revision) {
+        return insertIfAbsent(definition);
+    }
+
+    /**
+     * 使用乐观锁版本更新受管 {@code JobDefinition} 并在同一数据库事务内追加顺序单调 {@code DefinitionRevision}。
+     *
+     * @param updated         更新后的定义快照
+     * @param expectedVersion 预期乐观锁版本
+     * @param revision        待同事务落库的修订草稿（可为空）
+     * @return 更新成功返回 {@code true}；记录不存在或版本冲突返回 {@code false} 且不写修订
+     */
+    default boolean updateWithRevision(JobDefinition updated,
+                                       long expectedVersion,
+                                       DefinitionRevisionDraft revision) {
+        return update(updated, expectedVersion);
+    }
+
+    /**
+     * 使用乐观锁版本更新受管 {@code JobDefinition}、同事务追加 {@code DefinitionRevision} 并返回真实落库修订记录。
+     *
+     * <p>若 {@code updated} 不存在或乐观锁版本冲突则返回 {@link Optional#empty()}；若支持原子写入则直接返回
+     * 数据库同事务分配好 {@code revision_no} 的完整 {@link DefinitionRevision}。</p>
+     *
+     * @param updated         更新后的定义快照
+     * @param expectedVersion 预期乐观锁版本
+     * @param revision        待同事务落库的修订草稿（非空）
+     * @return 成功时返回带真实 {@code revision_no} 的修订记录；版本冲突或不存在返回空
+     */
+    default Optional<DefinitionRevision> updateAndAppendRevision(JobDefinition updated,
+                                                                 long expectedVersion,
+                                                                 DefinitionRevisionDraft revision) {
+        if (!updateWithRevision(updated, expectedVersion, revision)) {
+            return Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * 基于乐观锁版本原子切换 {@code JobDefinition} 启停状态并在同一数据库事务内追加 {@code ENABLE}/{@code DISABLE} 修订。
+     *
+     * @param tenantId        租户隔离域标识
+     * @param definitionKey   定义键
+     * @param expectedVersion 预期乐观锁版本（防止快照滞后于并发更新）
+     * @param enabled         目标启停状态
+     * @param nextFireAt      启用后重算的下次触发时刻（停用时传 {@code null}）
+     * @param updatedBy       操作人标识
+     * @param updatedAt       更新 UTC 毫秒时间戳
+     * @param revision        待同事务落库的修订草稿（可为空）
+     * @return 更新成功返回 {@code true}；不存在或版本冲突返回 {@code false} 且不写修订
+     */
+    default boolean setEnabledWithRevision(String tenantId,
+                                           String definitionKey,
+                                           long expectedVersion,
+                                           boolean enabled,
+                                           Long nextFireAt,
+                                           String updatedBy,
+                                           long updatedAt,
+                                           DefinitionRevisionDraft revision) {
+        return setEnabled(tenantId, definitionKey, enabled, nextFireAt, updatedBy, updatedAt);
     }
 
     /**

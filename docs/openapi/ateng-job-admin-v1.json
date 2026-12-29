@@ -410,6 +410,9 @@
           "paramsSchema" : {
             "type" : "string"
           },
+          "reason" : {
+            "type" : "string"
+          },
           "retryBackoffMs" : {
             "type" : "integer"
           },
@@ -483,6 +486,218 @@
             "type" : "boolean"
           },
           "zoneId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "DefinitionRevisionDetailResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "action" : {
+            "enum" : [
+              "CREATE",
+              "UPDATE",
+              "ENABLE",
+              "DISABLE",
+              "ROLLBACK"
+            ],
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "integer"
+          },
+          "definitionId" : {
+            "type" : "string"
+          },
+          "definitionKey" : {
+            "type" : "string"
+          },
+          "diff" : {
+            "items" : {
+              "properties" : {
+                "after" : {
+                  "type" : "string"
+                },
+                "before" : {
+                  "type" : "string"
+                },
+                "field" : {
+                  "type" : "string"
+                }
+              },
+              "type" : "object"
+            },
+            "type" : "array"
+          },
+          "id" : {
+            "type" : "string"
+          },
+          "operator" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "revisionNo" : {
+            "type" : "integer"
+          },
+          "rollbackFromRevision" : {
+            "type" : "integer"
+          },
+          "snapshot" : {
+            "properties" : {
+              "alertCooldownMs" : {
+                "type" : "integer"
+              },
+              "alertFailureThreshold" : {
+                "type" : "integer"
+              },
+              "calendarKey" : {
+                "type" : "string"
+              },
+              "defaultParams" : {
+                "type" : "string"
+              },
+              "description" : {
+                "type" : "string"
+              },
+              "displayName" : {
+                "type" : "string"
+              },
+              "enabled" : {
+                "type" : "boolean"
+              },
+              "executionMode" : {
+                "enum" : [
+                  "CLUSTER",
+                  "BROADCAST"
+                ],
+                "type" : "string"
+              },
+              "failoverMaxRetries" : {
+                "type" : "integer"
+              },
+              "handlerName" : {
+                "type" : "string"
+              },
+              "maxConcurrency" : {
+                "type" : "integer"
+              },
+              "maxQueueSize" : {
+                "type" : "integer"
+              },
+              "maxRetries" : {
+                "type" : "integer"
+              },
+              "misfirePolicy" : {
+                "enum" : [
+                  "IGNORE",
+                  "FIRE_ONCE"
+                ],
+                "type" : "string"
+              },
+              "misfireThresholdMs" : {
+                "type" : "integer"
+              },
+              "overlappingPolicy" : {
+                "enum" : [
+                  "SKIP",
+                  "QUEUE",
+                  "CONCURRENT",
+                  "CANCEL_PREVIOUS"
+                ],
+                "type" : "string"
+              },
+              "paramsSchema" : {
+                "type" : "string"
+              },
+              "retryBackoffMs" : {
+                "type" : "integer"
+              },
+              "timeoutMs" : {
+                "type" : "integer"
+              },
+              "triggerConfig" : {
+                "type" : "string"
+              },
+              "triggerType" : {
+                "enum" : [
+                  "CRON",
+                  "FIXED_RATE",
+                  "FIXED_DELAY",
+                  "MANUAL",
+                  "ONE_SHOT"
+                ],
+                "type" : "string"
+              },
+              "workerGroup" : {
+                "type" : "string"
+              }
+            },
+            "type" : "object"
+          },
+          "tenantId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "DefinitionRevisionSummaryResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "action" : {
+            "enum" : [
+              "CREATE",
+              "UPDATE",
+              "ENABLE",
+              "DISABLE",
+              "ROLLBACK"
+            ],
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "integer"
+          },
+          "definitionId" : {
+            "type" : "string"
+          },
+          "definitionKey" : {
+            "type" : "string"
+          },
+          "diff" : {
+            "items" : {
+              "properties" : {
+                "after" : {
+                  "type" : "string"
+                },
+                "before" : {
+                  "type" : "string"
+                },
+                "field" : {
+                  "type" : "string"
+                }
+              },
+              "type" : "object"
+            },
+            "type" : "array"
+          },
+          "id" : {
+            "type" : "string"
+          },
+          "operator" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "revisionNo" : {
+            "type" : "integer"
+          },
+          "rollbackFromRevision" : {
+            "type" : "integer"
+          },
+          "tenantId" : {
             "type" : "string"
           }
         },
@@ -1644,6 +1859,323 @@
         },
         "type" : "object"
       },
+      "RollbackDefinitionRequest" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "RollbackDefinitionResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "definition" : {
+            "properties" : {
+              "alertCooldownMs" : {
+                "type" : "integer"
+              },
+              "alertFailureThreshold" : {
+                "type" : "integer"
+              },
+              "calendarKey" : {
+                "type" : "string"
+              },
+              "consecutiveFailures" : {
+                "type" : "integer"
+              },
+              "createdAt" : {
+                "type" : "integer"
+              },
+              "defaultParams" : {
+                "type" : "string"
+              },
+              "definitionKey" : {
+                "type" : "string"
+              },
+              "description" : {
+                "type" : "string"
+              },
+              "displayName" : {
+                "type" : "string"
+              },
+              "enabled" : {
+                "type" : "boolean"
+              },
+              "executionMode" : {
+                "enum" : [
+                  "CLUSTER",
+                  "BROADCAST"
+                ],
+                "type" : "string"
+              },
+              "failoverMaxRetries" : {
+                "type" : "integer"
+              },
+              "handlerName" : {
+                "type" : "string"
+              },
+              "handlerRegistered" : {
+                "type" : "boolean"
+              },
+              "id" : {
+                "type" : "string"
+              },
+              "lastAlertAt" : {
+                "type" : "integer"
+              },
+              "lastFireAt" : {
+                "type" : "integer"
+              },
+              "maxConcurrency" : {
+                "type" : "integer"
+              },
+              "maxQueueSize" : {
+                "type" : "integer"
+              },
+              "maxRetries" : {
+                "type" : "integer"
+              },
+              "misfirePolicy" : {
+                "enum" : [
+                  "IGNORE",
+                  "FIRE_ONCE"
+                ],
+                "type" : "string"
+              },
+              "misfireThresholdMs" : {
+                "type" : "integer"
+              },
+              "nextFireAt" : {
+                "type" : "integer"
+              },
+              "onlineWorkerCount" : {
+                "type" : "integer"
+              },
+              "overlappingPolicy" : {
+                "enum" : [
+                  "SKIP",
+                  "QUEUE",
+                  "CONCURRENT",
+                  "CANCEL_PREVIOUS"
+                ],
+                "type" : "string"
+              },
+              "paramsSchema" : {
+                "type" : "string"
+              },
+              "retryBackoffMs" : {
+                "type" : "integer"
+              },
+              "runningCount" : {
+                "type" : "integer"
+              },
+              "source" : {
+                "enum" : [
+                  "CODE",
+                  "CONSOLE",
+                  "API"
+                ],
+                "type" : "string"
+              },
+              "suppressedAlertCount" : {
+                "type" : "integer"
+              },
+              "tenantId" : {
+                "type" : "string"
+              },
+              "timeoutMs" : {
+                "type" : "integer"
+              },
+              "triggerConfig" : {
+                "type" : "string"
+              },
+              "triggerType" : {
+                "enum" : [
+                  "CRON",
+                  "FIXED_RATE",
+                  "FIXED_DELAY",
+                  "MANUAL",
+                  "ONE_SHOT"
+                ],
+                "type" : "string"
+              },
+              "updatedAt" : {
+                "type" : "integer"
+              },
+              "updatedBy" : {
+                "type" : "string"
+              },
+              "version" : {
+                "type" : "integer"
+              },
+              "workerGroup" : {
+                "type" : "string"
+              }
+            },
+            "type" : "object"
+          },
+          "revision" : {
+            "properties" : {
+              "action" : {
+                "enum" : [
+                  "CREATE",
+                  "UPDATE",
+                  "ENABLE",
+                  "DISABLE",
+                  "ROLLBACK"
+                ],
+                "type" : "string"
+              },
+              "createdAt" : {
+                "type" : "integer"
+              },
+              "definitionId" : {
+                "type" : "string"
+              },
+              "definitionKey" : {
+                "type" : "string"
+              },
+              "diff" : {
+                "items" : {
+                  "properties" : {
+                    "after" : {
+                      "type" : "string"
+                    },
+                    "before" : {
+                      "type" : "string"
+                    },
+                    "field" : {
+                      "type" : "string"
+                    }
+                  },
+                  "type" : "object"
+                },
+                "type" : "array"
+              },
+              "id" : {
+                "type" : "string"
+              },
+              "operator" : {
+                "type" : "string"
+              },
+              "reason" : {
+                "type" : "string"
+              },
+              "revisionNo" : {
+                "type" : "integer"
+              },
+              "rollbackFromRevision" : {
+                "type" : "integer"
+              },
+              "snapshot" : {
+                "properties" : {
+                  "alertCooldownMs" : {
+                    "type" : "integer"
+                  },
+                  "alertFailureThreshold" : {
+                    "type" : "integer"
+                  },
+                  "calendarKey" : {
+                    "type" : "string"
+                  },
+                  "defaultParams" : {
+                    "type" : "string"
+                  },
+                  "description" : {
+                    "type" : "string"
+                  },
+                  "displayName" : {
+                    "type" : "string"
+                  },
+                  "enabled" : {
+                    "type" : "boolean"
+                  },
+                  "executionMode" : {
+                    "enum" : [
+                      "CLUSTER",
+                      "BROADCAST"
+                    ],
+                    "type" : "string"
+                  },
+                  "failoverMaxRetries" : {
+                    "type" : "integer"
+                  },
+                  "handlerName" : {
+                    "type" : "string"
+                  },
+                  "maxConcurrency" : {
+                    "type" : "integer"
+                  },
+                  "maxQueueSize" : {
+                    "type" : "integer"
+                  },
+                  "maxRetries" : {
+                    "type" : "integer"
+                  },
+                  "misfirePolicy" : {
+                    "enum" : [
+                      "IGNORE",
+                      "FIRE_ONCE"
+                    ],
+                    "type" : "string"
+                  },
+                  "misfireThresholdMs" : {
+                    "type" : "integer"
+                  },
+                  "overlappingPolicy" : {
+                    "enum" : [
+                      "SKIP",
+                      "QUEUE",
+                      "CONCURRENT",
+                      "CANCEL_PREVIOUS"
+                    ],
+                    "type" : "string"
+                  },
+                  "paramsSchema" : {
+                    "type" : "string"
+                  },
+                  "retryBackoffMs" : {
+                    "type" : "integer"
+                  },
+                  "timeoutMs" : {
+                    "type" : "integer"
+                  },
+                  "triggerConfig" : {
+                    "type" : "string"
+                  },
+                  "triggerType" : {
+                    "enum" : [
+                      "CRON",
+                      "FIXED_RATE",
+                      "FIXED_DELAY",
+                      "MANUAL",
+                      "ONE_SHOT"
+                    ],
+                    "type" : "string"
+                  },
+                  "workerGroup" : {
+                    "type" : "string"
+                  }
+                },
+                "type" : "object"
+              },
+              "tenantId" : {
+                "type" : "string"
+              }
+            },
+            "type" : "object"
+          },
+          "rollbackFromRevision" : {
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "TriggerDefinitionRequest" : {
         "$schema" : "https://json-schema.org/draft/2020-12/schema",
         "properties" : {
@@ -1802,6 +2334,9 @@
             "type" : "string"
           },
           "paramsSchema" : {
+            "type" : "string"
+          },
+          "reason" : {
             "type" : "string"
           },
           "retryBackoffMs" : {
@@ -3367,6 +3902,324 @@
           }
         },
         "summary" : "启用 JobDefinition 并重算下次触发时刻",
+        "x-required-permission" : "ateng-job:definition:write"
+      }
+    },
+    "/definitions/{key}/revisions" : {
+      "get" : {
+        "operationId" : "listDefinitionRevisions",
+        "parameters" : [
+          {
+            "in" : "path",
+            "name" : "key",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "action",
+            "required" : false,
+            "schema" : {
+              "enum" : [
+                "CREATE",
+                "UPDATE",
+                "ENABLE",
+                "DISABLE",
+                "ROLLBACK"
+              ],
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "page",
+            "required" : false,
+            "schema" : {
+              "type" : "integer"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "size",
+            "required" : false,
+            "schema" : {
+              "type" : "integer"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "properties" : {
+                    "items" : {
+                      "items" : {
+                        "$ref" : "#/components/schemas/DefinitionRevisionSummaryResponse"
+                      },
+                      "type" : "array"
+                    },
+                    "page" : {
+                      "type" : "integer"
+                    },
+                    "size" : {
+                      "type" : "integer"
+                    },
+                    "total" : {
+                      "type" : "integer"
+                    }
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "分页查询 JobDefinition 变更修订历史与字段级 Diff",
+        "x-required-permission" : "ateng-job:read"
+      }
+    },
+    "/definitions/{key}/revisions/{revisionNo}" : {
+      "get" : {
+        "operationId" : "getDefinitionRevision",
+        "parameters" : [
+          {
+            "in" : "path",
+            "name" : "key",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "path",
+            "name" : "revisionNo",
+            "required" : true,
+            "schema" : {
+              "type" : "integer"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DefinitionRevisionDetailResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "查询单条 DefinitionRevision 完整配置快照与字段 Diff",
+        "x-required-permission" : "ateng-job:read"
+      }
+    },
+    "/definitions/{key}/revisions/{revisionNo}/rollback" : {
+      "post" : {
+        "operationId" : "rollbackDefinition",
+        "parameters" : [
+          {
+            "in" : "path",
+            "name" : "key",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "path",
+            "name" : "revisionNo",
+            "required" : true,
+            "schema" : {
+              "type" : "integer"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RollbackDefinitionRequest"
+              }
+            }
+          },
+          "required" : false
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RollbackDefinitionResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "基于乐观锁一键追加式回滚 JobDefinition 至历史版本",
         "x-required-permission" : "ateng-job:definition:write"
       }
     },

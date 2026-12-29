@@ -5,15 +5,20 @@ import io.github.atengk.job.admin.dto.BatchToggleDefinitionsResponse;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
+import io.github.atengk.job.admin.dto.DefinitionRevisionDetailResponse;
+import io.github.atengk.job.admin.dto.DefinitionRevisionSummaryResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
+import io.github.atengk.job.admin.dto.RollbackDefinitionRequest;
+import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
 import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AdminRequestContext;
 import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.TriggerType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -131,6 +136,36 @@ public final class AdminDefinitionController implements AdminApiControllerMarker
     public DefinitionSchemaResponse getSchema(HttpServletRequest request, @PathVariable("key") String key) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
         return service.getDefinitionSchema(ctx, key);
+    }
+
+    @GetMapping("/definitions/{key}/revisions")
+    public PageResult<DefinitionRevisionSummaryResponse> listDefinitionRevisions(
+            HttpServletRequest request,
+            @PathVariable("key") String key,
+            @RequestParam(name = "action", required = false) DefinitionRevisionAction action,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
+        return service.listDefinitionRevisions(ctx, key, action, page, size);
+    }
+
+    @GetMapping("/definitions/{key}/revisions/{revisionNo}")
+    public DefinitionRevisionDetailResponse getDefinitionRevision(
+            HttpServletRequest request,
+            @PathVariable("key") String key,
+            @PathVariable("revisionNo") long revisionNo) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
+        return service.getDefinitionRevision(ctx, key, revisionNo);
+    }
+
+    @PostMapping("/definitions/{key}/revisions/{revisionNo}/rollback")
+    public RollbackDefinitionResponse rollbackDefinition(
+            HttpServletRequest request,
+            @PathVariable("key") String key,
+            @PathVariable("revisionNo") long revisionNo,
+            @RequestBody(required = false) RollbackDefinitionRequest body) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.DEFINITION_WRITE);
+        return service.rollbackDefinition(ctx, key, revisionNo, body);
     }
 
     @PostMapping("/cron/preview")

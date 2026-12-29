@@ -556,6 +556,10 @@ public class AtengJobProperties {
         private Duration executionRetention = Duration.ofDays(30);
         private Duration logRetention = Duration.ofDays(7);
         private Duration offlineNodeRetention = Duration.ofHours(24);
+        /**
+         * 单个 {@code JobDefinition} 保留的最新 {@code DefinitionRevision} 审计条数上限（默认 100）。
+         */
+        private int definitionRevisionMaxCount = 100;
         private int batchSize = 500;
         private Duration batchPause = Duration.ofMillis(100);
 
@@ -597,6 +601,14 @@ public class AtengJobProperties {
 
         public void setOfflineNodeRetention(Duration offlineNodeRetention) {
             this.offlineNodeRetention = offlineNodeRetention;
+        }
+
+        public int getDefinitionRevisionMaxCount() {
+            return definitionRevisionMaxCount;
+        }
+
+        public void setDefinitionRevisionMaxCount(int definitionRevisionMaxCount) {
+            this.definitionRevisionMaxCount = definitionRevisionMaxCount;
         }
 
         public int getBatchSize() {

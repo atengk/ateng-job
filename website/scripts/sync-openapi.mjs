@@ -92,6 +92,7 @@ function buildCurlExample(serverUrl, method, apiPath, operation) {
   const upper = method.toUpperCase();
   const samplePath = apiPath
     .replace('{key}', 'daily-report')
+    .replace('{revisionNo}', '1')
     .replace('{id}', '01940000-0000-7000-8000-000000000001');
   const lines = [];
   const isSse = apiPath.endsWith('/logs/stream');
