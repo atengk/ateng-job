@@ -42,6 +42,82 @@ ateng:
 - **纯业务执行节点（Worker-Only）**：`scheduler=false, worker=true, console=false`，仅负责消费任务，配合独立的 `ateng-job-server`（共享同一数据库）实现控制面与计算面解耦；
 - **独立调度观测壳（`ateng-job-server` 默认形态）**：`scheduler=true, worker=false, console=true`，统一托管控制台、周期扫描与过期租约巡检，M2 阶段可通过 `HttpPullTransport` 插件原位升维为跨库微服务调度中心。
 
+## 独立 `ateng-job-server` 如何接入业务执行端（Worker-Only）
+
+> **场景痛点**：团队通过 Fat Jar、Docker Compose 或 Helm 单独拉起 `ateng-job-server` 后，最常问的问题是「业务微服务要不要配 `server-url` 向服务端注册？怎样让服务端控制台看到并触发业务代码里的 `@AtengJob`？」
+
+::: tip M1 共享数据库协作边界（无需配置 `server-url`）
+在 **M1** 阶段，独立 `ateng-job-server` 与业务执行端之间**不走 HTTP/RPC 注册通道，也没有 `server-url` 配置项**——双方通过**连接同一个关系数据库**协同：`ateng-job-server` 承担周期触发、过期租约回收与控制台运维（`scheduler=true, worker=false, console=true`），业务应用作为纯执行 `WorkerNode`（`scheduler=false, worker=true, console=false`）主动 Pull 认领所属 `WorkerGroup` 的任务并回写日志。
+
+零数据库连接依赖、经单向长轮询直连 `ateng-job-server` 的远程 `HttpPullTransport` 与 `ateng-job-worker-spring-boot-starter` 将在 **M2** 里程碑以独立插件交付，届时业务 `@AtengJob` 代码零改造平滑升级。
+:::
+
+### 1. 业务服务引入 Starter（可选排除 `ateng-job-ui` 瘦身）
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-bom</artifactId>
+      <version>0.1.0</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+
+<dependencies>
+  <dependency>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-spring-boot-starter</artifactId>
+    <!-- 可选：纯 Worker 节点无需控制台静态资源时可剔除 ateng-job-ui -->
+    <exclusions>
+      <exclusion>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-ui</artifactId>
+      </exclusion>
+    </exclusions>
+  </dependency>
+</dependencies>
+```
+
+### 2. 配置业务端共享同一数据库并启用纯 Worker 角色
+
+```yaml
+spring:
+  datasource:
+    # 指向与 ateng-job-server 相同的关系数据库（如业务本身有多数据源，请声明名为 atengJobDataSource 的专用 Bean 指向调度库）
+    url: jdbc:postgresql://10.0.0.10:5432/ateng_job
+    username: YOUR_DB_USER
+    password: YOUR_DB_PASSWORD
+
+ateng:
+  job:
+    node-id: ${HOSTNAME:order-worker-1}
+    worker-group: orders            # 按微服务划分工作组，避免多服务混用 default
+    schema:
+      auto-migrate: false           # 由 DBA 预建表或由独立 ateng-job-server 统一维护表结构
+    scheduler:
+      enabled: false                # 关闭本地扫描，由独立 ateng-job-server 统一周期触发与租约巡检
+    worker:
+      enabled: true                 # 仅开启 Pull 执行器与租约心跳
+      max-concurrency: 8
+      shutdown-timeout: 20s
+    console:
+      enabled: false                # 关闭本地控制台，统一从独立 ateng-job-server 访问 UI
+```
+
+### 3. 编写 `@AtengJob` 并验证联动效果
+
+业务侧只需像嵌入式模式一样在任意 Spring Bean 方法上声明 `@AtengJob(name = "order-reconcile", cron = "0 0/5 * * * *")`（详见 [`@AtengJob` 注解与任务模型](../guide/job-annotations.md)）。业务服务启动后即可在独立 `ateng-job-server` 控制台核验以下闭环形态：
+
+1. **集群节点页**：出现 `nodeId = order-worker-1`、`workerGroup = orders`、角色为 `["WORKER"]` 的 `ONLINE` 节点，与独立服务端 `["SCHEDULER", "CONSOLE"]` 节点职责清晰分离；
+2. **任务定义页**：自动出现 `order-reconcile` 及其 DTO JSON Schema 动态表单，且「处理器未注册」告警徽标消失；
+3. **手动/定时触发与实时日志**：在独立控制台点击手动触发后，任务由 `order-worker-1` 自动 Pull 认领执行，业务 `ctx.log()` 经共享库实时回流至独立控制台 SSE 终端。
+
+> 如业务系统自身拥有独立的业务数据库、只想把 6 张调度表放在 `ateng-job-server` 所在库，在业务应用中额外声明一个 `@Bean(name = "atengJobDataSource")` 指向调度库即可（详见 [场景模板 3：多数据源宿主](../reference/configuration.md#场景-3-多数据源宿主与独立-schema-隔离)）。
+
 ## 生产上线前统一核验清单
 
 无论选择哪种形态，上线前均建议核验以下 5 项基础设施基线：

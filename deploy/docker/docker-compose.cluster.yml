@@ -18,7 +18,7 @@ services:
       retries: 10
 
   ateng-job-server-1:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
@@ -40,7 +40,7 @@ services:
     stop_grace_period: 35s
 
   ateng-job-server-2:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0-SNAPSHOT}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.1.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile

@@ -14,17 +14,17 @@
 | **多架构容器镜像** | `ghcr.io/atengk/ateng-job-server:<version>`<br>`registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:<version>` | [GHCR Packages](https://github.com/atengk/ateng-job/pkgs/container/ateng-job-server) / 阿里云 ACR（国内加速） | `linux/amd64` + `linux/arm64` 双架构 Docker、Compose 与 Kubernetes 部署 |
 | **Kubernetes Helm Chart** | `oci://ghcr.io/atengk/charts/ateng-job-server` | [GHCR Helm OCI](https://github.com/atengk/ateng-job/pkgs/container/charts%2Fateng-job-server) | Kubernetes 生产多副本编排、PDB、探针、Ingress SSE 与 Prometheus `ServiceMonitor` |
 
-### 正式版（`0.1.0`）与预发版（`0.1.0-rc.1`）通道对照
+### 正式稳定版（`0.1.0`）与预发版通道对照
 
-本文档站正文命令默认以 M1 正式稳定目标版 **`0.1.0`** 演示；在正式版打标前或需提前尝鲜预发版（当前已发布 **`v0.1.0-rc.1`**）时，按如下通道规则替换版本即可：
+本文档站正文命令默认以 M1 首个正式稳定版 **`0.1.0`** 演示；如需提前尝鲜后续迭代的预发版（`-rc.x` / `next` 通道），按如下规则替换版本号即可：
 
-| 分发渠道 | 正式稳定版（如 `v0.1.0`） | 预发版尝鲜（如 `v0.1.0-rc.1`） |
+| 分发渠道 | 正式稳定版（`v0.1.0`） | 预发版通道（如 `v0.1.0-rc.2`） |
 | :--- | :--- | :--- |
-| **Maven Central** | `<version>0.1.0</version>` | `<version>0.1.0-rc.1</version>` |
-| **npm (`@atengk/job-embed`)** | `pnpm add @atengk/job-embed`（`latest` 标签） | `pnpm add @atengk/job-embed@next`（或 `@0.1.0-rc.1`） |
-| **GitHub Releases** | [Latest Release](https://github.com/atengk/ateng-job/releases/latest) | [Pre-release `v0.1.0-rc.1`](https://github.com/atengk/ateng-job/releases/tag/v0.1.0-rc.1) |
-| **Docker 镜像（GHCR / ACR）** | 推送 `:0.1.0` 与 `:latest` | 仅推送 `:0.1.0-rc.1`（不覆写 `:latest`） |
-| **Helm OCI Chart** | `--version 0.1.0` | `--version 0.1.0-rc.1` |
+| **Maven Central** | `<version>0.1.0</version>` | `<version>0.1.0-rc.2</version>` |
+| **npm (`@atengk/job-embed`)** | `pnpm add @atengk/job-embed`（`latest` 标签） | `pnpm add @atengk/job-embed@next`（或 `@0.1.0-rc.2`） |
+| **GitHub Releases** | [Latest Release (`v0.1.0`)](https://github.com/atengk/ateng-job/releases/latest) | [Releases Pre-release](https://github.com/atengk/ateng-job/releases) |
+| **Docker 镜像（GHCR / ACR）** | 推送 `:0.1.0` 与 `:latest` | 仅推送 `:0.1.0-rc.2`（不覆写 `:latest`） |
+| **Helm OCI Chart** | `--version 0.1.0` | `--version 0.1.0-rc.2` |
 
 ---
 
@@ -202,8 +202,8 @@ npm view @atengk/job-embed dist-tags versions license --registry=https://registr
 预期输出示例：
 
 ```text
-dist-tags: { next: '0.1.0-rc.1', latest: '0.1.0' }
-versions: [ '0.1.0-rc.1', '0.1.0' ]
+dist-tags: { next: '0.1.0-rc.2', latest: '0.1.0' }
+versions: [ '0.1.0-rc.1', '0.1.0-rc.2', '0.1.0' ]
 license: 'Apache-2.0'
 ```
 
@@ -270,7 +270,7 @@ docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.1.0
 docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.1.0
 ```
 
-- **Tag 规则**：正式稳定版（如 `v0.1.0`）同步推送 `:0.1.0` 与 `:latest`；预发版（如 `v0.1.0-rc.1`）仅推送 `:0.1.0-rc.1`，绝不污染 `:latest`。
+- **Tag 规则**：正式稳定版（如 `v0.1.0`）同步推送 `:0.1.0` 与 `:latest`；预发版（如 `v0.1.0-rc.2`）仅推送 `:0.1.0-rc.2`，绝不污染 `:latest`。
 - **单容器快速启动与 Compose 集群编排**：详见 [Docker 与 Compose 集群](../deploy/docker-compose.md)。
 
 ---

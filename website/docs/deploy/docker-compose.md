@@ -6,7 +6,7 @@
 
 每次版本发布流水线均自动构建并推送 `linux/amd64` 与 `linux/arm64` 双架构公开镜像（无需登录即可匿名拉取）：
 
-- **Tag 规则**：正式稳定版（如 `v0.1.0`）同步推送 `:0.1.0` 与 `:latest`；预发版（如 `v0.1.0-rc.1`）仅推送 `:0.1.0-rc.1`，绝不覆写 `:latest`；
+- **Tag 规则**：正式稳定版（如 `v0.1.0`）同步推送 `:0.1.0` 与 `:latest`；预发版（如 `v0.1.0-rc.2`）仅推送 `:0.1.0-rc.2`，绝不覆写 `:latest`；
 - **全量制品总览**：见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ```bash
@@ -112,3 +112,7 @@ curl -s -H "Authorization: Bearer YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
 - 未携带令牌访问 `GET /ateng-job/api/v1/bootstrap` → `401`
 - 携带正确 Bearer 访问 `GET /ateng-job/api/v1/bootstrap` → `200`（`authMode: "server-static-token"`）
 - 双副本集群 `GET /ateng-job/api/v1/nodes` → 返回 2 个 `ONLINE` 节点（`server-node-1`、`server-node-2`，角色 `["SCHEDULER","CONSOLE"]`）
+
+## 下一步：接入业务执行端（Worker-Only）
+
+容器拉起独立 `ateng-job-server` 后，业务应用无需填写服务端 URL，直接连接同一关系数据库并开启纯 Worker 角色（`scheduler=false, worker=true, console=false`）即可注册 `@AtengJob` 并消费任务，完整配置见 [独立 `ateng-job-server` 如何接入业务执行端](./index.md#独立-ateng-job-server-如何接入业务执行端-worker-only)。

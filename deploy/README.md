@@ -13,10 +13,10 @@
 # 校验完整性（Linux / macOS）
 cd ateng-job-server/target && sha256sum -c checksums.txt
 
-# 启用 STATIC_TOKEN 轻鉴权启动（默认 H2 内存库仅供体验；生产请配置 PostgreSQL/MySQL/信创库）
+# 启用 STATIC_TOKEN 轻鉴权启动（或直接从 GitHub Releases 下载官方预编译 ateng-job-server-0.1.0.jar；默认 H2 内存库仅供体验，生产请配置 PostgreSQL/MySQL/信创库）
 ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
 ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS \
-java -jar ateng-job-server-0.1.0-SNAPSHOT.jar
+java -jar ateng-job-server-0.1.0.jar
 ```
 
 > 如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle，可将对应 JDBC 驱动 JAR 放入 `./drivers` 目录并以 `-Dloader.path=./drivers` 启动（默认 ZIP 布局支持 `PropertiesLauncher`）。
