@@ -48,6 +48,10 @@ class LayeredGovernanceGuardTest {
                 .contains("<artifactId>ateng-job-plugins</artifactId>")
                 .contains("<module>ateng-job-transport-http</module>")
                 .contains("<module>ateng-job-worker-spring-boot-starter</module>")
+                .contains("<module>ateng-job-plugin-event-webhook</module>")
+                .contains("<module>ateng-job-plugin-event-kafka</module>")
+                .contains("<module>ateng-job-plugin-event-rabbitmq</module>")
+                .contains("<module>ateng-job-plugin-event-rocketmq</module>")
                 .contains("<id>enforce-plugin-isolation</id>")
                 .contains("<exclude>io.github.atengk:ateng-job-spring-boot-starter:*:*:compile</exclude>")
                 .contains("<exclude>io.github.atengk:ateng-job-server:*:*:compile</exclude>");
@@ -57,6 +61,10 @@ class LayeredGovernanceGuardTest {
                 "ateng-job-plugins/pom.xml",
                 "ateng-job-plugins/ateng-job-transport-http/pom.xml",
                 "ateng-job-plugins/ateng-job-worker-spring-boot-starter/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-webhook/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-kafka/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-rabbitmq/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-rocketmq/pom.xml",
                 "ateng-job-core/pom.xml",
                 "ateng-job-storage-jdbc/pom.xml",
                 "ateng-job-engine/pom.xml",

@@ -317,6 +317,8 @@ ateng:
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
 | `ateng.job.event.webhook.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-webhook` 的纯 JDK 防 SSRF Webhook 旁路事件推送配置（详见下文第 13 节） |
 | `ateng.job.event.kafka.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-kafka` 的 Apache Kafka 旁路事件发布配置（详见下文第 14 节） |
+| `ateng.job.event.rabbitmq.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-rabbitmq` 的 RabbitMQ 旁路事件发布配置（详见下文第 16 节） |
+| `ateng.job.event.rocketmq.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-rocketmq` 的 Apache RocketMQ 5.x Proxy 旁路事件发布配置（详见下文第 17 节） |
 | `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
 | `ateng.job.retention.execution-retention` | `30d` | 终态执行记录保留时长 |
@@ -1021,3 +1023,142 @@ INFO  AtengJobWorkerStartupDiagnosticReporter -- [AtengJob][Worker] 零 DB 跨�
 - **同接口远程管控与精准异常还原**：`HttpJobClient` 完整支持 `enqueue`（含 `IGNORE_EXISTING` / `RESCHEDULE_IF_PENDING`）、`cancelByBizKey`、`cancelById`、`findExecution`、`isExecutionActive`、`queryLogs`、`createDefinition` / `updateDefinition` / `saveOrUpdateDefinition` / `enableDefinition` / `disableDefinition` / `deleteDefinition`、`triggerDefinition`、`rerunExecution`、`rollbackDefinition`、`previewCron` 与节点查询；服务端 `400`/`404`/`409` 自动还原为 `JobValidationException` / `JobResourceNotFoundException` / `JobConflictException`；
 - **`WorkerGroup` 级越权硬拦截**：在 `HMAC_SHA256` 模式下，中心侧对 `/internal/worker/*` 与 `/internal/worker/client/*` 全部端点核验目标定义、执行实例与节点归属工作组，越权跨组访问立即返回 `403 WORKER_GROUP_FORBIDDEN`；列表查询自动按当前授权工作组过滤。
 - **双中心高可用切流与优雅停机**：任一 `ateng-job-server` 停机或返回 5xx 时，共享的 `HubEndpointRouter` 触发短熔断，使 `HttpJobClient` 与远程执行循环同步无缝切流至存活中心；业务微服务停机时由 `SmartLifecycle` 先排空在途任务并主动调用 `/internal/worker/node/deregister` 注销为 `OFFLINE`。
+
+### 16. RabbitMQ 旁路事件插件（`ateng-job-plugin-event-rabbitmq`）
+
+> **场景痛点**：采用 RabbitMQ 作为企业事件总线的业务系统希望按租户、工作组与事件类型路由任务终态和告警通知（例如 Topic Exchange 通配符订阅），同时严禁把 RabbitMQ 拉入调度派发主链路，也不希望因 Broker 停服阻塞数据库终态落库。引入物理隔离的接缝四插件 **`ateng-job-plugin-event-rabbitmq`**（仅依赖官方纯 Java `com.rabbitmq:amqp-client`，按 Apache-2.0 协议消费，零 Spring AMQP 重型全家桶、零 Netty），即可复用共享有界异步队列与背压降级基座完成单向事件广播。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-event-rabbitmq</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（支持自动复用宿主 `spring.rabbitmq.*`）
+
+```yaml
+ateng:
+  job:
+    event:
+      rabbitmq:
+        enabled: true
+        # 未显式配置连接项且 reuse-host-properties=true 时，自动复用宿主 spring.rabbitmq.*（含 addresses/host/port/virtual-host/username/password/ssl.enabled）
+        host: "${RABBITMQ_HOST:127.0.0.1}"
+        port: 5672
+        virtual-host: "/"
+        username: "${RABBITMQ_USERNAME:guest}"
+        password: "${RABBITMQ_PASSWORD}"
+        exchange: "ateng.job.events"
+        exchange-type: "topic"
+        declare-exchange: true
+        # 支持 {tenantId} / {workerGroup} / {eventType} / {definitionKey} 占位符，动态段中的 '.'/'*'/'#' 自动清洗为 '_'
+        routing-key-template: "ateng.job.{tenantId}.{workerGroup}.{eventType}"
+        persistent: true                  # true -> AMQP deliveryMode=2（持久化），false -> 1
+        publisher-confirms: true          # 等待 Broker 有界确认（publish-confirm-timeout=5s）
+```
+
+#### 全量属性表（`ateng.job.event.rabbitmq.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.event.rabbitmq.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才激活（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.event.rabbitmq.reuse-host-properties` | `true` | 开启时自动经 Relaxed Binding 复用宿主 `spring.rabbitmq.*`（`addresses` / `host` / `port` / `virtual-host` / `username` / `password` / `ssl.enabled`）；插件显式项始终覆盖宿主同名项 |
+| `ateng.job.event.rabbitmq.uri` | `""` | 可选标准 `amqp://` 或 `amqps://` URI（非空时优先于独立 `host`/`port`；日志与 `toString()` 自动掩码内嵌凭据） |
+| `ateng.job.event.rabbitmq.host` / `port` / `virtual-host` | `localhost` / `5672` / `/` | RabbitMQ 连接地址、端口与 Virtual Host |
+| `ateng.job.event.rabbitmq.username` / `password` / `ssl-enabled` | `guest` / `guest` / `false` | 认证凭据与 TLS/SSL 加密开关（凭据在日志与 `toString()` 自动脱敏） |
+| `ateng.job.event.rabbitmq.exchange` / `exchange-type` | `ateng.job.events` / `topic` | 目标交换机名称（允许显式空串指向 AMQP 默认交换机）与类型（`topic` / `direct` / `fanout` / `headers`） |
+| `ateng.job.event.rabbitmq.declare-exchange` | `true` | 首次建连时是否幂等声明持久化交换机（受限只读发布账号可设为 `false`） |
+| `ateng.job.event.rabbitmq.routing-key-template` | `ateng.job.{tenantId}.{workerGroup}.{eventType}` | Routing Key 模板（编译期校验未知占位符与语法，渲染期清洗通配符并按 AMQP 255 UTF-8 字节上限安全截断） |
+| `ateng.job.event.rabbitmq.persistent` / `publisher-confirms` | `true` / `true` | 消息持久化开关（`deliveryMode=2/1`）与 Publisher Confirm 有界确认 |
+| `ateng.job.event.rabbitmq.connect-timeout` / `handshake-timeout` / `publish-confirm-timeout` | `5s` / `5s` / `5s` | TCP 建连、AMQP 握手与单次 Publisher Confirm 超时上限 |
+| `ateng.job.event.rabbitmq.requested-heartbeat-seconds` | `30` | AMQP 心跳秒数（`0..3600`） |
+| `ateng.job.event.rabbitmq.included-events` | 全部 7 类事件 | 允许发布的事件类型白名单 |
+| `ateng.job.event.rabbitmq.queue-capacity` / `worker-threads` / `virtual-threads` | `1024` / `1` / 继承全局 | 共享异步背压基座的有界队列容量、后台派发线程数与虚拟线程开关（零 `synchronized`） |
+| `ateng.job.event.rabbitmq.max-retries` / `retry-initial-backoff` / `retry-max-backoff` | `3` / `200ms` / `5s` | 瞬时网络/Broker 故障指数退避重试参数（认证拒绝、`403 ACCESS_REFUSED`、`404 NOT_FOUND`、`406 PRECONDITION_FAILED` 立即快速失败） |
+| `ateng.job.event.rabbitmq.shutdown-timeout` / `error-log-interval` | `5s` / `30s` | 优雅停机排空超时与限频降级告警日志间隔 |
+
+#### 预期运行态消息形态与故障零影响隔离
+
+```text
+INFO  AtengJobRabbitMqEventAutoConfiguration -- 已启用 ateng-job RabbitMQ 旁路事件插件 [endpoint=amqp://127.0.0.1:5672/, exchange=ateng.job.events, exchangeType=topic, routingKeyTemplate=ateng.job.{tenantId}.{workerGroup}.{eventType}, persistent=true, queueCapacity=1024]
+```
+
+- **AMQP 消息落盘形态**：
+  - `exchange`：`ateng.job.events`（`topic`）；
+  - `routingKey`：按模板渲染（如 `ateng.job.default.orders.ALERT_TRIGGERED`，下游可灵活绑定 `ateng.job.#` 或 `ateng.job.*.orders.ALERT_*`）；
+  - `properties`：`contentType=application/json`、`contentEncoding=UTF-8`、`deliveryMode=2`（持久化开启时）、`appId=ateng-job`，并携带 `ateng-job-event-type`、`ateng-job-tenant-id`、`ateng-job-worker-group`、`ateng-job-definition-key`、`ateng-job-execution-id` 五项 Headers；
+  - `body`：包含 13 个规范字段的 UTF-8 JSON，可直接反序列化为 `ExecutionEvent`；
+- **Broker 停服零阻塞降级**：采用后台懒建连与失败自动重建机制，RabbitMQ 宕机或未启动时不影响宿主应用启动与任务调度执行；事件通道按有界超时失败并上报 6 项 `ateng.job.event.*` Micrometer 指标（`channel="rabbitmq"`）。
+
+### 17. Apache RocketMQ 5.x 旁路事件插件（`ateng-job-plugin-event-rocketmq`）
+
+> **场景痛点**：使用 Apache RocketMQ 5.x 的云原生或企业级业务集群希望将任务终态与三阶防风暴告警单向广播至 RocketMQ Topic，按事件类型 Tag 订阅分流并按 `executionId` 检索轨迹，同时严守零黑名单依赖暴露红线（拒绝引入传递 Netty/Commons 的传统 4.x Remoting 客户端）。引入物理隔离的接缝四插件 **`ateng-job-plugin-event-rocketmq`**（基于 Apache-2.0 **RocketMQ 5.x 官方 Shaded 客户端 `org.apache.rocketmq:rocketmq-client-java`**，其内部 Guava/gRPC/Netty/Protobuf 均已重定位至 `org.apache.rocketmq.shaded.*`），即可在零黑名单暴露的前提下完成单向异步事件广播。
+
+> **版本兼容重要提示（ADR-0010）**：`ateng-job-plugin-event-rocketmq` 面向 **Apache RocketMQ 5.x Proxy gRPC 协议**（默认端口 `8081`），**不直连 RocketMQ 4.x NameServer（`9876`）**。请提前在 RocketMQ 5.x 集群中将目标 Topic 创建为 `NORMAL` 消息类型（例如 `mqadmin updateTopic -t ateng-job-events -a +message.type=NORMAL`）；如您的基础设施仅部署了 RocketMQ 4.x，可通过官方 5.x Proxy 无缝代理或改用 `ateng-job-plugin-event-webhook`。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-event-rocketmq</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（对接 RocketMQ 5.x Proxy）
+
+```yaml
+ateng:
+  job:
+    event:
+      rocketmq:
+        enabled: true
+        # RocketMQ 5.x Proxy gRPC 地址（必填，无协议前缀，多节点用分号 ';' 分隔；不直连 4.x NameServer）
+        endpoints: "${ROCKETMQ_PROXY_ENDPOINTS:127.0.0.1:8081}"
+        topic: "ateng-job-events"
+        namespace: ""                     # 可选 5.x Namespace
+        ssl-enabled: false                # 公网/云托管 RocketMQ 5.x 请设为 true
+        # 可选静态会话凭据（成对配置，日志与 toString() 自动脱敏）
+        access-key: "${ROCKETMQ_ACCESS_KEY:}"
+        secret-key: "${ROCKETMQ_SECRET_KEY:}"
+        tag-prefix: ""                    # 可选统一 Tag 前缀；留空时直接映射为 ExecutionEventType 名称
+        tag-mappings:
+          ALERT_TRIGGERED: "ALERT_TRIGGERED"
+```
+
+#### 全量属性表（`ateng.job.event.rocketmq.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.event.rocketmq.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才激活（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.event.rocketmq.endpoints` | `""`（启用时必填） | RocketMQ 5.x Proxy gRPC 地址（`host:port` 或分号 `;` 分隔多地址，不支持协议前缀与 4.x NameServer） |
+| `ateng.job.event.rocketmq.topic` | `ateng-job-events` | 目标 `NORMAL` 类型 Topic 名称（仅允许 `[%|a-zA-Z0-9_-]`，长度 `1..127`，不含点号 `.`） |
+| `ateng.job.event.rocketmq.namespace` | `""` | 可选 RocketMQ 5.x 命名空间 |
+| `ateng.job.event.rocketmq.ssl-enabled` | `false` | 是否启用 gRPC TLS/SSL 加密传输 |
+| `ateng.job.event.rocketmq.access-key` / `secret-key` | `""` / `""` | 可选静态会话认证凭据（须成对配置或同时留空，日志与 `toString()` 自动脱敏） |
+| `ateng.job.event.rocketmq.request-timeout` / `send-timeout` | `5s` / `5s` | 5.x Proxy 单次 gRPC 请求超时与单条消息发送确认等待上限 |
+| `ateng.job.event.rocketmq.tag-prefix` | `""` | 可选消息 Tag 统一前缀（默认空，事件类型直接映射为对应枚举名） |
+| `ateng.job.event.rocketmq.tag-mappings` | `{}` | 按 `ExecutionEventType` 覆盖的自定义 Tag 映射（优先级高于 `tag-prefix`，禁止包含 `||`、`*` 与空白） |
+| `ateng.job.event.rocketmq.included-events` | 全部 7 类事件 | 允许发布的事件类型白名单 |
+| `ateng.job.event.rocketmq.queue-capacity` / `worker-threads` / `virtual-threads` | `1024` / `1` / 继承全局 | 共享异步背压基座的有界队列容量、后台派发线程数与虚拟线程开关（JDK 21+ 同步开启客户端虚拟线程支持） |
+| `ateng.job.event.rocketmq.max-retries` / `retry-initial-backoff` / `retry-max-backoff` | `3` / `200ms` / `5s` | 瞬时网络/Proxy 不可用时的指数退避重试参数（`401`/`403` 鉴权拒绝、`BadRequest`、`PayloadTooLarge` 立即快速失败） |
+| `ateng.job.event.rocketmq.shutdown-timeout` / `error-log-interval` | `5s` / `30s` | 优雅停机排空超时与限频降级告警日志间隔 |
+
+#### 预期运行态消息形态与故障零影响隔离
+
+```text
+INFO  AtengJobRocketMqEventAutoConfiguration -- 已启用 ateng-job RocketMQ 5.x 旁路事件插件 [endpoints=127.0.0.1:8081, topic=ateng-job-events, namespace=, sslEnabled=false, credentialsConfigured=false, queueCapacity=1024]
+```
+
+- **RocketMQ 5.x 消息落盘形态**：
+  - `topic`：`ateng-job-events`（`NORMAL`）；
+  - `tag`：按 `tag-mappings` / `tag-prefix` 映射（如 `ALERT_TRIGGERED`、`EXECUTION_SUCCEEDED`），支持下游消费者按 Tag 服务端过滤；
+  - `keys`：自动绑定 `executionId`，支持在 RocketMQ Dashboard 按执行实例 ID 秒级检索消息轨迹；
+  - `properties`：携带 `ateng-job-event-type`、`ateng-job-tenant-id`、`ateng-job-worker-group`、`ateng-job-definition-key`、`ateng-job-execution-id` 五项标准用户属性；
+  - `body`：包含 13 个规范字段的 UTF-8 JSON，可直接反序列化为 `ExecutionEvent`；
+- **Proxy 停服零阻塞降级**：Producer 延迟至后台派发线程首次发送时按 `maxStartupAttempts=1` 懒建连，RocketMQ 5.x 停服或网络分区时绝不阻断宿主启动与核心调度状态机，退避失败与队列满丢弃统一通过 6 项 `ateng.job.event.*` Micrometer 指标（`channel="rocketmq"`）暴露可观测信号。
