@@ -1,10 +1,12 @@
 package io.github.atengk.job.storage.jdbc.transport;
 
 import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
@@ -17,6 +19,7 @@ import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.repository.JdbcBroadcastSupport;
 import io.github.atengk.job.storage.jdbc.repository.JdbcDefinitionQuotaAndAlertSupport;
 import io.github.atengk.job.storage.jdbc.repository.JdbcFixedDelaySupport;
 import io.github.atengk.job.storage.jdbc.repository.JdbcSupport;
@@ -25,11 +28,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.locks.LockSupport;
@@ -159,16 +165,26 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     private final JobLogStore logStore;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
+    private final UuidV7Generator idGenerator;
 
     public DirectJdbcTransport(ConnectionProvider connectionProvider,
                                SqlDialect dialect,
                                JobLogStore logStore,
                                JobJsonCodec jsonCodec) {
+        this(connectionProvider, dialect, logStore, jsonCodec, Clock.systemUTC());
+    }
+
+    public DirectJdbcTransport(ConnectionProvider connectionProvider,
+                               SqlDialect dialect,
+                               JobLogStore logStore,
+                               JobJsonCodec jsonCodec,
+                               Clock clock) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
         this.logStore = Objects.requireNonNull(logStore, "logStore 不能为空");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
+        this.idGenerator = new UuidV7Generator(clock != null ? clock : Clock.systemUTC());
     }
 
     @Override
@@ -235,14 +251,17 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                                                 long leaseUntilMs,
                                                                 int maxBatch) {
         String placeholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
-        // PostgreSQL 必须将 LIMIT 置于 FOR UPDATE OF a SKIP LOCKED 之前，且仅锁定热表 a 避免 LEFT JOIN 可空侧报错
+        // PostgreSQL 必须将 LIMIT 置于 FOR UPDATE OF a SKIP LOCKED 之前，且仅锁定热表 a；
+        // BROADCAST_CHILD 的并发配额已由父汇总实例代为占用，此处直接豁免定义级 running_count 检查
         String sql = "WITH candidate AS ("
-                + "SELECT a.id FROM ateng_job_execution_active a "
+                + "SELECT a.id, e.execution_kind FROM ateng_job_execution_active a "
+                + "INNER JOIN ateng_job_execution e ON e.id = a.id "
                 + "LEFT JOIN ateng_job_definition d ON d.id = a.definition_id "
                 + "WHERE a.status = 'PENDING' AND a.worker_group = ? AND a.scheduled_at <= ? "
                 + "AND (a.target_node_id IS NULL OR a.target_node_id = ?) "
                 + "AND a.handler_name IN (" + placeholders + ") "
-                + "AND (d.id IS NULL "
+                + "AND e.execution_kind <> 'BROADCAST_PARENT' "
+                + "AND (e.execution_kind = 'BROADCAST_CHILD' OR d.id IS NULL "
                 + "OR (d.overlapping_policy = 'CONCURRENT' AND (d.max_concurrency <= 0 OR d.running_count < d.max_concurrency)) "
                 + "OR (d.overlapping_policy <> 'CONCURRENT' AND d.running_count < 1)) "
                 + "ORDER BY a.scheduled_at ASC, a.id ASC "
@@ -253,7 +272,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 + "SET status = 'RUNNING', lease_owner = ?, lease_until = ?, version = a.version + 1 "
                 + "FROM candidate c WHERE a.id = c.id "
                 + "RETURNING a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, "
-                + "a.handler_name, a.scheduled_at, a.attempt, a.version";
+                + "a.handler_name, a.scheduled_at, a.attempt, a.version, c.execution_kind";
 
         Connection conn = null;
         try {
@@ -284,7 +303,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                     rs.getString("handler_name"),
                                     rs.getLong("scheduled_at"),
                                     rs.getInt("attempt"),
-                                    rs.getLong("version")
+                                    rs.getLong("version"),
+                                    JdbcSupport.parseEnumOrDefault(
+                                            rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD)
                             ));
                         }
                     }
@@ -298,7 +319,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 lockedRows.sort(Comparator.comparing(CandidateRow::definitionId).thenComparing(CandidateRow::id));
                 List<ClaimedExecution> claimed = new ArrayList<>(lockedRows.size());
                 for (CandidateRow row : lockedRows) {
-                    if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, row.definitionId())) {
+                    boolean skipQuota = row.isBroadcastChild();
+                    if (!skipQuota && !JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, row.definitionId())) {
                         revertActiveToPending(conn, row.id(), nodeId);
                         continue;
                     }
@@ -307,7 +329,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         claimed.add(item);
                     } else {
                         revertActiveToPending(conn, row.id(), nodeId);
-                        JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        if (!skipQuota) {
+                            JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        }
                     }
                 }
                 conn.commit();
@@ -343,7 +367,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         + "AND a.handler_name IN (" + handlerPlaceholders + ") ");
         if (!saturatedDefIds.isEmpty()) {
             String defPlaceholders = String.join(",", saturatedDefIds.stream().map(ignored -> "?").toList());
-            sqlBuilder.append("AND a.definition_id NOT IN (").append(defPlaceholders).append(") ");
+            // 保留单表 SKIP LOCKED 兼容 MySQL 8 与 MariaDB 10.6+；定向子执行（target_node_id 非空）放行至后续精确核对 execution_kind
+            sqlBuilder.append("AND (a.target_node_id IS NOT NULL OR a.definition_id NOT IN (")
+                    .append(defPlaceholders).append(")) ");
         }
         // 单表 SKIP LOCKED 同时兼容 MySQL 8.0+ 与 MariaDB 10.6+（不依赖 FOR UPDATE OF 表别名）
         sqlBuilder.append("ORDER BY a.scheduled_at ASC, a.id ASC LIMIT ? FOR UPDATE SKIP LOCKED");
@@ -386,7 +412,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                     rs.getString("handler_name"),
                                     rs.getLong("scheduled_at"),
                                     rs.getInt("attempt"),
-                                    rs.getLong("version")
+                                    rs.getLong("version"),
+                                    ExecutionKind.STANDARD
                             ));
                         }
                     }
@@ -396,11 +423,20 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     return List.of();
                 }
 
+                // 批量点查锁定行的 execution_kind，仅 BROADCAST_CHILD 豁免定义级配额（单子定向重跑仍校验定义配额）
+                Map<String, ExecutionKind> kindsById = loadExecutionKindsByIds(conn, lockedRows);
+
                 // 按 definitionId ASC 排序获取原子配额，消除跨定义死锁风险
                 lockedRows.sort(Comparator.comparing(CandidateRow::definitionId).thenComparing(CandidateRow::id));
                 List<ClaimedExecution> claimed = new ArrayList<>(lockedRows.size());
                 for (CandidateRow row : lockedRows) {
-                    if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, row.definitionId())) {
+                    ExecutionKind kind = kindsById.getOrDefault(row.id(), ExecutionKind.STANDARD);
+                    // 排队/延迟态 BROADCAST_PARENT 由调度与终态接力激活，绝不由 WorkerNode 直接认领
+                    if (kind == ExecutionKind.BROADCAST_PARENT) {
+                        continue;
+                    }
+                    boolean skipQuota = kind == ExecutionKind.BROADCAST_CHILD;
+                    if (!skipQuota && !JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, row.definitionId())) {
                         continue;
                     }
                     int updated;
@@ -412,7 +448,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         updated = ps.executeUpdate();
                     }
                     if (updated != 1) {
-                        JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        if (!skipQuota) {
+                            JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        }
                         continue;
                     }
                     ClaimedExecution item = finalizeClaimAndLoadDetails(conn, row, nodeId, nowMs, leaseUntilMs);
@@ -420,7 +458,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         claimed.add(item);
                     } else {
                         revertActiveToPending(conn, row.id(), nodeId);
-                        JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        if (!skipQuota) {
+                            JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, row.definitionId());
+                        }
                     }
                 }
                 conn.commit();
@@ -528,13 +568,15 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                                int limit) {
         String placeholders = String.join(",", handlerNames.stream().map(ignored -> "?").toList());
         String baseSql = "SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name, "
-                + "a.scheduled_at, a.attempt, a.version "
+                + "a.scheduled_at, a.attempt, a.version, e.execution_kind "
                 + "FROM ateng_job_execution_active a "
+                + "INNER JOIN ateng_job_execution e ON e.id = a.id "
                 + "LEFT JOIN ateng_job_definition d ON d.id = a.definition_id "
                 + "WHERE a.status = 'PENDING' AND a.worker_group = ? AND a.scheduled_at <= ? "
                 + "AND (a.target_node_id IS NULL OR a.target_node_id = ?) "
                 + "AND a.handler_name IN (" + placeholders + ") "
-                + "AND (d.id IS NULL "
+                + "AND e.execution_kind <> 'BROADCAST_PARENT' "
+                + "AND (e.execution_kind = 'BROADCAST_CHILD' OR d.id IS NULL "
                 + "OR (d.overlapping_policy = 'CONCURRENT' AND (d.max_concurrency <= 0 OR d.running_count < d.max_concurrency)) "
                 + "OR (d.overlapping_policy <> 'CONCURRENT' AND d.running_count < 1)) "
                 + "ORDER BY a.scheduled_at ASC, a.id ASC";
@@ -564,7 +606,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                 rs.getString("handler_name"),
                                 rs.getLong("scheduled_at"),
                                 rs.getInt("attempt"),
-                                rs.getLong("version")
+                                rs.getLong("version"),
+                                JdbcSupport.parseEnumOrDefault(
+                                        rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD)
                         ));
                     }
                 }
@@ -584,8 +628,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                // 严格遵守父先子后锁序：先原子获取定义级 running_count 配额，再 CAS 认领热表行
-                if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, candidate.definitionId())) {
+                // 严格遵守父先子后锁序：非 BROADCAST_CHILD 先原子获取定义级 running_count 配额，再 CAS 认领热表行
+                if (!candidate.isBroadcastChild()
+                        && !JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, candidate.definitionId())) {
                     conn.rollback();
                     return null;
                 }
@@ -774,26 +819,43 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     coldPs.executeUpdate();
                 }
 
-                JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
+                JdbcBroadcastSupport.ExecutionKindRef kindRef = JdbcBroadcastSupport.loadExecutionKindAndParent(
+                        conn, completion.executionId());
+                List<ExecutionEvent> followUpEvents = new ArrayList<>(2);
+                if (kindRef.isBroadcastChild()) {
+                    // 广播子执行不扣减父级槽位且绝不单独触发告警；全部子终态后原子收口父实例、聚合告警并激活排队广播
+                    JdbcBroadcastSupport.SettlementOutcome settlement =
+                            JdbcBroadcastSupport.trySettleParentIfAllChildrenTerminal(
+                                    conn, kindRef.parentExecutionId(), completion.finishedAt(),
+                                    idGenerator, dialect, jsonCodec, scheduleCalculator);
+                    followUpEvents.addAll(settlement.events());
+                } else {
+                    JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
+                    JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                            conn,
+                            new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                    definitionId,
+                                    completion.executionId(),
+                                    completion.attempt(),
+                                    completion.terminalStatus(),
+                                    completion.finishedAt(),
+                                    completion.errorCode(),
+                                    completion.errorMessage()
+                            ),
+                            dialect
+                    ).ifPresent(followUpEvents::add);
 
-                List<ExecutionEvent> followUpEvents = new ArrayList<>(1);
-                JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                        conn,
-                        new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                                definitionId,
-                                completion.executionId(),
-                                completion.attempt(),
-                                completion.terminalStatus(),
-                                completion.finishedAt(),
-                                completion.errorCode(),
-                                completion.errorMessage()
-                        ),
-                        dialect
-                ).ifPresent(followUpEvents::add);
+                    // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
+                    JdbcFixedDelaySupport.rearmIfNeeded(
+                            conn, scheduleCalculator, completion.executionId(), completion.finishedAt());
 
-                // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
-                JdbcFixedDelaySupport.rearmIfNeeded(
-                        conn, scheduleCalculator, completion.executionId(), completion.finishedAt());
+                    // 释放槽位后若同定义存在排队等待的到期 BROADCAST_PARENT，同事务立即接力扇出
+                    JdbcBroadcastSupport.ActivationBatch activated =
+                            JdbcBroadcastSupport.activateDuePendingParentsForDefinition(
+                                    conn, definitionId, completion.finishedAt(),
+                                    idGenerator, dialect, jsonCodec, scheduleCalculator);
+                    followUpEvents.addAll(activated.events());
+                }
                 conn.commit();
                 return CompleteResult.accepted(followUpEvents);
             } catch (SQLException e) {
@@ -850,7 +912,11 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     coldPs.setString(6, request.executionId());
                     coldPs.executeUpdate();
                 }
-                JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
+                JdbcBroadcastSupport.ExecutionKindRef kindRef = JdbcBroadcastSupport.loadExecutionKindAndParent(
+                        conn, request.executionId());
+                if (!kindRef.isBroadcastChild()) {
+                    JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
+                }
                 conn.commit();
                 return true;
             } catch (SQLException e) {
@@ -985,6 +1051,28 @@ public final class DirectJdbcTransport implements ExecutionTransport {
         }
     }
 
+    private static Map<String, ExecutionKind> loadExecutionKindsByIds(Connection conn, List<CandidateRow> rows)
+            throws SQLException {
+        Map<String, ExecutionKind> kinds = new HashMap<>(rows.size() * 2);
+        StringBuilder sql = new StringBuilder("SELECT id, execution_kind FROM ateng_job_execution WHERE 1 = 1");
+        List<Object> params = new ArrayList<>(rows.size());
+        List<String> ids = rows.stream().map(CandidateRow::id).toList();
+        JdbcSupport.appendInClause(sql, "id", ids, params);
+        try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+            JdbcSupport.bindParams(ps, params);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    kinds.put(
+                            rs.getString("id"),
+                            JdbcSupport.parseEnumOrDefault(
+                                    rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD)
+                    );
+                }
+            }
+        }
+        return kinds;
+    }
+
     private record CandidateRow(
             String id,
             String tenantId,
@@ -994,7 +1082,11 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             String handlerName,
             long scheduledAt,
             int attempt,
-            long version
+            long version,
+            ExecutionKind executionKind
     ) {
+        boolean isBroadcastChild() {
+            return executionKind == ExecutionKind.BROADCAST_CHILD;
+        }
     }
 }

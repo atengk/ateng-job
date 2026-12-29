@@ -40,4 +40,15 @@ public enum NodeRole {
         }
         return mask;
     }
+
+    /**
+     * 判断角色掩码中是否包含指定角色。
+     *
+     * @param mask 节点角色位掩码
+     * @param role 目标角色
+     * @return 包含该角色返回 {@code true}
+     */
+    public static boolean hasRole(int mask, NodeRole role) {
+        return role != null && (mask & role.bit) != 0;
+    }
 }

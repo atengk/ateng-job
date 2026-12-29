@@ -204,7 +204,7 @@ public final class WorkerTransportService {
                     0L,
                     nowMs,
                     nowMs,
-                    ExecutionMode.CLUSTER
+                    reg.executionMode()
             );
             if (definitionStore.insertIfAbsent(definition)) {
                 registered++;

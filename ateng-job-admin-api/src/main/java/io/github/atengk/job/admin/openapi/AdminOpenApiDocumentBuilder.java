@@ -16,6 +16,7 @@ import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogEndEvent;
 import io.github.atengk.job.admin.dto.ExecutionLogHeartbeatEvent;
 import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
@@ -33,9 +34,11 @@ import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.admin.security.JobPermission;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 零 {@code springdoc} 依赖的 OpenAPI 3.1.0 文档构建器。
@@ -237,6 +240,12 @@ public final class AdminOpenApiDocumentBuilder {
                         withTenantHeader(List.of(pathParam("id"))),
                         List.of("401", "403", "404"))
         ));
+        paths.put("/executions/{id}/children", Map.of(
+                "get", op("listExecutionChildren", "查询广播父执行实例下的子执行明细与聚合进度统计", JobPermission.READ.code(),
+                        null, false, ref("ExecutionChildrenResponse"), "200",
+                        withTenantHeader(List.of(pathParam("id"))),
+                        List.of("401", "403", "404"))
+        ));
         paths.put("/executions/cancel-by-biz-key", Map.of(
                 "post", op("cancelExecutionByBizKey", "按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution",
                         JobPermission.EXECUTION_CANCEL.code(),
@@ -290,6 +299,7 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("BatchToggleDefinitionsRequest", schemaOf(BatchToggleDefinitionsRequest.class));
         schemas.put("BatchToggleDefinitionsResponse", schemaOf(BatchToggleDefinitionsResponse.class));
         schemas.put("JobExecutionResponse", schemaOf(JobExecutionResponse.class));
+        schemas.put("ExecutionChildrenResponse", schemaOf(ExecutionChildrenResponse.class));
         schemas.put("TriggerDefinitionRequest", schemaOf(TriggerDefinitionRequest.class));
         schemas.put("RerunExecutionRequest", schemaOf(RerunExecutionRequest.class));
         schemas.put("RerunExecutionResponse", schemaOf(RerunExecutionResponse.class));
@@ -316,14 +326,67 @@ public final class AdminOpenApiDocumentBuilder {
         return components;
     }
 
+    @SuppressWarnings("unchecked")
     private Object schemaOf(Class<?> type) {
         try {
             String raw = schemaGenerator.generateSchema(type);
             JsonNode node = objectMapper.readTree(raw);
-            return objectMapper.convertValue(node, Map.class);
+            Map<String, Object> schemaMap = objectMapper.convertValue(node, Map.class);
+            // 当单一 DTO 多次复用同一子类型/枚举时，victools 会生成本地 $defs 与 #/$defs/ 引用；
+            // 嵌入 OpenAPI components.schemas 后根文档并无 $defs，须就地展开避免 openapi-typescript 解析悬空 $ref
+            Object rawDefs = schemaMap.remove("$defs");
+            if (rawDefs instanceof Map<?, ?> defsMap && !defsMap.isEmpty()) {
+                return inlineLocalDefs(schemaMap, (Map<String, Object>) defsMap, new HashSet<>());
+            }
+            return schemaMap;
         } catch (Exception ex) {
             throw new IllegalStateException("推导 OpenAPI Schema 失败: " + type.getName(), ex);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object inlineLocalDefs(Object node, Map<String, Object> defs, Set<String> visiting) {
+        if (node instanceof Map<?, ?> rawMap) {
+            Map<String, Object> map = (Map<String, Object>) rawMap;
+            Object refObj = map.get("$ref");
+            if (refObj instanceof String ref && ref.startsWith("#/$defs/")) {
+                String defName = ref.substring("#/$defs/".length());
+                Object target = defs.get(defName);
+                if (target != null && visiting.add(defName)) {
+                    try {
+                        Object resolved = inlineLocalDefs(target, defs, visiting);
+                        if (map.size() == 1) {
+                            return resolved;
+                        }
+                        Map<String, Object> merged = new LinkedHashMap<>();
+                        if (resolved instanceof Map<?, ?> resolvedMap) {
+                            merged.putAll((Map<String, Object>) resolvedMap);
+                        }
+                        for (Map.Entry<String, Object> entry : map.entrySet()) {
+                            if (!"$ref".equals(entry.getKey())) {
+                                merged.put(entry.getKey(), inlineLocalDefs(entry.getValue(), defs, visiting));
+                            }
+                        }
+                        return merged;
+                    } finally {
+                        visiting.remove(defName);
+                    }
+                }
+            }
+            Map<String, Object> copy = new LinkedHashMap<>(map.size());
+            for (Map.Entry<String, Object> entry : map.entrySet()) {
+                copy.put(entry.getKey(), inlineLocalDefs(entry.getValue(), defs, visiting));
+            }
+            return copy;
+        }
+        if (node instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            for (Object item : list) {
+                copy.add(inlineLocalDefs(item, defs, visiting));
+            }
+            return copy;
+        }
+        return node;
     }
 
     private static Map<String, Object> problemDetailSchema() {

@@ -36,6 +36,7 @@ import java.util.Objects;
  * @param calendarKey           排除日历标识，可为空（最长 128 字符）
  * @param source                建档来源，为空时默认 {@link DefinitionSource#API}
  * @param updatedBy             操作人标识，可为空（最长 128 字符）
+ * @param executionMode         执行分发模式，为空时默认 {@link ExecutionMode#CLUSTER}
  * @author Ateng
  * @since 2026-12-28
  */
@@ -64,7 +65,8 @@ public record CreateJobDefinitionRequest(
         Long alertCooldownMs,
         String calendarKey,
         DefinitionSource source,
-        String updatedBy
+        String updatedBy,
+        ExecutionMode executionMode
 ) {
 
     public CreateJobDefinitionRequest {
@@ -86,6 +88,47 @@ public record CreateJobDefinitionRequest(
                 updatedBy, "updatedBy", JobInputValidator.MAX_ACTOR_LENGTH);
         triggerType = triggerType == null ? TriggerType.MANUAL : triggerType;
         source = source == null ? DefinitionSource.API : source;
+        executionMode = executionMode == null ? ExecutionMode.CLUSTER : executionMode;
+    }
+
+    /**
+     * 向后兼容 25 参构造器（默认 {@link ExecutionMode#CLUSTER}）。
+     */
+    public CreateJobDefinitionRequest(
+            String tenantId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            Long misfireThresholdMs,
+            Integer maxConcurrency,
+            Integer maxQueueSize,
+            Integer maxRetries,
+            Long retryBackoffMs,
+            Integer failoverMaxRetries,
+            Long timeoutMs,
+            Boolean enabled,
+            Integer alertFailureThreshold,
+            Long alertCooldownMs,
+            String calendarKey,
+            DefinitionSource source,
+            String updatedBy
+    ) {
+        this(
+                tenantId, definitionKey, workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
+                calendarKey, source, updatedBy, ExecutionMode.CLUSTER
+        );
     }
 
     /**
@@ -128,6 +171,7 @@ public record CreateJobDefinitionRequest(
         private String calendarKey;
         private DefinitionSource source = DefinitionSource.API;
         private String updatedBy;
+        private ExecutionMode executionMode = ExecutionMode.CLUSTER;
 
         private Builder(String definitionKey, String handlerName) {
             this.definitionKey = definitionKey;
@@ -325,6 +369,11 @@ public record CreateJobDefinitionRequest(
             return this;
         }
 
+        public Builder executionMode(ExecutionMode executionMode) {
+            this.executionMode = executionMode;
+            return this;
+        }
+
         public CreateJobDefinitionRequest build() {
             return new CreateJobDefinitionRequest(
                     tenantId, definitionKey, workerGroup, handlerName, displayName, description,
@@ -332,7 +381,7 @@ public record CreateJobDefinitionRequest(
                     overlappingPolicy, misfirePolicy, misfireThresholdMs,
                     maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
                     timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
-                    calendarKey, source, updatedBy
+                    calendarKey, source, updatedBy, executionMode
             );
         }
     }

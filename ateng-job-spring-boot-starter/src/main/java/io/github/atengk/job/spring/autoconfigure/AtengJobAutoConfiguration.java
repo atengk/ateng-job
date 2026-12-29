@@ -145,16 +145,18 @@ public class AtengJobAutoConfiguration {
     @ConditionalOnMissingBean
     public JobDefinitionStore atengJobDefinitionStore(ConnectionProvider connectionProvider,
                                                       SqlDialect sqlDialect,
-                                                      JobJsonCodec jsonCodec) {
-        return new JdbcJobDefinitionStore(connectionProvider, sqlDialect, jsonCodec);
+                                                      JobJsonCodec jsonCodec,
+                                                      Clock clock) {
+        return new JdbcJobDefinitionStore(connectionProvider, sqlDialect, jsonCodec, clock);
     }
 
     @Bean
     @ConditionalOnMissingBean
     public JobExecutionStore atengJobExecutionStore(ConnectionProvider connectionProvider,
                                                     SqlDialect sqlDialect,
-                                                    JobJsonCodec jsonCodec) {
-        return new JdbcJobExecutionStore(connectionProvider, sqlDialect, jsonCodec);
+                                                    JobJsonCodec jsonCodec,
+                                                    Clock clock) {
+        return new JdbcJobExecutionStore(connectionProvider, sqlDialect, jsonCodec, clock);
     }
 
     @Bean
@@ -191,8 +193,9 @@ public class AtengJobAutoConfiguration {
     public ExecutionTransport atengJobExecutionTransport(ConnectionProvider connectionProvider,
                                                          SqlDialect sqlDialect,
                                                          JobLogStore logStore,
-                                                         JobJsonCodec jsonCodec) {
-        return new DirectJdbcTransport(connectionProvider, sqlDialect, logStore, jsonCodec);
+                                                         JobJsonCodec jsonCodec,
+                                                         Clock clock) {
+        return new DirectJdbcTransport(connectionProvider, sqlDialect, logStore, jsonCodec, clock);
     }
 
     @Bean

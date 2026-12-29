@@ -1,5 +1,6 @@
 package io.github.atengk.job.admin.dto;
 
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TriggerType;
@@ -32,6 +33,43 @@ public record UpdateDefinitionRequest(
         Integer alertFailureThreshold,
         Long alertCooldownMs,
         String calendarKey,
-        Long version
+        Long version,
+        ExecutionMode executionMode
 ) {
+
+    /**
+     * 向后兼容 22 参构造器（不修改 {@code executionMode}）。
+     */
+    public UpdateDefinitionRequest(
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            Long misfireThresholdMs,
+            Integer maxConcurrency,
+            Integer maxQueueSize,
+            Integer maxRetries,
+            Long retryBackoffMs,
+            Integer failoverMaxRetries,
+            Long timeoutMs,
+            Boolean enabled,
+            Integer alertFailureThreshold,
+            Long alertCooldownMs,
+            String calendarKey,
+            Long version
+    ) {
+        this(
+                workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs, calendarKey, version, null
+        );
+    }
 }

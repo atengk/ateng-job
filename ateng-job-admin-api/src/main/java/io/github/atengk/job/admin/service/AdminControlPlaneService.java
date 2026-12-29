@@ -10,6 +10,7 @@ import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
+import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
@@ -47,6 +48,7 @@ import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
@@ -367,6 +369,7 @@ public final class AdminControlPlaneService {
                 .alertFailureThreshold(req.alertFailureThreshold())
                 .alertCooldownMs(req.alertCooldownMs())
                 .calendarKey(req.calendarKey())
+                .executionMode(req.executionMode())
                 .source(DefinitionSource.CONSOLE)
                 .updatedBy(ctx.principal().userId())
                 .build();
@@ -417,6 +420,7 @@ public final class AdminControlPlaneService {
                 .alertFailureThreshold(req.alertFailureThreshold())
                 .alertCooldownMs(req.alertCooldownMs())
                 .calendarKey(req.calendarKey())
+                .executionMode(req.executionMode())
                 .updatedBy(ctx.principal().userId())
                 .build();
         JobDefinition updated = jobClient.updateDefinition(cmd);
@@ -619,6 +623,57 @@ public final class AdminControlPlaneService {
     }
 
     /**
+     * 查询广播父执行实例下的全部子执行明细与聚合进度统计，强校验租户域与 {@code allowedWorkerGroups} 权限隔离。
+     */
+    public ExecutionChildrenResponse listExecutionChildren(AdminRequestContext ctx, String executionId) {
+        JobExecution parent = requireExecutionAccessible(ctx, executionId);
+        List<JobExecution> children = executionStore.findChildrenByParentId(parent.id()).stream()
+                .filter(child -> Objects.equals(child.tenantId(), parent.tenantId()))
+                .filter(child -> ctx.principal().isWorkerGroupAllowed(child.workerGroup()))
+                .toList();
+
+        List<String> activeCandidates = new ArrayList<>();
+        int pending = 0;
+        int running = 0;
+        int succeeded = 0;
+        int failed = 0;
+        int cancelled = 0;
+        int discarded = 0;
+        for (JobExecution child : children) {
+            if (child.status().isActive()) {
+                activeCandidates.add(child.id());
+            }
+            switch (child.status()) {
+                case PENDING -> pending++;
+                case RUNNING -> running++;
+                case SUCCEEDED -> succeeded++;
+                case FAILED -> failed++;
+                case CANCELLED -> cancelled++;
+                case DISCARDED -> discarded++;
+            }
+        }
+        Set<String> activeIds = activeCandidates.isEmpty()
+                ? Set.of()
+                : executionStore.findActiveIds(activeCandidates);
+        List<JobExecutionResponse> items = children.stream()
+                .map(c -> JobExecutionResponse.from(c, activeIds.contains(c.id())))
+                .toList();
+        return new ExecutionChildrenResponse(
+                parent.id(),
+                parent.status(),
+                parent.executionKind(),
+                children.size(),
+                pending,
+                running,
+                succeeded,
+                failed,
+                cancelled,
+                discarded,
+                items
+        );
+    }
+
+    /**
      * 按 {@code (attempt, seq)} 游标分页查询执行结构化日志。
      */
     public ExecutionLogPageResponse listExecutionLogs(AdminRequestContext ctx,
@@ -816,6 +871,7 @@ public final class AdminControlPlaneService {
         int onlineCount = 0;
         for (WorkerNodeInfo node : allNodes) {
             if (node.status() == WorkerNodeStatus.ONLINE
+                    && NodeRole.hasRole(node.rolesMask(), NodeRole.WORKER)
                     && def.workerGroup().equals(node.workerGroup())
                     && node.registeredHandlers().contains(def.handlerName())) {
                 onlineCount++;

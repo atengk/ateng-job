@@ -217,6 +217,13 @@
           "enabled" : {
             "type" : "boolean"
           },
+          "executionMode" : {
+            "enum" : [
+              "CLUSTER",
+              "BROADCAST"
+            ],
+            "type" : "string"
+          },
           "failoverMaxRetries" : {
             "type" : "integer"
           },
@@ -337,6 +344,175 @@
           },
           "paramsSchema" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "ExecutionChildrenResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "cancelled" : {
+            "type" : "integer"
+          },
+          "discarded" : {
+            "type" : "integer"
+          },
+          "failed" : {
+            "type" : "integer"
+          },
+          "items" : {
+            "items" : {
+              "properties" : {
+                "active" : {
+                  "type" : "boolean"
+                },
+                "attempt" : {
+                  "type" : "integer"
+                },
+                "bizKey" : {
+                  "type" : "string"
+                },
+                "cancelRequested" : {
+                  "type" : "boolean"
+                },
+                "createdAt" : {
+                  "type" : "integer"
+                },
+                "definitionId" : {
+                  "type" : "string"
+                },
+                "definitionKey" : {
+                  "type" : "string"
+                },
+                "errorCode" : {
+                  "type" : "string"
+                },
+                "errorMessage" : {
+                  "type" : "string"
+                },
+                "errorStack" : {
+                  "type" : "string"
+                },
+                "executionKind" : {
+                  "enum" : [
+                    "STANDARD",
+                    "BROADCAST_PARENT",
+                    "BROADCAST_CHILD"
+                  ],
+                  "type" : "string"
+                },
+                "failoverAttempts" : {
+                  "type" : "integer"
+                },
+                "finishedAt" : {
+                  "type" : "integer"
+                },
+                "handlerName" : {
+                  "type" : "string"
+                },
+                "id" : {
+                  "type" : "string"
+                },
+                "leaseOwner" : {
+                  "type" : "string"
+                },
+                "maxRetries" : {
+                  "type" : "integer"
+                },
+                "paramsSnapshot" : {
+                  "type" : "string"
+                },
+                "parentExecutionId" : {
+                  "type" : "string"
+                },
+                "resultSummary" : {
+                  "type" : "string"
+                },
+                "rootExecutionId" : {
+                  "type" : "string"
+                },
+                "scheduledAt" : {
+                  "type" : "integer"
+                },
+                "startedAt" : {
+                  "type" : "integer"
+                },
+                "status" : {
+                  "enum" : [
+                    "PENDING",
+                    "RUNNING",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "DISCARDED"
+                  ],
+                  "type" : "string"
+                },
+                "targetNodeId" : {
+                  "type" : "string"
+                },
+                "tenantId" : {
+                  "type" : "string"
+                },
+                "traceParent" : {
+                  "type" : "string"
+                },
+                "triggerSource" : {
+                  "enum" : [
+                    "SCHEDULED",
+                    "MANUAL",
+                    "ONE_SHOT",
+                    "RERUN"
+                  ],
+                  "type" : "string"
+                },
+                "triggeredBy" : {
+                  "type" : "string"
+                },
+                "updatedAt" : {
+                  "type" : "integer"
+                },
+                "workerGroup" : {
+                  "type" : "string"
+                }
+              },
+              "type" : "object"
+            },
+            "type" : "array"
+          },
+          "parentExecutionId" : {
+            "type" : "string"
+          },
+          "parentExecutionKind" : {
+            "enum" : [
+              "STANDARD",
+              "BROADCAST_PARENT",
+              "BROADCAST_CHILD"
+            ],
+            "type" : "string"
+          },
+          "parentStatus" : {
+            "enum" : [
+              "PENDING",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED",
+              "DISCARDED"
+            ],
+            "type" : "string"
+          },
+          "pending" : {
+            "type" : "integer"
+          },
+          "running" : {
+            "type" : "integer"
+          },
+          "succeeded" : {
+            "type" : "integer"
+          },
+          "total" : {
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -536,6 +712,13 @@
           "enabled" : {
             "type" : "boolean"
           },
+          "executionMode" : {
+            "enum" : [
+              "CLUSTER",
+              "BROADCAST"
+            ],
+            "type" : "string"
+          },
           "failoverMaxRetries" : {
             "type" : "integer"
           },
@@ -673,6 +856,14 @@
             "type" : "string"
           },
           "errorStack" : {
+            "type" : "string"
+          },
+          "executionKind" : {
+            "enum" : [
+              "STANDARD",
+              "BROADCAST_PARENT",
+              "BROADCAST_CHILD"
+            ],
             "type" : "string"
           },
           "failoverAttempts" : {
@@ -924,6 +1115,14 @@
               "errorStack" : {
                 "type" : "string"
               },
+              "executionKind" : {
+                "enum" : [
+                  "STANDARD",
+                  "BROADCAST_PARENT",
+                  "BROADCAST_CHILD"
+                ],
+                "type" : "string"
+              },
               "failoverAttempts" : {
                 "type" : "integer"
               },
@@ -1053,6 +1252,13 @@
           },
           "enabled" : {
             "type" : "boolean"
+          },
+          "executionMode" : {
+            "enum" : [
+              "CLUSTER",
+              "BROADCAST"
+            ],
+            "type" : "string"
           },
           "failoverMaxRetries" : {
             "type" : "integer"
@@ -2562,6 +2768,74 @@
         },
         "summary" : "取消活跃 JobExecution",
         "x-required-permission" : "ateng-job:execution:cancel"
+      }
+    },
+    "/executions/{id}/children" : {
+      "get" : {
+        "operationId" : "listExecutionChildren",
+        "parameters" : [
+          {
+            "in" : "path",
+            "name" : "id",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ExecutionChildrenResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "查询广播父执行实例下的子执行明细与聚合进度统计",
+        "x-required-permission" : "ateng-job:read"
       }
     },
     "/executions/{id}/logs" : {

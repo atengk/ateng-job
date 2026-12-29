@@ -64,8 +64,16 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(24);
+        assertThat(controllerOps).hasSize(25);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+
+        JsonNode childrenGet = paths.path("/executions/{id}/children").path("get");
+        assertThat(childrenGet.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
+        assertThat(root.path("components").path("schemas").has("ExecutionChildrenResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CreateDefinitionRequest").path("properties").has("executionMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("UpdateDefinitionRequest").path("properties").has("executionMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("executionMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("executionKind")).isTrue();
 
         JsonNode cancelByBizKey = paths.path("/executions/cancel-by-biz-key").path("post");
         assertThat(cancelByBizKey.path("x-required-permission").asText()).isEqualTo(JobPermission.EXECUTION_CANCEL.code());

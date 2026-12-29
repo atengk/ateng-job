@@ -1,5 +1,6 @@
 package io.github.atengk.job.spring.annotation;
 
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinitionDefaults;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
@@ -138,4 +139,9 @@ public @interface AtengJob {
      * 首次建档初始启停状态（重启后以数据库为准），默认 {@code true}。
      */
     boolean enabled() default true;
+
+    /**
+     * 首次建档执行分发模式（重启后以数据库为准），默认 {@link ExecutionMode#CLUSTER}。
+     */
+    ExecutionMode executionMode() default ExecutionMode.CLUSTER;
 }

@@ -1,8 +1,8 @@
 # `@AtengJob` 注解与任务模型
 
-> **场景痛点**：用代码声明定时或异步任务时，开发者不仅要知道怎么跑起第一个 Hello World，更需要清楚注解全部 22 个属性的语义与默认值、支持哪些方法签名与占位符、4 种触发模式有何区别、如何拿到强类型入参表单以及如何规范写日志与返回执行结果。
+> **场景痛点**：用代码声明定时或异步任务时，开发者不仅要知道怎么跑起第一个 Hello World，更需要清楚注解全部 23 个属性的语义与默认值、支持哪些方法签名与占位符、4 种触发模式有何区别、如何拿到强类型入参表单以及如何规范写日志与返回执行结果。
 
-## 1. `@AtengJob` 全部 22 项属性速查
+## 1. `@AtengJob` 全部 23 项属性速查
 
 `@AtengJob` 标注在任意 Spring Bean 的成员方法上，首次启动发现时会自动在 `ateng_job_definition` 中建档（来源标记为 `DefinitionSource.CODE`）；**入库后严格遵循 DB-Wins，后续重启不会用注解属性覆盖运维在控制台或经由 `JobClient` 修改过的运行态配置**。
 
@@ -30,6 +30,7 @@
 | `alertFailureThreshold` | `int` | `1` | 否 | 连续失败达到该次数才触发 `ALERT_TRIGGERED` |
 | `alertCooldownMs` | `long` | `300000L`（5m） | 否 | 告警冷却静默窗口（毫秒），期间精准累加抑制次数 |
 | `enabled` | `boolean` | `true` | 否 | 首次建档初始启停状态（灰度迁入建议先置 `false`） |
+| `executionMode` | `ExecutionMode` | `CLUSTER` | 否 | 首次建档执行分发模式：`CLUSTER`（单节点竞争认领）或 `BROADCAST`（全在线节点父子广播） |
 
 ::: warning 占位符解析与方法扫描护栏
 1. **8 个字符串属性强制走必填占位符解析**（`resolveRequiredPlaceholders`）：`name`、`displayName`、`description`、`tenantId`、`workerGroup`、`cron`、`zoneId`、`defaultParams` 若写了 `${jobs.report.cron}` 却缺失配置，启动期会直接快速失败，绝不把字面量 `${...}` 污染写入数据库；

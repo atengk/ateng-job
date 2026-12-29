@@ -13,6 +13,7 @@ public class JobConflictException extends AtengJobException {
     public static final String CODE_VERSION_CONFLICT = "VERSION_CONFLICT";
     public static final String CODE_ACTIVE_EXECUTIONS_EXIST = "ACTIVE_EXECUTIONS_EXIST";
     public static final String CODE_BIZ_KEY_CONFLICT = "BIZ_KEY_CONFLICT";
+    public static final String CODE_TARGET_NODE_OFFLINE = "TARGET_NODE_OFFLINE";
 
     private final String errorCode;
 

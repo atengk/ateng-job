@@ -1,11 +1,13 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
@@ -25,6 +27,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -127,7 +130,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             """;
 
     private static final String SELECT_POLICY_SQL = """
-            SELECT overlapping_policy, max_queue_size, trigger_type, trigger_config
+            SELECT overlapping_policy, max_queue_size, max_concurrency, running_count,
+                   trigger_type, trigger_config, execution_mode, worker_group, handler_name
             FROM ateng_job_definition
             WHERE id = ?
             """;
@@ -140,6 +144,13 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     private static final String COUNT_ACTIVE_BY_DEF_SQL = """
             SELECT COUNT(*) FROM ateng_job_execution_active WHERE definition_id = ?
+            """;
+
+    private static final String COUNT_PENDING_NON_CHILD_BY_DEF_SQL = """
+            SELECT COUNT(*)
+            FROM ateng_job_execution_active a
+            INNER JOIN ateng_job_execution e ON e.id = a.id
+            WHERE a.definition_id = ? AND a.status = 'PENDING' AND e.execution_kind <> 'BROADCAST_CHILD'
             """;
 
     private static final String COUNT_PENDING_BY_DEF_SQL = """
@@ -177,18 +188,28 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
     private final String selectDueSql;
+    private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
+    private final UuidV7Generator idGenerator;
 
     public JdbcJobDefinitionStore(ConnectionProvider connectionProvider, SqlDialect dialect) {
-        this(connectionProvider, dialect, new DefaultJobJsonCodec());
+        this(connectionProvider, dialect, new DefaultJobJsonCodec(), Clock.systemUTC());
     }
 
     public JdbcJobDefinitionStore(ConnectionProvider connectionProvider, SqlDialect dialect, JobJsonCodec jsonCodec) {
+        this(connectionProvider, dialect, jsonCodec, Clock.systemUTC());
+    }
+
+    public JdbcJobDefinitionStore(ConnectionProvider connectionProvider,
+                                  SqlDialect dialect,
+                                  JobJsonCodec jsonCodec,
+                                  Clock clock) {
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
         this.selectDueSql = dialect.applyLimit(SELECT_DUE_BASE_SQL);
-        this.scheduleCalculator = new TriggerScheduleCalculator(
-                Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空"));
+        this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+        this.scheduleCalculator = new TriggerScheduleCalculator(this.jsonCodec);
+        this.idGenerator = new UuidV7Generator(clock != null ? clock : Clock.systemUTC());
     }
 
     @Override
@@ -346,67 +367,102 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     return AdvanceScheduleResult.advancedNoDispatch();
                 }
 
-                // 2. 同事务读取 DB-Wins 最新策略、队列上限与触发配置
+                // 2. 同事务读取 DB-Wins 最新策略、并发配置、执行分发模式与触发配置
                 OverlappingPolicy policy = definition.overlappingPolicy();
                 int maxQueueSize = definition.maxQueueSize();
+                int maxConcurrency = definition.maxConcurrency();
+                int runningCount = definition.runningCount();
                 TriggerType triggerType = definition.triggerType();
                 String triggerConfig = definition.triggerConfig();
+                ExecutionMode executionMode = definition.executionMode();
+                String workerGroup = definition.workerGroup();
+                String handlerName = definition.handlerName();
                 try (PreparedStatement ps = conn.prepareStatement(SELECT_POLICY_SQL)) {
                     ps.setString(1, definition.id());
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
                             policy = OverlappingPolicy.valueOf(rs.getString("overlapping_policy"));
                             maxQueueSize = rs.getInt("max_queue_size");
+                            maxConcurrency = rs.getInt("max_concurrency");
+                            runningCount = rs.getInt("running_count");
                             triggerType = TriggerType.valueOf(rs.getString("trigger_type"));
                             triggerConfig = rs.getString("trigger_config");
+                            executionMode = JdbcSupport.parseEnumOrDefault(
+                                    rs.getString("execution_mode"), ExecutionMode.class, ExecutionMode.CLUSTER);
+                            workerGroup = rs.getString("worker_group");
+                            handlerName = rs.getString("handler_name");
                         }
                     }
                 }
 
                 // 3. 按 OverlappingPolicy 裁决：丢弃仅写冷表且绝不告警
+                boolean broadcast = executionMode == ExecutionMode.BROADCAST;
+                ExecutionKind discardedKind = broadcast ? ExecutionKind.BROADCAST_PARENT : ExecutionKind.STANDARD;
+                List<ExecutionEvent> events = new ArrayList<>();
+
                 if (policy == OverlappingPolicy.SKIP) {
                     if (countRows(conn, COUNT_ACTIVE_BY_DEF_SQL, definition.id()) > 0) {
                         JobExecution discarded = asDiscarded(
-                                executionToDispatch, updatedAt, "OVERLAP_SKIPPED", "前序实例仍活跃，按 SKIP 策略丢弃");
+                                executionToDispatch, discardedKind, updatedAt,
+                                "OVERLAP_SKIPPED", "前序实例仍活跃，按 SKIP 策略丢弃");
                         JdbcExecutionWriter.insertColdOnly(conn, discarded, dialect);
                         rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
                         conn.commit();
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
-                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
-                    conn.commit();
-                    return AdvanceScheduleResult.dispatched(List.of());
-                }
-
-                if (policy == OverlappingPolicy.QUEUE) {
-                    if (maxQueueSize > 0
-                            && countRows(conn, COUNT_PENDING_BY_DEF_SQL, definition.id()) >= maxQueueSize) {
+                } else if (policy == OverlappingPolicy.QUEUE) {
+                    long queued = broadcast
+                            ? countRows(conn, COUNT_PENDING_NON_CHILD_BY_DEF_SQL, definition.id())
+                            : countRows(conn, COUNT_PENDING_BY_DEF_SQL, definition.id());
+                    if (maxQueueSize > 0 && queued >= maxQueueSize) {
                         JobExecution discarded = asDiscarded(
-                                executionToDispatch,
-                                updatedAt,
-                                "QUEUE_FULL",
-                                "待执行队列已达上限 " + maxQueueSize + "，按 QUEUE 策略丢弃");
+                                executionToDispatch, discardedKind, updatedAt,
+                                "QUEUE_FULL", "待执行队列已达上限 " + maxQueueSize + "，按 QUEUE 策略丢弃");
                         JdbcExecutionWriter.insertColdOnly(conn, discarded, dialect);
                         rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
                         conn.commit();
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
-                    JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
-                    conn.commit();
-                    return AdvanceScheduleResult.dispatched(List.of());
+                } else if (policy == OverlappingPolicy.CANCEL_PREVIOUS) {
+                    events.addAll(cancelPreviousExecutions(conn, definition.id(), updatedAt));
+                    // 前序若为 BROADCAST 且全部子执行均在 PENDING 态被取消，需立即收口前序父实例并释放槽位
+                    events.addAll(JdbcBroadcastSupport.settleCompletedParentsForDefinition(
+                            conn, definition.id(), updatedAt, dialect));
                 }
 
-                if (policy == OverlappingPolicy.CANCEL_PREVIOUS) {
-                    List<ExecutionEvent> events = cancelPreviousExecutions(conn, definition.id(), updatedAt);
+                // 4. 分发执行：CLUSTER 写单实例；BROADCAST 严格经 tryAcquireSlot 裁决（有槽位即刻扇出，满槽位/未到期转 PENDING 排队零重叠）
+                if (!broadcast) {
                     JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
                     conn.commit();
                     return AdvanceScheduleResult.dispatched(events);
                 }
 
-                // CONCURRENT：直接入热冷双表，由认领阶段原子 running_count 配额控制并发
-                JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
+                if (executionToDispatch.scheduledAt() > updatedAt
+                        || !JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, definition.id())) {
+                    // 延迟未到期或定义级槽位已被前序占满（QUEUE / CANCEL_PREVIOUS 等待前序退出 / CONCURRENT 满额）：
+                    // 先以 PENDING BROADCAST_PARENT 排队，待前序释放槽位或到期时自动原子扇出，严禁重叠执行
+                    JobExecution pendingParent = JdbcBroadcastSupport.asPendingBroadcastParent(executionToDispatch);
+                    JdbcExecutionWriter.insertActiveAndCold(conn, pendingParent, dialect);
+                    conn.commit();
+                    return new AdvanceScheduleResult(true, false, events);
+                }
+
+                List<String> onlineNodes = JdbcBroadcastSupport.findOnlineEligibleNodeIds(
+                        conn, workerGroup, handlerName, jsonCodec);
+                if (onlineNodes.isEmpty()) {
+                    JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definition.id());
+                    events.addAll(JdbcBroadcastSupport.persistNoOnlineWorkersAndAlert(
+                            conn, executionToDispatch, updatedAt, dialect));
+                    rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
+                    conn.commit();
+                    return new AdvanceScheduleResult(true, false, events);
+                }
+
+                JobExecution activeParent = JdbcBroadcastSupport.asActiveBroadcastParent(executionToDispatch, updatedAt);
+                JdbcExecutionWriter.insertActiveAndCold(conn, activeParent, dialect);
+                JdbcBroadcastSupport.fanOutChildren(conn, activeParent, onlineNodes, idGenerator, dialect);
                 conn.commit();
-                return AdvanceScheduleResult.dispatched(List.of());
+                return AdvanceScheduleResult.dispatched(events);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("按重叠策略推进 JobDefinition 失败: " + definition.id(), e);
@@ -856,7 +912,11 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         }
     }
 
-    private static JobExecution asDiscarded(JobExecution exec, long finishedAt, String errorCode, String errorMessage) {
+    private static JobExecution asDiscarded(JobExecution exec,
+                                            ExecutionKind executionKind,
+                                            long finishedAt,
+                                            String errorCode,
+                                            String errorMessage) {
         return new JobExecution(
                 exec.id(), exec.tenantId(), exec.definitionId(), exec.definitionKey(),
                 exec.workerGroup(), exec.handlerName(), exec.triggerSource(), exec.triggeredBy(),
@@ -865,7 +925,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 false, exec.bizKey(), exec.paramsSnapshot(), null,
                 errorCode, errorMessage, null, exec.traceParent(),
                 exec.targetNodeId(), exec.parentExecutionId(), exec.rootExecutionId(),
-                exec.createdAt(), finishedAt, exec.executionKind()
+                exec.createdAt(), finishedAt, executionKind
         );
     }
 

@@ -9,6 +9,8 @@ import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionKind;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
@@ -62,7 +64,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -813,6 +817,139 @@ class WorkerHttpPullIntegrationTest {
             }
             if (hub2.isActive()) {
                 hub2.close();
+            }
+        }
+    }
+
+    @Test
+    void remoteHttpPullWorkersRegisterAndExecuteBroadcastJobEndToEnd() throws Exception {
+        String dbUrl = "jdbc:h2:mem:worker_broadcast_e2e_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        Set<String> executedWorkers = ConcurrentHashMap.newKeySet();
+
+        try (ConfigurableApplicationContext serverCtx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.scheduler.enabled=false",
+                "--ateng.job.worker.enabled=false",
+                "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-auth.mode=NONE"
+        )) {
+            int port = localPort(serverCtx);
+            JobClient serverClient = serverCtx.getBean(JobClient.class);
+            JobDefinitionStore definitionStore = serverCtx.getBean(JobDefinitionStore.class);
+            WorkerNodeStore workerNodeStore = serverCtx.getBean(WorkerNodeStore.class);
+
+            HttpPullTransportConfig transportCfg = HttpPullTransportConfig.builder("http://127.0.0.1:" + port)
+                    .defaultWorkerGroup("cache")
+                    .build();
+
+            SimpleJobHandler broadcastHandler1 = new SimpleJobHandler() {
+                @Override
+                public String name() {
+                    return "remote-cache-broadcast";
+                }
+
+                @Override
+                public String workerGroup() {
+                    return "cache";
+                }
+
+                @Override
+                public ExecutionMode executionMode() {
+                    return ExecutionMode.BROADCAST;
+                }
+
+                @Override
+                public JobResult execute(JobContext context) {
+                    executedWorkers.add("remote-bc-1");
+                    return JobResult.ok("evicted-on-1");
+                }
+            };
+            SimpleJobHandler broadcastHandler2 = new SimpleJobHandler() {
+                @Override
+                public String name() {
+                    return "remote-cache-broadcast";
+                }
+
+                @Override
+                public String workerGroup() {
+                    return "cache";
+                }
+
+                @Override
+                public ExecutionMode executionMode() {
+                    return ExecutionMode.BROADCAST;
+                }
+
+                @Override
+                public JobResult execute(JobContext context) {
+                    executedWorkers.add("remote-bc-2");
+                    return JobResult.ok("evicted-on-2");
+                }
+            };
+
+            try (HttpPullTransport t1 = new HttpPullTransport(transportCfg);
+                 HttpPullTransport t2 = new HttpPullTransport(transportCfg);
+                 JobEngine w1 = JobEngine.builder()
+                         .config(JobEngineConfig.builder()
+                                 .nodeId("remote-bc-1")
+                                 .workerGroup("cache")
+                                 .schedulerEnabled(false)
+                                 .workerEnabled(true)
+                                 .consoleEnabled(false)
+                                 .claimLongPollWait(Duration.ofSeconds(5))
+                                 .pollMinBackoff(Duration.ofMillis(30))
+                                 .pollMaxBackoff(Duration.ofMillis(80))
+                                 .build())
+                         .executionTransport(t1)
+                         .jsonCodec(new DefaultJobJsonCodec())
+                         .registerHandler(broadcastHandler1)
+                         .build();
+                 JobEngine w2 = JobEngine.builder()
+                         .config(JobEngineConfig.builder()
+                                 .nodeId("remote-bc-2")
+                                 .workerGroup("cache")
+                                 .schedulerEnabled(false)
+                                 .workerEnabled(true)
+                                 .consoleEnabled(false)
+                                 .claimLongPollWait(Duration.ofSeconds(5))
+                                 .pollMinBackoff(Duration.ofMillis(30))
+                                 .pollMaxBackoff(Duration.ofMillis(80))
+                                 .build())
+                         .executionTransport(t2)
+                         .jsonCodec(new DefaultJobJsonCodec())
+                         .registerHandler(broadcastHandler2)
+                         .build()) {
+                w1.start();
+                w2.start();
+
+                // 1. 远程广播处理器通过 /internal/worker/register 自动上报为 BROADCAST 模式
+                JobDefinition def = definitionStore.findByKey(TenantScope.DEFAULT_ID, "remote-cache-broadcast")
+                        .orElseThrow();
+                assertThat(def.executionMode()).isEqualTo(ExecutionMode.BROADCAST);
+
+                // 等待两台纯远程 HTTP_PULL 节点全部心跳在线
+                assertEventually(() -> workerNodeStore.findByNodeId("remote-bc-1")
+                        .map(n -> n.status() == WorkerNodeStatus.ONLINE).orElse(false)
+                        && workerNodeStore.findByNodeId("remote-bc-2")
+                        .map(n -> n.status() == WorkerNodeStatus.ONLINE).orElse(false), 5_000L);
+
+                // 2. 中心触发广播：两台远端节点分别拉取并完成各自子执行，父汇总原子收口为 SUCCEEDED
+                JobExecution parent = serverClient.triggerDefinition("remote-cache-broadcast");
+                assertThat(parent.executionKind()).isEqualTo(ExecutionKind.BROADCAST_PARENT);
+
+                assertEventually(() -> serverClient.findExecution(parent.id())
+                        .map(e -> e.status() == JobExecutionStatus.SUCCEEDED)
+                        .orElse(false), 8_000L);
+
+                JobExecution settledParent = serverClient.findExecution(parent.id()).orElseThrow();
+                assertThat(settledParent.resultSummary()).contains("total=2", "succeeded=2", "failed=0", "cancelled=0");
+                assertThat(executedWorkers).containsExactlyInAnyOrder("remote-bc-1", "remote-bc-2");
+                assertThat(serverClient.findChildExecutions(parent.id()))
+                        .hasSize(2)
+                        .allMatch(c -> c.status() == JobExecutionStatus.SUCCEEDED);
+                assertThat(definitionStore.findByKey(TenantScope.DEFAULT_ID, "remote-cache-broadcast")
+                        .orElseThrow().runningCount()).isZero();
             }
         }
     }
