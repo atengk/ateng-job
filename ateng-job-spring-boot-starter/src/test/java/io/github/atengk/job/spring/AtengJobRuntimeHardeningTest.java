@@ -115,7 +115,7 @@ class AtengJobRuntimeHardeningTest {
     }
 
     @Test
-    void bindsDedicatedAtengJobDataSourceWhenMultipleDataSourcesExist() {
+    void bindsDedicatedAtengJobDataSourceWhenMultipleDataSourcesExist(CapturedOutput output) {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(
                         JacksonAutoConfiguration.class,
@@ -145,6 +145,11 @@ class AtengJobRuntimeHardeningTest {
                     assertThat(dedicatedTables).isEqualTo(1);
                     assertThat(bizTables).isZero();
                 });
+
+        assertThat(output.getAll())
+                .contains("[AtengJob][DATASOURCE]")
+                .contains("atengJobDataSource")
+                .contains("dedicatedDataSource=true");
 
         // 当业务库标有 @Primary 且同时存在 atengJobDataSource 时，专用数据源仍优先胜出（含 PG 唤醒通道）
         AtomicInteger bizConnCalls = new AtomicInteger(0);
@@ -324,11 +329,13 @@ class AtengJobRuntimeHardeningTest {
                 .contains("allow-all")
                 .contains("/ops-job/api/v1/**")
                 .doesNotContain("/ops-job//api/v1/**")
+                .doesNotContain("[AtengJob][DATASOURCE]")
                 .contains("启动完成诊断摘要")
                 .contains("nodeId=node-diag-1")
                 .contains("dialect=h2")
                 .contains("authMode=allow-all")
-                .contains("basePath=/ops-job");
+                .contains("basePath=/ops-job")
+                .contains("dedicatedDataSource=false");
     }
 
     @Test

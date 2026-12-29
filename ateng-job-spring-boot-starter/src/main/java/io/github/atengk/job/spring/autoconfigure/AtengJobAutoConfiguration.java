@@ -353,10 +353,20 @@ public class AtengJobAutoConfiguration {
                                                SqlDialect sqlDialect,
                                                SchemaMigrationConfig migrationConfig,
                                                AtengJobProperties properties,
+                                               ListableBeanFactory beanFactory,
                                                ObjectProvider<AtengJobAuthDiagnostic> authDiagnosticProvider) {
+        boolean dedicatedSeparated = isDedicatedDataSourceSeparated(beanFactory);
         AtengJobStartupDiagnosticReporter reporter = new AtengJobStartupDiagnosticReporter(
-                sqlDialect, migrationConfig, properties, authDiagnosticProvider);
+                sqlDialect, migrationConfig, properties, authDiagnosticProvider, dedicatedSeparated);
         return new AtengJobLifecycle(
                 schemaMigrator, handlerRegistrar, jobEngine, clock, wakeupNotifier, reporter);
+    }
+
+    private static boolean isDedicatedDataSourceSeparated(ListableBeanFactory beanFactory) {
+        if (beanFactory == null || !beanFactory.containsBean(DEDICATED_DATA_SOURCE_BEAN_NAME)) {
+            return false;
+        }
+        String[] dataSourceBeanNames = beanFactory.getBeanNamesForType(DataSource.class, false, false);
+        return dataSourceBeanNames.length > 1;
     }
 }

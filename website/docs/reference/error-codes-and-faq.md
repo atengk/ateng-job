@@ -75,8 +75,8 @@
 
 ### 5. 多数据源宿主声明了 `atengJobDataSource` 后，还能用 `TransactionalEnqueue` 吗？
 
-- 如果 `atengJobDataSource` **指向与业务 `@Transactional` 相同的物理数据源与事务管理器**（例如业务表在 `public` Schema、调度表在 `ateng_job` Schema），`TransactionalEnqueue` 完全生效，业务写库与延迟任务原子同提交/同回滚；
-- 如果将 `atengJobDataSource` 指向了物理分离的另一套独立调度库，则业务事务与调度写库分属不同 JDBC 连接，此时 `enqueue(...)` 仅以独立短事务落盘，无法跨库回滚。
+- 如果 `atengJobDataSource` **指向与业务 `@Transactional` 相同的物理数据源与事务管理器**（例如业务表在 `public` Schema、调度表在 `ateng_job` Schema），`TransactionalEnqueue` 完全生效，业务写库与延迟任务原子同提交/同回滚，唤醒通知推迟到事务提交后触发；
+- 如果将 `atengJobDataSource` 指向了物理分离的另一套独立调度库，则业务事务与调度写库分属不同 JDBC 连接，此时在业务 `@Transactional` 内调用 `enqueue(...)` 会自动按独立短事务落盘并立即触发唤醒（不依赖业务事务提交，也无法跨库回滚）；启动日志中同时会输出 `[AtengJob][DATASOURCE]` 提示明确该事务边界。
 
 ### 6. 免登嵌入应该装 npm 包 `@atengk/job-embed` 还是直接引 `/ateng-job/embed-sdk.js`？
 
