@@ -1,6 +1,8 @@
 package io.github.atengk.job.spring.autoconfigure;
 
+import io.github.atengk.job.core.event.EventDeliveryMetrics;
 import io.github.atengk.job.engine.JobEngine;
+import io.github.atengk.job.spring.observability.MicrometerEventDeliveryMetrics;
 import io.github.atengk.job.spring.observability.MicrometerJobObservationListener;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
@@ -40,6 +42,14 @@ public class AtengJobMicrometerAutoConfiguration {
     @ConditionalOnProperty(prefix = "ateng.job.metrics", name = "enabled", havingValue = "true", matchIfMissing = true)
     public MicrometerJobObservationListener atengJobMicrometerObservationListener(MeterRegistry meterRegistry) {
         return new MicrometerJobObservationListener(meterRegistry);
+    }
+
+    @Bean
+    @ConditionalOnBean(MeterRegistry.class)
+    @ConditionalOnMissingBean(EventDeliveryMetrics.class)
+    @ConditionalOnProperty(prefix = "ateng.job.metrics", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public EventDeliveryMetrics atengJobMicrometerEventDeliveryMetrics(MeterRegistry meterRegistry) {
+        return new MicrometerEventDeliveryMetrics(meterRegistry);
     }
 
     @Bean

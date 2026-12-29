@@ -207,10 +207,10 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
-      - name: 运行 PostgreSQL 16 / MySQL 8.0 / MariaDB 10.11 / Redis 7 / Loki 3 与 MinIO 混沌集成测试
+      - name: 运行 PostgreSQL 16 / MySQL 8.0 / MariaDB 10.11 / Redis 7 / Loki 3 / MinIO 与 Kafka 4 混沌集成测试
         run: |
           chmod +x mvnw scripts/export-ddl.sh scripts/verify-xinchuang.sh
-          ./mvnw -B -V verify -pl ateng-job-engine,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3 -am -Ptestcontainers -Dateng.job.virtual-threads=true
+          ./mvnw -B -V verify -pl ateng-job-engine,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3,ateng-job-plugins/ateng-job-plugin-event-kafka -am -Ptestcontainers -Dateng.job.virtual-threads=true
 
       - name: 校验全方言 DDL 导出与信创验证剧本 dry-run
         run: |
@@ -566,7 +566,7 @@ jobs:
               echo "| **Shell 脚本自检** | ${{ needs.build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | ShellCheck 静态扫描与语法自检 |"
               echo "| **工作流规范扫描** | ${{ needs.lint-workflows.result == 'success' && '✅ 通过' || '❌ 失败' }} | actionlint 工作流语法与依赖校验 |"
               echo "| **Java 多代矩阵** | ${{ needs.java-build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | JDK 17/21/25（含虚拟线程）、Enforcer 红线与许可证校验 |"
-              echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB / Redis 7 / Loki 3 / MinIO Testcontainers + 8 套 DDL 导出 + 信创剧本 dry-run |"
+              echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB / Redis 7 / Loki 3 / MinIO / Kafka 4 Testcontainers + 9 套 DDL 导出 + 信创剧本 dry-run |"
               echo "| **前端控制台与 E2E** | ${{ needs.frontend-and-e2e.result == 'success' && '✅ 通过' || '❌ 失败' }} | 依赖红线 + OpenAPI 零漂移 + Vitest + \`-Pbuild-ui\` 联编 + Playwright E2E |"
               echo "| **多形态发行物冒烟** | ${{ needs.distribution-smoke.result == 'success' && '✅ 通过' || '❌ 失败' }} | Fat Jar + SHA-256 + Docker 镜像 + Compose + Helm + K8s YAML + 集群脚本 dry-run |"
             fi

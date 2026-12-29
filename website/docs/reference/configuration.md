@@ -315,6 +315,8 @@ ateng:
 | `ateng.job.log.loki.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-loki` 的 Grafana Loki 3.0+ 纯 JDK 零 SDK 外置日志存储配置（详见下文第 11 节） |
 | `ateng.job.log.s3.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-s3` 的 S3 / MinIO 纯 JDK SigV4 热缓冷归与兜底补归配置（详见下文第 12 节） |
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
+| `ateng.job.event.webhook.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-webhook` 的纯 JDK 防 SSRF Webhook 旁路事件推送配置（详见下文第 13 节） |
+| `ateng.job.event.kafka.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-kafka` 的 Apache Kafka 旁路事件发布配置（详见下文第 14 节） |
 | `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
 | `ateng.job.retention.execution-retention` | `30d` | 终态执行记录保留时长 |
@@ -402,7 +404,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~12 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~14 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -743,3 +745,176 @@ INFO  AtengJobS3LogAutoConfiguration -- 已启用 ateng-job S3/MinIO 热缓冷�
 - **零漏归、防误删与冷对象淘汰**：
   - 仅在对象存储返回 `200 OK` 确认对象落盘后，才按已归档最高序号水位删除对应的 `ateng_job_execution_log` 热表行；若 S3 临时故障则完整保留热行，且 `S3ArchivingRetentionStore` 自动暂缓删除待归档终态执行与旧热行；
   - 调度节点在周期 Retention 节拍自动扫描“冷表已终态但热表仍有残余日志”的 `execution_id` 执行幂等补归，防单节点终态崩溃漏归且零新增归档状态表；冷对象的长期过期淘汰直接由对象存储原生 Bucket Lifecycle 策略管控。
+
+### 13. Webhook 纯 JDK 零 SDK 旁路事件插件（`ateng-job-plugin-event-webhook`）
+
+> **场景痛点**：生产环境往往需要将任务终态或三阶防风暴告警即时推送至企业告警中台、PagerDuty、飞书/钉钉/企业微信网关或自研 Webhook 服务，若在同步回调中直连外部 HTTP 端点，一旦下游超时或积压就会拖慢主调度终态结算，且开放任意出网 URL 易引发 SSRF 风险。引入物理隔离的接缝四插件 **`ateng-job-plugin-event-webhook`**（100% 纯 JDK 17 `HttpClient` + `HmacSHA256`，零第三方 HTTP/JSON SDK 依赖），基于共享有界异步背压基座实现微秒级非阻塞接入、强制内置防 SSRF 纵深护栏、可选 `X-Ateng-Job-Signature` 防篡改签名与 Micrometer 软桥接观测。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；开启后自动注册为独立 `ExecutionEventSink` Bean，由核心引擎聚合至 `CompositeExecutionEventSink`，与默认 `LoggingAlertExecutionEventSink` 及其他事件插件并存互不覆盖。
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-event-webhook</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（Spring Boot 自动装配，默认关闭须显式开启）
+
+```yaml
+ateng:
+  job:
+    event:
+      webhook:
+        enabled: true
+        url: "https://alert-gateway.example.com/ateng-job/events"
+        signing-secret: "${ATENG_JOB_WEBHOOK_SECRET}"
+        included-events:
+          - ALERT_TRIGGERED
+          - ALERT_RECOVERED
+          - EXECUTION_FAILED
+        headers:
+          Authorization: "Bearer ${ALERT_GATEWAY_TOKEN}"
+          X-Env: "prod"
+        ssrf:
+          # 内网告警网关需显式按主机名或 CIDR 白名单放行；云厂商元数据默认始终硬拦截
+          allow-hosts:
+            - "alert-gateway.internal"
+          block-cloud-metadata: true
+        queue-capacity: 1024
+        max-retries: 3
+```
+
+#### 全量属性表（`ateng.job.event.webhook.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.event.webhook.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才激活（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.event.webhook.url` | `""`（启用时必填） | 目标 Webhook 地址（仅允许 `http`/`https`，严禁内嵌 `user:pass@`、换行或控制字符；日志与异常自动剥离查询串） |
+| `ateng.job.event.webhook.method` | `POST` | HTTP 推送方法（仅允许 `POST` / `PUT`） |
+| `ateng.job.event.webhook.headers` | `{}` | 附加静态自定义 HTTP 请求头（严禁覆盖 `Host`/`Content-Length` 等受限头；敏感头在日志中自动掩码） |
+| `ateng.job.event.webhook.signing-secret` | `""` | 可选 HMAC-SHA256 签名密钥；非空时对原始 UTF-8 JSON 请求体计算 `sha256=<64位小写hex>` 写入签名头 |
+| `ateng.job.event.webhook.signature-header` | `X-Ateng-Job-Signature` | 防篡改签名请求头名称（开启签名时防止被静态 `headers` 同名项覆盖） |
+| `ateng.job.event.webhook.connect-timeout` / `request-timeout` | `5s` / `10s` | HTTP 建连超时与单次请求超时 |
+| `ateng.job.event.webhook.max-redirects` | `0` | 允许跟随的重定向最大跳数（`0..5`，默认 `0` 禁止跟随；仅允许保留方法与 JSON 载荷的 `307`/`308`，每跳重新执行实时 DNS 防 SSRF 校验并剥离跨域敏感头与签名） |
+| `ateng.job.event.webhook.ssrf.allow-cidrs` / `allow-hosts` | `[]` | Webhook 独立防 SSRF 白名单（与 `ateng.job.http-job.ssrf` 安全域隔离；支持精确主机名或 `*.domain` 前缀） |
+| `ateng.job.event.webhook.ssrf.block-cloud-metadata` | `true` | 是否硬拦截 AWS/GCP/Azure/阿里云/腾讯云元数据地址（优先级高于全部白名单） |
+| `ateng.job.event.webhook.included-events` | 全部 7 类事件 | 允许投递的事件类型白名单（`EXECUTION_STARTED` / `EXECUTION_SUCCEEDED` / `EXECUTION_FAILED` / `EXECUTION_CANCELLED` / `EXECUTION_DISCARDED` / `ALERT_TRIGGERED` / `ALERT_RECOVERED`） |
+| `ateng.job.event.webhook.queue-capacity` | `1024` | 异步有界内存队列容量（`1..1000000`）；队列打满时立即非阻塞丢弃，绝不阻塞主调度路径 |
+| `ateng.job.event.webhook.worker-threads` | `1` | 独立后台守护派发线程数（`1..16`，默认 `1` 保障顺序派发） |
+| `ateng.job.event.webhook.virtual-threads` | 继承 `ateng.job.virtual-threads` | 是否优先使用 JDK 21+ 虚拟线程派发（JDK 17 自动回退平台守护线程） |
+| `ateng.job.event.webhook.max-retries` | `3` | 单事件遇网络异常、HTTP `408`/`429`/`5xx` 时的最大退避重试次数（`0..10`；SSRF 拦截与其他 `4xx` 立即快速失败） |
+| `ateng.job.event.webhook.retry-initial-backoff` / `retry-max-backoff` | `200ms` / `5s` | 指数退避初始间隔与封顶上限 |
+| `ateng.job.event.webhook.shutdown-timeout` | `5s` | 优雅停机排空队列等待上限 |
+| `ateng.job.event.webhook.error-log-interval` | `30s` | 队列满降级与投递失败告警日志的最小限频周期（防高并发日志风暴） |
+
+#### 预期运行态请求形态、验签与 Micrometer 指标
+
+```text
+POST /ateng-job/events HTTP/1.1
+Content-Type: application/json; charset=UTF-8
+User-Agent: ateng-job-event-webhook
+X-Ateng-Job-Event: ALERT_TRIGGERED
+X-Ateng-Job-Execution-Id: 019c8a4b-6e9f-7000-8000-000000000001
+X-Ateng-Job-Signature: sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+{"type":"ALERT_TRIGGERED","executionId":"019c8a4b-6e9f-7000-8000-000000000001","tenantId":"default","definitionKey":"billing-settle","workerGroup":"billing","handlerName":"billingSettleHandler","attempt":3,"occurredAt":1798540800123,"summary":"连续失败 3 次","errorCode":"DOWNSTREAM_503","errorMessage":"支付网关超时","consecutiveFailures":3,"suppressedAlertCount":2}
+```
+
+- **接收端验签口径**：对原始 HTTP 请求体 UTF-8 字节计算 `HMAC-SHA256(signingSecret, rawBodyBytes)`，转为 64 位小写十六进制并拼上 `sha256=` 前缀，使用常量时间比对验证 `X-Ateng-Job-Signature`；
+- **Micrometer 软桥接指标**（类路径存在 `MeterRegistry` 且 `ateng.job.metrics.enabled=true` 时自动注册，无 `micrometer-core` 零报错）：
+  - `ateng.job.event.queue.size`（Gauge，tag: `channel=webhook`）
+  - `ateng.job.event.enqueued` / `ateng.job.event.delivered` / `ateng.job.event.retried`（Counter，tags: `channel`, `event_type`）
+  - `ateng.job.event.delivery.duration`（Timer，tags: `channel`, `event_type`）
+  - `ateng.job.event.dropped`（Counter，tags: `channel`, `event_type`, `reason=queue_full|filtered|closed`）
+  - `ateng.job.event.failed`（Counter，tags: `channel`, `event_type`, `reason=exhausted|non_retryable|interrupted`）
+
+### 14. Apache Kafka 旁路事件插件（`ateng-job-plugin-event-kafka`）
+
+> **场景痛点**：大型微服务与数据平台常需将全量任务执行终态与告警事件统一汇入 Apache Kafka，供审计数仓、监控告警中心或下游消费组解耦订阅，但绝不能将 Kafka 引入调度派发主链路或因 Broker 抖动阻塞数据库终态提交。引入物理隔离的接缝四插件 **`ateng-job-plugin-event-kafka`**（仅依赖 Apache-2.0 `org.apache.kafka:kafka-clients`，零 Spring Kafka 全家桶强制传递），复用共享异步背压与降级基座，支持按任务定义或执行实例分区保序广播，并可自动复用宿主既有 `spring.kafka.*` 集群与安全配置。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-event-kafka</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（Spring Boot 自动装配，默认关闭须显式开启）
+
+**方式一：独立配置 Kafka Broker 地址**
+
+```yaml
+ateng:
+  job:
+    event:
+      kafka:
+        enabled: true
+        bootstrap-servers: "10.0.0.11:9092,10.0.0.12:9092"
+        topic: "ateng.job.events"
+        partition-key-strategy: DEFINITION_KEY   # 同定义事件落入同一分区保序消费
+        acks: "1"
+        compression-type: lz4
+        send-timeout: 5s
+        max-block-ms: 3000
+        producer-properties:
+          security.protocol: SASL_SSL
+          sasl.mechanism: SCRAM-SHA-256
+          sasl.jaas.config: "${KAFKA_SASL_JAAS_CONFIG}"
+```
+
+**方式二：零重复复用宿主 `spring.kafka.*` 配置**
+
+```yaml
+spring:
+  kafka:
+    bootstrap-servers: "10.0.0.11:9092,10.0.0.12:9092"
+    security:
+      protocol: PLAINTEXT
+
+ateng:
+  job:
+    event:
+      kafka:
+        enabled: true
+        reuse-host-properties: true   # 默认开启：未显式指定 bootstrap-servers 时自动复用 spring.kafka.*
+        topic: "ateng.job.events"
+```
+
+#### 全量属性表（`ateng.job.event.kafka.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.event.kafka.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才激活（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.event.kafka.reuse-host-properties` | `true` | 开启时自动经 Relaxed Binding 复用宿主 `spring.kafka(.producer).bootstrap-servers`、`security.protocol`、`ssl.*`（含 PEM 内联与 `file:` 本地路径解析）及 `properties.*`；按“顶层 → `producer` 级 → 插件 `producer-properties`”递增覆盖，自动协调 `kafka-clients` 3.x 幂等与超时约束 |
+| `ateng.job.event.kafka.bootstrap-servers` | `""`（未复用宿主时必填） | Kafka Broker 地址列表（逗号分隔） |
+| `ateng.job.event.kafka.topic` | `ateng.job.events` | 目标事件 Topic 名称（仅允许 `[a-zA-Z0-9._-]`，长度 ≤ 249） |
+| `ateng.job.event.kafka.partition-key-strategy` | `DEFINITION_KEY` | 分区键策略：`DEFINITION_KEY`（按定义保序）、`EXECUTION_ID`（高并行散列）、`TENANT_ID`、`WORKER_GROUP`、`NONE` |
+| `ateng.job.event.kafka.client-id` | `ateng-job-event-producer` | Kafka Producer `client.id` |
+| `ateng.job.event.kafka.acks` | `1` | Broker 确认策略：`0` / `1` / `all` / `-1` |
+| `ateng.job.event.kafka.compression-type` | `none` | 压缩算法：`none` / `gzip` / `snappy` / `lz4` / `zstd` |
+| `ateng.job.event.kafka.send-timeout` | `5s` | 单条消息等待 Broker 确认超时上限 |
+| `ateng.job.event.kafka.max-block-ms` | `3000` | Kafka 客户端 `max.block.ms` 元数据阻塞上限（`100..60000`ms，避免 Broker 断联触发默认 60s 阻塞） |
+| `ateng.job.event.kafka.producer-properties` | `{}` | 透传给 `KafkaProducer` 的额外原生配置（SASL/SSL 密码类键在日志与 `toString()` 自动脱敏） |
+| `ateng.job.event.kafka.included-events` | 全部 7 类事件 | 允许发布的事件类型白名单 |
+| `ateng.job.event.kafka.queue-capacity` / `worker-threads` / `virtual-threads` | `1024` / `1` / 继承全局 | 共享异步背压基座的有界队列容量、后台派发线程数与虚拟线程开关 |
+| `ateng.job.event.kafka.max-retries` / `retry-initial-backoff` / `retry-max-backoff` | `3` / `200ms` / `5s` | 瞬时网络/Broker 故障的指数退避重试上限与区间（非法 Topic / 鉴权拒绝 / 消息超限立即快速失败） |
+| `ateng.job.event.kafka.shutdown-timeout` / `error-log-interval` | `5s` / `30s` | 优雅停机排空超时与限频降级告警日志间隔 |
+
+#### 预期运行态消息形态与故障零影响隔离
+
+```text
+INFO  AtengJobKafkaEventAutoConfiguration -- 已启用 ateng-job Kafka 旁路事件插件 [bootstrapServers=10.0.0.11:9092, topic=ateng.job.events, keyStrategy=DEFINITION_KEY, acks=1, queueCapacity=1024]
+```
+
+- **Kafka Record 落盘形态**：
+  - `key`：按 `partition-key-strategy` 提取（如 `billing-settle`）；
+  - `headers`（UTF-8）：`ateng-job-event-type`、`ateng-job-tenant-id`、`ateng-job-worker-group`、`ateng-job-definition-key`、`ateng-job-execution-id`；
+  - `value`：包含全部 13 个规范字段的标准紧凑 JSON，消费端可直接用 Jackson `ObjectMapper` 或 `DefaultJobJsonCodec` 反序列化为 `ExecutionEvent`；
+- **Broker 宕机降级隔离与 Micrometer 软观测**：当 Kafka 集群不可达或网络分区时，核心引擎 `onEvent()` 始终微秒级非阻塞返回，数据库状态机与调度执行零延迟零异常；后台派发线程按有界 `max.block.ms` 与 `send-timeout` 感知失败并限频告警，与 Webhook 插件共用同一套 6 项 `ateng.job.event.*` 软桥接 Micrometer 指标（tag `channel="kafka"`，受 `ateng.job.metrics.enabled` 控制，且支持宿主自定义 `EventDeliveryMetrics` Bean 全局接管），Broker 恢复后自动恢复投递。
