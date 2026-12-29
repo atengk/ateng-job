@@ -12,6 +12,8 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
@@ -29,6 +31,9 @@ import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.RetentionCleanupResult;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
@@ -48,10 +53,12 @@ import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import io.github.atengk.job.storage.jdbc.migration.SchemaDdlExporter;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
+import io.github.atengk.job.storage.jdbc.repository.JdbcDefinitionRevisionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcExclusionCalendarStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import org.junit.jupiter.api.AfterEach;
@@ -880,6 +887,121 @@ abstract class AbstractMultiDatabaseChaosIT {
         }
     }
 
+    @Test
+    void verifiesDefinitionRevisionAuditRollbackWithCalendarAndRetentionTrimming() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-09-30T10:00:00Z"));
+        JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
+        DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec, clock);
+        JobEngineConfig config = JobEngineConfig.builder()
+                .nodeId("rev-chaos-node")
+                .schedulerEnabled(false)
+                .workerEnabled(false)
+                .retentionEnabled(true)
+                .definitionRevisionRetentionCount(3)
+                .retentionBatchSize(2)
+                .retentionBatchPause(Duration.ZERO)
+                .build();
+
+        try (JobEngine engine = JobEngine.builder()
+                .clock(clock)
+                .config(config)
+                .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
+                .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
+                .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                .retentionStore(new JdbcRetentionStore(provider, dialect))
+                .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
+                .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
+                .executionTransport(transport)
+                .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
+                .transactionHookRegistry(provider)
+                .logStore(logStore)
+                .jsonCodec(jsonCodec)
+                .build()) {
+            engine.start();
+            JobClient client = engine.client();
+
+            client.createCalendar(CreateExclusionCalendarRequest.builder("chaos-rev-cal")
+                    .zoneId("UTC")
+                    .rules(new ExclusionCalendarRules(List.of("2026-10-01"), List.of(), List.of(), List.of()))
+                    .updatedBy("dba")
+                    .build());
+
+            // 1. 新建 -> 更新 -> 停用 -> 外部事务唯一键冲突(Savepoint)与回滚验证
+            JobDefinition v1 = client.createDefinition(CreateJobDefinitionRequest.builder("rev-chaos-job", "h-chaos")
+                    .cron("0 0 9 * * *", ZoneId.of("UTC"))
+                    .calendarKey("chaos-rev-cal")
+                    .executionMode(ExecutionMode.CLUSTER)
+                    .maxRetries(1)
+                    .updatedBy("alice")
+                    .reason("初始上线")
+                    .build());
+            long oct2Nine = Instant.parse("2026-10-02T09:00:00Z").toEpochMilli();
+            assertThat(v1.nextFireAt()).isEqualTo(oct2Nine);
+
+            try {
+                provider.runInTransaction(() -> {
+                    // 外部事务内重复建档触发唯一约束冲突，Savepoint 局部回滚绝不污染 PostgreSQL 事务
+                    assertThatThrownBy(() -> client.createDefinition(CreateJobDefinitionRequest
+                            .builder("rev-chaos-job", "h-chaos").build()))
+                            .isInstanceOf(JobConflictException.class);
+                    client.updateDefinition(UpdateJobDefinitionRequest.builder("rev-chaos-job", v1.version())
+                            .maxRetries(88)
+                            .reason("将被外层事务回滚")
+                            .build());
+                    throw new IllegalStateException("force rollback");
+                });
+            } catch (IllegalStateException expected) {
+                assertThat(expected.getMessage()).isEqualTo("force rollback");
+            }
+            assertThat(client.listDefinitionRevisions("rev-chaos-job")).hasSize(1);
+
+            JobDefinition v2 = client.updateDefinition(UpdateJobDefinitionRequest.builder("rev-chaos-job", v1.version())
+                    .calendarKey("")
+                    .executionMode(ExecutionMode.BROADCAST)
+                    .maxRetries(5)
+                    .enabled(false)
+                    .updatedBy("bob")
+                    .reason("误配停用")
+                    .build());
+            assertThat(v2.enabled()).isFalse();
+            assertThat(v2.nextFireAt()).isNull();
+
+            // 2. 乐观锁冲突拒写，正确版本回滚至 rev 1 并叠加日历重算 next_fire_at
+            assertThatThrownBy(() -> client.rollbackDefinition(RollbackJobDefinitionRequest.builder("rev-chaos-job", 1L)
+                    .expectedVersion(0L)
+                    .build()))
+                    .isInstanceOf(JobConflictException.class);
+
+            RollbackDefinitionResult rolled = client.rollbackDefinition(
+                    RollbackJobDefinitionRequest.builder("rev-chaos-job", 1L)
+                            .expectedVersion(v2.version())
+                            .reason("多库回滚验证")
+                            .updatedBy("sre")
+                            .build());
+            assertThat(rolled.definition().executionMode()).isEqualTo(ExecutionMode.CLUSTER);
+            assertThat(rolled.definition().calendarKey()).isEqualTo("chaos-rev-cal");
+            assertThat(rolled.definition().nextFireAt()).isEqualTo(oct2Nine);
+            assertThat(rolled.revision().revisionNo()).isEqualTo(3L);
+            assertThat(rolled.revision().action()).isEqualTo(DefinitionRevisionAction.ROLLBACK);
+            assertThat(rolled.revision().rollbackFromRevision()).isEqualTo(1L);
+
+            // 3. 再追加 3 次变更共 6 条修订 -> 真实 PG / MySQL 8 / MariaDB 低冲击分批裁剪，保留最新 3 条（4, 5, 6）
+            JobDefinition latest = rolled.definition();
+            for (int i = 0; i < 3; i++) {
+                latest = client.updateDefinition(UpdateJobDefinitionRequest.builder("rev-chaos-job", latest.version())
+                        .maxRetries(10 + i)
+                        .build());
+            }
+            assertThat(client.listDefinitionRevisions("rev-chaos-job")).hasSize(6);
+
+            RetentionCleanupResult cleanup = engine.runRetentionCleanupOnce();
+            assertThat(cleanup.deletedDefinitionRevisions()).isEqualTo(3);
+            assertThat(client.listDefinitionRevisions("rev-chaos-job"))
+                    .extracting(DefinitionRevision::revisionNo)
+                    .containsExactly(4L, 5L, 6L);
+        }
+    }
+
     protected JobEngine buildEngine(String nodeId,
                                     Clock clock,
                                     InMemoryScheduleWakeupNotifier wakeup,
@@ -904,7 +1026,9 @@ abstract class AbstractMultiDatabaseChaosIT {
                 .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
                 .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
                 .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                .retentionStore(new JdbcRetentionStore(provider, dialect))
                 .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
+                .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
                 .executionTransport(transport)
                 .wakeupNotifier(wakeup)
                 .logStore(logStore)

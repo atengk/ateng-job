@@ -11,6 +11,8 @@ import io.github.atengk.job.admin.dto.CreateCalendarRequest;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
+import io.github.atengk.job.admin.dto.DefinitionRevisionDetailResponse;
+import io.github.atengk.job.admin.dto.DefinitionRevisionSummaryResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
 import io.github.atengk.job.admin.dto.ExclusionCalendarResponse;
 import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
@@ -24,6 +26,8 @@ import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
+import io.github.atengk.job.admin.dto.RollbackDefinitionRequest;
+import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
 import io.github.atengk.job.admin.dto.UpdateCalendarRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
@@ -49,6 +53,10 @@ import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
+import io.github.atengk.job.core.model.DefinitionRevisionQuery;
+import io.github.atengk.job.core.model.DefinitionRevisionSnapshot;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExclusionCalendarQuery;
@@ -64,6 +72,8 @@ import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -76,6 +86,7 @@ import io.github.atengk.job.core.model.WorkerNodeStatus;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -123,6 +134,7 @@ public final class AdminControlPlaneService {
     private final JobLogStore logStore;
     private final WorkerNodeStore workerNodeStore;
     private final ExclusionCalendarStore calendarStore;
+    private final DefinitionRevisionStore definitionRevisionStore;
     private final JobJsonCodec jsonCodec;
     private final JobClient jobClient;
 
@@ -140,6 +152,7 @@ public final class AdminControlPlaneService {
         this.logStore = jobEngine.logStore();
         this.workerNodeStore = jobEngine.workerNodeStore();
         this.calendarStore = jobEngine.calendarStore();
+        this.definitionRevisionStore = jobEngine.definitionRevisionStore();
         this.jsonCodec = jobEngine.jsonCodec();
         this.jobClient = jobEngine.client();
     }
@@ -391,6 +404,7 @@ public final class AdminControlPlaneService {
                 .alertCooldownMs(req.alertCooldownMs())
                 .calendarKey(req.calendarKey())
                 .executionMode(req.executionMode())
+                .reason(req.reason())
                 .source(DefinitionSource.CONSOLE)
                 .updatedBy(ctx.principal().userId())
                 .build();
@@ -442,6 +456,7 @@ public final class AdminControlPlaneService {
                 .alertCooldownMs(req.alertCooldownMs())
                 .calendarKey(req.calendarKey())
                 .executionMode(req.executionMode())
+                .reason(req.reason())
                 .updatedBy(ctx.principal().userId())
                 .build();
         JobDefinition updated = jobClient.updateDefinition(cmd);
@@ -575,6 +590,93 @@ public final class AdminControlPlaneService {
             schema = resolveSchemaFromLocalHandler(def.handlerName(), def.workerGroup(), ctx.principal());
         }
         return new DefinitionSchemaResponse(def.definitionKey(), def.handlerName(), schema, def.defaultParams());
+    }
+
+    /**
+     * 分页查询指定 {@code JobDefinition} 的 {@code DefinitionRevision} 变更历史（按 {@code revisionNo DESC} 倒序）。
+     */
+    public PageResult<DefinitionRevisionSummaryResponse> listDefinitionRevisions(AdminRequestContext ctx,
+                                                                                 String definitionKey,
+                                                                                 DefinitionRevisionAction action,
+                                                                                 int page,
+                                                                                 int size) {
+        JobDefinition existing = requireDefinitionAccessible(ctx, definitionKey);
+        PageResult<DefinitionRevision> raw = definitionRevisionStore.query(new DefinitionRevisionQuery(
+                existing.tenantId(), existing.id(), existing.definitionKey(), action, page, size));
+        List<DefinitionRevisionSummaryResponse> items = raw.items().stream()
+                .map(rev -> DefinitionRevisionSummaryResponse.from(rev, jsonCodec))
+                .toList();
+        return new PageResult<>(raw.page(), raw.size(), raw.total(), items);
+    }
+
+    /**
+     * 查询指定 {@code JobDefinition} 的单条 {@code DefinitionRevision} 完整详情（含受管配置快照与字段 Diff）。
+     */
+    public DefinitionRevisionDetailResponse getDefinitionRevision(AdminRequestContext ctx,
+                                                                  String definitionKey,
+                                                                  long revisionNo) {
+        if (revisionNo < 1L) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "revisionNo 必须大于等于 1");
+        }
+        JobDefinition existing = requireDefinitionAccessible(ctx, definitionKey);
+        DefinitionRevision revision = definitionRevisionStore.findByRevisionNo(existing.id(), revisionNo)
+                .orElseThrow(() -> new AdminNotFoundException(
+                        "未找到 DefinitionRevision: definitionKey=" + existing.definitionKey()
+                                + ", revisionNo=" + revisionNo));
+        return DefinitionRevisionDetailResponse.from(revision, jsonCodec);
+    }
+
+    /**
+     * 将指定 {@code JobDefinition} 追加式回滚至历史版本 {@code revisionNo}，强制校验租户域、
+     * {@code global} 管理员权以及目标历史快照 {@code workerGroup} 数据域权限。
+     */
+    public RollbackDefinitionResponse rollbackDefinition(AdminRequestContext ctx,
+                                                         String definitionKey,
+                                                         long revisionNo,
+                                                         RollbackDefinitionRequest req) {
+        if (revisionNo < 1L) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "revisionNo 必须大于等于 1");
+        }
+        JobDefinition existing = requireDefinitionAccessible(ctx, definitionKey);
+        contextResolver.requireGlobalAdminIfNeeded(ctx, existing.tenantId());
+
+        // 预查历史修订并核验目标快照 workerGroup 权限，防止通过回滚实现跨工作组数据域越权
+        DefinitionRevision targetRevision = definitionRevisionStore.findByRevisionNo(existing.id(), revisionNo)
+                .orElseThrow(() -> new AdminNotFoundException(
+                        "未找到 DefinitionRevision: definitionKey=" + existing.definitionKey()
+                                + ", revisionNo=" + revisionNo));
+        DefinitionRevisionSnapshot targetSnapshot;
+        try {
+            targetSnapshot = targetRevision.parseSnapshot(jsonCodec);
+        } catch (RuntimeException ex) {
+            throw new AdminBadRequestException("INVALID_JSON", "历史修订快照 JSON 非法，无法回滚: revisionNo=" + revisionNo);
+        }
+        if (targetSnapshot != null && trimToNull(targetSnapshot.workerGroup()) != null) {
+            contextResolver.requireWorkerGroupAllowed(ctx.principal(), targetSnapshot.workerGroup().trim());
+        }
+
+        // 始终绑定已校验过 workerGroup 的乐观锁 version（显式版本优先，缺省钉住预查版本），封堵跨组回滚 TOCTOU 竞态
+        long effectiveExpectedVersion = (req != null && req.version() != null) ? req.version() : existing.version();
+        RollbackJobDefinitionRequest.Builder builder = RollbackJobDefinitionRequest
+                .builder(existing.definitionKey(), revisionNo)
+                .tenantId(existing.tenantId())
+                .expectedVersion(effectiveExpectedVersion)
+                .updatedBy(ctx.principal().userId());
+        if (req != null && req.reason() != null) {
+            builder.reason(req.reason());
+        }
+
+        RollbackDefinitionResult result = jobClient.rollbackDefinition(builder.build());
+        log.info("[AtengJob][Audit] 控制台回滚 JobDefinition: tenantId={}, definitionKey={}, fromRevision={}, newRevision={}, version={}, actor={}",
+                existing.tenantId(), existing.definitionKey(), revisionNo,
+                result.revision().revisionNo(), result.definition().version(), ctx.principal().userId());
+
+        List<WorkerNodeInfo> nodes = workerNodeStore.findAll();
+        JobDefinitionResponse defResponse = toDefinitionResponse(
+                result.definition(), collectLocalHandlerNames(), buildOnlineHandlersByGroup(nodes), nodes);
+        DefinitionRevisionDetailResponse revResponse = DefinitionRevisionDetailResponse.from(
+                result.revision(), jsonCodec);
+        return new RollbackDefinitionResponse(revisionNo, defResponse, revResponse);
     }
 
     public CronPreviewResponse previewCron(CronPreviewRequest req) {

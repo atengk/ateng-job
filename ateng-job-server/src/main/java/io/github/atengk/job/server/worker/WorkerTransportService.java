@@ -21,11 +21,14 @@ import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerTransportMode;
+import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
+import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
@@ -87,6 +90,7 @@ public final class WorkerTransportService {
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
     private final TriggerScheduleCalculator scheduleCalculator;
+    private final JobDefinitionLifecycleCoordinator definitionCoordinator;
     private final WorkerLongPollClaimService longPollClaimService;
     private final long defaultLeaseDurationMs;
     private final long minLeaseDurationMs;
@@ -109,6 +113,24 @@ public final class WorkerTransportService {
                                   long defaultLeaseDurationMs,
                                   long minLeaseDurationMs,
                                   long maxLeaseDurationMs) {
+        this(clock, localTransport, definitionStore, executionStore, workerNodeStore,
+                DefinitionRevisionStore.noop(), wakeupNotifier, eventSink, jsonCodec,
+                longPollClaimService, defaultLeaseDurationMs, minLeaseDurationMs, maxLeaseDurationMs);
+    }
+
+    public WorkerTransportService(Clock clock,
+                                  ExecutionTransport localTransport,
+                                  JobDefinitionStore definitionStore,
+                                  JobExecutionStore executionStore,
+                                  WorkerNodeStore workerNodeStore,
+                                  DefinitionRevisionStore definitionRevisionStore,
+                                  ScheduleWakeupNotifier wakeupNotifier,
+                                  ExecutionEventSink eventSink,
+                                  JobJsonCodec jsonCodec,
+                                  WorkerLongPollClaimService longPollClaimService,
+                                  long defaultLeaseDurationMs,
+                                  long minLeaseDurationMs,
+                                  long maxLeaseDurationMs) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = new UuidV7Generator(clock);
         this.localTransport = Objects.requireNonNull(localTransport, "localTransport 不能为空");
@@ -117,7 +139,17 @@ public final class WorkerTransportService {
         this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(wakeupNotifier, "wakeupNotifier 不能为空");
         this.eventSink = eventSink != null ? eventSink : ExecutionEventSink.noop();
-        this.scheduleCalculator = new TriggerScheduleCalculator(Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空"));
+        JobJsonCodec effectiveCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+        this.scheduleCalculator = new TriggerScheduleCalculator(effectiveCodec);
+        this.definitionCoordinator = new JobDefinitionLifecycleCoordinator(
+                this.clock,
+                this.idGenerator,
+                this.definitionStore,
+                ExclusionCalendarStore.noop(),
+                definitionRevisionStore != null ? definitionRevisionStore : DefinitionRevisionStore.noop(),
+                effectiveCodec,
+                this.scheduleCalculator
+        );
         this.longPollClaimService = Objects.requireNonNull(longPollClaimService, "longPollClaimService 不能为空");
         this.minLeaseDurationMs = Math.max(1_000L, minLeaseDurationMs);
         this.maxLeaseDurationMs = Math.max(this.minLeaseDurationMs, maxLeaseDurationMs);
@@ -168,6 +200,7 @@ public final class WorkerTransportService {
 
             Long initialNextFireAt = scheduleCalculator.computeInitialNextFireAt(
                     reg.triggerType(), reg.triggerConfig(), nowMs);
+            String workerActor = formatWorkerActor(nodeId);
             JobDefinition definition = new JobDefinition(
                     idGenerator.generate(),
                     tenantId,
@@ -200,13 +233,13 @@ public final class WorkerTransportService {
                     0,
                     null,
                     DefinitionSource.CODE,
-                    "worker:" + nodeId,
+                    workerActor,
                     0L,
                     nowMs,
                     nowMs,
                     reg.executionMode()
             );
-            if (definitionStore.insertIfAbsent(definition)) {
+            if (definitionCoordinator.registerCodeDefinitionIfAbsent(definition, workerActor)) {
                 registered++;
             } else {
                 skipped++;
@@ -630,6 +663,14 @@ public final class WorkerTransportService {
             throw WorkerRequestException.badRequest("INVALID_ARGUMENT", fieldName + " 不能为空白");
         }
         return trimmed;
+    }
+
+    private static String formatWorkerActor(String nodeId) {
+        String candidate = "worker:" + nodeId;
+        if (candidate.length() <= JobInputValidator.MAX_ACTOR_LENGTH) {
+            return candidate;
+        }
+        return candidate.substring(0, JobInputValidator.MAX_ACTOR_LENGTH);
     }
 
     private static String trimToNull(String value) {

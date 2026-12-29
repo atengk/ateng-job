@@ -80,6 +80,48 @@ class JdbcRetentionStoreTest {
         assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_worker_node")).isEqualTo(2);
     }
 
+    @Test
+    void trimsOldestExcessDefinitionRevisionsInBatchesAndKeepsNewestN() throws SQLException {
+        Instant now = Instant.parse("2026-12-29T10:00:00Z");
+        long nowMs = now.toEpochMilli();
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:ateng_job_ret_rev_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        DataSourceConnectionProvider provider = new DataSourceConnectionProvider(ds);
+        new JdbcSchemaMigrator(provider, Clock.fixed(now, ZoneOffset.UTC)).migrate();
+        JdbcRetentionStore store = new JdbcRetentionStore(provider);
+
+        // def-a 有 7 条修订（1..7），def-b 有 4 条修订（1..4），def-c 仅 2 条（不超限）
+        for (long r = 1; r <= 7; r++) {
+            insertRevision(ds, "rev-a-" + r, "def-a", "job-a", r, nowMs + r);
+        }
+        for (long r = 1; r <= 4; r++) {
+            insertRevision(ds, "rev-b-" + r, "def-b", "job-b", r, nowMs + r);
+        }
+        for (long r = 1; r <= 2; r++) {
+            insertRevision(ds, "rev-c-" + r, "def-c", "job-c", r, nowMs + r);
+        }
+
+        // 每定义保留最新 3 条，单批上限 2 条：总需删 def-a(4 条: 1..4) + def-b(1 条: 1) = 5 条
+        assertThat(store.deleteExcessDefinitionRevisions(3, 2)).isEqualTo(2);
+        // 验证首批优先删除 def-a 最旧的 rev 1 与 rev 2
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-a' AND revision_no <= 2"))
+                .isZero();
+        assertThat(store.deleteExcessDefinitionRevisions(3, 2)).isEqualTo(2);
+        assertThat(store.deleteExcessDefinitionRevisions(3, 2)).isEqualTo(1);
+        assertThat(store.deleteExcessDefinitionRevisions(3, 2)).isZero();
+
+        // 核验每个定义均保留最新 N 条，未超限定义完好无损
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-a'")).isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-a' AND revision_no IN (5, 6, 7)"))
+                .isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-b'")).isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-b' AND revision_no IN (2, 3, 4)"))
+                .isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-c'")).isEqualTo(2);
+    }
+
     private void insertColdExec(JdbcDataSource ds, String id, String status, long finishedAt, long createdAt)
             throws SQLException {
         try (Connection conn = ds.getConnection();
@@ -144,6 +186,28 @@ class JdbcRetentionStoreTest {
             ps.setString(2, status);
             ps.setLong(3, lastHb);
             ps.setLong(4, lastHb);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertRevision(JdbcDataSource ds,
+                                String id,
+                                String definitionId,
+                                String definitionKey,
+                                long revisionNo,
+                                long createdAt) throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_definition_revision (
+                         id, tenant_id, definition_id, definition_key, revision_no, action,
+                         snapshot_json, diff_summary, created_at
+                     ) VALUES (?, 'default', ?, ?, ?, 'UPDATE', '{}', '{"changes":[]}', ?)
+                     """)) {
+            ps.setString(1, id);
+            ps.setString(2, definitionId);
+            ps.setString(3, definitionKey);
+            ps.setLong(4, revisionNo);
+            ps.setLong(5, createdAt);
             ps.executeUpdate();
         }
     }

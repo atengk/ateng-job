@@ -88,6 +88,8 @@ test('groupOperation 按路径前缀将无 tag 端点确定性分组', () => {
   assert.equal(groupOperation('/handlers'), 'system');
   assert.equal(groupOperation('/definitions'), 'definitions');
   assert.equal(groupOperation('/definitions/{key}/trigger'), 'definitions');
+  assert.equal(groupOperation('/definitions/{key}/revisions'), 'definitions');
+  assert.equal(groupOperation('/definitions/{key}/revisions/{revisionNo}/rollback'), 'definitions');
   assert.equal(groupOperation('/cron/preview'), 'definitions');
   assert.equal(groupOperation('/calendars'), 'calendars');
   assert.equal(groupOperation('/calendars/import'), 'calendars');

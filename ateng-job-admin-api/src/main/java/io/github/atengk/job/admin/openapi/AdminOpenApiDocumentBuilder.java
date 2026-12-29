@@ -17,6 +17,8 @@ import io.github.atengk.job.admin.dto.CreateCalendarRequest;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
+import io.github.atengk.job.admin.dto.DefinitionRevisionDetailResponse;
+import io.github.atengk.job.admin.dto.DefinitionRevisionSummaryResponse;
 import io.github.atengk.job.admin.dto.DefinitionSchemaResponse;
 import io.github.atengk.job.admin.dto.ExclusionCalendarResponse;
 import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
@@ -32,6 +34,8 @@ import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
+import io.github.atengk.job.admin.dto.RollbackDefinitionRequest;
+import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
 import io.github.atengk.job.admin.dto.UpdateCalendarRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
@@ -218,6 +222,29 @@ public final class AdminOpenApiDocumentBuilder {
                         withTenantHeader(List.of(pathParam("key"))),
                         List.of("401", "403", "404"))
         ));
+        paths.put("/definitions/{key}/revisions", Map.of(
+                "get", op("listDefinitionRevisions", "分页查询 JobDefinition 变更修订历史与字段级 Diff", JobPermission.READ.code(),
+                        null, false, pageOf("DefinitionRevisionSummaryResponse"), "200",
+                        withTenantHeader(List.of(
+                                pathParam("key"),
+                                queryEnumParam("action", false, List.of("CREATE", "UPDATE", "ENABLE", "DISABLE", "ROLLBACK")),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/definitions/{key}/revisions/{revisionNo}", Map.of(
+                "get", op("getDefinitionRevision", "查询单条 DefinitionRevision 完整配置快照与字段 Diff", JobPermission.READ.code(),
+                        null, false, ref("DefinitionRevisionDetailResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"), pathParam("revisionNo", "integer"))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/definitions/{key}/revisions/{revisionNo}/rollback", Map.of(
+                "post", op("rollbackDefinition", "基于乐观锁一键追加式回滚 JobDefinition 至历史版本",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("RollbackDefinitionRequest"), false, ref("RollbackDefinitionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"), pathParam("revisionNo", "integer"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
         paths.put("/cron/preview", Map.of(
                 "post", op("previewCron", "按指定时区与可选排除日历预演 6 位 Cron 未来 N 次触发时刻", JobPermission.READ.code(),
                         ref("CronPreviewRequest"), true, ref("CronPreviewResponse"), "200",
@@ -369,6 +396,10 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("ExecutionLogHeartbeatEvent", schemaOf(ExecutionLogHeartbeatEvent.class));
         schemas.put("ExecutionLogEndEvent", schemaOf(ExecutionLogEndEvent.class));
         schemas.put("DefinitionSchemaResponse", schemaOf(DefinitionSchemaResponse.class));
+        schemas.put("DefinitionRevisionSummaryResponse", schemaOf(DefinitionRevisionSummaryResponse.class));
+        schemas.put("DefinitionRevisionDetailResponse", schemaOf(DefinitionRevisionDetailResponse.class));
+        schemas.put("RollbackDefinitionRequest", schemaOf(RollbackDefinitionRequest.class));
+        schemas.put("RollbackDefinitionResponse", schemaOf(RollbackDefinitionResponse.class));
         schemas.put("CronPreviewRequest", schemaOf(CronPreviewRequest.class));
         schemas.put("CronPreviewResponse", schemaOf(CronPreviewResponse.class));
         schemas.put("ExclusionCalendarResponse", schemaOf(ExclusionCalendarResponse.class));
@@ -573,7 +604,11 @@ public final class AdminOpenApiDocumentBuilder {
     }
 
     private static Map<String, Object> pathParam(String name) {
-        return Map.of("name", name, "in", "path", "required", true, "schema", Map.of("type", "string"));
+        return pathParam(name, "string");
+    }
+
+    private static Map<String, Object> pathParam(String name, String type) {
+        return Map.of("name", name, "in", "path", "required", true, "schema", Map.of("type", type));
     }
 
     private static Map<String, Object> queryParam(String name, String type, boolean required) {

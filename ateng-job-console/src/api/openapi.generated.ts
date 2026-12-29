@@ -214,6 +214,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/definitions/{key}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询 JobDefinition 变更修订历史与字段级 Diff */
+        get: operations["listDefinitionRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}/revisions/{revisionNo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单条 DefinitionRevision 完整配置快照与字段 Diff */
+        get: operations["getDefinitionRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/definitions/{key}/revisions/{revisionNo}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 基于乐观锁一键追加式回滚 JobDefinition 至历史版本 */
+        post: operations["rollbackDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/definitions/{key}/schema": {
         parameters: {
             query?: never;
@@ -578,6 +629,7 @@ export interface components {
             /** @enum {string} */
             overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
             paramsSchema?: string;
+            reason?: string;
             retryBackoffMs?: number;
             timeoutMs?: number;
             triggerConfig?: string;
@@ -601,6 +653,70 @@ export interface components {
             }[];
             truncated?: boolean;
             zoneId?: string;
+        };
+        DefinitionRevisionDetailResponse: {
+            /** @enum {string} */
+            action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+            createdAt?: number;
+            definitionId?: string;
+            definitionKey?: string;
+            diff?: {
+                after?: string;
+                before?: string;
+                field?: string;
+            }[];
+            id?: string;
+            operator?: string;
+            reason?: string;
+            revisionNo?: number;
+            rollbackFromRevision?: number;
+            snapshot?: {
+                alertCooldownMs?: number;
+                alertFailureThreshold?: number;
+                calendarKey?: string;
+                defaultParams?: string;
+                description?: string;
+                displayName?: string;
+                enabled?: boolean;
+                /** @enum {string} */
+                executionMode?: "CLUSTER" | "BROADCAST";
+                failoverMaxRetries?: number;
+                handlerName?: string;
+                maxConcurrency?: number;
+                maxQueueSize?: number;
+                maxRetries?: number;
+                /** @enum {string} */
+                misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+                misfireThresholdMs?: number;
+                /** @enum {string} */
+                overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+                paramsSchema?: string;
+                retryBackoffMs?: number;
+                timeoutMs?: number;
+                triggerConfig?: string;
+                /** @enum {string} */
+                triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+                workerGroup?: string;
+            };
+            tenantId?: string;
+        };
+        DefinitionRevisionSummaryResponse: {
+            /** @enum {string} */
+            action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+            createdAt?: number;
+            definitionId?: string;
+            definitionKey?: string;
+            diff?: {
+                after?: string;
+                before?: string;
+                field?: string;
+            }[];
+            id?: string;
+            operator?: string;
+            reason?: string;
+            revisionNo?: number;
+            rollbackFromRevision?: number;
+            tenantId?: string;
         };
         DefinitionSchemaResponse: {
             defaultParams?: string;
@@ -954,6 +1070,104 @@ export interface components {
             };
             sourceExecutionId?: string;
         };
+        RollbackDefinitionRequest: {
+            reason?: string;
+            version?: number;
+        };
+        RollbackDefinitionResponse: {
+            definition?: {
+                alertCooldownMs?: number;
+                alertFailureThreshold?: number;
+                calendarKey?: string;
+                consecutiveFailures?: number;
+                createdAt?: number;
+                defaultParams?: string;
+                definitionKey?: string;
+                description?: string;
+                displayName?: string;
+                enabled?: boolean;
+                /** @enum {string} */
+                executionMode?: "CLUSTER" | "BROADCAST";
+                failoverMaxRetries?: number;
+                handlerName?: string;
+                handlerRegistered?: boolean;
+                id?: string;
+                lastAlertAt?: number;
+                lastFireAt?: number;
+                maxConcurrency?: number;
+                maxQueueSize?: number;
+                maxRetries?: number;
+                /** @enum {string} */
+                misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+                misfireThresholdMs?: number;
+                nextFireAt?: number;
+                onlineWorkerCount?: number;
+                /** @enum {string} */
+                overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+                paramsSchema?: string;
+                retryBackoffMs?: number;
+                runningCount?: number;
+                /** @enum {string} */
+                source?: "CODE" | "CONSOLE" | "API";
+                suppressedAlertCount?: number;
+                tenantId?: string;
+                timeoutMs?: number;
+                triggerConfig?: string;
+                /** @enum {string} */
+                triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+                updatedAt?: number;
+                updatedBy?: string;
+                version?: number;
+                workerGroup?: string;
+            };
+            revision?: {
+                /** @enum {string} */
+                action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                diff?: {
+                    after?: string;
+                    before?: string;
+                    field?: string;
+                }[];
+                id?: string;
+                operator?: string;
+                reason?: string;
+                revisionNo?: number;
+                rollbackFromRevision?: number;
+                snapshot?: {
+                    alertCooldownMs?: number;
+                    alertFailureThreshold?: number;
+                    calendarKey?: string;
+                    defaultParams?: string;
+                    description?: string;
+                    displayName?: string;
+                    enabled?: boolean;
+                    /** @enum {string} */
+                    executionMode?: "CLUSTER" | "BROADCAST";
+                    failoverMaxRetries?: number;
+                    handlerName?: string;
+                    maxConcurrency?: number;
+                    maxQueueSize?: number;
+                    maxRetries?: number;
+                    /** @enum {string} */
+                    misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+                    misfireThresholdMs?: number;
+                    /** @enum {string} */
+                    overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+                    paramsSchema?: string;
+                    retryBackoffMs?: number;
+                    timeoutMs?: number;
+                    triggerConfig?: string;
+                    /** @enum {string} */
+                    triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+                    workerGroup?: string;
+                };
+                tenantId?: string;
+            };
+            rollbackFromRevision?: number;
+        };
         TriggerDefinitionRequest: {
             bizKey?: string;
             /** @enum {string} */
@@ -1003,6 +1217,7 @@ export interface components {
             /** @enum {string} */
             overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
             paramsSchema?: string;
+            reason?: string;
             retryBackoffMs?: number;
             timeoutMs?: number;
             triggerConfig?: string;
@@ -2091,6 +2306,213 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listDefinitionRevisions: {
+        parameters: {
+            query?: {
+                action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["DefinitionRevisionSummaryResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getDefinitionRevision: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+                revisionNo: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionRevisionDetailResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    rollbackDefinition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+                revisionNo: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RollbackDefinitionRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

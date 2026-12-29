@@ -66,8 +66,19 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(32);
+        assertThat(controllerOps).hasSize(35);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+
+        JsonNode revList = paths.path("/definitions/{key}/revisions").path("get");
+        assertThat(revList.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
+        JsonNode revDetail = paths.path("/definitions/{key}/revisions/{revisionNo}").path("get");
+        assertThat(revDetail.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
+        JsonNode revRollback = paths.path("/definitions/{key}/revisions/{revisionNo}/rollback").path("post");
+        assertThat(revRollback.path("x-required-permission").asText()).isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(root.path("components").path("schemas").has("DefinitionRevisionSummaryResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("DefinitionRevisionDetailResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("RollbackDefinitionRequest")).isTrue();
+        assertThat(root.path("components").path("schemas").has("RollbackDefinitionResponse")).isTrue();
 
         JsonNode calendarsGet = paths.path("/calendars").path("get");
         assertThat(calendarsGet.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());

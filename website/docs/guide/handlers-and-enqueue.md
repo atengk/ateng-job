@@ -407,6 +407,63 @@ curl -X GET \
 - **周期跳过与人工不阻拦**：仅自动周期调度（`CRON` / `FIXED_RATE` / `FIXED_DELAY`，含 `FIXED_DELAY` 终态回填）命中排除窗口时自动跃迁前推至下一合法时刻（内置 **366 天 / 1000 次**探查上限防死循环，超限则将 `next_fire_at` 置空暂停推进并记录 `WARN` 日志）；人工手动触发、人工重跑与业务 `ONE_SHOT` 显式入队不受排除日历阻拦。
 - **引用删除保护与规则变更联动重算**：任意 `JobDefinition.calendar_key` 有效引用该日历（含跨租户引用 `global`）时，尝试删除返回 RFC 9457 `409 CALENDAR_IN_USE`；更新日历规则后，所有受影响的启用中周期定义立即同步重算 `next_fire_at`。
 
+## 7. `DefinitionRevision` 变更审计、字段 Diff 与一键回滚
+
+> **场景痛点**：生产环境中多人协作调整任务 Cron、重试次数、广播模式或排除日历时，一旦出现误配，往往无从追溯“谁在何时改了哪个字段”，手工回填旧参数也极易二次出错。`DefinitionRevision` 以 Append-Only 方式同事务留痕每次受管配置变更，并支持基于乐观锁一键安全回滚。
+
+### 最小配置与代码示例（复制即用）
+
+1. **通过 `JobClient` 查询修订历史、查看字段 Diff 与一键追加式回滚**：
+
+```java
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+
+// 1. 分页倒序查询某定义的变更历史（含字段级 diffSummary）
+PageResult<DefinitionRevision> revisions = jobClient.queryDefinitionRevisions("daily-settlement", 1, 20);
+
+// 2. 基于乐观锁一键回滚至历史版本 1，并记录回滚原因
+RollbackDefinitionResult rolled = jobClient.rollbackDefinition(
+        RollbackJobDefinitionRequest.builder("daily-settlement", 1L)
+                .expectedVersion(currentDefinition.version())
+                .reason("回退误配参数，恢复至版本 1")
+                .updatedBy("sre-lead")
+                .build()
+);
+```
+
+2. **通过控制面 REST API 查询修订历史、单版本详情与执行回滚**：
+
+```bash
+# 分页查询定义变更历史（按 revisionNo 倒序，可选 action 过滤）
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-settlement/revisions?page=1&size=20"
+
+# 查询版本 1 的完整 22 项受管配置快照与字段级 Diff
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-settlement/revisions/1"
+
+# 一键回滚至版本 1（复用 ateng-job:definition:write，零新增权限码）
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{"version":2,"reason":"紧急恢复至稳态版本 1"}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-settlement/revisions/1/rollback"
+```
+
+### 预期响应、落库形态与治理不变量
+
+- **同事务 Append-Only 留痕与运行态零污染**：仅在 `JobDefinition` 受管配置写路径（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`，涵盖代码首次自动建档、编程式 `JobClient` 与控制台）同事务向 `ateng_job_definition_revision` 追加 1 条不可变版本记录（定义内 1-based 单调递增 `revision_no`，完整覆盖含 `executionMode` 与 `calendarKey` 在内的 22 项受管字段）；高频调度扫描与执行运行刷新的 `next_fire_at`、`last_fire_at`、`running_count`、`consecutive_failures` 等运行态列绝不写入审计表。
+- **追加式安全回滚与日历联动**：回滚至版本 `R` 基于乐观锁 `version` 写回目标版本受管配置（版本冲突返回 RFC 9457 `409 VERSION_CONFLICT` 拒绝覆盖），启用中定义自动叠加当前生效 `ExclusionCalendar` 重算 `next_fire_at`，并在版本链末尾追加一条 `action = ROLLBACK`、`rollbackFromRevision = R` 的新记录，绝不删改既有审计史。
+- **零新增权限原子与低冲击 Retention**：查看历史复用 `ateng-job:read`，执行回滚复用 `ateng-job:definition:write`，并同时核验当前定义与目标快照的 `workerGroup` 均处于主体 `allowedWorkerGroups` 许可范围内（防止借回滚跨组越权）；Retention 自动清理按 `ateng.job.retention.definition-revision-max-count`（默认 `100`）对每定义小批量最旧优先裁剪。
+
 ## 下一步
 
 - 深入了解 4 态并发防重叠、退避重试、宕机 Failover 与时钟校准 → [并发控制、重试超时与自愈](./resilience-and-concurrency.md)

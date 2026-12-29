@@ -37,6 +37,7 @@ import java.util.Objects;
  * @param calendarKey           排除日历标识（{@code null} 保留，空白清空）
  * @param updatedBy             更新操作人标识（可空）
  * @param executionMode         执行分发模式（可空，非空时覆盖）
+ * @param reason                可选变更审计原因（可空，最长 512 字符）
  * @author Ateng
  * @since 2026-12-28
  */
@@ -66,7 +67,8 @@ public record UpdateJobDefinitionRequest(
         Long alertCooldownMs,
         String calendarKey,
         String updatedBy,
-        ExecutionMode executionMode
+        ExecutionMode executionMode,
+        String reason
 ) {
 
     public UpdateJobDefinitionRequest {
@@ -101,10 +103,53 @@ public record UpdateJobDefinitionRequest(
         }
         updatedBy = JobInputValidator.validateOptionalWithinLength(
                 updatedBy, "updatedBy", JobInputValidator.MAX_ACTOR_LENGTH);
+        reason = JobInputValidator.validateOptionalWithinLength(
+                reason, "reason", JobInputValidator.MAX_REVISION_REASON_LENGTH);
     }
 
     /**
-     * 向后兼容 25 参构造器（不修改 {@code executionMode}）。
+     * 向后兼容 26 参构造器（缺省 {@code reason = null}）。
+     */
+    public UpdateJobDefinitionRequest(
+            String tenantId,
+            String definitionKey,
+            long expectedVersion,
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            Long misfireThresholdMs,
+            Integer maxConcurrency,
+            Integer maxQueueSize,
+            Integer maxRetries,
+            Long retryBackoffMs,
+            Integer failoverMaxRetries,
+            Long timeoutMs,
+            Boolean enabled,
+            Integer alertFailureThreshold,
+            Long alertCooldownMs,
+            String calendarKey,
+            String updatedBy,
+            ExecutionMode executionMode
+    ) {
+        this(
+                tenantId, definitionKey, expectedVersion, workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
+                calendarKey, updatedBy, executionMode, null
+        );
+    }
+
+    /**
+     * 向后兼容 25 参构造器（不修改 {@code executionMode}、{@code reason = null}）。
      */
     public UpdateJobDefinitionRequest(
             String tenantId,
@@ -139,7 +184,7 @@ public record UpdateJobDefinitionRequest(
                 overlappingPolicy, misfirePolicy, misfireThresholdMs,
                 maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
                 timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
-                calendarKey, updatedBy, null
+                calendarKey, updatedBy, null, null
         );
     }
 
@@ -184,6 +229,7 @@ public record UpdateJobDefinitionRequest(
         private String calendarKey;
         private String updatedBy;
         private ExecutionMode executionMode;
+        private String reason;
 
         private Builder(String definitionKey, long expectedVersion) {
             this.definitionKey = definitionKey;
@@ -359,6 +405,11 @@ public record UpdateJobDefinitionRequest(
             return this;
         }
 
+        public Builder reason(String reason) {
+            this.reason = reason;
+            return this;
+        }
+
         public UpdateJobDefinitionRequest build() {
             return new UpdateJobDefinitionRequest(
                     tenantId, definitionKey, expectedVersion, workerGroup, handlerName, displayName, description,
@@ -366,7 +417,7 @@ public record UpdateJobDefinitionRequest(
                     overlappingPolicy, misfirePolicy, misfireThresholdMs,
                     maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
                     timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
-                    calendarKey, updatedBy, executionMode
+                    calendarKey, updatedBy, executionMode, reason
             );
         }
     }

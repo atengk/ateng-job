@@ -8,16 +8,25 @@ import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
+import io.github.atengk.job.core.model.DefinitionRevisionDraft;
+import io.github.atengk.job.core.model.DefinitionRevisionQuery;
+import io.github.atengk.job.core.model.DefinitionRevisionSnapshot;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobDefinitionDefaults;
 import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerConfig;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import org.slf4j.Logger;
@@ -53,6 +62,7 @@ public final class JobDefinitionLifecycleCoordinator {
     private final UuidV7Generator idGenerator;
     private final JobDefinitionStore definitionStore;
     private final ExclusionCalendarStore calendarStore;
+    private final DefinitionRevisionStore revisionStore;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
 
@@ -61,7 +71,8 @@ public final class JobDefinitionLifecycleCoordinator {
                                              JobDefinitionStore definitionStore,
                                              JobJsonCodec jsonCodec,
                                              TriggerScheduleCalculator scheduleCalculator) {
-        this(clock, idGenerator, definitionStore, ExclusionCalendarStore.noop(), jsonCodec, scheduleCalculator);
+        this(clock, idGenerator, definitionStore, ExclusionCalendarStore.noop(),
+                DefinitionRevisionStore.noop(), jsonCodec, scheduleCalculator);
     }
 
     public JobDefinitionLifecycleCoordinator(Clock clock,
@@ -70,15 +81,54 @@ public final class JobDefinitionLifecycleCoordinator {
                                              ExclusionCalendarStore calendarStore,
                                              JobJsonCodec jsonCodec,
                                              TriggerScheduleCalculator scheduleCalculator) {
+        this(clock, idGenerator, definitionStore, calendarStore,
+                DefinitionRevisionStore.noop(), jsonCodec, scheduleCalculator);
+    }
+
+    public JobDefinitionLifecycleCoordinator(Clock clock,
+                                             UuidV7Generator idGenerator,
+                                             JobDefinitionStore definitionStore,
+                                             ExclusionCalendarStore calendarStore,
+                                             DefinitionRevisionStore revisionStore,
+                                             JobJsonCodec jsonCodec,
+                                             TriggerScheduleCalculator scheduleCalculator) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
         this.calendarStore = calendarStore != null ? calendarStore : ExclusionCalendarStore.noop();
+        this.revisionStore = revisionStore != null ? revisionStore : DefinitionRevisionStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = Objects.requireNonNull(scheduleCalculator, "scheduleCalculator 不能为空");
     }
 
     // ===== 1. 创建、乐观锁更新与幂等保存 =====
+
+    /**
+     * 按 DB-Wins 策略为代码自动发现的 {@link JobDefinition} 建档，仅当首次新插入时同事务写入 {@code CREATE} 修订。
+     *
+     * @param definition 待建档定义
+     * @param operator   审计操作人归因（如 {@code system:code} 或 {@code worker:<nodeId>}）
+     * @return 首次新插入返回 {@code true}；已存在跳过返回 {@code false}
+     */
+    public boolean registerCodeDefinitionIfAbsent(JobDefinition definition, String operator) {
+        Objects.requireNonNull(definition, "definition 不能为空");
+        DefinitionRevisionDraft draft = DefinitionRevisionDraft.of(
+                idGenerator.generate(),
+                DefinitionRevisionAction.CREATE,
+                null,
+                null,
+                operator,
+                null,
+                definition,
+                definition.createdAt(),
+                jsonCodec
+        );
+        if (!definitionStore.insertIfAbsentWithRevision(definition, draft)) {
+            return false;
+        }
+        appendRevisionFallbackIfNeeded(definition, draft);
+        return true;
+    }
 
     /**
      * 校验并新建受管 {@link JobDefinition}；同租户已存在同名键时抛出 {@link JobConflictException}。
@@ -88,12 +138,24 @@ public final class JobDefinitionLifecycleCoordinator {
         ValidatedCreateSpec spec = validateCreateRequest(request);
         long nowMs = clock.millis();
         JobDefinition definition = buildNewDefinition(spec, nowMs);
-        if (!definitionStore.insertIfAbsent(definition)) {
+        DefinitionRevisionDraft draft = DefinitionRevisionDraft.of(
+                idGenerator.generate(),
+                DefinitionRevisionAction.CREATE,
+                null,
+                spec.reason(),
+                definition.updatedBy(),
+                null,
+                definition,
+                nowMs,
+                jsonCodec
+        );
+        if (!definitionStore.insertIfAbsentWithRevision(definition, draft)) {
             throw new JobConflictException(
                     JobConflictException.CODE_DEFINITION_ALREADY_EXISTS,
                     "同租户下已存在同名 JobDefinition: " + spec.definitionKey()
             );
         }
+        appendRevisionFallbackIfNeeded(definition, draft);
         return definition;
     }
 
@@ -196,12 +258,24 @@ public final class JobDefinitionLifecycleCoordinator {
                 nowMs,
                 request.executionMode() == null ? existing.executionMode() : request.executionMode()
         );
-        if (!definitionStore.update(updated, expectedVersion)) {
+        DefinitionRevisionDraft draft = DefinitionRevisionDraft.of(
+                idGenerator.generate(),
+                DefinitionRevisionAction.UPDATE,
+                null,
+                request.reason(),
+                request.updatedBy(),
+                existing,
+                updated,
+                nowMs,
+                jsonCodec
+        );
+        if (!definitionStore.updateWithRevision(updated, expectedVersion, draft)) {
             throw new JobConflictException(
                     JobConflictException.CODE_VERSION_CONFLICT,
                     "更新 JobDefinition 发生乐观锁版本冲突，请刷新后重试: " + request.definitionKey()
             );
         }
+        appendRevisionFallbackIfNeeded(updated, draft);
         return definitionStore.findByKey(existing.tenantId(), existing.definitionKey()).orElse(updated);
     }
 
@@ -217,7 +291,19 @@ public final class JobDefinitionLifecycleCoordinator {
             Optional<JobDefinition> existingOpt = definitionStore.findByKey(spec.tenantId(), spec.definitionKey());
             if (existingOpt.isEmpty()) {
                 JobDefinition candidate = buildNewDefinition(spec, nowMs);
-                if (definitionStore.insertIfAbsent(candidate)) {
+                DefinitionRevisionDraft createDraft = DefinitionRevisionDraft.of(
+                        idGenerator.generate(),
+                        DefinitionRevisionAction.CREATE,
+                        null,
+                        spec.reason(),
+                        candidate.updatedBy(),
+                        null,
+                        candidate,
+                        nowMs,
+                        jsonCodec
+                );
+                if (definitionStore.insertIfAbsentWithRevision(candidate, createDraft)) {
+                    appendRevisionFallbackIfNeeded(candidate, createDraft);
                     return candidate;
                 }
                 continue;
@@ -265,7 +351,19 @@ public final class JobDefinitionLifecycleCoordinator {
                     nowMs,
                     spec.executionMode()
             );
-            if (definitionStore.update(updated, expectedVersion)) {
+            DefinitionRevisionDraft updateDraft = DefinitionRevisionDraft.of(
+                    idGenerator.generate(),
+                    DefinitionRevisionAction.UPDATE,
+                    null,
+                    spec.reason(),
+                    spec.updatedBy(),
+                    existing,
+                    updated,
+                    nowMs,
+                    jsonCodec
+            );
+            if (definitionStore.updateWithRevision(updated, expectedVersion, updateDraft)) {
+                appendRevisionFallbackIfNeeded(updated, updateDraft);
                 return definitionStore.findByKey(existing.tenantId(), existing.definitionKey()).orElse(updated);
             }
         }
@@ -275,7 +373,7 @@ public final class JobDefinitionLifecycleCoordinator {
         );
     }
 
-    // ===== 2. 启停切换、无活跃删除与 Cron 预演 =====
+    // ===== 2. 启停切换、变更历史与追加式回滚、无活跃删除与 Cron 预演 =====
 
     /**
      * 切换定义启停状态并按需重算 {@code nextFireAt}。
@@ -284,26 +382,237 @@ public final class JobDefinitionLifecycleCoordinator {
                                               String definitionKey,
                                               boolean enabled,
                                               String updatedBy) {
+        return setDefinitionEnabled(tenantId, definitionKey, enabled, updatedBy, null);
+    }
+
+    /**
+     * 切换定义启停状态、按需重算 {@code nextFireAt} 并同事务追加 {@code ENABLE}/{@code DISABLE} 修订。
+     */
+    public JobDefinition setDefinitionEnabled(String tenantId,
+                                              String definitionKey,
+                                              boolean enabled,
+                                              String updatedBy,
+                                              String reason) {
         String effectiveTenant = JobInputValidator.defaultOrWithinLength(
                 tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
         String effectiveKey = JobInputValidator.requireNonBlankWithinLength(
                 definitionKey, "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
         String effectiveActor = JobInputValidator.validateOptionalWithinLength(
                 updatedBy, "updatedBy", JobInputValidator.MAX_ACTOR_LENGTH);
+        String effectiveReason = JobInputValidator.validateOptionalWithinLength(
+                reason, "reason", JobInputValidator.MAX_REVISION_REASON_LENGTH);
 
-        JobDefinition existing = definitionStore.findByKey(effectiveTenant, effectiveKey)
-                .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey));
-        long nowMs = clock.millis();
-        Long nextFireAt = enabled
-                ? computeNextFireAtWithCalendar(
-                        existing.tenantId(), existing.definitionKey(),
-                        existing.triggerType(), existing.triggerConfig(), existing.calendarKey(), nowMs)
-                : null;
-        if (!definitionStore.setEnabled(effectiveTenant, effectiveKey, enabled, nextFireAt, effectiveActor, nowMs)) {
-            throw new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey);
+        for (int attempt = 0; attempt < MAX_UPSERT_ATTEMPTS; attempt++) {
+            JobDefinition existing = definitionStore.findByKey(effectiveTenant, effectiveKey)
+                    .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey));
+            // 已处于目标启停状态时幂等短路返回：不递增 version、不追加空 Diff 修订，亦不破坏运行中 FIXED_DELAY 的 next_fire_at=null 语义
+            if (existing.enabled() == enabled) {
+                return existing;
+            }
+            long nowMs = clock.millis();
+            Long nextFireAt = enabled
+                    ? computeNextFireAtWithCalendar(
+                            existing.tenantId(), existing.definitionKey(),
+                            existing.triggerType(), existing.triggerConfig(), existing.calendarKey(), nowMs)
+                    : null;
+            JobDefinition after = withEnabledState(existing, enabled, nextFireAt, effectiveActor, nowMs);
+            DefinitionRevisionDraft draft = DefinitionRevisionDraft.of(
+                    idGenerator.generate(),
+                    enabled ? DefinitionRevisionAction.ENABLE : DefinitionRevisionAction.DISABLE,
+                    null,
+                    effectiveReason,
+                    effectiveActor,
+                    existing,
+                    after,
+                    nowMs,
+                    jsonCodec
+            );
+            if (definitionStore.setEnabledWithRevision(
+                    effectiveTenant, effectiveKey, existing.version(), enabled, nextFireAt, effectiveActor, nowMs, draft)) {
+                appendRevisionFallbackIfNeeded(after, draft);
+                return definitionStore.findByKey(effectiveTenant, effectiveKey)
+                        .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey));
+            }
+            if (definitionStore.findByKey(effectiveTenant, effectiveKey).isEmpty()) {
+                throw new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey);
+            }
         }
-        return definitionStore.findByKey(effectiveTenant, effectiveKey)
-                .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey));
+        throw new JobConflictException(
+                JobConflictException.CODE_VERSION_CONFLICT,
+                "切换 JobDefinition 启停状态连续发生并发版本冲突，请重试: " + effectiveKey
+        );
+    }
+
+    /**
+     * 分页查询指定 {@link JobDefinition} 的变更修订历史（按 {@code revision_no DESC} 倒序）。
+     */
+    public PageResult<DefinitionRevision> queryRevisions(String tenantId,
+                                                         String definitionKey,
+                                                         DefinitionRevisionAction action,
+                                                         int page,
+                                                         int size) {
+        JobDefinition definition = requireExistingDefinition(tenantId, definitionKey);
+        return revisionStore.query(new DefinitionRevisionQuery(
+                definition.tenantId(), definition.id(), definition.definitionKey(), action, page, size));
+    }
+
+    /**
+     * 按版本号精确查询指定 {@link JobDefinition} 的单条修订记录。
+     */
+    public DefinitionRevision getRevision(String tenantId, String definitionKey, long revisionNo) {
+        if (revisionNo < 1L) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "revisionNo 必须大于等于 1");
+        }
+        JobDefinition definition = requireExistingDefinition(tenantId, definitionKey);
+        return revisionStore.findByRevisionNo(definition.id(), revisionNo)
+                .orElseThrow(() -> new JobResourceNotFoundException(
+                        "未找到 DefinitionRevision: definitionKey=" + definition.definitionKey()
+                                + ", revisionNo=" + revisionNo));
+    }
+
+    /**
+     * 列出指定 {@link JobDefinition} 的全部修订历史（按 {@code revision_no ASC} 升序）。
+     */
+    public List<DefinitionRevision> listRevisions(String tenantId, String definitionKey) {
+        JobDefinition definition = requireExistingDefinition(tenantId, definitionKey);
+        return revisionStore.findAllByDefinitionId(definition.id());
+    }
+
+    /**
+     * 将 {@link JobDefinition} 追加式回滚至历史版本号 {@code targetRevisionNo}：
+     * 基于乐观锁写回目标版本全部受管配置、叠加生效 {@code ExclusionCalendar} 重算 {@code next_fire_at}，
+     * 并在同事务末尾追加一条新的 {@code ROLLBACK} 修订记录，绝不删改历史修订。
+     */
+    public RollbackDefinitionResult rollbackDefinition(RollbackJobDefinitionRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        JobDefinition existing = definitionStore.findByKey(request.tenantId(), request.definitionKey())
+                .orElseThrow(() -> new JobResourceNotFoundException(
+                        "未找到 JobDefinition: " + request.definitionKey()));
+        DefinitionRevision targetRevision = revisionStore.findByRevisionNo(existing.id(), request.targetRevisionNo())
+                .orElseThrow(() -> new JobResourceNotFoundException(
+                        "未找到 DefinitionRevision: definitionKey=" + existing.definitionKey()
+                                + ", revisionNo=" + request.targetRevisionNo()));
+
+        DefinitionRevisionSnapshot snapshot;
+        try {
+            snapshot = targetRevision.parseSnapshot(jsonCodec);
+        } catch (RuntimeException ex) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_JSON,
+                    "历史修订快照 JSON 解析失败，无法回滚: revisionNo=" + request.targetRevisionNo(),
+                    ex
+            );
+        }
+        if (snapshot == null || snapshot.triggerType() == null) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "历史修订快照不完整，无法回滚: revisionNo=" + request.targetRevisionNo()
+            );
+        }
+
+        // 1. 对历史快照执行与更新路径等价的列宽、触发配置与 JSON 归一化校验
+        String workerGroup = JobInputValidator.requireNonBlankWithinLength(
+                snapshot.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
+        String handlerName = JobInputValidator.requireNonBlankWithinLength(
+                snapshot.handlerName(), "handlerName", JobInputValidator.MAX_HANDLER_NAME_LENGTH);
+        String displayName = JobInputValidator.defaultOrWithinLength(
+                snapshot.displayName(), existing.definitionKey(), "displayName", JobInputValidator.MAX_DISPLAY_NAME_LENGTH);
+        String description = JobInputValidator.validateOptionalWithinLength(
+                snapshot.description(), "description", JobInputValidator.MAX_DESCRIPTION_LENGTH);
+        String calendarKey = JobInputValidator.validateOptionalWithinLength(
+                snapshot.calendarKey(), "calendarKey", JobInputValidator.MAX_CALENDAR_KEY_LENGTH);
+        String triggerConfig = normalizeAndValidateTriggerConfig(snapshot.triggerType(), snapshot.triggerConfig());
+        String defaultParams = validateOptionalJson(snapshot.defaultParams(), "defaultParams");
+        String paramsSchema = validateOptionalJson(snapshot.paramsSchema(), "paramsSchema");
+
+        // 2. 基于目标版本配置与当前生效排除日历联动重算 next_fire_at
+        long nowMs = clock.millis();
+        Long nextFireAt = resolveRollbackNextFireAt(
+                existing, snapshot.triggerType(), triggerConfig, calendarKey, snapshot.enabled(), nowMs);
+
+        long expectedVersion = request.expectedVersion() != null ? request.expectedVersion() : existing.version();
+        String effectiveUpdatedBy = request.updatedBy() != null ? request.updatedBy() : existing.updatedBy();
+        JobDefinition rolledBack = new JobDefinition(
+                existing.id(),
+                existing.tenantId(),
+                existing.definitionKey(),
+                workerGroup,
+                handlerName,
+                displayName,
+                description,
+                snapshot.triggerType(),
+                triggerConfig,
+                defaultParams,
+                paramsSchema,
+                snapshot.overlappingPolicy() != null
+                        ? snapshot.overlappingPolicy()
+                        : JobDefinitionDefaults.DEFAULT_OVERLAPPING_POLICY,
+                snapshot.misfirePolicy() != null
+                        ? snapshot.misfirePolicy()
+                        : JobDefinitionDefaults.DEFAULT_MISFIRE_POLICY,
+                Math.max(0L, snapshot.misfireThresholdMs()),
+                Math.max(0, snapshot.maxConcurrency()),
+                Math.max(0, snapshot.maxQueueSize()),
+                existing.runningCount(),
+                Math.max(0, snapshot.maxRetries()),
+                Math.max(0L, snapshot.retryBackoffMs()),
+                Math.max(0, snapshot.failoverMaxRetries()),
+                Math.max(0L, snapshot.timeoutMs()),
+                snapshot.enabled(),
+                nextFireAt,
+                existing.lastFireAt(),
+                existing.consecutiveFailures(),
+                Math.max(1, snapshot.alertFailureThreshold()),
+                Math.max(0L, snapshot.alertCooldownMs()),
+                existing.lastAlertAt(),
+                existing.suppressedAlertCount(),
+                calendarKey,
+                existing.source(),
+                effectiveUpdatedBy,
+                expectedVersion + 1L,
+                existing.createdAt(),
+                nowMs,
+                snapshot.executionMode()
+        );
+
+        DefinitionRevisionDraft rollbackDraft = DefinitionRevisionDraft.of(
+                idGenerator.generate(),
+                DefinitionRevisionAction.ROLLBACK,
+                targetRevision.revisionNo(),
+                request.reason(),
+                request.updatedBy(),
+                existing,
+                rolledBack,
+                nowMs,
+                jsonCodec
+        );
+
+        // 3. 乐观锁原子写回配置并同事务追加 ROLLBACK 修订；版本冲突明确失败拒绝覆盖
+        DefinitionRevision appendedRevision;
+        if (definitionStore.supportsAtomicRevision()) {
+            appendedRevision = definitionStore.updateAndAppendRevision(rolledBack, expectedVersion, rollbackDraft)
+                    .orElseThrow(() -> new JobConflictException(
+                            JobConflictException.CODE_VERSION_CONFLICT,
+                            "回滚 JobDefinition 发生乐观锁版本冲突，请刷新后重试: " + existing.definitionKey()
+                    ));
+        } else {
+            if (!definitionStore.updateWithRevision(rolledBack, expectedVersion, rollbackDraft)) {
+                throw new JobConflictException(
+                        JobConflictException.CODE_VERSION_CONFLICT,
+                        "回滚 JobDefinition 发生乐观锁版本冲突，请刷新后重试: " + existing.definitionKey()
+                );
+            }
+            appendedRevision = !revisionStore.isNoop()
+                    ? revisionStore.appendNext(rolledBack, rollbackDraft)
+                    : rollbackDraft.materialize(
+                            rolledBack.tenantId(), rolledBack.id(), rolledBack.definitionKey(),
+                            targetRevision.revisionNo() + 1L);
+        }
+        JobDefinition persisted = definitionStore.findByKey(existing.tenantId(), existing.definitionKey())
+                .orElse(rolledBack);
+        return new RollbackDefinitionResult(persisted, appendedRevision);
     }
 
     /**
@@ -552,7 +861,8 @@ public final class JobDefinitionLifecycleCoordinator {
                 req.calendarKey(),
                 req.source(),
                 req.updatedBy(),
-                req.executionMode() == null ? ExecutionMode.CLUSTER : req.executionMode()
+                req.executionMode() == null ? ExecutionMode.CLUSTER : req.executionMode(),
+                req.reason()
         );
     }
 
@@ -622,6 +932,89 @@ public final class JobDefinitionLifecycleCoordinator {
                 : existing.nextFireAt();
     }
 
+    private Long resolveRollbackNextFireAt(JobDefinition existing,
+                                           TriggerType triggerType,
+                                           String triggerConfig,
+                                           String calendarKey,
+                                           boolean enabled,
+                                           long nowMs) {
+        if (!enabled) {
+            return null;
+        }
+        // 存在活跃 SCHEDULED 执行的 FIXED_DELAY 且触发计划未变时保持 next_fire_at=null，交由终态回调统一回填防双跑
+        if (triggerType == TriggerType.FIXED_DELAY
+                && existing.enabled()
+                && existing.triggerType() == TriggerType.FIXED_DELAY
+                && existing.nextFireAt() == null
+                && Objects.equals(triggerConfig, existing.triggerConfig())
+                && Objects.equals(calendarKey, existing.calendarKey())
+                && definitionStore.countActiveScheduledExecutions(existing.id()) > 0L) {
+            return null;
+        }
+        return computeNextFireAtWithCalendar(
+                existing.tenantId(), existing.definitionKey(), triggerType, triggerConfig, calendarKey, nowMs);
+    }
+
+    private JobDefinition requireExistingDefinition(String tenantId, String definitionKey) {
+        String effectiveTenant = JobInputValidator.defaultOrWithinLength(
+                tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+        String effectiveKey = JobInputValidator.requireNonBlankWithinLength(
+                definitionKey, "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
+        return definitionStore.findByKey(effectiveTenant, effectiveKey)
+                .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey));
+    }
+
+    private void appendRevisionFallbackIfNeeded(JobDefinition definition, DefinitionRevisionDraft draft) {
+        if (!definitionStore.supportsAtomicRevision() && !revisionStore.isNoop()) {
+            revisionStore.appendNext(definition, draft);
+        }
+    }
+
+    private static JobDefinition withEnabledState(JobDefinition existing,
+                                                  boolean enabled,
+                                                  Long nextFireAt,
+                                                  String updatedBy,
+                                                  long nowMs) {
+        return new JobDefinition(
+                existing.id(),
+                existing.tenantId(),
+                existing.definitionKey(),
+                existing.workerGroup(),
+                existing.handlerName(),
+                existing.displayName(),
+                existing.description(),
+                existing.triggerType(),
+                existing.triggerConfig(),
+                existing.defaultParams(),
+                existing.paramsSchema(),
+                existing.overlappingPolicy(),
+                existing.misfirePolicy(),
+                existing.misfireThresholdMs(),
+                existing.maxConcurrency(),
+                existing.maxQueueSize(),
+                existing.runningCount(),
+                existing.maxRetries(),
+                existing.retryBackoffMs(),
+                existing.failoverMaxRetries(),
+                existing.timeoutMs(),
+                enabled,
+                nextFireAt,
+                existing.lastFireAt(),
+                existing.consecutiveFailures(),
+                existing.alertFailureThreshold(),
+                existing.alertCooldownMs(),
+                existing.lastAlertAt(),
+                existing.suppressedAlertCount(),
+                existing.calendarKey(),
+                existing.source(),
+                updatedBy,
+                existing.version() + 1L,
+                existing.createdAt(),
+                nowMs,
+                existing.executionMode()
+        );
+    }
+
     private Long computeNextFireAtWithCalendar(String tenantId,
                                                String definitionKey,
                                                TriggerType triggerType,
@@ -679,7 +1072,8 @@ public final class JobDefinitionLifecycleCoordinator {
             String calendarKey,
             io.github.atengk.job.core.model.DefinitionSource source,
             String updatedBy,
-            ExecutionMode executionMode
+            ExecutionMode executionMode,
+            String reason
     ) {
     }
 }

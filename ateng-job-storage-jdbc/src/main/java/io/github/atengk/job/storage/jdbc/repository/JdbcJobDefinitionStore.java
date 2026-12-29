@@ -5,6 +5,8 @@ import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.DefinitionQuery;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionDraft;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
@@ -31,6 +33,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
@@ -111,6 +114,16 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             UPDATE ateng_job_definition
             SET enabled = ?, next_fire_at = ?, updated_by = ?, version = version + 1, updated_at = ?
             WHERE tenant_id = ? AND definition_key = ?
+            """;
+
+    private static final String UPDATE_ENABLED_CAS_SQL = """
+            UPDATE ateng_job_definition
+            SET enabled = ?, next_fire_at = ?, updated_by = ?, version = version + 1, updated_at = ?
+            WHERE tenant_id = ? AND definition_key = ? AND version = ?
+            """;
+
+    private static final String SELECT_ID_BY_KEY_SQL = """
+            SELECT id FROM ateng_job_definition WHERE tenant_id = ? AND definition_key = ?
             """;
 
     private static final String DELETE_BY_KEY_SQL = """
@@ -251,27 +264,69 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     }
 
     @Override
+    public boolean supportsAtomicRevision() {
+        return true;
+    }
+
+    @Override
     public boolean insertIfAbsent(JobDefinition definition) {
+        return insertIfAbsentWithRevision(definition, null);
+    }
+
+    @Override
+    public boolean insertIfAbsentWithRevision(JobDefinition definition, DefinitionRevisionDraft revision) {
         Objects.requireNonNull(definition, "definition 不能为空");
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
-            try (PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
-                bindDefinition(ps, definition, dialect.clobSqlType());
-                ps.executeUpdate();
-                conn.commit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            // 参与外部事务时以最外层复合 Savepoint 包裹“写定义 + 写修订”，避免异常被外层吞掉后产生半写态或 PG 25P02
+            Savepoint compositeSp = externalTx ? conn.setSavepoint() : null;
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
+                    bindDefinition(ps, definition, dialect.clobSqlType());
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    if (dialect.isUniqueConstraintViolation(e)) {
+                        if (compositeSp != null) {
+                            JdbcSupport.rollbackToSavepointQuietly(conn, compositeSp);
+                        } else if (!externalTx) {
+                            JdbcSupport.rollbackQuietly(conn);
+                        }
+                        // DB-Wins：已存在定义绝不被启动期代码元数据覆盖，且绝不追加多余修订
+                        return false;
+                    }
+                    throw e;
+                }
+                if (revision != null) {
+                    JdbcDefinitionRevisionSupport.insertNextRevision(
+                            conn, definition.tenantId(), definition.id(), definition.definitionKey(), revision, dialect);
+                }
+                if (compositeSp != null) {
+                    JdbcSupport.releaseSavepointQuietly(conn, compositeSp);
+                }
+                if (!externalTx) {
+                    conn.commit();
+                }
                 return true;
             } catch (SQLException e) {
-                JdbcSupport.rollbackQuietly(conn);
-                if (dialect.isUniqueConstraintViolation(e)) {
-                    // DB-Wins：已存在定义绝不被启动期代码元数据覆盖
-                    return false;
+                if (compositeSp != null) {
+                    JdbcSupport.rollbackToSavepointQuietly(conn, compositeSp);
+                } else if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
                 }
                 throw new AtengJobException("插入 JobDefinition 失败: " + definition.definitionKey(), e);
             } finally {
-                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
@@ -646,6 +701,28 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     @Override
     public boolean update(JobDefinition updated, long expectedVersion) {
+        return executeUpdateWithRevision(updated, expectedVersion, null).updated();
+    }
+
+    @Override
+    public boolean updateWithRevision(JobDefinition updated,
+                                      long expectedVersion,
+                                      DefinitionRevisionDraft revision) {
+        return executeUpdateWithRevision(updated, expectedVersion, revision).updated();
+    }
+
+    @Override
+    public Optional<DefinitionRevision> updateAndAppendRevision(JobDefinition updated,
+                                                                long expectedVersion,
+                                                                DefinitionRevisionDraft revision) {
+        Objects.requireNonNull(revision, "revision 不能为空");
+        UpdateWithRevisionOutcome outcome = executeUpdateWithRevision(updated, expectedVersion, revision);
+        return outcome.updated() ? Optional.ofNullable(outcome.revision()) : Optional.empty();
+    }
+
+    private UpdateWithRevisionOutcome executeUpdateWithRevision(JobDefinition updated,
+                                                                long expectedVersion,
+                                                                DefinitionRevisionDraft revision) {
         Objects.requireNonNull(updated, "updated 不能为空");
         Connection conn = null;
         try {
@@ -658,43 +735,67 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             if (!externalTx) {
                 conn.setAutoCommit(false);
             }
-            try (PreparedStatement ps = conn.prepareStatement(UPDATE_DEFINITION_CAS_SQL)) {
-                int clobType = dialect.clobSqlType();
-                ps.setString(1, updated.workerGroup());
-                ps.setString(2, updated.handlerName());
-                ps.setString(3, updated.displayName());
-                JdbcSupport.setNullableString(ps, 4, updated.description());
-                ps.setString(5, updated.triggerType().name());
-                JdbcSupport.setNullableClob(ps, 6, updated.triggerConfig(), clobType);
-                JdbcSupport.setNullableClob(ps, 7, updated.defaultParams(), clobType);
-                JdbcSupport.setNullableClob(ps, 8, updated.paramsSchema(), clobType);
-                ps.setString(9, updated.overlappingPolicy().name());
-                ps.setString(10, updated.misfirePolicy().name());
-                ps.setLong(11, updated.misfireThresholdMs());
-                ps.setInt(12, updated.maxConcurrency());
-                ps.setInt(13, updated.maxQueueSize());
-                ps.setInt(14, updated.maxRetries());
-                ps.setLong(15, updated.retryBackoffMs());
-                ps.setInt(16, updated.failoverMaxRetries());
-                ps.setLong(17, updated.timeoutMs());
-                ps.setInt(18, updated.enabled() ? 1 : 0);
-                JdbcSupport.setNullableLong(ps, 19, updated.nextFireAt());
-                ps.setInt(20, updated.alertFailureThreshold());
-                ps.setLong(21, updated.alertCooldownMs());
-                JdbcSupport.setNullableString(ps, 22, updated.calendarKey());
-                ps.setString(23, updated.executionMode().name());
-                JdbcSupport.setNullableString(ps, 24, updated.updatedBy());
-                ps.setLong(25, updated.updatedAt());
-                ps.setString(26, updated.tenantId());
-                ps.setString(27, updated.definitionKey());
-                ps.setLong(28, expectedVersion);
-                int rows = ps.executeUpdate();
+            Savepoint compositeSp = externalTx ? conn.setSavepoint() : null;
+            try {
+                int rows;
+                try (PreparedStatement ps = conn.prepareStatement(UPDATE_DEFINITION_CAS_SQL)) {
+                    int clobType = dialect.clobSqlType();
+                    ps.setString(1, updated.workerGroup());
+                    ps.setString(2, updated.handlerName());
+                    ps.setString(3, updated.displayName());
+                    JdbcSupport.setNullableString(ps, 4, updated.description());
+                    ps.setString(5, updated.triggerType().name());
+                    JdbcSupport.setNullableClob(ps, 6, updated.triggerConfig(), clobType);
+                    JdbcSupport.setNullableClob(ps, 7, updated.defaultParams(), clobType);
+                    JdbcSupport.setNullableClob(ps, 8, updated.paramsSchema(), clobType);
+                    ps.setString(9, updated.overlappingPolicy().name());
+                    ps.setString(10, updated.misfirePolicy().name());
+                    ps.setLong(11, updated.misfireThresholdMs());
+                    ps.setInt(12, updated.maxConcurrency());
+                    ps.setInt(13, updated.maxQueueSize());
+                    ps.setInt(14, updated.maxRetries());
+                    ps.setLong(15, updated.retryBackoffMs());
+                    ps.setInt(16, updated.failoverMaxRetries());
+                    ps.setLong(17, updated.timeoutMs());
+                    ps.setInt(18, updated.enabled() ? 1 : 0);
+                    JdbcSupport.setNullableLong(ps, 19, updated.nextFireAt());
+                    ps.setInt(20, updated.alertFailureThreshold());
+                    ps.setLong(21, updated.alertCooldownMs());
+                    JdbcSupport.setNullableString(ps, 22, updated.calendarKey());
+                    ps.setString(23, updated.executionMode().name());
+                    JdbcSupport.setNullableString(ps, 24, updated.updatedBy());
+                    ps.setLong(25, updated.updatedAt());
+                    ps.setString(26, updated.tenantId());
+                    ps.setString(27, updated.definitionKey());
+                    ps.setLong(28, expectedVersion);
+                    rows = ps.executeUpdate();
+                }
+                if (rows != 1) {
+                    if (compositeSp != null) {
+                        JdbcSupport.rollbackToSavepointQuietly(conn, compositeSp);
+                    } else if (!externalTx) {
+                        conn.rollback();
+                    }
+                    return new UpdateWithRevisionOutcome(false, null);
+                }
+                DefinitionRevision inserted = null;
+                if (revision != null) {
+                    // 持有定义行写锁的同事务内顺序追加修订，确保 revision_no 单调递增且与定义修改原子提交
+                    String definitionId = resolveDefinitionId(conn, updated.id(), updated.tenantId(), updated.definitionKey());
+                    inserted = JdbcDefinitionRevisionSupport.insertNextRevision(
+                            conn, updated.tenantId(), definitionId, updated.definitionKey(), revision, dialect);
+                }
+                if (compositeSp != null) {
+                    JdbcSupport.releaseSavepointQuietly(conn, compositeSp);
+                }
                 if (!externalTx) {
                     conn.commit();
                 }
-                return rows == 1;
+                return new UpdateWithRevisionOutcome(true, inserted);
             } catch (SQLException e) {
-                if (!externalTx) {
+                if (compositeSp != null) {
+                    JdbcSupport.rollbackToSavepointQuietly(conn, compositeSp);
+                } else if (!externalTx) {
                     JdbcSupport.rollbackQuietly(conn);
                 }
                 throw new AtengJobException("更新 JobDefinition 失败: " + updated.definitionKey(), e);
@@ -710,6 +811,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         }
     }
 
+    private record UpdateWithRevisionOutcome(boolean updated, DefinitionRevision revision) {
+    }
+
     @Override
     public boolean setEnabled(String tenantId,
                               String definitionKey,
@@ -717,6 +821,30 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                               Long nextFireAt,
                               String updatedBy,
                               long updatedAt) {
+        return executeSetEnabled(tenantId, definitionKey, null, enabled, nextFireAt, updatedBy, updatedAt, null);
+    }
+
+    @Override
+    public boolean setEnabledWithRevision(String tenantId,
+                                          String definitionKey,
+                                          long expectedVersion,
+                                          boolean enabled,
+                                          Long nextFireAt,
+                                          String updatedBy,
+                                          long updatedAt,
+                                          DefinitionRevisionDraft revision) {
+        return executeSetEnabled(
+                tenantId, definitionKey, expectedVersion, enabled, nextFireAt, updatedBy, updatedAt, revision);
+    }
+
+    private boolean executeSetEnabled(String tenantId,
+                                      String definitionKey,
+                                      Long expectedVersion,
+                                      boolean enabled,
+                                      Long nextFireAt,
+                                      String updatedBy,
+                                      long updatedAt,
+                                      DefinitionRevisionDraft revision) {
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
@@ -728,20 +856,46 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             if (!externalTx) {
                 conn.setAutoCommit(false);
             }
-            try (PreparedStatement ps = conn.prepareStatement(UPDATE_ENABLED_SQL)) {
-                ps.setInt(1, enabled ? 1 : 0);
-                JdbcSupport.setNullableLong(ps, 2, nextFireAt);
-                JdbcSupport.setNullableString(ps, 3, updatedBy);
-                ps.setLong(4, updatedAt);
-                ps.setString(5, tenantId);
-                ps.setString(6, definitionKey);
-                int rows = ps.executeUpdate();
+            Savepoint compositeSp = externalTx ? conn.setSavepoint() : null;
+            try {
+                int rows;
+                String sql = expectedVersion == null ? UPDATE_ENABLED_SQL : UPDATE_ENABLED_CAS_SQL;
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setInt(1, enabled ? 1 : 0);
+                    JdbcSupport.setNullableLong(ps, 2, nextFireAt);
+                    JdbcSupport.setNullableString(ps, 3, updatedBy);
+                    ps.setLong(4, updatedAt);
+                    ps.setString(5, tenantId);
+                    ps.setString(6, definitionKey);
+                    if (expectedVersion != null) {
+                        ps.setLong(7, expectedVersion);
+                    }
+                    rows = ps.executeUpdate();
+                }
+                if (rows != 1) {
+                    if (compositeSp != null) {
+                        JdbcSupport.rollbackToSavepointQuietly(conn, compositeSp);
+                    } else if (!externalTx) {
+                        conn.rollback();
+                    }
+                    return false;
+                }
+                if (revision != null) {
+                    String definitionId = resolveDefinitionId(conn, null, tenantId, definitionKey);
+                    JdbcDefinitionRevisionSupport.insertNextRevision(
+                            conn, tenantId, definitionId, definitionKey, revision, dialect);
+                }
+                if (compositeSp != null) {
+                    JdbcSupport.releaseSavepointQuietly(conn, compositeSp);
+                }
                 if (!externalTx) {
                     conn.commit();
                 }
-                return rows == 1;
+                return true;
             } catch (SQLException e) {
-                if (!externalTx) {
+                if (compositeSp != null) {
+                    JdbcSupport.rollbackToSavepointQuietly(conn, compositeSp);
+                } else if (!externalTx) {
                     JdbcSupport.rollbackQuietly(conn);
                 }
                 throw new AtengJobException("切换 JobDefinition 启停状态失败: " + definitionKey, e);
@@ -755,6 +909,25 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         } finally {
             connectionProvider.releaseConnection(conn);
         }
+    }
+
+    private static String resolveDefinitionId(Connection conn,
+                                              String candidateId,
+                                              String tenantId,
+                                              String definitionKey) throws SQLException {
+        if (candidateId != null && !candidateId.isBlank()) {
+            return candidateId;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_ID_BY_KEY_SQL)) {
+            ps.setString(1, tenantId);
+            ps.setString(2, definitionKey);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getString(1);
+                }
+            }
+        }
+        throw new AtengJobException("无法解析 JobDefinition 主键 ID: tenantId=" + tenantId + ", definitionKey=" + definitionKey);
     }
 
     @Override

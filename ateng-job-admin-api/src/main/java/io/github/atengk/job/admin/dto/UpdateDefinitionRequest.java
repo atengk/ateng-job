@@ -34,11 +34,49 @@ public record UpdateDefinitionRequest(
         Long alertCooldownMs,
         String calendarKey,
         Long version,
-        ExecutionMode executionMode
+        ExecutionMode executionMode,
+        String reason
 ) {
 
     /**
-     * 向后兼容 22 参构造器（不修改 {@code executionMode}）。
+     * 向后兼容 23 参构造器（缺省 {@code reason = null}）。
+     */
+    public UpdateDefinitionRequest(
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            Long misfireThresholdMs,
+            Integer maxConcurrency,
+            Integer maxQueueSize,
+            Integer maxRetries,
+            Long retryBackoffMs,
+            Integer failoverMaxRetries,
+            Long timeoutMs,
+            Boolean enabled,
+            Integer alertFailureThreshold,
+            Long alertCooldownMs,
+            String calendarKey,
+            Long version,
+            ExecutionMode executionMode
+    ) {
+        this(
+                workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs, calendarKey, version, executionMode, null
+        );
+    }
+
+    /**
+     * 向后兼容 22 参构造器（不修改 {@code executionMode}、{@code reason = null}）。
      */
     public UpdateDefinitionRequest(
             String workerGroup,
@@ -69,7 +107,7 @@ public record UpdateDefinitionRequest(
                 triggerType, triggerConfig, defaultParams, paramsSchema,
                 overlappingPolicy, misfirePolicy, misfireThresholdMs,
                 maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
-                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs, calendarKey, version, null
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs, calendarKey, version, null, null
         );
     }
 }

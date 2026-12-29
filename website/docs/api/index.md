@@ -27,7 +27,7 @@
 | `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 32 个）
+## 全量端点速查（共 35 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -49,6 +49,9 @@
 | `DELETE` | [`/definitions/{key}`](#delete-deletedefinition) | `ateng-job:definition:write` | 删除无活跃执行的 JobDefinition |
 | `POST` | [`/definitions/{key}/disable`](#post-disabledefinition) | `ateng-job:definition:write` | 停用 JobDefinition |
 | `POST` | [`/definitions/{key}/enable`](#post-enabledefinition) | `ateng-job:definition:write` | 启用 JobDefinition 并重算下次触发时刻 |
+| `GET` | [`/definitions/{key}/revisions`](#get-listdefinitionrevisions) | `ateng-job:read` | 分页查询 JobDefinition 变更修订历史与字段级 Diff |
+| `GET` | [`/definitions/{key}/revisions/{revisionNo}`](#get-getdefinitionrevision) | `ateng-job:read` | 查询单条 DefinitionRevision 完整配置快照与字段 Diff |
+| `POST` | [`/definitions/{key}/revisions/{revisionNo}/rollback`](#post-rollbackdefinition) | `ateng-job:definition:write` | 基于乐观锁一键追加式回滚 JobDefinition 至历史版本 |
 | `GET` | [`/definitions/{key}/schema`](#get-getdefinitionschema) | `ateng-job:read` | 获取定义入参 JSON Schema |
 | `POST` | [`/definitions/{key}/trigger`](#post-triggerdefinition) | `ateng-job:execution:trigger` | 手动触发一次 JobExecution |
 | `GET` | [`/executions`](#get-listexecutions) | `ateng-job:read` | 按多维条件与精确到秒时间窗分页查询执行历史 |
@@ -456,6 +459,102 @@ curl -X POST \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
   -H "X-Tenant-Id: default" \
   "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/enable"
+```
+
+### `GET /definitions/{key}/revisions` {#get-listdefinitionrevisions}
+
+**分页查询 JobDefinition 变更修订历史与字段级 Diff** · 所需权限：`ateng-job:read` · Operation ID：`listDefinitionRevisions`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `action` | `query` | 否 | string（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`） | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/revisions"
+```
+
+### `GET /definitions/{key}/revisions/{revisionNo}` {#get-getdefinitionrevision}
+
+**查询单条 DefinitionRevision 完整配置快照与字段 Diff** · 所需权限：`ateng-job:read` · Operation ID：`getDefinitionRevision`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `revisionNo` | `path` | 是 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [DefinitionRevisionDetailResponse](#schema-definitionrevisiondetailresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/revisions/1"
+```
+
+### `POST /definitions/{key}/revisions/{revisionNo}/rollback` {#post-rollbackdefinition}
+
+**基于乐观锁一键追加式回滚 JobDefinition 至历史版本** · 所需权限：`ateng-job:definition:write` · Operation ID：`rollbackDefinition`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `revisionNo` | `path` | 是 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[RollbackDefinitionRequest](#schema-rollbackdefinitionrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [RollbackDefinitionResponse](#schema-rollbackdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/revisions/1/rollback"
 ```
 
 ### `GET /definitions/{key}/schema` {#get-getdefinitionschema}
@@ -1154,6 +1253,7 @@ curl -X GET \
 | `misfireThresholdMs` | integer | 否 | - |
 | `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
 | `paramsSchema` | string | 否 | - |
+| `reason` | string | 否 | - |
 | `retryBackoffMs` | integer | 否 | - |
 | `timeoutMs` | integer | 否 | - |
 | `triggerConfig` | string | 否 | - |
@@ -1179,6 +1279,39 @@ curl -X GET \
 | `nextTimes` | array&lt;object&gt; | 否 | - |
 | `truncated` | boolean | 否 | - |
 | `zoneId` | string | 否 | - |
+
+### DefinitionRevisionDetailResponse {#schema-definitionrevisiondetailresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `action` | string（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`） | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `definitionId` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `diff` | array&lt;object&gt; | 否 | - |
+| `id` | string | 否 | - |
+| `operator` | string | 否 | - |
+| `reason` | string | 否 | - |
+| `revisionNo` | integer | 否 | - |
+| `rollbackFromRevision` | integer | 否 | - |
+| `snapshot` | object | 否 | - |
+| `tenantId` | string | 否 | - |
+
+### DefinitionRevisionSummaryResponse {#schema-definitionrevisionsummaryresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `action` | string（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`） | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `definitionId` | string | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `diff` | array&lt;object&gt; | 否 | - |
+| `id` | string | 否 | - |
+| `operator` | string | 否 | - |
+| `reason` | string | 否 | - |
+| `revisionNo` | integer | 否 | - |
+| `rollbackFromRevision` | integer | 否 | - |
+| `tenantId` | string | 否 | - |
 
 ### DefinitionSchemaResponse {#schema-definitionschemaresponse}
 
@@ -1428,6 +1561,21 @@ curl -X GET \
 | `execution` | object | 否 | - |
 | `sourceExecutionId` | string | 否 | - |
 
+### RollbackDefinitionRequest {#schema-rollbackdefinitionrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `reason` | string | 否 | - |
+| `version` | integer | 否 | - |
+
+### RollbackDefinitionResponse {#schema-rollbackdefinitionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `definition` | object | 否 | - |
+| `revision` | object | 否 | - |
+| `rollbackFromRevision` | integer | 否 | - |
+
 ### TriggerDefinitionRequest {#schema-triggerdefinitionrequest}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -1471,6 +1619,7 @@ curl -X GET \
 | `misfireThresholdMs` | integer | 否 | - |
 | `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
 | `paramsSchema` | string | 否 | - |
+| `reason` | string | 否 | - |
 | `retryBackoffMs` | integer | 否 | - |
 | `timeoutMs` | integer | 否 | - |
 | `triggerConfig` | string | 否 | - |

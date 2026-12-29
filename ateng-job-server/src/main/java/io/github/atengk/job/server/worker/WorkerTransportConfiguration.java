@@ -5,6 +5,7 @@ import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
@@ -69,6 +70,7 @@ public class WorkerTransportConfiguration {
                                                          JobDefinitionStore definitionStore,
                                                          JobExecutionStore executionStore,
                                                          WorkerNodeStore workerNodeStore,
+                                                         ObjectProvider<DefinitionRevisionStore> definitionRevisionStoreProvider,
                                                          ScheduleWakeupNotifier wakeupNotifier,
                                                          ObjectProvider<ExecutionEventSink> eventSinks,
                                                          JobJsonCodec jsonCodec,
@@ -82,6 +84,7 @@ public class WorkerTransportConfiguration {
                 definitionStore,
                 executionStore,
                 workerNodeStore,
+                definitionRevisionStoreProvider.getIfAvailable(DefinitionRevisionStore::noop),
                 wakeupNotifier,
                 CompositeExecutionEventSink.of(sinks),
                 jsonCodec,

@@ -45,8 +45,11 @@ public final class JobInputValidator {
     /** 对应 {@code zone_id VARCHAR(64)}。 */
     public static final int MAX_ZONE_ID_LENGTH = 64;
 
-    /** 对应 {@code triggered_by} / {@code updated_by VARCHAR(128)}。 */
+    /** 对应 {@code triggered_by} / {@code updated_by} / {@code operator VARCHAR(128)}。 */
     public static final int MAX_ACTOR_LENGTH = 128;
+
+    /** 对应 {@code ateng_job_definition_revision.reason VARCHAR(512)}。 */
+    public static final int MAX_REVISION_REASON_LENGTH = 512;
 
     /** 对应 {@code trace_parent VARCHAR(128)}。 */
     public static final int MAX_TRACE_PARENT_LENGTH = 128;
