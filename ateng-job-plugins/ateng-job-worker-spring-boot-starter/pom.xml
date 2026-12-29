@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-plugins</artifactId>
+    <version>0.2.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+  <name>ateng-job Worker Spring Boot Starter</name>
+  <description>跨库微服务零数据库依赖 Worker 自动装配 Starter：纯 JDK HTTP 长轮询执行器、DTO JSON Schema 自动上报与远程 HttpJobClient</description>
+
+  <properties>
+    <!-- 接缝一官方远程 Worker Starter：允许依赖 ateng-job-transport-http，同时严格保持零 Netty、零 DB、零中间件插件 -->
+    <ateng.job.enforcer.allow-remote-transport>true</ateng.job.enforcer.allow-remote-transport>
+  </properties>
+
+  <dependencies>
+    <!-- 零数据库最小核心运行栈 -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-engine</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-transport-http</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <!-- victools 4.x（Apache-2.0）：启动期推导 @AtengJob DTO JSON Schema 并上报中心 DB-Wins 建档 -->
+    <dependency>
+      <groupId>com.github.victools</groupId>
+      <artifactId>jsonschema-generator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.victools</groupId>
+      <artifactId>jsonschema-module-jackson</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.github.victools</groupId>
+      <artifactId>jsonschema-module-jakarta-validation</artifactId>
+    </dependency>
+
+    <!-- 可选软依赖（optional=true，绝不向业务微服务强制传递） -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.datatype</groupId>
+      <artifactId>jackson-datatype-jsr310</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>jakarta.validation</groupId>
+      <artifactId>jakarta.validation-api</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-observation</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-tracing</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- 仅测试期依赖：连测试期也保持彻底零数据库、零 JDBC、零 Netty -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-worker-starter-zero-db-whitelist</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发零 DB Worker Starter 严格白名单硬门禁（ADR-0010）：非 test 作用域严禁引入 ateng-job-storage-jdbc、spring-jdbc、数据库驱动、ateng-job-admin-api、ateng-job-ui、io.netty 或任何中间件插件。</message>
+                  <excludes>
+                    <!-- 非 test 作用域全量拦截，仅放行下方精确最小白名单 -->
+                    <exclude>*:*:*:*:compile</exclude>
+                    <exclude>*:*:*:*:runtime</exclude>
+                    <exclude>*:*:*:*:provided</exclude>
+                  </excludes>
+                  <includes>
+                    <!-- 零 DB 核心与跨库 HTTP 传输 -->
+                    <include>io.github.atengk:ateng-job-core</include>
+                    <include>io.github.atengk:ateng-job-engine</include>
+                    <include>io.github.atengk:ateng-job-transport-http</include>
+                    <include>org.slf4j:slf4j-api</include>
+                    <!-- Spring Boot 自动装配最小底座（严禁 spring-jdbc / spring-tx / spring-web） -->
+                    <include>org.springframework.boot:spring-boot-autoconfigure</include>
+                    <include>org.springframework.boot:spring-boot-configuration-processor</include>
+                    <include>org.springframework.boot:spring-boot</include>
+                    <include>org.springframework:spring-core</include>
+                    <include>org.springframework:spring-jcl</include>
+                    <include>org.springframework:spring-beans</include>
+                    <include>org.springframework:spring-context</include>
+                    <include>org.springframework:spring-aop</include>
+                    <include>org.springframework:spring-expression</include>
+                    <!-- Jackson 2 核心 -->
+                    <include>com.fasterxml.jackson.core:jackson-databind</include>
+                    <include>com.fasterxml.jackson.core:jackson-core</include>
+                    <include>com.fasterxml.jackson.core:jackson-annotations</include>
+                    <include>com.fasterxml.jackson.datatype:jackson-datatype-jsr310</include>
+                    <!-- victools 4.x（Apache-2.0）DTO JSON Schema 推导 -->
+                    <include>com.github.victools:jsonschema-generator</include>
+                    <include>com.github.victools:jsonschema-module-jackson</include>
+                    <include>com.github.victools:jsonschema-module-jakarta-validation</include>
+                    <include>com.fasterxml:classmate</include>
+                    <!-- 可选软依赖（optional=true） -->
+                    <include>jakarta.validation:jakarta.validation-api</include>
+                    <include>io.micrometer:micrometer-core</include>
+                    <include>io.micrometer:micrometer-observation</include>
+                    <include>io.micrometer:micrometer-commons</include>
+                    <include>io.micrometer:micrometer-tracing</include>
+                    <include>org.hdrhistogram:HdrHistogram</include>
+                    <include>org.latencyutils:LatencyUtils</include>
+                    <include>ch.qos.logback:logback-classic</include>
+                    <include>ch.qos.logback:logback-core</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

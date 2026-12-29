@@ -70,6 +70,12 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- 仅测试期引入零 DB Worker Starter，验证真实双应用上下文对接与同 JVM 自动装配零冲突 -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <profiles>

@@ -404,7 +404,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~14 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~15 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -918,3 +918,106 @@ INFO  AtengJobKafkaEventAutoConfiguration -- 已启用 ateng-job Kafka 旁路事
   - `headers`（UTF-8）：`ateng-job-event-type`、`ateng-job-tenant-id`、`ateng-job-worker-group`、`ateng-job-definition-key`、`ateng-job-execution-id`；
   - `value`：包含全部 13 个规范字段的标准紧凑 JSON，消费端可直接用 Jackson `ObjectMapper` 或 `DefaultJobJsonCodec` 反序列化为 `ExecutionEvent`；
 - **Broker 宕机降级隔离与 Micrometer 软观测**：当 Kafka 集群不可达或网络分区时，核心引擎 `onEvent()` 始终微秒级非阻塞返回，数据库状态机与调度执行零延迟零异常；后台派发线程按有界 `max.block.ms` 与 `send-timeout` 感知失败并限频告警，与 Webhook 插件共用同一套 6 项 `ateng.job.event.*` 软桥接 Micrometer 指标（tag `channel="kafka"`，受 `ateng.job.metrics.enabled` 控制，且支持宿主自定义 `EventDeliveryMetrics` Bean 全局接管），Broker 恢复后自动恢复投递。
+
+### 15. 零 DB 跨库执行端 Starter 与远程 `HttpJobClient`（`ateng-job-worker-spring-boot-starter`）
+
+> **场景痛点**：在按微服务限界上下文分库部署的集群中，业务服务不允许直连调度中心数据库，也拒绝为任务调度开放双向入站端口或被 Netty/gRPC/JDBC 传递依赖污染，同时仍希望保留与嵌入式模式完全一致的 `@AtengJob` 声明方式、强类型 DTO JSON Schema 自动表单与 `JobClient` 编程管控能力。引入物理隔离的接缝一客户端包 **`ateng-job-worker-spring-boot-starter`**（零 `DataSource`、零 `ateng-job-storage-jdbc`、零 `spring-jdbc`、零 `io.netty`），即可仅凭单向出站 HTTP/HTTPS 无缝对接多副本 `ateng-job-server` 集群。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+> **适用范围说明**：本模块物理独立于 `ateng-job-plugins/`，不会经嵌入式 `ateng-job-spring-boot-starter` 隐式传递；在完全没有 `DataSource` 的纯 Spring Boot 微服务中直接引入即可启动，同时内置 `victools` 4.x 推导 `@AtengJob` DTO JSON Schema（Draft 2020-12）并在启动期上报至 `ateng-job-server` 按 DB-Wins 规则幂等建档。业务代码继续使用同一个 `io.github.atengk.job.spring.annotation.AtengJob` 注解与 `io.github.atengk.job.core.client.JobClient` 接口，嵌入式与跨库模式间零代码改动平滑切换。
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（零 `DataSource` 业务微服务接入双活 `ateng-job-server`）
+
+```yaml
+ateng:
+  job:
+    node-id: ${HOSTNAME:orders-worker-1}
+    worker-group: orders
+    virtual-threads: true                 # JDK 21/25 可选开启虚拟线程执行器
+    remote:
+      # 支持单 LB/Ingress 域名或逗号分隔多中心地址（自动轮询 + 失败节点短熔断切流）
+      server-urls:
+        - "https://hub1.internal:8080"
+        - "https://hub2.internal:8080"
+      long-poll-wait: 20s                 # 非阻塞长轮询上限（0s..30s，默认 20s）
+      auth:
+        mode: HMAC_SHA256                 # NONE（开发告警）/ STATIC_TOKEN / HMAC_SHA256（生产推荐）
+        hmac:
+          secret: "${ATENG_JOB_REMOTE_AUTH_HMAC_SECRET}"
+          fixed-worker-group: orders      # 显式锁定签发工作组，严格匹配服务端按组密钥隔离
+    worker:
+      enabled: true                       # 设为 false 时自动切换为纯远程客户端模式（仅暴露 HttpJobClient）
+      max-concurrency: 16
+      shutdown-timeout: 20s
+    log:
+      mdc-bridge-enabled: false           # 按需设为 true，将业务 Service 普通 SLF4J 日志透明归口上报中心
+```
+
+#### 复制即用最小代码（同接口远程 `HttpJobClient` 编程管控）
+
+```java
+@Service
+public class OrderScheduleFacade {
+
+    private final JobClient jobClient; // 自动装配为 HttpJobClient，与 HttpPullTransport 共享连接池与多中心熔断器
+
+    public OrderScheduleFacade(JobClient jobClient) {
+        this.jobClient = jobClient;
+    }
+
+    public String scheduleOrderTimeout(String orderNo) {
+        // 注意：跨库 HTTP 模式不参与本地数据库事务（无 TransactionalEnqueue 语义）；
+        // 请在本地事务提交后回调中携带稳定 bizKey 执行幂等入队，支持 IGNORE_EXISTING / RESCHEDULE_IF_PENDING。
+        return jobClient.enqueue(EnqueueRequest.builder("order-timeout-check")
+                .params(Map.of("orderNo", orderNo))
+                .delay(Duration.ofMinutes(30))
+                .bizKey("order-timeout:" + orderNo)
+                .conflictPolicy(BizKeyConflictPolicy.RESCHEDULE_IF_PENDING)
+                .build());
+    }
+}
+```
+
+> **显式非同事务与平台治理边界**：
+> - 跨库 `HttpJobClient` 通过单向 HTTP 调用 `ateng-job-server` 的 `/internal/worker/client/*` 端点写入独立调度库，**不具备本地数据库同事务原子提交/回滚（`TransactionalEnqueue`）语义**；若 `enqueue()`、`triggerDefinition()` 或 `rerunExecution()` 遇发包后读超时或网关异常，系统绝不静默切流重发导致双写，并在异常消息中显式提醒依托稳定 `bizKey` 幂等重试或通过 `findExecution()` 核对落库状态；
+> - 平台/租户级排除日历（`ExclusionCalendar`）归属中心侧控制面（`/ateng-job/api/v1/calendars`）统一治理，防单工作组凭证越权修改全局日历；在 `HttpJobClient` 上直接调用日历 CRUD/查询方法会显式抛出 `UnsupportedOperationException`（绝不静默返空），定义配置绑定 `calendarKey` 与 `previewCron(..., calendarKey)` 均完全支持。
+
+#### 全量属性表（`ateng.job.remote.*` 与复用通用项）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭远程 Worker 与 `HttpJobClient` 自动装配 |
+| `ateng.job.node-id` / `worker-group` / `virtual-threads` | 随机 / `default` / `false` | 节点标识、默认归属 `WorkerGroup`（`@AtengJob` 留空自动继承）与 JDK 21+ 虚拟线程开关 |
+| `ateng.job.remote.server-urls` | `[]`（必填） | `ateng-job-server` 地址列表（支持 YAML 列表或逗号分隔环境变量 `ATENG_JOB_REMOTE_SERVER_URLS`，仅允许 `http`/`https`，严禁内嵌凭据、查询串或控制字符） |
+| `ateng.job.remote.long-poll-wait` | `20s` | `/internal/worker/claim` 非阻塞长轮询挂起上限（`0s..30s`，超限启动快速失败） |
+| `ateng.job.remote.connect-timeout` / `request-timeout` | `5s` / `10s` | HTTP 建连超时与单次非长轮询请求超时 |
+| `ateng.job.remote.max-retries` | `3` | 幂等上报与只读查询遇网络异常、`408`/`429`/`5xx` 时的最大退避重试次数（`0..3`） |
+| `ateng.job.remote.retry-initial-backoff` / `retry-max-backoff` | `100ms` / `2s` | 指数退避重试初始间隔与封顶上限 |
+| `ateng.job.remote.circuit-breaker-failure-threshold` / `circuit-breaker-open-duration` | `2` / `10s` | 多中心连续失败短熔断阈值与熔断窗口（窗口内自动切流至健康中心节点） |
+| `ateng.job.remote.gzip-logs-enabled` / `gzip-min-bytes` | `true` / `512` | 批量执行日志达到字节阈值时透明开启 `Content-Encoding: gzip` 压缩上报 |
+| `ateng.job.remote.auth.mode` | `NONE` | 独立机器鉴权模式：`NONE`（启动强告警）、`STATIC_TOKEN`、`HMAC_SHA256`（生产推荐） |
+| `ateng.job.remote.auth.static-token` | `""` | `STATIC_TOKEN` 模式下必填机器 Bearer 令牌（日志与 `toString()` 严格脱敏） |
+| `ateng.job.remote.auth.hmac.secret` / `global-secret` | `""` | 单密钥或全局回退 `HMAC_SHA256` 密钥（二者不可同时配置为不同值） |
+| `ateng.job.remote.auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 维度隔离的专属 HMAC 密钥映射 |
+| `ateng.job.remote.auth.hmac.fixed-worker-group` | `""` | 可选显式锁定 `X-Ateng-Worker-Group` 签发头，防跨组漂移 |
+| `ateng.job.worker.*` / `log.*` / `metrics.*` | 同第 2、4 节 | 复用 `enabled`、`max-concurrency`、`lease-duration`、`heartbeat-interval`、`shutdown-timeout`、`fatal-exceptions`、`log.batch-size`、`log.mdc-bridge-enabled` 与 `metrics.enabled` |
+
+#### 预期运行态诊断日志与安全隔离形态
+
+```text
+INFO  AtengJobWorkerStartupDiagnosticReporter -- [AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要: mode=REMOTE_HTTP_PULL, nodeId=orders-worker-1, workerGroup=orders, serverUrls=[https://hub1.internal:8080, https://hub2.internal:8080], authMode=HMAC_SHA256, registeredHandlers=3, maxConcurrency=16, longPollWait=PT20S, virtualThreads=true, gzipLogs=true, note=跨库 HttpJobClient 为显式非同事务调用（如需本地同事务入队请配合 bizKey 事务提交后补偿或切换同库嵌入式 Starter）
+```
+
+- **自动上报与 DB-Wins**：启动期自动提取本地 `@AtengJob` 与 `JobHandler` Bean 的强类型 DTO JSON Schema（含 Jackson 与 Jakarta Validation 注解）并经 `POST /internal/worker/handlers/register` 上报建档，重启绝不覆盖控制台运维修改；
+- **同接口远程管控与精准异常还原**：`HttpJobClient` 完整支持 `enqueue`（含 `IGNORE_EXISTING` / `RESCHEDULE_IF_PENDING`）、`cancelByBizKey`、`cancelById`、`findExecution`、`isExecutionActive`、`queryLogs`、`createDefinition` / `updateDefinition` / `saveOrUpdateDefinition` / `enableDefinition` / `disableDefinition` / `deleteDefinition`、`triggerDefinition`、`rerunExecution`、`rollbackDefinition`、`previewCron` 与节点查询；服务端 `400`/`404`/`409` 自动还原为 `JobValidationException` / `JobResourceNotFoundException` / `JobConflictException`；
+- **`WorkerGroup` 级越权硬拦截**：在 `HMAC_SHA256` 模式下，中心侧对 `/internal/worker/*` 与 `/internal/worker/client/*` 全部端点核验目标定义、执行实例与节点归属工作组，越权跨组访问立即返回 `403 WORKER_GROUP_FORBIDDEN`；列表查询自动按当前授权工作组过滤。
+- **双中心高可用切流与优雅停机**：任一 `ateng-job-server` 停机或返回 5xx 时，共享的 `HubEndpointRouter` 触发短熔断，使 `HttpJobClient` 与远程执行循环同步无缝切流至存活中心；业务微服务停机时由 `SmartLifecycle` 先排空在途任务并主动调用 `/internal/worker/node/deregister` 注销为 `OFFLINE`。

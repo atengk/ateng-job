@@ -18,6 +18,35 @@ public final class WorkerProtocolPaths {
     public static final String NODE_HEARTBEAT = BASE_PATH + "/node/heartbeat";
     public static final String NODE_DEREGISTER = BASE_PATH + "/node/deregister";
 
+    /**
+     * 远程编程管控客户端（{@code HttpJobClient}）机器端点基础路径。
+     */
+    public static final String CLIENT_BASE_PATH = BASE_PATH + "/client";
+    public static final String CLIENT_ENQUEUE = CLIENT_BASE_PATH + "/enqueue";
+    public static final String CLIENT_CANCEL_BY_BIZ_KEY = CLIENT_BASE_PATH + "/cancel-by-biz-key";
+    public static final String CLIENT_CANCEL_BY_ID = CLIENT_BASE_PATH + "/cancel-by-id";
+    public static final String CLIENT_EXECUTION_GET = CLIENT_BASE_PATH + "/executions/get";
+    public static final String CLIENT_EXECUTION_ACTIVE = CLIENT_BASE_PATH + "/executions/active";
+    public static final String CLIENT_EXECUTION_LOGS = CLIENT_BASE_PATH + "/executions/logs";
+    public static final String CLIENT_EXECUTION_BY_DEFINITION = CLIENT_BASE_PATH + "/executions/by-definition";
+    public static final String CLIENT_EXECUTION_CHILDREN = CLIENT_BASE_PATH + "/executions/children";
+    public static final String CLIENT_EXECUTION_RERUN = CLIENT_BASE_PATH + "/executions/rerun";
+    public static final String CLIENT_DEFINITION_GET = CLIENT_BASE_PATH + "/definitions/get";
+    public static final String CLIENT_DEFINITION_LIST = CLIENT_BASE_PATH + "/definitions/list";
+    public static final String CLIENT_DEFINITION_CREATE = CLIENT_BASE_PATH + "/definitions/create";
+    public static final String CLIENT_DEFINITION_UPDATE = CLIENT_BASE_PATH + "/definitions/update";
+    public static final String CLIENT_DEFINITION_SAVE_OR_UPDATE = CLIENT_BASE_PATH + "/definitions/save-or-update";
+    public static final String CLIENT_DEFINITION_SET_ENABLED = CLIENT_BASE_PATH + "/definitions/set-enabled";
+    public static final String CLIENT_DEFINITION_DELETE = CLIENT_BASE_PATH + "/definitions/delete";
+    public static final String CLIENT_DEFINITION_TRIGGER = CLIENT_BASE_PATH + "/definitions/trigger";
+    public static final String CLIENT_DEFINITION_REVISIONS_QUERY = CLIENT_BASE_PATH + "/definitions/revisions/query";
+    public static final String CLIENT_DEFINITION_REVISIONS_GET = CLIENT_BASE_PATH + "/definitions/revisions/get";
+    public static final String CLIENT_DEFINITION_REVISIONS_LIST = CLIENT_BASE_PATH + "/definitions/revisions/list";
+    public static final String CLIENT_DEFINITION_ROLLBACK = CLIENT_BASE_PATH + "/definitions/rollback";
+    public static final String CLIENT_CRON_PREVIEW = CLIENT_BASE_PATH + "/cron/preview";
+    public static final String CLIENT_WORKER_NODE_GET = CLIENT_BASE_PATH + "/worker-nodes/get";
+    public static final String CLIENT_WORKER_NODE_LIST = CLIENT_BASE_PATH + "/worker-nodes/list";
+
     private WorkerProtocolPaths() {
     }
 }

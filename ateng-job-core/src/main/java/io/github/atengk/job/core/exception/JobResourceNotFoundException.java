@@ -11,4 +11,8 @@ public class JobResourceNotFoundException extends AtengJobException {
     public JobResourceNotFoundException(String message) {
         super(message);
     }
+
+    public JobResourceNotFoundException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

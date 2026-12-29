@@ -32,14 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.context.request.async.DeferredResult;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.zip.GZIPInputStream;
 
 /**
  * {@code ateng-job-server} 跨库机器传输控制器（{@code /internal/worker/*}）。
@@ -57,55 +50,51 @@ import java.util.zip.GZIPInputStream;
 public final class WorkerInternalController {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerInternalController.class);
-    private static final int READ_BUFFER_SIZE = 8192;
 
-    private final WorkerMachineAuthenticator authenticator;
+    private final WorkerRequestDecoder decoder;
     private final WorkerTransportService service;
-    private final JobJsonCodec jsonCodec;
-    private final int maxDecompressedBodyBytes;
 
     public WorkerInternalController(WorkerMachineAuthenticator authenticator,
                                     WorkerTransportService service,
                                     JobJsonCodec jsonCodec,
                                     WorkerTransportProperties transportProperties) {
-        this.authenticator = Objects.requireNonNull(authenticator, "authenticator 不能为空");
-        this.service = Objects.requireNonNull(service, "service 不能为空");
-        this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         Objects.requireNonNull(transportProperties, "transportProperties 不能为空");
-        this.maxDecompressedBodyBytes = Math.max(4096, transportProperties.getMaxDecompressedBodyBytes());
+        this.decoder = new WorkerRequestDecoder(
+                authenticator, jsonCodec, transportProperties.getMaxDecompressedBodyBytes());
+        this.service = Objects.requireNonNull(service, "service 不能为空");
     }
 
     @PostMapping(value = "/handlers/register", produces = MediaType.APPLICATION_JSON_VALUE)
     public RegisterHandlersResponse registerHandlers(HttpServletRequest request) {
-        AuthenticatedPayload<RegisterHandlersPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.HANDLERS_REGISTER, RegisterHandlersPayload.class);
         return service.registerHandlers(parsed.worker(), parsed.payload());
     }
 
     @PostMapping(value = "/claim", produces = MediaType.APPLICATION_JSON_VALUE)
     public DeferredResult<ClaimBatchResponse> claim(HttpServletRequest request) {
-        AuthenticatedPayload<ClaimBatchPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.CLAIM, ClaimBatchPayload.class);
         return service.claimBatch(parsed.worker(), parsed.payload());
     }
 
     @PostMapping(value = "/heartbeat", produces = MediaType.APPLICATION_JSON_VALUE)
     public HeartbeatResultPayload heartbeat(HttpServletRequest request) {
-        AuthenticatedPayload<HeartbeatPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.HEARTBEAT, HeartbeatPayload.class);
         return service.heartbeat(parsed.worker(), parsed.payload());
     }
 
     @PostMapping(value = "/logs", produces = MediaType.APPLICATION_JSON_VALUE)
     public AppendLogsResponse appendLogs(HttpServletRequest request) {
-        AuthenticatedPayload<AppendLogsPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.LOGS, AppendLogsPayload.class);
         return service.appendLogs(parsed.worker(), parsed.payload());
     }
 
     @PostMapping(value = "/complete", produces = MediaType.APPLICATION_JSON_VALUE)
     public CompleteExecutionResponse complete(HttpServletRequest request) {
-        AuthenticatedPayload<CompleteExecutionPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.COMPLETE, CompleteExecutionPayload.class);
         return service.complete(
                 parsed.worker(),
@@ -115,7 +104,7 @@ public final class WorkerInternalController {
 
     @PostMapping(value = "/retry", produces = MediaType.APPLICATION_JSON_VALUE)
     public RetryExecutionResponse retry(HttpServletRequest request) {
-        AuthenticatedPayload<RetryExecutionPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.RETRY, RetryExecutionPayload.class);
         return service.retry(
                 parsed.worker(),
@@ -125,7 +114,7 @@ public final class WorkerInternalController {
 
     @PostMapping(value = "/node/heartbeat", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Void> nodeHeartbeat(HttpServletRequest request) {
-        AuthenticatedPayload<NodeHeartbeatPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.NODE_HEARTBEAT, NodeHeartbeatPayload.class);
         service.registerNodeHeartbeat(parsed.worker(), parsed.payload());
         return ResponseEntity.noContent().build();
@@ -133,7 +122,7 @@ public final class WorkerInternalController {
 
     @PostMapping(value = "/node/deregister", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Void> nodeDeregister(HttpServletRequest request) {
-        AuthenticatedPayload<NodeDeregisterPayload> parsed = authenticateAndDecode(
+        var parsed = decoder.authenticateAndDecode(
                 request, WorkerProtocolPaths.NODE_DEREGISTER, NodeDeregisterPayload.class);
         service.deregisterNode(parsed.worker(), parsed.payload());
         return ResponseEntity.noContent().build();
@@ -170,72 +159,5 @@ public final class WorkerInternalController {
         return ResponseEntity.internalServerError()
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new WorkerErrorResponse(500, "INTERNAL_ERROR", "调度中心内部错误，请查看服务端日志", path));
-    }
-
-    private <T> AuthenticatedPayload<T> authenticateAndDecode(HttpServletRequest request,
-                                                              String canonicalPath,
-                                                              Class<T> payloadType) {
-        // 1. 有界读取网络层原始请求体字节（未解压前）
-        byte[] rawBody = readBoundedBytes(request);
-        // 2. 先校验独立机器鉴权与 HMAC 签名（覆盖原始网络字节），防止未认证解压攻击
-        AuthenticatedWorker worker = authenticator.authenticate(request, canonicalPath, rawBody);
-        // 3. 若声明 Content-Encoding: gzip 则有界解压防炸弹
-        byte[] jsonBytes = decodeContentEncoding(request, rawBody);
-        String jsonText = new String(jsonBytes, StandardCharsets.UTF_8);
-        try {
-            T payload = jsonCodec.fromJson(jsonText, payloadType);
-            if (payload == null) {
-                throw WorkerRequestException.badRequest("INVALID_JSON", "请求体 JSON 不能为空");
-            }
-            return new AuthenticatedPayload<>(worker, payload);
-        } catch (WorkerRequestException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw WorkerRequestException.badRequest("INVALID_JSON", "请求体 JSON 解析失败: " + ex.getMessage());
-        }
-    }
-
-    private byte[] readBoundedBytes(HttpServletRequest request) {
-        try (InputStream in = request.getInputStream()) {
-            return readBoundedStream(in, maxDecompressedBodyBytes);
-        } catch (IOException ex) {
-            throw WorkerRequestException.badRequest("IO_READ_ERROR", "读取请求体失败: " + ex.getMessage());
-        }
-    }
-
-    private byte[] decodeContentEncoding(HttpServletRequest request, byte[] rawBody) {
-        String encoding = request.getHeader(WorkerAuthHeaders.CONTENT_ENCODING);
-        if (encoding == null || encoding.isBlank()) {
-            return rawBody;
-        }
-        String normalized = encoding.trim().toLowerCase(Locale.ROOT);
-        if (WorkerAuthHeaders.GZIP_ENCODING.equals(normalized)) {
-            try (GZIPInputStream gzipIn = new GZIPInputStream(new ByteArrayInputStream(rawBody))) {
-                return readBoundedStream(gzipIn, maxDecompressedBodyBytes);
-            } catch (WorkerRequestException ex) {
-                throw ex;
-            } catch (IOException ex) {
-                throw WorkerRequestException.badRequest("INVALID_GZIP", "gzip 请求体解压失败: " + ex.getMessage());
-            }
-        }
-        throw WorkerRequestException.badRequest("UNSUPPORTED_CONTENT_ENCODING", "不支持的 Content-Encoding: " + encoding);
-    }
-
-    private static byte[] readBoundedStream(InputStream in, int limitBytes) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(4096, limitBytes));
-        byte[] buffer = new byte[READ_BUFFER_SIZE];
-        int total = 0;
-        int read;
-        while ((read = in.read(buffer)) != -1) {
-            total += read;
-            if (total > limitBytes) {
-                throw WorkerRequestException.payloadTooLarge("请求体超过允许上限 (" + limitBytes + " 字节)");
-            }
-            out.write(buffer, 0, read);
-        }
-        return out.toByteArray();
-    }
-
-    private record AuthenticatedPayload<T>(AuthenticatedWorker worker, T payload) {
     }
 }

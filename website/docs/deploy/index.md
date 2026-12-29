@@ -46,10 +46,9 @@ ateng:
 
 > **场景痛点**：团队通过 Fat Jar、Docker Compose 或 Helm 单独拉起 `ateng-job-server` 后，最常问的问题是「业务微服务要不要配 `server-url` 向服务端注册？怎样让服务端控制台看到并触发业务代码里的 `@AtengJob`？」
 
-::: tip M1 共享数据库协作边界（无需配置 `server-url`）
-在 **M1** 阶段，独立 `ateng-job-server` 与业务执行端之间**不走 HTTP/RPC 注册通道，也没有 `server-url` 配置项**——双方通过**连接同一个关系数据库**协同：`ateng-job-server` 承担周期触发、过期租约回收与控制台运维（`scheduler=true, worker=false, console=true`），业务应用作为纯执行 `WorkerNode`（`scheduler=false, worker=true, console=false`）主动 Pull 认领所属 `WorkerGroup` 的任务并回写日志。
-
-零数据库连接依赖、经单向长轮询直连 `ateng-job-server` 的远程 `HttpPullTransport` 与 `ateng-job-worker-spring-boot-starter` 将在 **M2** 里程碑以独立插件交付，届时业务 `@AtengJob` 代码零改造平滑升级。
+::: tip 同库协作 vs 零 DB 跨库接入选型说明
+- **共享数据库模式（同库嵌入式 Starter）**：若业务应用允许直连调度数据库，可引入 `ateng-job-spring-boot-starter` 作为纯执行 `WorkerNode`（`scheduler=false, worker=true, console=false`），无需配置 `server-url`，且保留同库 `TransactionalEnqueue` 原子入队能力；
+- **零数据库跨库模式（`ateng-job-worker-spring-boot-starter`）**：若业务微服务按限界上下文独立建库、禁止直连调度库，可直接引入零 DB 客户端包 **`ateng-job-worker-spring-boot-starter`**（零 `DataSource`、零 `spring-jdbc`、零 Netty），通过单向出站 HTTP 长轮询对接多副本 `ateng-job-server`（支持 `HMAC_SHA256` 按 `WorkerGroup` 隔离与同接口远程 `HttpJobClient`），业务 `@AtengJob` 代码零改造平滑切换。完整配置与代码示例见 [全量配置参考（第 15 节）](../reference/configuration.md)。
 :::
 
 ### 1. 业务服务引入 Starter（可选排除 `ateng-job-ui` 瘦身）
