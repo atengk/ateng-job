@@ -31,6 +31,8 @@
     <module>ateng-job-plugin-log-s3</module>
     <module>ateng-job-plugin-event-webhook</module>
     <module>ateng-job-plugin-event-kafka</module>
+    <module>ateng-job-plugin-event-rabbitmq</module>
+    <module>ateng-job-plugin-event-rocketmq</module>
   </modules>
 
   <build>

@@ -68,6 +68,7 @@
     <spring-boot.version>3.5.16</spring-boot.version>
     <victools.version>4.38.0</victools.version>
     <sa-token.version>1.46.0</sa-token.version>
+    <rocketmq-client-java.version>5.2.2</rocketmq-client-java.version>
     <testcontainers.version>1.21.4</testcontainers.version>
     <postgresql.version>42.7.5</postgresql.version>
     <mysql.version>8.4.0</mysql.version>
@@ -193,6 +194,12 @@
         <version>${victools.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <!-- Apache RocketMQ 5.x 官方 Shaded 客户端（Apache-2.0，零黑名单传递依赖，仅由 event-rocketmq 插件声明使用） -->
+      <dependency>
+        <groupId>org.apache.rocketmq</groupId>
+        <artifactId>rocketmq-client-java</artifactId>
+        <version>${rocketmq-client-java.version}</version>
       </dependency>
 
       <!-- 仅测试期依赖（H2 / Spring Context / HikariCP 版本统一交由 spring-boot-dependencies 管控，避免覆盖下游作用域） -->
@@ -473,10 +480,10 @@
               <failOnBlacklist>true</failOnBlacklist>
               <!-- license-maven-plugin 2.5.0 的 excludedArtifacts 无法豁免 failOnBlacklist（含 jna 双协议误报），故仅排除 test 期；发布产物 compile/runtime/provided 仍严格受白名单+黑名单硬拦截，且 Enforcer 禁止测试驱动/容器进入非 test 作用域 -->
               <excludedScopes>test</excludedScopes>
-              <!-- license-maven-plugin 2.5.0 会将 excludedGroups 自动包裹为 [^:]*(...)[^:]*:[^:]+ 匹配 groupId:artifactId，故用 ^ 与 (?=:) 精确锁定完整 groupId；ch.qos.logback 为 Spring Boot 默认日志框架，官方采用 EPL-2.0 / LGPL-2.1-only 双协议，本项目明确按 EPL-2.0 消费，仅按精确 groupId 豁免，绝不放宽 excludedLicenses -->
-              <excludedGroups>^(?:io\.github\.atengk|ch\.qos\.logback)(?=:)</excludedGroups>
+              <!-- license-maven-plugin 2.5.0 会将 excludedGroups 自动包裹为 [^:]*(...)[^:]*:[^:]+ 匹配 groupId:artifactId，故用 ^ 与 (?=:) 精确锁定完整 groupId；ch.qos.logback（EPL-2.0 / LGPL-2.1-only 双协议）与 com.rabbitmq:amqp-client（Apache-2.0 / MPL-2.0 / GPL-2.0 三协议，Enforcer 白名单已锁死仅允许 amqp-client）均按宽松 OSI 协议（EPL-2.0 / Apache-2.0）消费，仅按精确 groupId 豁免，绝不放宽 excludedLicenses -->
+              <excludedGroups>^(?:io\.github\.atengk|ch\.qos\.logback|com\.rabbitmq)(?=:)</excludedGroups>
               <licenseMerges>
-                <licenseMerge>Apache-2.0|Apache License, Version 2.0|Apache License 2.0|The Apache Software License, Version 2.0|The Apache License, Version 2.0|Apache 2.0|Apache 2|Apache v2|ASL 2.0|Apache-2.0 License</licenseMerge>
+                <licenseMerge>Apache-2.0|Apache License, Version 2.0|Apache License 2.0|The Apache Software License, Version 2.0|The Apache License, Version 2.0|Apache 2.0|Apache 2|Apache v2|ASL 2.0|AL 2.0|Apache-2.0 License</licenseMerge>
                 <licenseMerge>MIT|MIT License|The MIT License|The MIT License (MIT)</licenseMerge>
                 <licenseMerge>MIT-0|MIT No Attribution</licenseMerge>
                 <licenseMerge>BSD-2-Clause|BSD 2-Clause License|Simplified BSD License</licenseMerge>
@@ -501,6 +508,7 @@
               </includedLicenses>
               <excludedLicenses>
                 <excludedLicense>GPL</excludedLicense>
+                <excludedLicense>GPL v2</excludedLicense>
                 <excludedLicense>GPL-2.0</excludedLicense>
                 <excludedLicense>GPL-2.0-only</excludedLicense>
                 <excludedLicense>GPL-2.0-or-later</excludedLicense>
