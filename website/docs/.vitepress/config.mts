@@ -199,6 +199,42 @@ export default withMermaid(
       },
     },
 
+    // Markdown 表格统一包裹零抖动卡片外壳与溢出增强容器（短表零工具栏噪音，宽表自动激活滚动引导与宽屏弹窗）
+    markdown: {
+      config(md) {
+        const defaultTableOpen =
+          md.renderer.rules.table_open ??
+          ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+        const defaultTableClose =
+          md.renderer.rules.table_close ??
+          ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+        md.renderer.rules.table_open = (tokens, idx, options, env, self) => {
+          return (
+            '<div class="vp-table-card" data-vp-table-card>' +
+            '<div class="vp-table-bar" hidden>' +
+            '<div class="vp-table-bar-meta">' +
+            '<span class="vp-table-bar-pill" data-vp-table-meta>宽表</span>' +
+            '<span class="vp-table-bar-hint">支持左右滑动或展开宽屏查看</span>' +
+            '</div>' +
+            '<div class="vp-table-bar-actions">' +
+            '<button type="button" class="vp-table-bar-btn" data-vp-table-scroll="prev" aria-label="向左滚动表格" title="向左滚动">‹</button>' +
+            '<button type="button" class="vp-table-bar-btn" data-vp-table-scroll="next" aria-label="向右滚动表格" title="向右滚动">›</button>' +
+            '<button type="button" class="vp-table-bar-btn vp-table-bar-btn-primary" data-vp-table-expand aria-label="宽屏查看完整表格" title="宽屏查看">宽屏 ⤢</button>' +
+            '</div>' +
+            '</div>' +
+            '<div class="vp-table-frame">' +
+            '<div class="vp-table-scroller" tabindex="0" role="region" aria-label="数据表格">' +
+            defaultTableOpen(tokens, idx, options, env, self)
+          );
+        };
+
+        md.renderer.rules.table_close = (tokens, idx, options, env, self) => {
+          return `${defaultTableClose(tokens, idx, options, env, self)}</div></div></div>`;
+        };
+      },
+    },
+
     // Mermaid 亮/暗双主题色板统一由 theme/MermaidCanvas.vue 交互式矢量画板管理
     mermaid: {},
     mermaidPlugin: {

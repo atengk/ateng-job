@@ -10,16 +10,16 @@ AtengJob 采用**三层可扩展数据库方言架构**（详见 [ADR-0009](http
 2. **第二层（显式复用协议兼容方言或 `ansi` 通用兜底）**：在 `ateng.job.storage.dialect: auto`（默认）遇到未知数据库时**直接快速失败**并打印可行动修复指引，绝不静默误判；运维可按下方映射表显式指定协议兼容方言（如 `mysql` / `postgresql` / `oracle`），或对 ANSI SQL 兼容库显式指定 `ateng.job.storage.dialect: ansi`；
 3. **第三层（开发者自定义方言扩展口子）**：通过继承 `AbstractAnsiSqlDialect` 并注册 Spring `@Bean SqlDialect` 或 Java `ServiceLoader` `SqlDialectProvider` SPI，即可零修改内核源码扩展第 9+ 种数据库或覆写任意分页/DDL/异常识别细节。
 
-| 阶梯 | 数据库 | 推荐最低版本 | 并发抢占策略 | `bizKey` 冲突局部回滚 | 主键 / 时间 / 布尔映射 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **一等快路径** | PostgreSQL | 14+ | 单语句 CTE `FOR UPDATE OF a SKIP LOCKED ... RETURNING` | `ON CONFLICT DO NOTHING` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
-| **一等快路径** | MySQL | 8.0+ | 短事务单表 `FOR UPDATE SKIP LOCKED` | `INSERT IGNORE` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
-| **一等快路径** | MariaDB | 10.6+ | 短事务单表 `FOR UPDATE SKIP LOCKED` | `INSERT IGNORE` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
-| **ANSI 降级** | 达梦 DM8 | DM8 | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
-| **ANSI 降级** | 人大金仓 KingbaseES | V8/V9 | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
-| **ANSI 降级** | Oracle | 19c+ | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR2(36)` / `NUMBER(19)` / `NUMBER(5)` |
-| **开发 / 单测** | H2 | 2.x | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
-| **开发 / 单测** | SQLite | 3.x | ANSI SQL + `version` 乐观锁 CAS | `ON CONFLICT DO NOTHING` | `TEXT` / `INTEGER` / `INTEGER` |
+| 阶梯 | 数据库（最低版本） | 并发抢占策略 | `bizKey` 冲突局部回滚 | 主键 / 时间 / 布尔映射 |
+| :--- | :--- | :--- | :--- | :--- |
+| **一等快路径** | PostgreSQL `14+` | 单语句 CTE `FOR UPDATE OF a SKIP LOCKED ... RETURNING` | `ON CONFLICT DO NOTHING` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
+| **一等快路径** | MySQL `8.0+` | 短事务单表 `FOR UPDATE SKIP LOCKED` | `INSERT IGNORE` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
+| **一等快路径** | MariaDB `10.6+` | 短事务单表 `FOR UPDATE SKIP LOCKED` | `INSERT IGNORE` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
+| **ANSI 降级** | 达梦 DM8 | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
+| **ANSI 降级** | 人大金仓 KingbaseES `V8/V9` | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
+| **ANSI 降级** | Oracle `19c+` | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR2(36)` / `NUMBER(19)` / `NUMBER(5)` |
+| **开发 / 单测** | H2 `2.x` | ANSI SQL + `version` 乐观锁 CAS | JDBC `Savepoint` | `VARCHAR(36)` / `BIGINT` / `SMALLINT` |
+| **开发 / 单测** | SQLite `3.x` | ANSI SQL + `version` 乐观锁 CAS | `ON CONFLICT DO NOTHING` | `TEXT` / `INTEGER` / `INTEGER` |
 
 > 所有内置与 `ansi` 方言的 `ateng_job_execution_active.active_biz_key_hash` 均为**单列可空 `UNIQUE`**，天然支持多行 `biz_key IS NULL` 并发共存且零冲突。
 

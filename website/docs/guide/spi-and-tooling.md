@@ -59,22 +59,62 @@ public class CustomJobTelemetryConfig {
 
 仓库内置 3 个开箱可运行的 M1 示例工程，分别对应单机尝鲜、多副本高可用与企业门户免登嵌入：
 
-| 示例工程 | 默认端口与库 | 演示亮点 | 快速启动命令 |
+| 示例工程 | 默认端口与库 | 演示亮点 | 启动方式 |
 | :--- | :--- | :--- | :--- |
-| [`sample-embedded-quickstart`](https://github.com/atengk/ateng-job/tree/main/samples/sample-embedded-quickstart) | `:8080` + H2 内存库 | `@AtengJob`、同事务订单延迟关单（`/demo/orders/{id}`）、DTO Schema 查看（`/demo/orders/job-schema`）、控制台全视图 | `./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run` |
-| [`sample-embedded-cluster`](https://github.com/atengk/ateng-job/tree/main/samples/sample-embedded-cluster) | `:18101~18103` + PG 16 / 任意外置库 | 3 副本同库嵌入式 Active-Active 集群、均衡并发消费（`/cluster/dispatch-batch`）、`SIGKILL` 强杀宕机 Failover、`run-cluster.sh` 直连剧本 | `docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d` |
-| [`sample-host-integration`](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration) | `:8081` + H2 内存库 | Spring Security / Sa-Token 双模式权限映射、多租户隔离、完整企业模拟门户（`/host/index.html`）、`sidebar: 'hidden'` 导航接管、Token 吊销与 401 静默续期 | `./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-host-integration -am package -DskipTests && java -jar samples/sample-host-integration/target/sample-host-integration-0.1.0-SNAPSHOT.jar` |
+| [`sample-embedded-quickstart`](https://github.com/atengk/ateng-job/tree/main/samples/sample-embedded-quickstart) | `:8080` + H2 内存库 | `@AtengJob`、同事务订单延迟关单（`/demo/orders/{id}`）、DTO Schema 查看（`/demo/orders/job-schema`）、控制台全视图 | `spring-boot:run` 直启 |
+| [`sample-embedded-cluster`](https://github.com/atengk/ateng-job/tree/main/samples/sample-embedded-cluster) | `:18101~18103` + PG 16 / 任意外置库 | 3 副本同库嵌入式 Active-Active 集群、均衡并发消费（`/cluster/dispatch-batch`）、`SIGKILL` 强杀宕机 Failover、`run-cluster.sh` 直连剧本 | Docker Compose / `run-cluster.sh` |
+| [`sample-host-integration`](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration) | `:8081` + H2 内存库 | Spring Security / Sa-Token 双模式权限映射、多租户隔离、完整企业模拟门户（`/host/index.html`）、`sidebar: 'hidden'` 导航接管、Token 吊销与 401 静默续期 | 联编 UI 后 `java -jar` 启动 |
+
+复制即用的示例启动命令：
+
+```bash
+# 1. 单机尝鲜示例（:8080 + H2）
+./mvnw -pl samples/sample-embedded-quickstart -am spring-boot:run
+
+# 2. 3 副本嵌入式集群与 Failover 示例（:18101~18103 + PG 16）
+docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d
+
+# 3. 企业门户免登嵌入与双模式权限映射示例（:8081，含前端控制台联编）
+./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-host-integration -am package -DskipTests \
+  && java -jar samples/sample-host-integration/target/sample-host-integration-0.1.0-SNAPSHOT.jar
+```
 
 ## 3. 工程提效脚本工具箱（`scripts/`）
 
-| 脚本 | 核心用途 | 常用命令示例 |
+| 脚本 | 核心用途 | 常用参数 / 演练入口 |
 | :--- | :--- | :--- |
-| **`scripts/dev-stack.sh`** | 并行拉起示例后端与 Vite React 19 控制台热更新，支持自定义端口与非根 `context-path` | `bash scripts/dev-stack.sh --backend-port 8080 --frontend-port 5173 --context-path /biz-app --base-path /ops-job`<br>`bash scripts/dev-stack.sh --dry-run` |
-| **`scripts/export-ddl.sh`** | 导出全部或指定方言的幂等建表 SQL 与 `V001` 校验和账本供 DBA 审批 | `bash scripts/export-ddl.sh --list`<br>`bash scripts/export-ddl.sh --dialect postgresql --stdout`<br>`bash scripts/export-ddl.sh --dialect all --out ./ddl --rebuild` |
-| **`scripts/verify-xinchuang.sh`** | 达梦 DM8 / 人大金仓 / Oracle 四阶段兼容性验证剧本（建表幂等、双空 `bizKey`、并发 CAS、`SAVEPOINT`） | `bash scripts/verify-xinchuang.sh --target all --dry-run`<br>`ATENG_JOB_DB_PASS=YOUR_DB_PASSWORD bash scripts/verify-xinchuang.sh --target dm8 --driver-jar ./drivers/DmJdbcDriver18.jar --jdbc-url jdbc:dm://127.0.0.1:5236 --username SYSDBA` |
-| **`samples/sample-embedded-cluster/run-cluster.sh`** | 免 Docker Compose，直连任意外部 PG/MySQL/达梦实例拉起 3 个嵌入式 JVM 副本演练集群抢占 | `bash samples/sample-embedded-cluster/run-cluster.sh --dry-run` |
-| **`scripts/commit.sh`** | Conventional Commits 规范化提交门面（支持 `-n` 演练、`-l` 条目、`-c`/`-i` 关单） | `bash scripts/commit.sh -t feat -s core -m "说明" -n` |
-| **`scripts/release.sh`** | 语义化版本发版防呆脚本（主干检查、工作区洁净检查、Tag 唯一性检查、`-n` 演练） | `bash scripts/release.sh v0.1.0-rc.1 --dry-run` |
+| **`scripts/dev-stack.sh`** | 并行拉起示例后端与 Vite React 19 控制台热更新，支持自定义端口与非根 `context-path` | `--backend-port` / `--frontend-port` / `--context-path` / `--dry-run` |
+| **`scripts/export-ddl.sh`** | 导出全部或指定方言的幂等建表 SQL 与 `V001` 校验和账本供 DBA 审批 | `--list` / `--dialect <name>` / `--stdout` / `--out ./ddl --rebuild` |
+| **`scripts/verify-xinchuang.sh`** | 达梦 DM8 / 人大金仓 / Oracle 四阶段兼容性验证剧本（建表幂等、双空 `bizKey`、并发 CAS、`SAVEPOINT`） | `--target all\|dm8\|kingbase\|oracle` / `--dry-run` / `--driver-jar` |
+| **`samples/sample-embedded-cluster/run-cluster.sh`** | 免 Docker Compose，直连任意外部 PG/MySQL/达梦实例拉起 3 个嵌入式 JVM 副本演练集群抢占 | `--dry-run` |
+| **`scripts/commit.sh`** | Conventional Commits 规范化提交门面（支持 `-n` 演练、`-l` 条目、`-c`/`-i` 关单） | `-t feat -s core -m "说明" -n` |
+| **`scripts/release.sh`** | 语义化版本发版防呆脚本（主干检查、工作区洁净检查、Tag 唯一性检查、`-n` 演练） | `v0.1.0-rc.1 --dry-run` |
+
+高频脚本命令速查（支持复制即用）：
+
+```bash
+# 前后端联调热更新（支持非根 context-path 与干跑预览）
+bash scripts/dev-stack.sh --backend-port 8080 --frontend-port 5173 --context-path /biz-app --base-path /ops-job
+bash scripts/dev-stack.sh --dry-run
+
+# 导出 DBA 审批 DDL（列表 / 单库输出 / 全库重建）
+bash scripts/export-ddl.sh --list
+bash scripts/export-ddl.sh --dialect postgresql --stdout
+bash scripts/export-ddl.sh --dialect all --out ./ddl --rebuild
+
+# 信创 / Oracle 四阶段兼容性剧本（干跑与直连达梦实测）
+bash scripts/verify-xinchuang.sh --target all --dry-run
+ATENG_JOB_DB_PASS=YOUR_DB_PASSWORD bash scripts/verify-xinchuang.sh \
+  --target dm8 \
+  --driver-jar ./drivers/DmJdbcDriver18.jar \
+  --jdbc-url jdbc:dm://127.0.0.1:5236 \
+  --username SYSDBA
+
+# 3 副本直连演练 / 规范提交 / 发版防呆演练
+bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
+bash scripts/commit.sh -t feat -s core -m "说明" -n
+bash scripts/release.sh v0.1.0-rc.1 --dry-run
+```
 
 ### 预期脚本演练输出示例
 

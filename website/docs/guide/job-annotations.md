@@ -6,7 +6,7 @@
 
 `@AtengJob` 标注在任意 Spring Bean 的成员方法上，首次启动发现时会自动在 `ateng_job_definition` 中建档（来源标记为 `DefinitionSource.CODE`）；**入库后严格遵循 DB-Wins，后续重启不会用注解属性覆盖运维在控制台或经由 `JobClient` 修改过的运行态配置**。
 
-| 属性 | 类型 | 默认值 | 支持 `${...}` 占位符 | 说明 |
+| 属性 | 类型 | 默认值 | 占位符 | 说明 |
 | :--- | :--- | :--- | :---: | :--- |
 | `name` | `String` | **必填** | 是（必填解析） | `JobHandler` 全局唯一名，同时作为缺省 `definitionKey`（`≤ 128` 字符） |
 | `displayName` | `String` | `""`（回落 `name`） | 是 | 控制台展示名称（`≤ 255` 字符） |

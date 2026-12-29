@@ -16,6 +16,8 @@
   --vp-c-brand-soft: rgba(2, 132, 199, 0.14);
   --vp-home-hero-name-color: transparent;
   --vp-home-hero-name-background: linear-gradient(120deg, #0284c7 12%, #06b6d4 58%, #2dd4bf 100%);
+  --ateng-table-shadow: rgba(15, 23, 42, 0.08);
+  --ateng-table-sticky-shadow: rgba(15, 23, 42, 0.13);
 }
 
 .dark {
@@ -24,6 +26,31 @@
   --vp-c-brand-2: #0ea5e9;
   --vp-c-brand-3: #0284c7;
   --vp-c-brand-soft: rgba(56, 189, 248, 0.16);
+  --ateng-table-shadow: rgba(2, 6, 23, 0.42);
+  --ateng-table-sticky-shadow: rgba(2, 6, 23, 0.56);
+}
+
+/* 桌面端适度放宽正文阅读栏（688px -> 820px~860px）；仅在视口 >= 1560px 时放宽 --vp-layout-max-width，避免 1440px 下 VitePress 左侧边栏被负偏移吃宽 */
+@media (min-width: 1280px) {
+  .VPDoc.has-aside .content .content-container {
+    max-width: 820px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .VPDoc.has-aside .content .content-container {
+    max-width: 840px;
+  }
+}
+
+@media (min-width: 1560px) {
+  :root {
+    --vp-layout-max-width: 1560px;
+  }
+
+  .VPDoc.has-aside .content .content-container {
+    max-width: 860px;
+  }
 }
 
 /* 双主题自动切换截图 */
@@ -389,7 +416,14 @@ dialog.vp-image-lightbox[open] {
   }
 }
 
+dialog.vp-image-lightbox:modal,
+dialog.vp-table-modal:modal {
+  overscroll-behavior: contain;
+}
+
 dialog.vp-image-lightbox::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgba(2, 6, 23, 0);
   backdrop-filter: blur(0px);
   transition-property: background-color, backdrop-filter, display, overlay;
@@ -576,5 +610,546 @@ dialog.vp-image-lightbox[open]::backdrop {
   text-align: center;
   font-size: 11px;
   color: #94a3b8;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * 现代极简卡片风文档表格（防竖排折行 + 溢出自适应顶栏/滚动阴影/首列冻结）
+ * ============================================================================ */
+.vp-table-enhancer-sentinel {
+  display: none;
+}
+
+.vp-table-card {
+  margin: 20px 0;
+  border-radius: 10px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.vp-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+}
+
+.vp-table-bar[hidden] {
+  display: none;
+}
+
+.vp-table-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vp-table-bar-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  white-space: nowrap;
+}
+
+.vp-table-bar-hint {
+  font-size: 11.5px;
+  color: var(--vp-c-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vp-table-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.vp-table-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 25px;
+  min-width: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.vp-table-bar-btn:hover:not(:disabled) {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+}
+
+.vp-table-bar-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.vp-table-bar-btn-primary {
+  border-color: transparent;
+  background: var(--vp-c-brand-1);
+  color: #ffffff;
+}
+
+.vp-table-bar-btn-primary:hover:not(:disabled) {
+  background: var(--vp-c-brand-2);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.vp-table-frame,
+.vp-table-modal-frame {
+  position: relative;
+}
+
+/* 表格左右滚动提示阴影：表格文字必须清晰直达边缘，优先采用边缘柔和投影而非内容褪色 */
+.vp-table-frame::before,
+.vp-table-frame::after,
+.vp-table-modal-frame::before,
+.vp-table-modal-frame::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 26px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  z-index: 4;
+}
+
+.vp-table-frame::before,
+.vp-table-modal-frame::before {
+  left: 0;
+  background: linear-gradient(to right, var(--ateng-table-shadow), transparent);
+}
+
+.vp-table-frame::after,
+.vp-table-modal-frame::after {
+  right: 0;
+  background: linear-gradient(to left, var(--ateng-table-shadow), transparent);
+}
+
+/* 未启用粘性首列时才在最左缘显示左阴影；启用粘性首列时阴影改绘在冻结首列右缘 */
+.vp-table-card:not([data-sticky-first='true']) .vp-table-frame[data-can-scroll-left='true']::before,
+.vp-table-modal-frame:not([data-sticky-first='true'])[data-can-scroll-left='true']::before {
+  opacity: 1;
+}
+
+.vp-table-frame[data-can-scroll-right='true']::after,
+.vp-table-modal-frame[data-can-scroll-right='true']::after {
+  opacity: 1;
+}
+
+.vp-table-scroller {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vp-c-divider) transparent;
+}
+
+.vp-table-scroller:focus-visible,
+.vp-table-modal-scroller:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: -2px;
+}
+
+/* 覆盖 VitePress 默认 .vp-doc table 的 display:block 与全边框网格，恢复原生语义 table 弹性列宽 */
+.vp-doc .vp-table-scroller > table,
+.vp-table-modal-host > table {
+  display: table;
+  width: 100%;
+  min-width: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: visible;
+  font-size: 13.5px;
+  line-height: 1.62;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-doc .vp-table-scroller thead tr,
+.vp-doc .vp-table-scroller tbody tr,
+.vp-table-modal-host thead tr,
+.vp-table-modal-host tbody tr {
+  background-color: var(--vp-c-bg);
+  border-top: 0;
+  transition: background-color 140ms ease;
+}
+
+.vp-doc .vp-table-scroller tbody tr:nth-child(2n),
+.vp-table-modal-host tbody tr:nth-child(2n) {
+  background-color: var(--vp-c-bg);
+}
+
+.vp-doc .vp-table-scroller th,
+.vp-doc .vp-table-scroller td,
+.vp-table-modal-host th,
+.vp-table-modal-host td {
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--vp-c-divider) 72%, transparent);
+  padding: 10px 14px;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.vp-doc .vp-table-scroller thead th,
+.vp-table-modal-host thead th {
+  background-color: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc .vp-table-scroller tbody td,
+.vp-table-modal-host tbody td {
+  background-color: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  transition: background-color 120ms ease;
+}
+
+.vp-doc .vp-table-scroller tbody tr:last-child td,
+.vp-table-modal-host tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.vp-doc .vp-table-scroller tbody tr:hover td,
+.vp-table-modal-host tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--vp-c-brand-soft) 40%, var(--vp-c-bg));
+}
+
+/* 单元格内行内代码排版：短词组保持完整不断行，长命令与全限定类名可优雅折行 */
+.vp-doc .vp-table-scroller code,
+.vp-table-modal-host code {
+  font-size: 0.84em;
+  padding: 1.5px 5.5px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.vp-doc .vp-table-scroller code[data-nowrap='true'],
+.vp-table-modal-host code[data-nowrap='true'] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* 防“竖排筷子字”最小列宽护栏：保证常规中文列至少留足可读宽度，居中短列（必填/表数）保持紧凑 */
+.vp-doc .vp-table-scroller td:first-child:not([style*='text-align:center']),
+.vp-table-modal-host td:first-child:not([style*='text-align:center']) {
+  min-width: 7.75rem;
+}
+
+.vp-doc .vp-table-scroller table[data-cols='4'] td:not([style*='text-align:center']),
+.vp-table-modal-host table[data-cols='4'] td:not([style*='text-align:center']) {
+  min-width: 7.5rem;
+}
+
+.vp-doc .vp-table-scroller table[data-cols='5'] td:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='6'] td:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='7'] td:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='8'] td:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='9'] td:not([style*='text-align:center']),
+.vp-table-modal-host table[data-cols='5'] td:not([style*='text-align:center']),
+.vp-table-modal-host table[data-cols='6'] td:not([style*='text-align:center']),
+.vp-table-modal-host table[data-cols='7'] td:not([style*='text-align:center']),
+.vp-table-modal-host table[data-cols='8'] td:not([style*='text-align:center']),
+.vp-table-modal-host table[data-cols='9'] td:not([style*='text-align:center']) {
+  min-width: 6.75rem;
+}
+
+.vp-doc .vp-table-scroller table[data-cols='4'] td:last-child:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='5'] td:last-child:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='6'] td:last-child:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='7'] td:last-child:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='8'] td:last-child:not([style*='text-align:center']),
+.vp-doc .vp-table-scroller table[data-cols='9'] td:last-child:not([style*='text-align:center']) {
+  min-width: 11.5rem;
+}
+
+.vp-doc .vp-table-scroller td[style*='text-align:center'],
+.vp-table-modal-host td[style*='text-align:center'] {
+  min-width: 4.5rem;
+}
+
+/* 桌面端溢出宽表粘性首列（>= 640px 生效，移动端自动释放以保留完整横向阅读区） */
+@media (min-width: 640px) {
+  .vp-table-card[data-overflow='true'][data-sticky-first='true'] .vp-table-scroller th:first-child,
+  .vp-table-card[data-overflow='true'][data-sticky-first='true'] .vp-table-scroller td:first-child,
+  .vp-table-modal-frame[data-sticky-first='true'] .vp-table-modal-host th:first-child,
+  .vp-table-modal-frame[data-sticky-first='true'] .vp-table-modal-host td:first-child {
+    position: sticky;
+    left: 0;
+    max-width: min(230px, 34vw);
+  }
+
+  .vp-table-card[data-overflow='true'][data-sticky-first='true'] .vp-table-scroller thead th:first-child {
+    z-index: 3;
+  }
+
+  .vp-table-card[data-overflow='true'][data-sticky-first='true'] .vp-table-scroller tbody td:first-child,
+  .vp-table-modal-frame[data-sticky-first='true'] .vp-table-modal-host tbody td:first-child {
+    z-index: 2;
+  }
+
+  .vp-table-card[data-overflow='true'][data-sticky-first='true']
+    .vp-table-frame[data-can-scroll-left='true']
+    .vp-table-scroller
+    th:first-child,
+  .vp-table-card[data-overflow='true'][data-sticky-first='true']
+    .vp-table-frame[data-can-scroll-left='true']
+    .vp-table-scroller
+    td:first-child,
+  .vp-table-modal-frame[data-sticky-first='true'][data-can-scroll-left='true']
+    .vp-table-modal-host
+    th:first-child,
+  .vp-table-modal-frame[data-sticky-first='true'][data-can-scroll-left='true']
+    .vp-table-modal-host
+    td:first-child {
+    border-right: 1px solid var(--vp-c-divider);
+    box-shadow: 6px 0 12px -6px var(--ateng-table-sticky-shadow);
+  }
+}
+
+@media (max-width: 639px) {
+  .vp-table-bar-hint {
+    display: none;
+  }
+
+  .vp-doc .vp-table-scroller > table {
+    font-size: 13px;
+  }
+
+  .vp-doc .vp-table-scroller th,
+  .vp-doc .vp-table-scroller td {
+    padding: 8px 11px;
+  }
+
+  .vp-doc .vp-table-scroller thead th {
+    white-space: normal;
+    min-width: 5.5rem;
+  }
+
+  .vp-table-frame[data-can-scroll-left='true']::before {
+    opacity: 1;
+  }
+}
+
+/* ============================================================================
+ * 零依赖原生 <dialog> 宽屏表格预览弹窗（跟随页面亮/暗主题 + 吸顶表头）
+ * ============================================================================ */
+dialog.vp-table-modal {
+  margin: auto;
+  padding: 0;
+  width: min(96vw, 1520px);
+  max-width: 96vw;
+  max-height: min(90dvh, 880px);
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 14px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  box-shadow: 0 28px 72px -18px rgba(15, 23, 42, 0.36);
+  overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+html.dark dialog.vp-table-modal {
+  box-shadow: 0 32px 80px -20px rgba(0, 0, 0, 0.72);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.vp-table-modal {
+    transform: scale(0.97);
+  }
+}
+
+dialog.vp-table-modal[open] {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.vp-table-modal[open] {
+    transform: scale(1);
+  }
+}
+
+@starting-style {
+  dialog.vp-table-modal[open] {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.vp-table-modal[open] {
+      transform: scale(0.97);
+    }
+  }
+}
+
+dialog.vp-table-modal::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(2, 6, 23, 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.vp-table-modal[open]::backdrop {
+  background: rgba(2, 6, 23, 0.56);
+  backdrop-filter: blur(5px);
+}
+
+html.dark dialog.vp-table-modal[open]::backdrop {
+  background: rgba(2, 6, 23, 0.76);
+}
+
+@starting-style {
+  dialog.vp-table-modal[open]::backdrop {
+    background: rgba(2, 6, 23, 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.vp-table-modal,
+  dialog.vp-table-modal::backdrop {
+    transition-duration: 80ms;
+  }
+}
+
+.vp-table-modal-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: min(90dvh, 880px);
+  min-height: 0;
+}
+
+.vp-table-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  flex-shrink: 0;
+}
+
+.vp-table-modal-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vp-table-modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-table-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.vp-table-modal-close:hover {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(244, 63, 94, 0.12);
+  color: #e11d48;
+}
+
+html.dark .vp-table-modal-close:hover {
+  color: #fda4af;
+}
+
+.vp-table-modal-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vp-table-modal-scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vp-c-divider) transparent;
+}
+
+.vp-table-modal-host > table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.vp-table-modal-frame[data-sticky-first='true'] .vp-table-modal-host > table thead th:first-child {
+  z-index: 4;
+}
+
+.vp-table-modal-footer {
+  padding: 8px 18px;
+  border-top: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--vp-c-text-2);
   flex-shrink: 0;
 }
