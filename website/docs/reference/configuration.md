@@ -156,6 +156,33 @@ ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
 java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
 ```
 
+#### 配套业务执行端（Worker-Only，共享同库接入）
+
+业务微服务无需填写 `server-url`，只需引入 `ateng-job-spring-boot-starter`（可按需 `<exclusion>` 剔除 `ateng-job-ui`）、连接与上述 `ateng-job-server` **同一个关系数据库**（多数据源宿主可声明 `@Bean(name = "atengJobDataSource")` 指向调度库），并仅开启 `worker` 角色（详见 [部署总览：独立服务端接入业务执行端](../deploy/index.md#独立-ateng-job-server-如何接入业务执行端-worker-only)）：
+
+```yaml
+spring:
+  datasource:
+    url: jdbc:postgresql://10.0.0.10:5432/ateng_job
+    username: YOUR_DB_USER
+    password: YOUR_DB_PASSWORD
+
+ateng:
+  job:
+    node-id: ${HOSTNAME:order-worker-1}
+    worker-group: orders
+    schema:
+      auto-migrate: false
+    scheduler:
+      enabled: false
+    worker:
+      enabled: true
+      max-concurrency: 8
+      shutdown-timeout: 20s
+    console:
+      enabled: false
+```
+
 ### 场景 5：独立 `ateng-job-server` + 企业 SSO 网关 `TRUSTED_HEADER` + 多租户
 
 适用于前置 Nginx + OAuth2 Proxy / Envoy / APISIX 统一 SSO 登录的集团多租户部署（完整 Nginx 代理配置见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)）：

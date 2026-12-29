@@ -54,7 +54,7 @@ dependencies {
 
 :::
 
-> 全量 8 个 Maven Central 发布模块职责与预发版 `0.1.0-rc.1` 坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
+> 全量 8 个 Maven Central 发布模块职责与全部官方分发渠道坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ## 2. 复制即用的纯 Java 最小闭环
 

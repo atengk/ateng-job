@@ -2,7 +2,7 @@
 
 > **场景痛点**：团队希望在不部署独立调度中心、Redis 或 ZooKeeper 的前提下，仅凭一个关系数据库和 Spring Boot 3.5 Starter，就在 5 分钟内跑通定时任务、同事务延迟任务与现代可视化控制台。
 
-> **版本坐标说明**：M1 首个对外发版目标版本为 **`0.1.0`**（发布至 Maven Central `io.github.atengk:*`、npm `@atengk/job-embed`、GitHub Release 与 GHCR/阿里云 ACR）；发版前或从源码主干体验可使用 `0.1.0-SNAPSHOT` 或预发版 `0.1.0-rc.1`。完整分场景生产配置模板请直接查阅 [全量配置参考与场景模板](../reference/configuration.md)。
+> **版本坐标说明**：M1 首个正式稳定版为 **`0.1.0`**（同步发布至 Maven Central `io.github.atengk:*`、npm `@atengk/job-embed`、GitHub Release、GHCR 与阿里云 ACR）；如需从仓库主干源码构建体验可使用当前开发快照版本。完整分场景生产配置模板请直接查阅 [全量配置参考与场景模板](../reference/configuration.md)。
 
 ## 1. 30 秒体验官方 H2 示例
 
@@ -72,7 +72,7 @@ dependencies {
 
 :::
 
-> 查看全部 8 个 Maven Central 发布模块、npm `@atengk/job-embed`、Fat Jar、Docker 镜像、Helm OCI 及 `0.1.0-rc.1` 预发版坐标 → [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需无 Spring 独立运行，仅引入 `ateng-job-engine` + `ateng-job-storage-jdbc`（见 [纯 Java 零 Spring 嵌入](./pure-java.md)）；如需在现代前端工程免登嵌入控制台，安装 `pnpm add @atengk/job-embed`（见 [免登 iframe 与 SDK](./embed-sdk.md)）。
+> 查看全部 8 个 Maven Central 发布模块、npm `@atengk/job-embed`、Fat Jar、Docker 镜像、Helm OCI 及预发通道说明 → [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需无 Spring 独立运行，仅引入 `ateng-job-engine` + `ateng-job-storage-jdbc`（见 [纯 Java 零 Spring 嵌入](./pure-java.md)）；如需在现代前端工程免登嵌入控制台，安装 `pnpm add @atengk/job-embed`（见 [免登 iframe 与 SDK](./embed-sdk.md)）。
 
 ### 最小配置（`application.yml`）
 

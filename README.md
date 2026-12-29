@@ -16,13 +16,13 @@
     <img src="https://img.shields.io/github/actions/workflow/status/atengk/ateng-job/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status" />
   </a>
   <a href="https://github.com/atengk/ateng-job/releases">
-    <img src="https://img.shields.io/github/v/release/atengk/ateng-job?include_prereleases&style=flat-square" alt="Release" />
+    <img src="https://img.shields.io/github/v/release/atengk/ateng-job?style=flat-square&label=Release" alt="Release" />
   </a>
   <a href="https://central.sonatype.com/namespace/io.github.atengk">
     <img src="https://img.shields.io/maven-central/v/io.github.atengk/ateng-job-spring-boot-starter?style=flat-square&label=Maven%20Central" alt="Maven Central" />
   </a>
   <a href="https://www.npmjs.com/package/@atengk/job-embed">
-    <img src="https://img.shields.io/npm/v/%40atengk%2Fjob-embed/next?style=flat-square&label=npm%20%40atengk%2Fjob-embed" alt="npm @atengk/job-embed" />
+    <img src="https://img.shields.io/npm/v/%40atengk%2Fjob-embed?style=flat-square&label=npm%20%40atengk%2Fjob-embed" alt="npm @atengk/job-embed" />
   </a>
   <a href="https://github.com/atengk/ateng-job/milestones">
     <img src="https://img.shields.io/badge/Roadmap-M1%20%7C%20M2%20%7C%20M3-blueviolet?style=flat-square" alt="Roadmap" />
@@ -90,7 +90,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 
 ## 📦 官方制品与安装坐标
 
-AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前已发布预发版 **`0.1.0-rc.1`**，M1 正式目标版为 **`0.1.0`**）：
+AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；M1 首个正式稳定版为 **`0.1.0`**，预发通道见 Releases / `next` 标签）：
 
 | 制品类型 | 坐标 / 拉取命令 | 官方仓库 |
 | :--- | :--- | :--- |

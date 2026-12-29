@@ -24,7 +24,7 @@ kubectl -n ateng-job create secret generic ateng-job-server-secret \
 
 ### 步骤 B：预览、安装、升级或离线导入 Helm Chart
 
-官方 Chart 发布于 GHCR OCI 仓库（`oci://ghcr.io/atengk/charts/ateng-job-server`），无需 `helm repo add`（预发版可将版本号换为 `0.1.0-rc.1`；全量制品总览见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)）：
+官方 Chart 发布于 GHCR OCI 仓库（`oci://ghcr.io/atengk/charts/ateng-job-server`），无需 `helm repo add`（如需体验预发版可将版本号替换为对应 `-rc.x`；全量制品总览见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)）：
 
 ```bash
 # 1. 导出并查看完整默认 values.yaml
@@ -161,3 +161,7 @@ ateng.job.worker.shutdown-timeout (如 20s)
   < spring.lifecycle.timeout-per-shutdown-phase (如 30s)
     < Kubernetes terminationGracePeriodSeconds (如 45s)
 ```
+
+## 下一步：接入业务执行端（Worker-Only）
+
+集群中独立部署 `ateng-job-server` 后，业务 Pod 无需填写服务端 URL，只需引入 Starter、共享同一数据库并启用纯 Worker 角色（`scheduler=false, worker=true, console=false`）即可自动注册 `@AtengJob` 并认领任务，完整配置见 [独立 `ateng-job-server` 如何接入业务执行端](./index.md#独立-ateng-job-server-如何接入业务执行端-worker-only)。

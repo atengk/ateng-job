@@ -8,7 +8,7 @@
 
 ### 直接下载官方预编译制品（推荐）
 
-前往 [GitHub Releases](https://github.com/atengk/ateng-job/releases) 下载目标版本的 `ateng-job-server-<version>.jar` 与 `checksums.txt`（预发版可替换为 `0.1.0-rc.1`），并执行三端 SHA-256 完整性校验：
+前往 [GitHub Releases](https://github.com/atengk/ateng-job/releases) 下载目标版本的 `ateng-job-server-<version>.jar` 与 `checksums.txt`（如需体验预发版可替换对应 `-rc.x` 版本号），并执行三端 SHA-256 完整性校验：
 
 ::: code-group
 
@@ -214,3 +214,7 @@ curl -s \
 - `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`；其中 `AtengJobEngineHealthIndicator` 暴露 `nodeId`、`workerGroup`、`roles`、`activeExecutions`、`maxConcurrency`、`authMode` 6 项明细，引擎停机或未就绪时返回 `OUT_OF_SERVICE`）；
 - 未认证或共享密钥不匹配返回 `401 application/problem+json`（`code: "UNAUTHORIZED"`）；
 - 认证通过返回 `200`，JSON 中准确包含当前主体 `principal.id`、`principal.permissions`、`principal.allowedWorkerGroups`、`tenantScope.current` 与 `authMode`（`server-static-token` 或 `server-trusted-header`）。
+
+## 下一步：接入业务执行端（Worker-Only）
+
+独立 `ateng-job-server` 默认仅承担调度与控制台（`worker.enabled=false`）。业务微服务无需配置 `server-url`，只需引入 Starter、共享同一数据库并启用纯 Worker 角色即可自动注册 `@AtengJob` 与消费任务，完整配置模板见 [独立 `ateng-job-server` 如何接入业务执行端](./index.md#独立-ateng-job-server-如何接入业务执行端-worker-only)。
