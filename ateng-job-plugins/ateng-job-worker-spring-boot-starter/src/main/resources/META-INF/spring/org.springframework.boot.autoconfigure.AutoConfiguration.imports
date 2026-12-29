@@ -1,0 +1,4 @@
+io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerMicrometerAutoConfiguration
+io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerMicrometerTracingAutoConfiguration
+io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerLogbackMdcAutoConfiguration
+io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerAutoConfiguration

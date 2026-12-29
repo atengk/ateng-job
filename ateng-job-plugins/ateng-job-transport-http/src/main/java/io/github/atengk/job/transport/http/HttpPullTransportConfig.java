@@ -42,6 +42,7 @@ public final class HttpPullTransportConfig {
             throw new IllegalArgumentException("serverUrls 至少需要配置一个合法的 http/https 中心地址");
         }
         this.serverUrls = List.copyOf(builder.serverUrls);
+        rejectControlChars(builder.defaultWorkerGroup, "defaultWorkerGroup");
         this.defaultWorkerGroup = (builder.defaultWorkerGroup == null || builder.defaultWorkerGroup.isBlank())
                 ? WorkerGroup.DEFAULT_NAME
                 : builder.defaultWorkerGroup.trim();
@@ -96,13 +97,21 @@ public final class HttpPullTransportConfig {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("serverUrls 不能为空白");
         }
+        rejectControlChars(raw, "serverUrls");
         Set<URI> unique = new LinkedHashSet<>();
         for (String part : raw.split(",")) {
             String trimmed = part.trim();
             if (trimmed.isEmpty()) {
                 continue;
             }
-            unique.add(normalizeServerUri(URI.create(trimmed)));
+            URI parsed;
+            try {
+                parsed = URI.create(trimmed);
+            } catch (IllegalArgumentException ex) {
+                // 严禁把 URI.create 原始异常作为 cause 透出，防止内嵌 userinfo 或查询串凭据随异常堆栈泄露
+                throw new IllegalArgumentException("serverUrl 格式非法，请检查协议、主机与端口配置");
+            }
+            unique.add(normalizeServerUri(parsed));
         }
         if (unique.isEmpty()) {
             throw new IllegalArgumentException("serverUrls 至少需要配置一个合法地址");
@@ -110,23 +119,52 @@ public final class HttpPullTransportConfig {
         return List.copyOf(unique);
     }
 
+    /**
+     * 校验输入值在 {@code trim()} 之前不含 ASCII 控制字符（{@code < 0x20} 或 {@code 0x7F}），
+     * 防止请求头注入与隐藏换行符绕过边界检查。
+     */
+    public static void rejectControlChars(String value, String fieldName) {
+        if (value == null) {
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                throw new IllegalArgumentException(fieldName + " 不允许包含控制字符或换行符");
+            }
+        }
+    }
+
     private static URI normalizeServerUri(URI uri) {
         Objects.requireNonNull(uri, "serverUrl 不能为空");
+        String rawText = uri.toString();
+        rejectControlChars(rawText, "serverUrl");
         String scheme = uri.getScheme();
         if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
-            throw new IllegalArgumentException("serverUrl 仅支持 http/https 协议: " + uri);
+            throw new IllegalArgumentException("serverUrl 仅支持 http/https 协议: " + safeUriSummary(uri));
+        }
+        if (uri.getRawUserInfo() != null) {
+            throw new IllegalArgumentException("serverUrl 不允许内嵌 userinfo 凭据: " + safeUriSummary(uri));
         }
         if (uri.getHost() == null || uri.getHost().isBlank()) {
-            throw new IllegalArgumentException("serverUrl 缺少合法主机名: " + uri);
+            throw new IllegalArgumentException("serverUrl 缺少合法主机名: " + safeUriSummary(uri));
         }
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException("serverUrl 不允许携带查询串或片段: " + uri);
+            throw new IllegalArgumentException("serverUrl 不允许携带查询串或片段: " + safeUriSummary(uri));
         }
-        String text = uri.toString();
+        String text = rawText;
         while (text.endsWith("/")) {
             text = text.substring(0, text.length() - 1);
         }
         return URI.create(text.substring(0, scheme.length()).toLowerCase(Locale.ROOT) + text.substring(scheme.length()));
+    }
+
+    private static String safeUriSummary(URI uri) {
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT) + "://";
+        String host = uri.getHost() == null ? "<missing-host>" : uri.getHost();
+        String port = uri.getPort() > 0 ? ":" + uri.getPort() : "";
+        String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        return scheme + host + port + path;
     }
 
     private static Duration requirePositive(Duration value, String name) {

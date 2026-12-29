@@ -10,8 +10,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -93,6 +97,25 @@ public final class WorkerHttpClient {
                           boolean retryable,
                           boolean allowGzip,
                           String idempotencyKey) throws InterruptedException {
+        return postJson(canonicalPath, workerGroup, payload, responseType, timeout,
+                retryable, allowGzip, idempotencyKey, true);
+    }
+
+    /**
+     * 发送一次 POST JSON 机器请求，显式控制对发包后不确定结果（如读超时、500/502/504）是否切流至次选中心。
+     *
+     * <p>当 {@code failoverOnAmbiguousError=false}（适用于无幂等保护的远端写入）时，仅对建连前故障
+     * （如 {@link ConnectException}）与 {@code 503} 执行多中心切流，杜绝发包后读超时静默双写。</p>
+     */
+    public <R> R postJson(String canonicalPath,
+                          String workerGroup,
+                          Object payload,
+                          Class<R> responseType,
+                          Duration timeout,
+                          boolean retryable,
+                          boolean allowGzip,
+                          String idempotencyKey,
+                          boolean failoverOnAmbiguousError) throws InterruptedException {
         byte[] jsonBytes = jsonCodec.toJson(payload).getBytes(StandardCharsets.UTF_8);
         boolean gzip = allowGzip && config.gzipLogsEnabled() && jsonBytes.length >= config.gzipMinBytes();
         byte[] wireBody = gzip ? compressGzip(jsonBytes) : jsonBytes;
@@ -133,6 +156,10 @@ public final class WorkerHttpClient {
                             router.recordFailure(baseUri);
                         }
                         lastFailure = httpEx;
+                        // 不允许模糊切流的非幂等写仅对 503 过载/停机拒绝切流，防止 500/502/504 已落盘后双写
+                        if (!failoverOnAmbiguousError && status != 503) {
+                            throw httpEx;
+                        }
                         log.debug("中心 [{}] 请求 {} 返回可重试状态 {}，尝试切换候选中心或退避重试 (round={}/{})",
                                 baseUri, canonicalPath, status, round, maxRounds);
                         continue;
@@ -145,6 +172,10 @@ public final class WorkerHttpClient {
                     lastFailure = new HttpTransportException(
                             0, "NETWORK_ERROR",
                             "调用中心 [" + baseUri + canonicalPath + "] 网络失败: " + ex.getMessage(), ex);
+                    // 不允许模糊切流的非幂等请求仅在建连前故障（如中心宕机 ConnectException）切流，发包后读超时立即上抛防双写
+                    if (!failoverOnAmbiguousError && !isPreDispatchConnectFailure(ex)) {
+                        throw lastFailure;
+                    }
                     log.debug("中心 [{}] 请求 {} 网络故障 ({})，尝试切流或重试 (round={}/{})",
                             baseUri, canonicalPath, ex.getMessage(), round, maxRounds);
                 }
@@ -218,6 +249,22 @@ public final class WorkerHttpClient {
             }
         }
         return new HttpTransportException(status, code, message);
+    }
+
+    private static boolean isPreDispatchConnectFailure(Throwable ex) {
+        Throwable cursor = ex;
+        int depth = 0;
+        while (cursor != null && depth < 8) {
+            if (cursor instanceof ConnectException
+                    || cursor instanceof HttpConnectTimeoutException
+                    || cursor instanceof UnknownHostException
+                    || cursor instanceof NoRouteToHostException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+            depth++;
+        }
+        return false;
     }
 
     private static byte[] compressGzip(byte[] source) {

@@ -62,13 +62,31 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
     private volatile String lastNodeId;
 
     public HttpPullTransport(HttpPullTransportConfig config) {
+        this(config, new WorkerHttpClient(Objects.requireNonNull(config, "config 不能为空")));
+    }
+
+    /**
+     * 使用外部共享的 {@link WorkerHttpClient} 构造传输层（便于与 {@link HttpJobClient} 共享连接池、
+     * 多中心熔断切流状态与机器鉴权配置）。
+     *
+     * @param config     传输参数配置
+     * @param httpClient 共享底层 HTTP 客户端
+     */
+    public HttpPullTransport(HttpPullTransportConfig config, WorkerHttpClient httpClient) {
         this.config = Objects.requireNonNull(config, "config 不能为空");
-        this.httpClient = new WorkerHttpClient(config);
+        this.httpClient = Objects.requireNonNull(httpClient, "httpClient 不能为空");
         this.lastNodeWorkerGroup = config.defaultWorkerGroup();
     }
 
     public HttpPullTransportConfig config() {
         return config;
+    }
+
+    /**
+     * 获取当前传输层使用的底层 {@link WorkerHttpClient}，供同节点 {@link HttpJobClient} 共享连接池与熔断器。
+     */
+    public WorkerHttpClient httpClient() {
+        return httpClient;
     }
 
     public HubEndpointRouter router() {

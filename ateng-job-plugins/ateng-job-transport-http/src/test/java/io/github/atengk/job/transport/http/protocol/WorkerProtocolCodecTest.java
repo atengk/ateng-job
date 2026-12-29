@@ -1,19 +1,38 @@
 package io.github.atengk.job.transport.http.protocol;
 
+import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.CronPreviewResult;
+import io.github.atengk.job.core.model.DefinitionRevision;
+import io.github.atengk.job.core.model.DefinitionRevisionAction;
+import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.HandlerRegistration;
 import io.github.atengk.job.core.model.HeartbeatRequest;
+import io.github.atengk.job.core.model.JobDefinition;
+import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.RollbackDefinitionResult;
+import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
+import io.github.atengk.job.core.model.WorkerNodeInfo;
+import io.github.atengk.job.core.model.WorkerNodeStatus;
+import io.github.atengk.job.core.model.WorkerTransportMode;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
+import io.github.atengk.job.transport.http.protocol.client.ClientDefinitionProtocol;
+import io.github.atengk.job.transport.http.protocol.client.ClientExecutionProtocol;
+import io.github.atengk.job.transport.http.protocol.client.ClientNodeProtocol;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -101,5 +120,96 @@ class WorkerProtocolCodecTest {
 
         WorkerErrorResponse err = new WorkerErrorResponse(403, "WORKER_GROUP_FORBIDDEN", "forbidden", "/internal/worker/claim");
         assertThat(codec.fromJson(codec.toJson(err), WorkerErrorResponse.class)).isEqualTo(err);
+    }
+
+    @Test
+    void roundTripsAllRemoteClientProtocolPayloadsWithDefaultJobJsonCodec() {
+        ClientExecutionProtocol.EnqueuePayload enqueuePayload = new ClientExecutionProtocol.EnqueuePayload(
+                "tenant-a", "order-sync", "{\"id\":1}", null, 5_000L, "biz-1", "svc",
+                TriggerSource.ONE_SHOT, BizKeyConflictPolicy.RESCHEDULE_IF_PENDING,
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+        assertThat(codec.fromJson(codec.toJson(enqueuePayload), ClientExecutionProtocol.EnqueuePayload.class))
+                .isEqualTo(enqueuePayload);
+        ClientExecutionProtocol.EnqueueResponse enqueueResp = new ClientExecutionProtocol.EnqueueResponse("exec-1");
+        assertThat(codec.fromJson(codec.toJson(enqueueResp), ClientExecutionProtocol.EnqueueResponse.class))
+                .isEqualTo(enqueueResp);
+
+        ClientExecutionProtocol.CancelByBizKeyPayload cancelBiz =
+                new ClientExecutionProtocol.CancelByBizKeyPayload("tenant-a", "order-sync", "biz-1");
+        assertThat(codec.fromJson(codec.toJson(cancelBiz), ClientExecutionProtocol.CancelByBizKeyPayload.class))
+                .isEqualTo(cancelBiz);
+        ClientExecutionProtocol.CancelResponse cancelResp =
+                new ClientExecutionProtocol.CancelResponse(CancelResult.CANCELLED_IMMEDIATELY);
+        assertThat(codec.fromJson(codec.toJson(cancelResp), ClientExecutionProtocol.CancelResponse.class))
+                .isEqualTo(cancelResp);
+
+        JobExecution execution = new JobExecution(
+                "exec-1", "tenant-a", "def-1", "order-sync", "orders", "order-sync",
+                TriggerSource.MANUAL, "ops", JobExecutionStatus.SUCCEEDED,
+                1_767_000_000_000L, 1_767_000_000_100L, 1_767_000_000_500L,
+                1, 3, 0, "worker-1", false, "biz-1", "{\"id\":1}", "ok",
+                null, null, null, null, null, null, null,
+                1_767_000_000_000L, 1_767_000_000_500L, ExecutionKind.STANDARD);
+        ClientExecutionProtocol.ExecutionLookupResponse execLookup =
+                new ClientExecutionProtocol.ExecutionLookupResponse(true, execution);
+        assertThat(codec.fromJson(codec.toJson(execLookup), ClientExecutionProtocol.ExecutionLookupResponse.class))
+                .isEqualTo(execLookup);
+
+        JobDefinition definition = new JobDefinition(
+                "def-1", "tenant-a", "order-sync", "orders", "order-sync", "订单同步", "desc",
+                TriggerType.CRON, "{\"cron\":\"0 */5 * * * *\",\"zoneId\":\"UTC\"}", "{\"id\":1}",
+                "{\"type\":\"object\"}", OverlappingPolicy.SKIP, MisfirePolicy.IGNORE, 60_000L,
+                0, 0, 0, 2, 5_000L, 1, 30_000L, true, 1_767_000_300_000L, null,
+                0, 1, 300_000L, null, 0, "cn-holidays", DefinitionSource.API, "ops", 1L,
+                1_767_000_000_000L, 1_767_000_000_000L, ExecutionMode.CLUSTER);
+        ClientDefinitionProtocol.DefinitionLookupResponse defLookup =
+                new ClientDefinitionProtocol.DefinitionLookupResponse(true, definition);
+        assertThat(codec.fromJson(codec.toJson(defLookup), ClientDefinitionProtocol.DefinitionLookupResponse.class))
+                .isEqualTo(defLookup);
+
+        CreateJobDefinitionRequest createReq = CreateJobDefinitionRequest.builder("order-sync", "order-sync")
+                .tenantId("tenant-a")
+                .workerGroup("orders")
+                .cron("0 */5 * * * *", "Asia/Shanghai")
+                .reason("init")
+                .build();
+        assertThat(codec.fromJson(codec.toJson(createReq), CreateJobDefinitionRequest.class)).isEqualTo(createReq);
+
+        UpdateJobDefinitionRequest updateReq = UpdateJobDefinitionRequest.builder("order-sync", 1L)
+                .tenantId("tenant-a")
+                .description("")
+                .updatedBy("ops")
+                .reason("clear desc")
+                .build();
+        assertThat(codec.fromJson(codec.toJson(updateReq), UpdateJobDefinitionRequest.class)).isEqualTo(updateReq);
+
+        DefinitionRevision revision = new DefinitionRevision(
+                "rev-1", "tenant-a", "def-1", "order-sync", 1L, DefinitionRevisionAction.CREATE,
+                null, "init", "ops", "{\"displayName\":\"订单同步\"}", "{\"changedFields\":[]}",
+                1_767_000_000_000L);
+        RollbackJobDefinitionRequest rollbackReq = RollbackJobDefinitionRequest.builder("order-sync", 1L)
+                .tenantId("tenant-a")
+                .expectedVersion(2L)
+                .reason("revert")
+                .updatedBy("ops")
+                .build();
+        assertThat(codec.fromJson(codec.toJson(rollbackReq), RollbackJobDefinitionRequest.class)).isEqualTo(rollbackReq);
+        RollbackDefinitionResult rollbackResp = new RollbackDefinitionResult(definition, revision);
+        assertThat(codec.fromJson(codec.toJson(rollbackResp), RollbackDefinitionResult.class)).isEqualTo(rollbackResp);
+
+        CronPreviewResult preview = new CronPreviewResult(
+                "0 0 9 * * *", "Asia/Shanghai",
+                List.of(new CronPreviewResult.FireTime("2026-12-30T09:00:00+08:00", 1_767_056_400_000L)),
+                "cn-holidays", false);
+        assertThat(codec.fromJson(codec.toJson(preview), CronPreviewResult.class)).isEqualTo(preview);
+
+        WorkerNodeInfo nodeInfo = new WorkerNodeInfo(
+                "worker-1", "orders", "host-1", "10.0.0.2", 2, List.of("order-sync"),
+                8, 1, WorkerNodeStatus.ONLINE, 1_767_000_000_000L, 1_767_000_010_000L,
+                WorkerTransportMode.HTTP_PULL);
+        ClientNodeProtocol.WorkerNodeLookupResponse nodeLookup =
+                new ClientNodeProtocol.WorkerNodeLookupResponse(true, nodeInfo);
+        assertThat(codec.fromJson(codec.toJson(nodeLookup), ClientNodeProtocol.WorkerNodeLookupResponse.class))
+                .isEqualTo(nodeLookup);
     }
 }

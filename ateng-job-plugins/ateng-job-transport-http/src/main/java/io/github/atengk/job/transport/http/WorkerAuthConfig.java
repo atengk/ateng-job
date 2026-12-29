@@ -129,6 +129,7 @@ public final class WorkerAuthConfig {
     }
 
     private static String requireNonBlank(String value, String fieldName) {
+        HttpPullTransportConfig.rejectControlChars(value, fieldName);
         String trimmed = trimToNull(value);
         if (trimmed == null) {
             throw new IllegalArgumentException(fieldName + " 不能为空白");
@@ -140,7 +141,17 @@ public final class WorkerAuthConfig {
         if (value == null) {
             return null;
         }
+        HttpPullTransportConfig.rejectControlChars(value, "鉴权配置");
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    @Override
+    public String toString() {
+        return "WorkerAuthConfig[mode=" + mode
+                + ", hasStaticToken=" + (staticToken != null)
+                + ", hasGlobalSecret=" + (hmacGlobalSecret != null)
+                + ", groupSecretKeys=" + hmacGroupSecrets.keySet()
+                + ", fixedWorkerGroup=" + fixedWorkerGroup + "]";
     }
 }

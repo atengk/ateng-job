@@ -25,6 +25,7 @@
          - 接缝四：ateng-job-plugin-event-webhook、ateng-job-plugin-event-kafka、
                   ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq -->
     <module>ateng-job-transport-http</module>
+    <module>ateng-job-worker-spring-boot-starter</module>
     <module>ateng-job-plugin-wakeup-redis</module>
     <module>ateng-job-plugin-log-loki</module>
     <module>ateng-job-plugin-log-s3</module>

@@ -1,5 +1,6 @@
 package io.github.atengk.job.server.worker;
 
+import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.spi.CompositeExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
@@ -93,6 +94,16 @@ public class WorkerTransportConfiguration {
                 transportProperties.getMinLeaseDuration().toMillis(),
                 transportProperties.getMaxLeaseDuration().toMillis()
         );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public WorkerClientService workerClientService(JobClient jobClient,
+                                                   JobDefinitionStore definitionStore,
+                                                   JobExecutionStore executionStore,
+                                                   WorkerNodeStore workerNodeStore,
+                                                   JobJsonCodec jsonCodec) {
+        return new WorkerClientService(jobClient, definitionStore, executionStore, workerNodeStore, jsonCodec);
     }
 
     @Bean
