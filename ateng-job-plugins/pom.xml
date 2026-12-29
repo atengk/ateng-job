@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-parent</artifactId>
+    <version>0.2.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>ateng-job-plugins</artifactId>
+  <packaging>pom</packaging>
+
+  <name>ateng-job Plugins Parent</name>
+  <description>独立可选插件层聚合父模块（ADR-0006 / ADR-0010）：物理隔离跨库传输与云原生中间件插件，严禁经默认 Starter 隐式传递</description>
+
+  <modules>
+    <!-- M2 独立插件子模块按垂直切片逐批接入：
+         - 接缝一：ateng-job-transport-http、ateng-job-worker-spring-boot-starter
+         - 接缝二：ateng-job-plugin-wakeup-redis
+         - 接缝三：ateng-job-plugin-log-loki、ateng-job-plugin-log-s3
+         - 接缝四：ateng-job-plugin-event-webhook、ateng-job-plugin-event-kafka、
+                  ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq -->
+  </modules>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-plugin-isolation</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发独立插件层反向隔离门禁（ADR-0006 / ADR-0010）：插件模块非 test 作用域严禁反向依赖 ateng-job-spring-boot-starter、ateng-job-server 或嵌入式测试数据库驱动。</message>
+                  <excludes>
+                    <!-- 5 段语法：groupId:artifactId:version:type:scope -->
+                    <exclude>io.github.atengk:ateng-job-spring-boot-starter:*:*:compile</exclude>
+                    <exclude>io.github.atengk:ateng-job-spring-boot-starter:*:*:runtime</exclude>
+                    <exclude>io.github.atengk:ateng-job-spring-boot-starter:*:*:provided</exclude>
+                    <exclude>io.github.atengk:ateng-job-server:*:*:compile</exclude>
+                    <exclude>io.github.atengk:ateng-job-server:*:*:runtime</exclude>
+                    <exclude>io.github.atengk:ateng-job-server:*:*:provided</exclude>
+                    <exclude>com.h2database:*:*:*:compile</exclude>
+                    <exclude>com.h2database:*:*:*:runtime</exclude>
+                    <exclude>com.h2database:*:*:*:provided</exclude>
+                    <exclude>org.postgresql:*:*:*:compile</exclude>
+                    <exclude>org.postgresql:*:*:*:runtime</exclude>
+                    <exclude>org.postgresql:*:*:*:provided</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

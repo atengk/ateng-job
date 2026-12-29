@@ -5,6 +5,7 @@ import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
+import io.github.atengk.job.core.model.HandlerRegistration;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
@@ -40,6 +41,46 @@ public interface ExecutionTransport {
                                       long nowMs,
                                       long leaseUntilMs,
                                       int maxBatch);
+
+    /**
+     * 支持可选长轮询等待窗口的批量认领重载。
+     *
+     * <p>M2 跨库 {@code HttpPullTransport} 覆写此方法将 {@code longPollWaitMs} 透传至中心
+     * {@code /internal/worker/claim} 非阻塞挂起端点；同库 {@code DirectJdbcTransport} 与历史 6 参实现
+     * 默认直接委托给 {@link #claimBatch(String, String, Collection, long, long, int)}，保持向后兼容。</p>
+     *
+     * @param nodeId         认领节点标识
+     * @param workerGroup    目标工作组
+     * @param handlerNames   本节点可执行的 {@code JobHandler} 名称集合
+     * @param nowMs          当前 UTC 毫秒时间戳
+     * @param leaseUntilMs   初始租约到期 UTC 毫秒时间戳
+     * @param maxBatch       最大认领条数（必须 > 0）
+     * @param longPollWaitMs 期望长轮询挂起等待上限（毫秒，{@code <= 0} 表示立即返回）
+     * @return 成功获得租约的执行实例列表
+     */
+    default List<ClaimedExecution> claimBatch(String nodeId,
+                                              String workerGroup,
+                                              Collection<String> handlerNames,
+                                              long nowMs,
+                                              long leaseUntilMs,
+                                              int maxBatch,
+                                              long longPollWaitMs) {
+        return claimBatch(nodeId, workerGroup, handlerNames, nowMs, leaseUntilMs, maxBatch);
+    }
+
+    /**
+     * 远程执行节点启动期批量上报本地 {@code JobHandler} 元数据与入参 JSON Schema，供中心按 DB-Wins 幂等建档。
+     *
+     * <p>默认空实现保持同库直连实现（{@code DirectJdbcTransport}）与既有自定义传输适配器的向后兼容。</p>
+     *
+     * @param nodeId      上报节点标识
+     * @param workerGroup 目标工作组名称
+     * @param handlers    该工作组下本节点声明的处理器元数据列表
+     */
+    default void registerHandlers(String nodeId,
+                                  String workerGroup,
+                                  List<HandlerRegistration> handlers) {
+    }
 
     /**
      * 批量续期当前节点持有的活跃租约，并带回协作式取消及失权租约清单。

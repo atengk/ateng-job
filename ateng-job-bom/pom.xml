@@ -68,6 +68,52 @@
         <artifactId>ateng-job-spring-boot-starter</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <!-- M2 独立可选插件层坐标（物理隔离，按需显式声明引入） -->
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-transport-http</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-wakeup-redis</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-loki</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-s3</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-webhook</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-kafka</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-rabbitmq</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-rocketmq</artifactId>
+        <version>${project.version}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
 

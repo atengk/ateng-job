@@ -15,4 +15,5 @@ data:
   ATENG_JOB_CONSOLE_BASE_PATH: "/ateng-job"
   ATENG_JOB_CONSOLE_FRAME_ANCESTORS: "'self'"
   ATENG_JOB_SERVER_AUTH_MODE: "STATIC_TOKEN"
+  LOADER_PATH: "./drivers,./plugins"
   JAVA_OPTS: "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"

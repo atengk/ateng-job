@@ -44,6 +44,7 @@
     <module>ateng-job-ui</module>
     <module>ateng-job-spring-boot-starter</module>
     <module>ateng-job-server</module>
+    <module>ateng-job-plugins</module>
     <module>samples/sample-embedded-quickstart</module>
     <module>samples/sample-embedded-cluster</module>
     <module>samples/sample-host-integration</module>
@@ -55,6 +56,10 @@
     <maven.compiler.release>17</maven.compiler.release>
     <ateng.job.virtual-threads>false</ateng.job.virtual-threads>
     <ateng.job.publish.skip>false</ateng.job.publish.skip>
+    <!-- 分层依赖红线开关（ADR-0010）：默认严格禁止 io.netty 与可选插件/远程传输传递，仅经 ADR 批准的特定模块可显式放行 -->
+    <ateng.job.enforcer.allow-netty>false</ateng.job.enforcer.allow-netty>
+    <ateng.job.enforcer.allow-plugins>false</ateng.job.enforcer.allow-plugins>
+    <ateng.job.enforcer.allow-remote-transport>false</ateng.job.enforcer.allow-remote-transport>
 
     <!-- 经批准的核心、适配层与测试依赖版本 -->
     <slf4j.version>2.0.17</slf4j.version>
@@ -118,6 +123,52 @@
       <dependency>
         <groupId>io.github.atengk</groupId>
         <artifactId>ateng-job-server</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <!-- M2 独立插件层模块统一版本管控（仅托管版本，不向任何默认模块隐式传递） -->
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-transport-http</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-wakeup-redis</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-loki</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-s3</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-webhook</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-kafka</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-rabbitmq</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-event-rocketmq</artifactId>
         <version>${project.version}</version>
       </dependency>
 
@@ -310,9 +361,8 @@
                     <exclude>org.redisson:*</exclude>
                     <exclude>io.github.resilience4j:*</exclude>
                     <exclude>io.grpc:*</exclude>
-                    <exclude>io.netty:*</exclude>
                     <exclude>com.cronutils:*</exclude>
-                    <!-- 非 test scope 严禁引入 Apache Commons 传递或直接依赖，避免误伤未来 Testcontainers 测试依赖 -->
+                    <!-- 非 test scope 严禁引入 Apache Commons 传递或直接依赖，避免误伤未来 Testcontainers 测试依赖（5 段语法：groupId:artifactId:version:type:scope） -->
                     <exclude>commons-*:*:*:*:compile</exclude>
                     <exclude>commons-*:*:*:*:runtime</exclude>
                     <exclude>commons-*:*:*:*:provided</exclude>
@@ -332,6 +382,73 @@
                     <exclude>org.testcontainers:*:*:*:compile</exclude>
                     <exclude>org.testcontainers:*:*:*:runtime</exclude>
                     <exclude>org.testcontainers:*:*:*:provided</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+          <execution>
+            <id>enforce-no-netty</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <skip>${ateng.job.enforcer.allow-netty}</skip>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发分层 Netty 拦截门禁（ADR-0010）：内核层、适配层、嵌入式/Worker Starter 及未授权插件模块严禁引入 io.netty:*（仅经 ADR 批准的特定模块可显式开启 ateng.job.enforcer.allow-netty=true）。</message>
+                  <excludes>
+                    <exclude>io.netty:*</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+          <execution>
+            <id>enforce-no-plugin-leak</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <skip>${ateng.job.enforcer.allow-plugins}</skip>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发插件防隐式传递门禁（ADR-0006 / ADR-0010）：默认核心层、适配层与业务 Starter 在非 test 作用域严禁传递依赖官方可选中间件插件。</message>
+                  <excludes>
+                    <exclude>io.github.atengk:ateng-job-plugin-*:*:*:compile</exclude>
+                    <exclude>io.github.atengk:ateng-job-plugin-*:*:*:runtime</exclude>
+                    <exclude>io.github.atengk:ateng-job-plugin-*:*:*:provided</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+          <execution>
+            <id>enforce-no-remote-transport-leak</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <skip>${ateng.job.enforcer.allow-remote-transport}</skip>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发远程传输模块隔离门禁（ADR-0010）：嵌入式默认模块非 test 作用域严禁隐式传递 ateng-job-transport-* 或 ateng-job-worker-spring-boot-starter。</message>
+                  <excludes>
+                    <exclude>io.github.atengk:ateng-job-transport-*:*:*:compile</exclude>
+                    <exclude>io.github.atengk:ateng-job-transport-*:*:*:runtime</exclude>
+                    <exclude>io.github.atengk:ateng-job-transport-*:*:*:provided</exclude>
+                    <exclude>io.github.atengk:ateng-job-worker-spring-boot-starter:*:*:compile</exclude>
+                    <exclude>io.github.atengk:ateng-job-worker-spring-boot-starter:*:*:runtime</exclude>
+                    <exclude>io.github.atengk:ateng-job-worker-spring-boot-starter:*:*:provided</exclude>
                   </excludes>
                 </bannedDependencies>
               </rules>

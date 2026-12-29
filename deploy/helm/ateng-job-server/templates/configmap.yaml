@@ -21,4 +21,5 @@ data:
   ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER: {{ .Values.config.trustedWorkerGroupsHeader | quote }}
   ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER: {{ .Values.config.trustedTenantHeader | quote }}
   ATENG_JOB_SERVER_MULTI_TENANT_ENABLED: {{ .Values.config.multiTenantEnabled | quote }}
+  LOADER_PATH: {{ .Values.config.loaderPath | quote }}
   JAVA_OPTS: {{ .Values.config.javaOpts | quote }}

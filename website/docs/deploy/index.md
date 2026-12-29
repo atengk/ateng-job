@@ -17,7 +17,7 @@ AtengJob 在 M1 阶段依托 **RDBMS 唯一事实源** 与 **三正交角色开�
 | 你的运行场景 | 推荐形态 | 角色开关组合 | 核心优势与边界 | 直达部署手册 |
 | :--- | :--- | :--- | :--- | :--- |
 | **业务微服务内嵌，零独立运维组件** | 嵌入式 P2P 多副本集群 | `scheduler=true`, `worker=true`, `console=true`（或仅网关节点开启） | 零额外进程、复用宿主事务（`TransactionalEnqueue`）与宿主 RBAC，多副本自动高可用与 Failover | [嵌入式多副本集群与 Failover →](./embedded-cluster.md) |
-| **物理机 / 虚拟机独立部署控制面** | `ateng-job-server` Fat Jar | 默认 `scheduler=true`, `worker=false`, `console=true` | 单可执行 JAR + SHA-256 校验，`-Dloader.path=./drivers` 外挂 JDBC 与方言插件，三态无表鉴权 | [Fat Jar 与鉴权安全 →](./fat-jar-and-auth.md) |
+| **物理机 / 虚拟机独立部署控制面** | `ateng-job-server` Fat Jar | 默认 `scheduler=true`, `worker=false`, `console=true` | 单可执行 JAR + SHA-256 校验，`-Dloader.path=./drivers,./plugins` 外挂驱动与插件，三态无表鉴权 | [Fat Jar 与鉴权安全 →](./fat-jar-and-auth.md) |
 | **测试环境或中小规模容器化集群** | Docker / Compose（单机或 Nginx 双副本） | 同上，前置 Nginx 关闭缓冲护航 SSE | 官方 GHCR + 阿里云 ACR 双架构镜像（`amd64`/`arm64`），一条命令拉起双活控制台与 SSE 代理 | [Docker 与 Compose 集群 →](./docker-compose.md) |
 | **企业级云原生集群与高可用编排** | Kubernetes（Helm Chart / 原生 YAML） | 多副本 `Deployment` + `PDB` + 探针 | 非 root `10001`、只读根文件系统、Liveness/Readiness 探针、`ServiceMonitor` 与优雅排空 | [Kubernetes（Helm 与 YAML） →](./kubernetes.md) |
 

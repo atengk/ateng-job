@@ -10,10 +10,10 @@ LABEL org.opencontainers.image.title="ateng-job-server" \
       org.opencontainers.image.source="https://github.com/atengk/ateng-job" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-# 创建非 root 运行用户与外置 JDBC 驱动挂载目录（按需挂载 MySQL/MariaDB/达梦/人大金仓/Oracle 驱动）
+# 创建非 root 运行用户与外置驱动/插件扩展目录（配合 WORKDIR /app 与相对路径 LOADER_PATH=./drivers,./plugins）
 RUN addgroup -g 10001 -S atengjob \
     && adduser -u 10001 -S -G atengjob -H -s /sbin/nologin atengjob \
-    && mkdir -p /app /app/drivers /tmp \
+    && mkdir -p /app /app/drivers /app/plugins /tmp \
     && chown -R atengjob:atengjob /app
 
 WORKDIR /app
@@ -21,7 +21,7 @@ WORKDIR /app
 COPY --chown=atengjob:atengjob ateng-job-server/target/ateng-job-server-*.jar /app/ateng-job-server.jar
 
 ENV SERVER_PORT=8080 \
-    LOADER_PATH=/app/drivers \
+    LOADER_PATH=./drivers,./plugins \
     JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom"
 
 USER 10001:10001

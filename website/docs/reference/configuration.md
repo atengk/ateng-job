@@ -153,7 +153,7 @@ ATENG_JOB_CONSOLE_BASE_PATH="/ateng-job" \
 ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS="100" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
 ```
 
 #### 配套业务执行端（Worker-Only，共享同库接入）
@@ -205,7 +205,7 @@ ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
 ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS="default,tenant-alpha,tenant-beta,global" \
-java -Dloader.path=./drivers -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
 ```
 
 ### 场景 6：高并发虚拟线程与全链路可观测调优（JDK 21 / 25）

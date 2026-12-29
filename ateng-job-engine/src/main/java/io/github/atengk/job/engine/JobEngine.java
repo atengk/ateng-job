@@ -15,6 +15,7 @@ import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
+import io.github.atengk.job.core.model.HandlerRegistration;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.JobDefinition;
@@ -55,8 +56,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -86,6 +89,7 @@ public final class JobEngine implements AutoCloseable {
     private static final String EXECUTION_LOGGER_PREFIX = "io.github.atengk.job.engine.execution.";
     private static final long TIMEOUT_WATCHDOG_TICK_MS = 100L;
     private static final long AUXILIARY_LOOP_SHUTDOWN_GRACE_MS = 2_000L;
+    private static final long LONG_POLL_PULL_JOIN_GRACE_MS = 200L;
 
     private final Clock clock;
     private final JobEngineConfig config;
@@ -104,6 +108,7 @@ public final class JobEngine implements AutoCloseable {
     private final JobObservationListener observationListener;
     private final TraceContextProvider traceContextProvider;
     private final TriggerScheduleCalculator scheduleCalculator;
+    private final boolean pureRemoteWorkerMode;
     private final JobClient jobClient;
     private final String hostName;
     private final String ipAddress;
@@ -136,13 +141,25 @@ public final class JobEngine implements AutoCloseable {
         this.config = Objects.requireNonNull(builder.config, "config 不能为空");
         this.idGenerator = new UuidV7Generator(clock);
         this.handlerRegistry = builder.handlerRegistry;
-        this.definitionStore = Objects.requireNonNull(builder.definitionStore, "definitionStore 不能为空");
-        this.executionStore = Objects.requireNonNull(builder.executionStore, "executionStore 不能为空");
+        // 仅当严格处于纯 Worker 角色且未提供任何本地数据库 Store 时，进入零 DB 依赖纯远程 Worker 模式
+        boolean workerOnlyRoles = config.workerEnabled() && !config.schedulerEnabled() && !config.consoleEnabled();
+        boolean allLocalStoresAbsent = builder.definitionStore == null
+                && builder.executionStore == null
+                && builder.logStore == null;
+        this.pureRemoteWorkerMode = workerOnlyRoles && allLocalStoresAbsent;
+        if (this.pureRemoteWorkerMode) {
+            this.definitionStore = null;
+            this.executionStore = null;
+            this.logStore = null;
+        } else {
+            this.definitionStore = Objects.requireNonNull(builder.definitionStore, "definitionStore 不能为空");
+            this.executionStore = Objects.requireNonNull(builder.executionStore, "executionStore 不能为空");
+            this.logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
+        }
         this.workerNodeStore = builder.workerNodeStore != null ? builder.workerNodeStore : WorkerNodeStore.noop();
         this.retentionStore = builder.retentionStore != null ? builder.retentionStore : RetentionStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
-        this.logStore = Objects.requireNonNull(builder.logStore, "logStore 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
         this.jsonCodec = Objects.requireNonNull(builder.jsonCodec, "jsonCodec 不能为空");
         this.schemaGenerator = builder.schemaGenerator != null
@@ -159,21 +176,27 @@ public final class JobEngine implements AutoCloseable {
         String[] localHost = resolveLocalHost();
         this.hostName = localHost[0];
         this.ipAddress = localHost[1];
-        TransactionHookRegistry transactionHookRegistry = builder.transactionHookRegistry != null
-                ? builder.transactionHookRegistry
-                : TransactionHookRegistry.immediate();
-        this.jobClient = new DefaultJobClient(
-                clock,
-                idGenerator,
-                definitionStore,
-                executionStore,
-                logStore,
-                wakeupNotifier,
-                transactionHookRegistry,
-                workerNodeStore,
-                jsonCodec,
-                traceContextProvider,
-                observationListener);
+        if (builder.jobClient != null) {
+            this.jobClient = builder.jobClient;
+        } else if (!this.pureRemoteWorkerMode) {
+            TransactionHookRegistry transactionHookRegistry = builder.transactionHookRegistry != null
+                    ? builder.transactionHookRegistry
+                    : TransactionHookRegistry.immediate();
+            this.jobClient = new DefaultJobClient(
+                    clock,
+                    idGenerator,
+                    definitionStore,
+                    executionStore,
+                    logStore,
+                    wakeupNotifier,
+                    transactionHookRegistry,
+                    workerNodeStore,
+                    jsonCodec,
+                    traceContextProvider,
+                    observationListener);
+        } else {
+            this.jobClient = null;
+        }
     }
 
     /**
@@ -336,6 +359,7 @@ public final class JobEngine implements AutoCloseable {
      * @return 本轮回收、失败与取消的实例总数
      */
     public int sweepExpiredLeasesOnce() {
+        requireLocalStorage("执行过期租约巡检");
         LeaseSweepResult result = executionStore.sweepExpiredLeases(clock.millis(), config.leaseSweepBatchSize());
         for (String group : result.wakeupWorkerGroups()) {
             wakeupNotifier.notifyDue(group);
@@ -379,6 +403,7 @@ public final class JobEngine implements AutoCloseable {
      * @return 本轮删除统计
      */
     public RetentionCleanupResult runRetentionCleanupOnce() {
+        requireLocalStorage("执行 Retention 自动清理");
         long nowMs = clock.millis();
         int batchSize = config.retentionBatchSize();
         long pauseMs = config.retentionBatchPause().toMillis();
@@ -449,6 +474,7 @@ public final class JobEngine implements AutoCloseable {
      * @return 本次转为 {@code OFFLINE} 的节点数量
      */
     public int markOfflineNodesOnce() {
+        requireLocalStorage("执行节点离线判定");
         long cutoff = clock.millis() - config.workerOfflineThreshold().toMillis();
         return workerNodeStore.markOfflineBefore(cutoff);
     }
@@ -459,6 +485,7 @@ public final class JobEngine implements AutoCloseable {
      * @return 本轮成功抢占并推进的定义数量
      */
     public int scanDueDefinitionsOnce() {
+        requireLocalStorage("执行到期定义调度扫描");
         long nowMs = clock.millis();
         List<JobDefinition> dueDefinitions = definitionStore.findDueDefinitions(nowMs, config.schedulerBatchSize());
         int advancedCount = 0;
@@ -587,6 +614,9 @@ public final class JobEngine implements AutoCloseable {
      * @return 未注册处理器定义列表
      */
     public List<JobDefinition> findUnregisteredDefinitions(String workerGroup) {
+        if (definitionStore == null) {
+            return List.of();
+        }
         List<JobDefinition> unregistered = new ArrayList<>();
         boolean filterByGroup = workerGroup != null && !workerGroup.isBlank();
         for (JobDefinition definition : definitionStore.findAll()) {
@@ -602,12 +632,32 @@ public final class JobEngine implements AutoCloseable {
     }
 
     /**
-     * 获取绑定至当前引擎存储与唤醒接缝的 {@link JobClient} 门面。
+     * 判断当前引擎是否运行在零本地数据库存储的纯远程 Worker 模式。
+     *
+     * @return 纯远程 Worker 模式返回 {@code true}
+     */
+    public boolean isPureRemoteWorkerMode() {
+        return pureRemoteWorkerMode;
+    }
+
+    /**
+     * 获取绑定至当前引擎存储或显式注入的 {@link JobClient} 门面。
      *
      * @return 客户端门面实例
+     * @throws IllegalStateException 纯远程 Worker 模式且未注入自定义 {@link JobClient} 时抛出
      */
     public JobClient client() {
+        if (jobClient == null) {
+            throw new IllegalStateException(
+                    "纯远程 Worker 模式未配置本地数据库存储或远程 JobClient，请通过 JobEngine.Builder#jobClient 注入远程客户端");
+        }
         return jobClient;
+    }
+
+    private void requireLocalStorage(String operation) {
+        if (pureRemoteWorkerMode || definitionStore == null || executionStore == null) {
+            throw new IllegalStateException("纯远程 Worker 模式未配置本地数据库存储，不支持" + operation);
+        }
     }
 
     /**
@@ -619,6 +669,8 @@ public final class JobEngine implements AutoCloseable {
 
     /**
      * 获取引擎绑定的 {@link JobDefinitionStore} 存储 SPI。
+     *
+     * @return 定义存储实现；纯远程 Worker 模式下返回 {@code null}
      */
     public JobDefinitionStore definitionStore() {
         return definitionStore;
@@ -626,6 +678,8 @@ public final class JobEngine implements AutoCloseable {
 
     /**
      * 获取引擎绑定的 {@link JobExecutionStore} 存储 SPI。
+     *
+     * @return 执行存储实现；纯远程 Worker 模式下返回 {@code null}
      */
     public JobExecutionStore executionStore() {
         return executionStore;
@@ -633,6 +687,8 @@ public final class JobEngine implements AutoCloseable {
 
     /**
      * 获取引擎绑定的 {@link JobLogStore} 执行日志存储 SPI。
+     *
+     * @return 日志存储实现；纯远程 Worker 模式下返回 {@code null}
      */
     public JobLogStore logStore() {
         return logStore;
@@ -699,7 +755,13 @@ public final class JobEngine implements AutoCloseable {
             }
             subscriptions.clear();
 
-            callerInterrupted |= joinUntilDeadline(this.pullLoopThread, drainDeadlineNanos);
+            // 启用跨库长轮询时，限制 pullLoopThread 自然退出等待并及时中断阻塞中的长轮询 HTTP 调用，
+            // 防止长轮询吞掉阶段二在途任务排空的 shutdownTimeout 预算
+            long pullJoinDeadlineNanos = config.claimLongPollWait().toMillis() > 0L
+                    ? Math.min(drainDeadlineNanos,
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LONG_POLL_PULL_JOIN_GRACE_MS))
+                    : drainDeadlineNanos;
+            callerInterrupted |= joinUntilDeadline(this.pullLoopThread, pullJoinDeadlineNanos);
             callerInterrupted |= joinUntilDeadline(this.schedulerLoopThread, drainDeadlineNanos);
 
             // 2. 阶段二：排空期保持心跳续租、硬超时看门狗与日志刷盘线程存活，防止长排空期断租双跑或中途被误扫离线
@@ -784,55 +846,50 @@ public final class JobEngine implements AutoCloseable {
 
     private void registerDefinitionsIfAbsent() {
         long nowMs = clock.millis();
+        if (definitionStore == null) {
+            // 纯远程 Worker 模式：按工作组归类本地 JobHandler 元数据并经 ExecutionTransport 上报中心 DB-Wins 建档
+            Map<String, List<HandlerRegistration>> byGroup = new LinkedHashMap<>();
+            for (JobHandler<?> handler : handlerRegistry.all()) {
+                HandlerRegistration registration = buildValidatedHandlerRegistration(handler);
+                byGroup.computeIfAbsent(registration.workerGroup(), ignored -> new ArrayList<>()).add(registration);
+            }
+            for (Map.Entry<String, List<HandlerRegistration>> entry : byGroup.entrySet()) {
+                executionTransport.registerHandlers(config.nodeId(), entry.getKey(), List.copyOf(entry.getValue()));
+            }
+            return;
+        }
         for (JobHandler<?> handler : handlerRegistry.all()) {
-            String tenantId = JobInputValidator.defaultOrWithinLength(
-                    handler.tenantId(), io.github.atengk.job.core.model.TenantScope.DEFAULT_ID,
-                    "handler.tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
-            String name = JobInputValidator.requireNonBlankWithinLength(
-                    handler.name(), "handler.name", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
-            String workerGroup = JobInputValidator.defaultOrWithinLength(
-                    resolveWorkerGroup(handler), config.workerGroup(),
-                    "handler.workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
-            String displayName = JobInputValidator.defaultOrWithinLength(
-                    handler.displayName(), name, "handler.displayName", JobInputValidator.MAX_DISPLAY_NAME_LENGTH);
-            String description = JobInputValidator.validateOptionalWithinLength(
-                    handler.description(), "handler.description", JobInputValidator.MAX_DESCRIPTION_LENGTH);
-            JobInputValidator.requireWithinLength(
-                    handler.triggerConfig(), "handler.triggerConfig", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
-            JobInputValidator.requireWithinLength(
-                    handler.defaultParams(), "handler.defaultParams", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
-
+            HandlerRegistration registration = buildValidatedHandlerRegistration(handler);
             Long initialNextFireAt = scheduleCalculator.computeInitialNextFireAt(
-                    handler.triggerType(), handler.triggerConfig(), nowMs);
-            String paramsSchema = generateSchemaQuietly(handler);
+                    registration.triggerType(), registration.triggerConfig(), nowMs);
             JobDefinition definition = new JobDefinition(
                     idGenerator.generate(),
-                    tenantId,
-                    name,
-                    workerGroup,
-                    name,
-                    displayName,
-                    description,
-                    handler.triggerType(),
-                    handler.triggerConfig(),
-                    handler.defaultParams(),
-                    paramsSchema,
-                    handler.overlappingPolicy(),
-                    handler.misfirePolicy(),
-                    handler.misfireThresholdMs(),
-                    handler.maxConcurrency(),
-                    handler.maxQueueSize(),
+                    registration.tenantId(),
+                    registration.handlerName(),
+                    registration.workerGroup(),
+                    registration.handlerName(),
+                    registration.displayName(),
+                    registration.description(),
+                    registration.triggerType(),
+                    registration.triggerConfig(),
+                    registration.defaultParams(),
+                    registration.paramsSchema(),
+                    registration.overlappingPolicy(),
+                    registration.misfirePolicy(),
+                    registration.misfireThresholdMs(),
+                    registration.maxConcurrency(),
+                    registration.maxQueueSize(),
                     0,
-                    handler.maxRetries(),
-                    handler.retryBackoffMs(),
-                    handler.failoverMaxRetries(),
-                    handler.timeoutMs(),
-                    handler.enabled(),
+                    registration.maxRetries(),
+                    registration.retryBackoffMs(),
+                    registration.failoverMaxRetries(),
+                    registration.timeoutMs(),
+                    registration.enabled(),
                     initialNextFireAt,
                     null,
                     0,
-                    handler.alertFailureThreshold(),
-                    handler.alertCooldownMs(),
+                    registration.alertFailureThreshold(),
+                    registration.alertCooldownMs(),
                     null,
                     0,
                     null,
@@ -844,6 +901,49 @@ public final class JobEngine implements AutoCloseable {
             );
             definitionStore.insertIfAbsent(definition);
         }
+    }
+
+    private HandlerRegistration buildValidatedHandlerRegistration(JobHandler<?> handler) {
+        String tenantId = JobInputValidator.defaultOrWithinLength(
+                handler.tenantId(), io.github.atengk.job.core.model.TenantScope.DEFAULT_ID,
+                "handler.tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+        String name = JobInputValidator.requireNonBlankWithinLength(
+                handler.name(), "handler.name", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
+        String workerGroup = JobInputValidator.defaultOrWithinLength(
+                resolveWorkerGroup(handler), config.workerGroup(),
+                "handler.workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
+        String displayName = JobInputValidator.defaultOrWithinLength(
+                handler.displayName(), name, "handler.displayName", JobInputValidator.MAX_DISPLAY_NAME_LENGTH);
+        String description = JobInputValidator.validateOptionalWithinLength(
+                handler.description(), "handler.description", JobInputValidator.MAX_DESCRIPTION_LENGTH);
+        JobInputValidator.requireWithinLength(
+                handler.triggerConfig(), "handler.triggerConfig", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
+        JobInputValidator.requireWithinLength(
+                handler.defaultParams(), "handler.defaultParams", JobInputValidator.MAX_JSON_PAYLOAD_LENGTH);
+        String paramsSchema = generateSchemaQuietly(handler);
+        return new HandlerRegistration(
+                tenantId,
+                name,
+                workerGroup,
+                displayName,
+                description,
+                handler.triggerType(),
+                handler.triggerConfig(),
+                handler.defaultParams(),
+                paramsSchema,
+                handler.overlappingPolicy(),
+                handler.misfirePolicy(),
+                handler.misfireThresholdMs(),
+                handler.maxConcurrency(),
+                handler.maxQueueSize(),
+                handler.maxRetries(),
+                handler.retryBackoffMs(),
+                handler.failoverMaxRetries(),
+                handler.timeoutMs(),
+                handler.enabled(),
+                handler.alertFailureThreshold(),
+                handler.alertCooldownMs()
+        );
     }
 
     private JobExecution buildScheduledExecution(JobDefinition definition, long scheduledAt, long nowMs) {
@@ -1135,7 +1235,16 @@ public final class JobEngine implements AutoCloseable {
 
     private int pollOnce() {
         int totalClaimed = 0;
-        for (String group : activeWorkerGroups()) {
+        Set<String> groups = activeWorkerGroups();
+        long configuredLongPollWaitMs = config.claimLongPollWait().toMillis();
+        // 单工作组原样透传长轮询上限；多工作组串行轮询时均分单次挂起时长避免单个工作组长期饿死其他工作组
+        long effectiveLongPollWaitMs = configuredLongPollWaitMs > 0L && groups.size() > 1
+                ? Math.max(100L, configuredLongPollWaitMs / groups.size())
+                : configuredLongPollWaitMs;
+        for (String group : groups) {
+            if (!running.get()) {
+                break;
+            }
             List<String> handlerNames = handlerRegistry.handlerNamesForGroup(group, config.workerGroup());
             if (handlerNames.isEmpty()) {
                 continue;
@@ -1149,7 +1258,7 @@ public final class JobEngine implements AutoCloseable {
                 long nowMs = clock.millis();
                 long leaseUntilMs = nowMs + config.leaseDuration().toMillis();
                 List<ClaimedExecution> claimed = executionTransport.claimBatch(
-                        config.nodeId(), group, handlerNames, nowMs, leaseUntilMs, permits);
+                        config.nodeId(), group, handlerNames, nowMs, leaseUntilMs, permits, effectiveLongPollWaitMs);
                 if (!claimed.isEmpty()) {
                     notifyClaimedQuietly(group, claimed.size());
                 }
@@ -1657,8 +1766,8 @@ public final class JobEngine implements AutoCloseable {
     }
 
     private void warnUnregisteredDefinitions() {
-        // 仅在启用 Worker 角色时按本节点工作组检查，避免纯调度/纯控制台或多工作组节点产生假阳性告警
-        if (!config.workerEnabled()) {
+        // 仅在启用 Worker 角色且持有本地定义存储时按本节点工作组检查，纯远程 Worker 与纯调度/控制台节点跳过
+        if (!config.workerEnabled() || definitionStore == null) {
             return;
         }
         try {
@@ -1826,6 +1935,7 @@ public final class JobEngine implements AutoCloseable {
         private JobSchemaGenerator schemaGenerator;
         private JobObservationListener observationListener;
         private TraceContextProvider traceContextProvider;
+        private JobClient jobClient;
 
         public Builder clock(Clock clock) {
             this.clock = clock;
@@ -1910,6 +2020,17 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder traceContextProvider(TraceContextProvider traceContextProvider) {
             this.traceContextProvider = traceContextProvider;
+            return this;
+        }
+
+        /**
+         * 显式注入自定义 {@link JobClient}（例如 M2 纯远程 Worker 模式的 {@code HttpJobClient}）。
+         *
+         * @param jobClient 客户端门面实现
+         * @return 当前构建器
+         */
+        public Builder jobClient(JobClient jobClient) {
+            this.jobClient = jobClient;
             return this;
         }
 

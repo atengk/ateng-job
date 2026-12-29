@@ -19,7 +19,7 @@ ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS \
 java -jar ateng-job-server-0.1.0.jar
 ```
 
-> 如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle，可将对应 JDBC 驱动 JAR 放入 `./drivers` 目录并以 `-Dloader.path=./drivers` 启动（默认 ZIP 布局支持 `PropertiesLauncher`）。
+> 如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 或外挂自定义 `SqlDialectProvider`/三方扩展插件，可将对应 JAR 分别放入 `./drivers`、 `./plugins` 目录并以相对路径 `-Dloader.path=./drivers,./plugins` 启动（默认 ZIP 布局支持 `PropertiesLauncher`，容器镜像默认 `LOADER_PATH=./drivers,./plugins` 且支持按需覆盖）。
 
 ## 2. Docker 单机体验与多副本集群（Docker Compose）
 
