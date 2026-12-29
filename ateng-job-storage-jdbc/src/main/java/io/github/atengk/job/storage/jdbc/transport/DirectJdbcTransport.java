@@ -147,6 +147,12 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?)
             """;
 
+    private static final String DEREGISTER_NODE_SQL = """
+            UPDATE ateng_job_worker_node
+            SET status = 'OFFLINE', active_count = 0, last_heartbeat_at = ?
+            WHERE node_id = ? AND last_heartbeat_at <= ?
+            """;
+
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
     private final JobLogStore logStore;
@@ -911,6 +917,35 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("登记 WorkerNode 心跳失败: " + heartbeat.nodeId(), e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public void deregisterNode(String nodeId, long offlineAtMs) {
+        if (nodeId == null || nodeId.isBlank()) {
+            return;
+        }
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (PreparedStatement ps = conn.prepareStatement(DEREGISTER_NODE_SQL)) {
+                ps.setLong(1, offlineAtMs);
+                ps.setString(2, nodeId);
+                ps.setLong(3, offlineAtMs);
+                ps.executeUpdate();
+                conn.commit();
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("主动注销 WorkerNode 离线状态失败: " + nodeId, e);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }

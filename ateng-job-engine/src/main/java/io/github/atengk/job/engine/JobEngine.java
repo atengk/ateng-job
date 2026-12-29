@@ -85,6 +85,7 @@ public final class JobEngine implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(JobEngine.class);
     private static final String EXECUTION_LOGGER_PREFIX = "io.github.atengk.job.engine.execution.";
     private static final long TIMEOUT_WATCHDOG_TICK_MS = 100L;
+    private static final long AUXILIARY_LOOP_SHUTDOWN_GRACE_MS = 2_000L;
 
     private final Clock clock;
     private final JobEngineConfig config;
@@ -119,6 +120,7 @@ public final class JobEngine implements AutoCloseable {
     private final Condition logFlushStopCondition = logFlushLock.newCondition();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean auxiliaryLoopsRunning = new AtomicBoolean(false);
     private final List<AutoCloseable> subscriptions = new ArrayList<>();
 
     private volatile boolean wakeupPending = false;
@@ -204,6 +206,7 @@ public final class JobEngine implements AutoCloseable {
         warnUnregisteredDefinitions();
 
         running.set(true);
+        auxiliaryLoopsRunning.set(true);
 
         // 2. 按正交开关启动 Pull 执行器与唤醒订阅
         if (config.workerEnabled()) {
@@ -228,7 +231,7 @@ public final class JobEngine implements AutoCloseable {
         }
 
         // 4. 节点具备任意角色时立即上报上线心跳，并启动周期心跳与硬超时看门狗线程
-        if (config.schedulerEnabled() || config.workerEnabled() || config.consoleEnabled()) {
+        if (hasAnyNodeRole()) {
             sendNodeHeartbeatOnceQuietly();
             this.heartbeatLoopThread = new Thread(this::runHeartbeatLoop, "ateng-job-hb-" + config.nodeId());
             this.heartbeatLoopThread.setDaemon(true);
@@ -678,37 +681,104 @@ public final class JobEngine implements AutoCloseable {
         if (!running.compareAndSet(true, false)) {
             return;
         }
-        signalWakeup();
-        signalSchedulerStop();
-        signalHeartbeatStop();
-        signalLogFlushStop();
+        // 保存并暂时清除当前线程中断标记，避免停机收尾阶段误触发 join / JDBC 异常，退出前在 finally 恢复
+        boolean callerInterrupted = Thread.interrupted();
+        // 统一停机时间预算：阶段一停接新流量与阶段二排空在途任务共享同一个 shutdownTimeout 截止时间
+        long drainDeadlineNanos = System.nanoTime() + config.shutdownTimeout().toNanos();
+        try {
+            // 1. 阶段一：立即停止承接新任务与新调度（isRunning() 已置 false，就绪探针立刻 OUT_OF_SERVICE）
+            signalWakeup();
+            signalSchedulerStop();
 
-        for (AutoCloseable subscription : subscriptions) {
-            try {
-                subscription.close();
-            } catch (Exception ignored) {
-                // 停机清理阶段忽略取消订阅次要异常
+            for (AutoCloseable subscription : subscriptions) {
+                try {
+                    subscription.close();
+                } catch (Exception ignored) {
+                    // 停机清理阶段忽略取消订阅次要异常
+                }
             }
-        }
-        subscriptions.clear();
+            subscriptions.clear();
 
-        joinQuietly(this.heartbeatLoopThread);
-        joinQuietly(this.logFlushLoopThread);
-        joinQuietly(this.schedulerLoopThread);
-        joinQuietly(this.pullLoopThread);
+            callerInterrupted |= joinUntilDeadline(this.pullLoopThread, drainDeadlineNanos);
+            callerInterrupted |= joinUntilDeadline(this.schedulerLoopThread, drainDeadlineNanos);
 
-        VirtualThreadExecutors.WorkerExecutorHandle handle = this.workerHandle;
-        if (handle != null) {
-            ExecutorService executor = handle.executor();
-            executor.shutdown();
-            try {
-                if (!executor.awaitTermination(config.shutdownTimeout().toMillis(), TimeUnit.MILLISECONDS)) {
+            // 2. 阶段二：排空期保持心跳续租、硬超时看门狗与日志刷盘线程存活，防止长排空期断租双跑或中途被误扫离线
+            VirtualThreadExecutors.WorkerExecutorHandle handle = this.workerHandle;
+            if (handle != null) {
+                ExecutorService executor = handle.executor();
+                executor.shutdown();
+                boolean terminated = false;
+                try {
+                    long remainingMs = remainingMillis(drainDeadlineNanos);
+                    terminated = remainingMs > 0L
+                            ? executor.awaitTermination(remainingMs, TimeUnit.MILLISECONDS)
+                            : executor.isTerminated();
+                } catch (InterruptedException e) {
+                    callerInterrupted = true;
+                }
+                if (!terminated) {
+                    // 超时强停前先标记残余在途任务为停机驱逐中断：停续租、刷缓冲日志、跳过 FAILED(INTERRUPTED) 落库，
+                    // 将恢复裁决统一交给存活节点租约巡检按 failoverMaxRetries 处理
+                    markRemainingInFlightAsShutdownEvicted();
                     executor.shutdownNow();
                 }
-            } catch (InterruptedException e) {
-                executor.shutdownNow();
+            }
+
+            // 3. 阶段三：排空结束后以独立短上限停机并等待辅助线程退出，杜绝并发心跳把 OFFLINE 覆写回 ONLINE
+            if (auxiliaryLoopsRunning.compareAndSet(true, false)) {
+                signalHeartbeatStop();
+                signalLogFlushStop();
+            }
+            long auxDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AUXILIARY_LOOP_SHUTDOWN_GRACE_MS);
+            callerInterrupted |= joinUntilDeadline(this.heartbeatLoopThread, auxDeadlineNanos);
+            callerInterrupted |= joinUntilDeadline(this.logFlushLoopThread, auxDeadlineNanos);
+            flushInFlightLogsQuietly();
+
+            // 4. 阶段四：凡具备任意角色的节点均经接缝一 ExecutionTransport 主动注销下线（OFFLINE + active_count=0）
+            if (hasAnyNodeRole()) {
+                deregisterNodeQuietly();
+            }
+        } finally {
+            if (callerInterrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    private boolean hasAnyNodeRole() {
+        return config.schedulerEnabled() || config.workerEnabled() || config.consoleEnabled();
+    }
+
+    private void markRemainingInFlightAsShutdownEvicted() {
+        for (InFlightExecution inFlight : inFlightExecutions.values()) {
+            inFlight.leaseRenewalStopped.set(true);
+            if (inFlight.settled.compareAndSet(false, true)) {
+                inFlight.shutdownEvicted.set(true);
+                inFlight.logBuffer.flush();
+                inFlightExecutions.remove(inFlight.execution.id(), inFlight);
+                releaseSlotOnce(inFlight);
+                log.warn("[AtengJob] 优雅停机超时，已停止在途任务续租并保留活跃租约交由他节点 Failover 回收: "
+                                + "definitionKey={}, executionId={}, attempt={}, nodeId={}",
+                        inFlight.execution.definitionKey(), inFlight.execution.id(),
+                        inFlight.execution.attempt(), config.nodeId());
+            }
+        }
+    }
+
+    private void flushInFlightLogsQuietly() {
+        try {
+            flushInFlightLogsOnce();
+        } catch (Exception e) {
+            log.warn("ateng-job 停机收尾刷写残余日志失败，已忽略: nodeId={}", config.nodeId(), e);
+        }
+    }
+
+    private void deregisterNodeQuietly() {
+        try {
+            executionTransport.deregisterNode(config.nodeId(), clock.millis());
+        } catch (Exception e) {
+            log.warn("ateng-job 优雅停机主动注销 WorkerNode 离线状态失败，已忽略避免阻塞退出: nodeId={}",
+                    config.nodeId(), e);
         }
     }
 
@@ -859,7 +929,7 @@ public final class JobEngine implements AutoCloseable {
         long hbIntervalNanos = config.heartbeatInterval().toNanos();
         long nextHbNano = System.nanoTime() + hbIntervalNanos;
         long tickMs = Math.min(TIMEOUT_WATCHDOG_TICK_MS, Math.max(10L, config.heartbeatInterval().toMillis()));
-        while (running.get()) {
+        while (auxiliaryLoopsRunning.get()) {
             if (config.workerEnabled()) {
                 try {
                     checkTimeoutsOnce();
@@ -886,10 +956,10 @@ public final class JobEngine implements AutoCloseable {
     private void runLogFlushLoop() {
         long logFlushIntervalNanos = config.logFlushInterval().toNanos();
         long nextLogFlushNano = System.nanoTime() + logFlushIntervalNanos;
-        while (running.get()) {
+        while (auxiliaryLoopsRunning.get()) {
             long waitMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(nextLogFlushNano - System.nanoTime()));
             awaitLogFlushInterval(waitMs);
-            if (!running.get()) {
+            if (!auxiliaryLoopsRunning.get()) {
                 return;
             }
             if (System.nanoTime() - nextLogFlushNano >= 0L) {
@@ -924,11 +994,11 @@ public final class JobEngine implements AutoCloseable {
     private void awaitLogFlushInterval(long intervalMs) {
         logFlushLock.lock();
         try {
-            if (running.get()) {
+            if (auxiliaryLoopsRunning.get()) {
                 logFlushStopCondition.await(intervalMs, TimeUnit.MILLISECONDS);
             }
         } catch (InterruptedException e) {
-            if (!running.get()) {
+            if (!auxiliaryLoopsRunning.get()) {
                 Thread.currentThread().interrupt();
             }
         } finally {
@@ -956,11 +1026,11 @@ public final class JobEngine implements AutoCloseable {
     private void awaitHeartbeatInterval(long intervalMs) {
         heartbeatLock.lock();
         try {
-            if (running.get()) {
+            if (auxiliaryLoopsRunning.get()) {
                 heartbeatStopCondition.await(intervalMs, TimeUnit.MILLISECONDS);
             }
         } catch (InterruptedException e) {
-            if (!running.get()) {
+            if (!auxiliaryLoopsRunning.get()) {
                 Thread.currentThread().interrupt();
             }
         } finally {
@@ -992,16 +1062,42 @@ public final class JobEngine implements AutoCloseable {
         }
     }
 
-    private void joinQuietly(Thread thread) {
-        if (thread == null) {
-            return;
+    /**
+     * 在共享截止时间内等待后台循环线程自然退出；仅在截止时间耗尽仍存活时才发出兜底中断，
+     * 避免粗暴中断正在执行正常 JDBC 收尾的线程。
+     *
+     * @return 若等待过程中当前线程收到中断信号则返回 {@code true}
+     */
+    private static boolean joinUntilDeadline(Thread thread, long deadlineNanos) {
+        if (thread == null || !thread.isAlive()) {
+            return false;
         }
-        thread.interrupt();
-        try {
-            thread.join(config.shutdownTimeout().toMillis());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        boolean interrupted = false;
+        long remainingMs = remainingMillis(deadlineNanos);
+        if (remainingMs > 0L) {
+            try {
+                thread.join(remainingMs);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
         }
+        if (thread.isAlive()) {
+            thread.interrupt();
+            try {
+                thread.join(200L);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        return interrupted;
+    }
+
+    private static long remainingMillis(long deadlineNanos) {
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0L) {
+            return 0L;
+        }
+        return Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
     }
 
     private Set<String> activeWorkerGroups() {
@@ -1138,8 +1234,9 @@ public final class JobEngine implements AutoCloseable {
                 (level, message) -> inFlight.logBuffer.append(level, message)
         );
 
-        // 若在执行器排队期间已被看门狗超时强杀或判定失权，直接跳过 Handler 调用并释放槽位
-        if (inFlight.settled.get() || inFlight.timedOut.get() || inFlight.leaseLost.get()) {
+        // 若在执行器排队期间已被看门狗超时强杀、判定失权或停机驱逐，直接跳过 Handler 调用并释放槽位
+        if (inFlight.settled.get() || inFlight.timedOut.get() || inFlight.leaseLost.get()
+                || inFlight.shutdownEvicted.get()) {
             inFlight.finishedLatch.countDown();
             inFlightExecutions.remove(execution.id(), inFlight);
             releaseSlotOnce(inFlight);
@@ -1478,6 +1575,7 @@ public final class JobEngine implements AutoCloseable {
         private final AtomicBoolean timedOut = new AtomicBoolean(false);
         private final AtomicBoolean leaseLost = new AtomicBoolean(false);
         private final AtomicBoolean leaseRenewalStopped = new AtomicBoolean(false);
+        private final AtomicBoolean shutdownEvicted = new AtomicBoolean(false);
         private final AtomicBoolean slotReleased = new AtomicBoolean(false);
         private final AtomicBoolean settled = new AtomicBoolean(false);
         private final CountDownLatch finishedLatch = new CountDownLatch(1);

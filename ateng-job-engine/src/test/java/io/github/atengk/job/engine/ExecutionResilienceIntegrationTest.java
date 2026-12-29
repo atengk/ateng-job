@@ -821,7 +821,11 @@ class ExecutionResilienceIntegrationTest {
 
             clock.advance(Duration.ofMillis(1));
             assertThat(engine.markOfflineNodesOnce()).isEqualTo(1);
-            assertThat(client.findWorkerNode("node-hb-1").orElseThrow().status()).isEqualTo(WorkerNodeStatus.OFFLINE);
+            WorkerNodeInfo offlineNode = client.findWorkerNode("node-hb-1").orElseThrow();
+            assertThat(offlineNode.status()).isEqualTo(WorkerNodeStatus.OFFLINE);
+            assertThat(offlineNode.activeCount())
+                    .as("被动超时巡检标记 OFFLINE 时必须同步清零 active_count")
+                    .isZero();
 
             // 重新心跳恢复 ONLINE
             engine.sendNodeHeartbeatOnce();

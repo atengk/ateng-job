@@ -27,7 +27,7 @@ public final class JdbcWorkerNodeStore implements WorkerNodeStore {
 
     private static final String MARK_OFFLINE_SQL = """
             UPDATE ateng_job_worker_node
-            SET status = 'OFFLINE'
+            SET status = 'OFFLINE', active_count = 0
             WHERE status = 'ONLINE' AND last_heartbeat_at < ?
             """;
 

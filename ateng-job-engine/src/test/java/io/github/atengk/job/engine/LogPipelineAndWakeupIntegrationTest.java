@@ -851,6 +851,11 @@ class LogPipelineAndWakeupIntegrationTest {
         public void registerNodeHeartbeat(WorkerNodeHeartbeat heartbeat) {
             delegate.registerNodeHeartbeat(heartbeat);
         }
+
+        @Override
+        public void deregisterNode(String nodeId, long offlineAtMs) {
+            delegate.deregisterNode(nodeId, offlineAtMs);
+        }
     }
 
     private JobExecution awaitTerminal(JobClient client, String executionId, Duration timeout) throws InterruptedException {
