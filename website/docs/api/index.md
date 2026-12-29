@@ -1642,4 +1642,5 @@ curl -X GET \
 | `rolesMask` | integer | 否 | - |
 | `startedAt` | integer | 否 | - |
 | `status` | string（`ONLINE` / `OFFLINE`） | 否 | - |
+| `transportMode` | string（`DIRECT_JDBC` / `HTTP_PULL`） | 否 | - |
 | `workerGroup` | string | 否 | - |

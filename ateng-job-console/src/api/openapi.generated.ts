@@ -1239,6 +1239,8 @@ export interface components {
             startedAt?: number;
             /** @enum {string} */
             status?: "ONLINE" | "OFFLINE";
+            /** @enum {string} */
+            transportMode?: "DIRECT_JDBC" | "HTTP_PULL";
             workerGroup?: string;
         };
     };

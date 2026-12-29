@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Eye,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
@@ -42,6 +43,7 @@ import {
   EXECUTION_STATUS_META,
   ExecutionDetailDrawer,
 } from '../components/executions/ExecutionDetailDrawer';
+import { BroadcastRowProgress } from '../components/executions/BroadcastProgressBar';
 
 const columnHelper = createColumnHelper<JobExecutionResponse>();
 
@@ -147,13 +149,26 @@ export function ExecutionsPage() {
         cell: (info) => {
           const row = info.row.original;
           return (
-            <div className="min-w-0 max-w-[13rem]">
-              <p
-                title={row.definitionKey}
-                className="truncate font-mono-tabular text-xs font-semibold text-[var(--text-primary)]"
-              >
-                {row.definitionKey}
-              </p>
+            <div className="min-w-0 max-w-[14rem] space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p
+                  title={row.definitionKey}
+                  className="truncate font-mono-tabular text-xs font-semibold text-[var(--text-primary)]"
+                >
+                  {row.definitionKey}
+                </p>
+                {row.executionKind === 'BROADCAST_PARENT' && (
+                  <Badge tone="info">
+                    <Radio className="size-3" aria-hidden="true" />
+                    广播父
+                  </Badge>
+                )}
+                {row.executionKind === 'BROADCAST_CHILD' && (
+                  <Badge tone="neutral" className="font-mono-tabular">
+                    子 · {row.targetNodeId ?? 'node'}
+                  </Badge>
+                )}
+              </div>
               <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                 {row.workerGroup ?? 'default'}
               </p>
@@ -179,11 +194,17 @@ export function ExecutionsPage() {
                     : status === 'CANCELLED'
                       ? 'bg-amber-500'
                       : 'bg-slate-400';
+          const row = info.row.original;
           return (
-            <Badge tone={meta.tone}>
-              <span className={cn('size-1.5 rounded-full', dotClass)} aria-hidden="true" />
-              {status}
-            </Badge>
+            <div className="space-y-1.5">
+              <Badge tone={meta.tone}>
+                <span className={cn('size-1.5 rounded-full', dotClass)} aria-hidden="true" />
+                {status}
+              </Badge>
+              {row.executionKind === 'BROADCAST_PARENT' && row.id && (
+                <BroadcastRowProgress executionId={row.id} parentStatus={row.status} />
+              )}
+            </div>
           );
         },
       }),
@@ -554,8 +575,8 @@ export function ExecutionsPage() {
         onOpenChange={(open) => {
           if (!open) handleCloseDrawer();
         }}
-        onSelectExecution={(nextId) => {
-          setDrawerInitialTab('context');
+        onSelectExecution={(nextId, nextTab = 'context') => {
+          setDrawerInitialTab(nextTab);
           setSelectedExecId(nextId);
         }}
       />

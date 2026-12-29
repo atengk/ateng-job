@@ -15,14 +15,18 @@ import {
 } from '@tanstack/react-table';
 import {
   AlertTriangle,
+  CalendarOff,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Globe,
+  History,
   Lock,
   PauseCircle,
   Pencil,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
@@ -42,8 +46,10 @@ import { Badge } from '../components/ui/Badge';
 import { Switch } from '../components/ui/Switch';
 import { cn } from '../components/ui/cn';
 import { DefinitionFormDrawer } from '../components/definitions/DefinitionFormDrawer';
+import { DefinitionRevisionsDrawer } from '../components/definitions/DefinitionRevisionsDrawer';
 import { TriggerDefinitionDialog } from '../components/definitions/TriggerDefinitionDialog';
 import { DeleteDefinitionDialog } from '../components/definitions/DeleteDefinitionDialog';
+import { HTTP_JOB_HANDLER_NAME } from '../utils/httpJobParams';
 
 const columnHelper = createColumnHelper<JobDefinitionResponse>();
 
@@ -64,6 +70,7 @@ export function DefinitionsPage() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<JobDefinitionResponse | null>(null);
+  const [revisionsTarget, setRevisionsTarget] = useState<JobDefinitionResponse | null>(null);
   const [triggerTarget, setTriggerTarget] = useState<JobDefinitionResponse | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobDefinitionResponse | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
@@ -218,6 +225,18 @@ export function DefinitionsPage() {
                 >
                   {def.definitionKey}
                 </span>
+                {def.executionMode === 'BROADCAST' && (
+                  <Badge tone="info">
+                    <Radio className="size-3" aria-hidden="true" />
+                    BROADCAST
+                  </Badge>
+                )}
+                {def.handlerName === HTTP_JOB_HANDLER_NAME && (
+                  <Badge tone="neutral">
+                    <Globe className="size-3" aria-hidden="true" />
+                    HttpJob
+                  </Badge>
+                )}
                 {isOrphan && (
                   <Badge tone="danger">
                     <AlertTriangle className="size-3" aria-hidden="true" />
@@ -260,7 +279,15 @@ export function DefinitionsPage() {
           const def = info.row.original;
           return (
             <div className="space-y-1">
-              <Badge tone={def.triggerType === 'CRON' ? 'info' : 'neutral'}>{def.triggerType}</Badge>
+              <div className="flex flex-wrap items-center gap-1">
+                <Badge tone={def.triggerType === 'CRON' ? 'info' : 'neutral'}>{def.triggerType}</Badge>
+                {def.calendarKey && (
+                  <Badge tone="warn" className="font-mono-tabular">
+                    <CalendarOff className="size-3" aria-hidden="true" />
+                    {def.calendarKey}
+                  </Badge>
+                )}
+              </div>
               <p
                 title={formatTriggerSummary(def)}
                 className="max-w-[12.5rem] truncate font-mono-tabular text-xs text-[var(--text-secondary)]"
@@ -316,60 +343,66 @@ export function DefinitionsPage() {
           );
         },
       }),
-      ...(canTrigger || canWrite
-        ? [
-            columnHelper.display({
-              id: 'actions',
-              header: '操作',
-              cell: (info) => {
-                const def = info.row.original;
-                return (
-                  <div className="inline-flex items-center gap-1 whitespace-nowrap">
-                    {canTrigger && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        aria-label={`触发 ${def.definitionKey}`}
-                        onClick={() => setTriggerTarget(def)}
-                      >
-                        <Play className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
-                        触发
-                      </Button>
-                    )}
-                    {canWrite && (
-                      <>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`编辑 ${def.definitionKey}`}
-                          onClick={() => {
-                            setEditing(def);
-                            setDrawerOpen(true);
-                          }}
-                        >
-                          <Pencil className="size-3.5" aria-hidden="true" />
-                          编辑
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`删除 ${def.definitionKey}`}
-                          onClick={() => setDeleteTarget(def)}
-                        >
-                          <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                          <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">删除</span>
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                );
-              },
-            }),
-          ]
-        : []),
+      columnHelper.display({
+        id: 'actions',
+        header: '操作',
+        cell: (info) => {
+          const def = info.row.original;
+          return (
+            <div className="inline-flex items-center gap-1 whitespace-nowrap">
+              {canTrigger && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`触发 ${def.definitionKey}`}
+                  onClick={() => setTriggerTarget(def)}
+                >
+                  <Play className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
+                  触发
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label={`查看 ${def.definitionKey} 变更历史`}
+                onClick={() => setRevisionsTarget(def)}
+              >
+                <History className="size-3.5" aria-hidden="true" />
+                历史
+              </Button>
+              {canWrite && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`编辑 ${def.definitionKey}`}
+                    onClick={() => {
+                      setEditing(def);
+                      setDrawerOpen(true);
+                    }}
+                  >
+                    <Pencil className="size-3.5" aria-hidden="true" />
+                    编辑
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`删除 ${def.definitionKey}`}
+                    onClick={() => setDeleteTarget(def)}
+                  >
+                    <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
+                    <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">删除</span>
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        },
+      }),
     ],
     [canWrite, canTrigger, toggleMutation, allPageSelected, pageKeys, selectedKeys],
   );
@@ -713,6 +746,17 @@ export function DefinitionsPage() {
         }}
         onInspectLogs={(execId) => {
           navigate(`/executions?executionId=${encodeURIComponent(execId)}&tab=logs`);
+        }}
+      />
+
+      <DefinitionRevisionsDrawer
+        target={revisionsTarget}
+        onOpenChange={(next) => {
+          if (!next) setRevisionsTarget(null);
+        }}
+        onRolledBack={(updated, fromRevisionNo) => {
+          void queryClient.invalidateQueries({ queryKey: ['definitions'] });
+          notify('success', `已将 ${updated.definitionKey} 追加式回滚至历史版本 #${fromRevisionNo}`);
         }}
       />
 

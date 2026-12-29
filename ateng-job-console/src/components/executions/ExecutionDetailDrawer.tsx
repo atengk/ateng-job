@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Check, Copy, Download, Play, RotateCcw, StopCircle, Terminal } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, Copy, Download, Play, Radio, RotateCcw, StopCircle, Terminal } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import {
   JOB_PERMISSIONS,
@@ -32,6 +32,7 @@ import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
 import { Dialog } from '../ui/Dialog';
 import { ExecutionLogTerminal } from './ExecutionLogTerminal';
+import { BroadcastChildrenPanel } from './BroadcastChildrenPanel';
 
 export const EXECUTION_STATUS_META: Record<JobExecutionStatus, { label: string; tone: BadgeTone }> = {
   PENDING: { label: 'PENDING 待执行', tone: 'info' },
@@ -46,7 +47,7 @@ export interface ExecutionDetailDrawerProps {
   executionId: string | null;
   initialTab?: 'context' | 'logs';
   onOpenChange: (open: boolean) => void;
-  onSelectExecution: (nextExecutionId: string) => void;
+  onSelectExecution: (nextExecutionId: string, nextTab?: 'context' | 'logs') => void;
 }
 
 export function ExecutionDetailDrawer({
@@ -113,6 +114,7 @@ export function ExecutionDetailDrawer({
     mutationFn: (id: string) => adminApi.cancelExecution(id),
     onSuccess: (res, id) => {
       void queryClient.invalidateQueries({ queryKey: ['execution-detail', id] });
+      void queryClient.invalidateQueries({ queryKey: ['execution-children', id] });
       void queryClient.invalidateQueries({ queryKey: ['executions'] });
       if (executionIdRef.current !== id) return;
       setConfirmingCancel(false);
@@ -152,7 +154,11 @@ export function ExecutionDetailDrawer({
     },
     onError: (err, variables) => {
       if (executionIdRef.current !== variables.id) return;
-      setActionError(err instanceof AdminApiError ? err.message : '人工重跑失败');
+      if (err instanceof AdminApiError && err.code === 'TARGET_NODE_OFFLINE') {
+        setActionError(`目标节点已离线（409 TARGET_NODE_OFFLINE）：${err.message}`);
+      } else {
+        setActionError(err instanceof AdminApiError ? err.message : '人工重跑失败');
+      }
     },
   });
 
@@ -287,8 +293,31 @@ export function ExecutionDetailDrawer({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3">
             <div className="flex flex-wrap items-center gap-2">
               {statusMeta && <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>}
+              {exec.executionKind === 'BROADCAST_PARENT' && (
+                <Badge tone="info">
+                  <Radio className="size-3" aria-hidden="true" />
+                  BROADCAST_PARENT 广播父实例
+                </Badge>
+              )}
+              {exec.executionKind === 'BROADCAST_CHILD' && (
+                <Badge tone="info" className="font-mono-tabular">
+                  <Radio className="size-3" aria-hidden="true" />
+                  BROADCAST_CHILD · {exec.targetNodeId ?? '未指定节点'}
+                </Badge>
+              )}
               <Badge tone="neutral">{exec.active ? '活跃热表' : '历史冷表'}</Badge>
               {exec.cancelRequested && <Badge tone="warn">已请求取消</Badge>}
+              {exec.parentExecutionId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onSelectExecution(exec.parentExecutionId!, 'context')}
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden="true" />
+                  {exec.executionKind === 'BROADCAST_CHILD' ? '返回父广播实例' : '返回父执行实例'}
+                </Button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -549,6 +578,10 @@ export function ExecutionDetailDrawer({
                 <MetaItem label="处理器 (JobHandler)" value={exec.handlerName ?? '—'} mono />
                 <MetaItem label="触发来源" value={exec.triggerSource ?? '—'} />
                 <MetaItem label="触发人" value={exec.triggeredBy ?? 'system'} mono />
+                <MetaItem label="执行形态 (executionKind)" value={exec.executionKind ?? 'STANDARD'} mono />
+                {exec.targetNodeId && (
+                  <MetaItem label="目标节点 (targetNodeId)" value={exec.targetNodeId} mono />
+                )}
                 <MetaItem label="业务幂等键 (bizKey)" value={exec.bizKey ?? '—'} mono />
                 <MetaItem label="租约节点 (leaseOwner)" value={exec.leaseOwner ?? '—'} mono />
                 <MetaItem label="计划触发" value={formatEpochMs(exec.scheduledAt)} mono />
@@ -562,6 +595,18 @@ export function ExecutionDetailDrawer({
                   mono
                 />
               </dl>
+
+              {/* 广播父执行内嵌子执行进度、子日志跳转与单节点定向重跑 */}
+              {exec.executionKind === 'BROADCAST_PARENT' && exec.id && (
+                <BroadcastChildrenPanel
+                  key={exec.id}
+                  parentExecutionId={exec.id}
+                  parentStatus={exec.status}
+                  canTrigger={canTrigger}
+                  canReadLog={canReadLog}
+                  onSelectChild={(childId, tab) => onSelectExecution(childId, tab)}
+                />
+              )}
 
               {/* Attempt 分段轨迹 */}
               <section className="space-y-2">

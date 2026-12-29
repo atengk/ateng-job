@@ -2413,6 +2413,13 @@
             ],
             "type" : "string"
           },
+          "transportMode" : {
+            "enum" : [
+              "DIRECT_JDBC",
+              "HTTP_PULL"
+            ],
+            "type" : "string"
+          },
           "workerGroup" : {
             "type" : "string"
           }

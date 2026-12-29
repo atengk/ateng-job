@@ -20,9 +20,23 @@ export type BatchToggleDefinitionsResponse = Schemas['BatchToggleDefinitionsResp
 export type BatchFailureItem = NonNullable<BatchToggleDefinitionsResponse['failed']>[number];
 export type TriggerDefinitionRequest = Schemas['TriggerDefinitionRequest'];
 export type DefinitionSchemaResponse = Schemas['DefinitionSchemaResponse'];
+export type DefinitionRevisionSummaryResponse = Schemas['DefinitionRevisionSummaryResponse'];
+export type DefinitionRevisionDetailResponse = Schemas['DefinitionRevisionDetailResponse'];
+export type DefinitionRevisionDiffItem = NonNullable<DefinitionRevisionSummaryResponse['diff']>[number];
+export type RollbackDefinitionRequest = Schemas['RollbackDefinitionRequest'];
+export type RollbackDefinitionResponse = Schemas['RollbackDefinitionResponse'];
 export type CronPreviewRequest = Schemas['CronPreviewRequest'];
 export type CronPreviewResponse = Schemas['CronPreviewResponse'];
+export type ExclusionCalendarResponse = Schemas['ExclusionCalendarResponse'];
+export type ExclusionCalendarRulesPayload = NonNullable<ExclusionCalendarResponse['rules']>;
+export type CreateCalendarRequest = Schemas['CreateCalendarRequest'];
+export type UpdateCalendarRequest = Schemas['UpdateCalendarRequest'];
+export type CalendarExportResponse = Schemas['CalendarExportResponse'];
+export type CalendarBundleItem = NonNullable<CalendarExportResponse['calendars']>[number];
+export type ImportCalendarsRequest = Schemas['ImportCalendarsRequest'];
+export type ImportCalendarsResponse = Schemas['ImportCalendarsResponse'];
 export type JobExecutionResponse = Schemas['JobExecutionResponse'];
+export type ExecutionChildrenResponse = Schemas['ExecutionChildrenResponse'];
 export type CancelExecutionResponse = Schemas['CancelExecutionResponse'];
 export type CancelByBizKeyRequest = Schemas['CancelByBizKeyRequest'];
 export type CancelByBizKeyResponse = Schemas['CancelByBizKeyResponse'];
@@ -36,13 +50,17 @@ export type WorkerNodeResponse = Schemas['WorkerNodeResponse'];
 export type ProblemDetail = Schemas['ProblemDetail'];
 
 export type TriggerType = NonNullable<JobDefinitionResponse['triggerType']>;
+export type ExecutionMode = NonNullable<JobDefinitionResponse['executionMode']>;
 export type OverlappingPolicy = NonNullable<JobDefinitionResponse['overlappingPolicy']>;
 export type MisfirePolicy = NonNullable<JobDefinitionResponse['misfirePolicy']>;
 export type BizKeyConflictPolicy = NonNullable<TriggerDefinitionRequest['conflictPolicy']>;
+export type DefinitionRevisionAction = NonNullable<DefinitionRevisionSummaryResponse['action']>;
 export type JobExecutionStatus = NonNullable<JobExecutionResponse['status']>;
+export type ExecutionKind = NonNullable<JobExecutionResponse['executionKind']>;
 export type TriggerSource = NonNullable<JobExecutionResponse['triggerSource']>;
 export type LogLevel = NonNullable<ExecutionLogItemResponse['level']>;
 export type WorkerNodeStatus = NonNullable<WorkerNodeResponse['status']>;
+export type WorkerTransportMode = NonNullable<WorkerNodeResponse['transportMode']>;
 
 export interface PageResult<T> {
   page: number;

@@ -7,15 +7,24 @@
 import type {
   BatchToggleDefinitionsResponse,
   BootstrapResponse,
+  CalendarExportResponse,
   CancelByBizKeyRequest,
   CancelByBizKeyResponse,
   CancelExecutionResponse,
+  CreateCalendarRequest,
   CreateDefinitionRequest,
   CronPreviewRequest,
   CronPreviewResponse,
+  DefinitionRevisionAction,
+  DefinitionRevisionDetailResponse,
+  DefinitionRevisionSummaryResponse,
   DefinitionSchemaResponse,
+  ExclusionCalendarResponse,
+  ExecutionChildrenResponse,
   ExecutionLogPageResponse,
   HandlerSummaryResponse,
+  ImportCalendarsRequest,
+  ImportCalendarsResponse,
   JobDefinitionResponse,
   JobExecutionResponse,
   JobExecutionStatus,
@@ -24,8 +33,11 @@ import type {
   ProblemDetail,
   RerunExecutionRequest,
   RerunExecutionResponse,
+  RollbackDefinitionRequest,
+  RollbackDefinitionResponse,
   TriggerDefinitionRequest,
   TriggerSource,
+  UpdateCalendarRequest,
   UpdateDefinitionRequest,
   WorkerNodeResponse,
   WorkerNodeStatus,
@@ -357,6 +369,24 @@ export interface NodeListParams {
   size?: number;
 }
 
+export interface CalendarListParams {
+  includeGlobal?: boolean;
+  keyword?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface CalendarExportParams {
+  includeGlobal?: boolean;
+  keys?: string[];
+}
+
+export interface DefinitionRevisionListParams {
+  action?: DefinitionRevisionAction | '';
+  page?: number;
+  size?: number;
+}
+
 export const adminApi = {
   async fetchBootstrap(embedMode = false): Promise<BootstrapResponse> {
     const qs = embedMode ? '?embed=true' : '';
@@ -455,6 +485,89 @@ export const adminApi = {
     });
   },
 
+  listDefinitionRevisions(
+    key: string,
+    params: DefinitionRevisionListParams = {},
+  ): Promise<PageResult<DefinitionRevisionSummaryResponse>> {
+    return requestJson(
+      `/definitions/${encodeURIComponent(key)}/revisions${toQueryString({
+        action: params.action === '' ? undefined : params.action,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
+  },
+
+  getDefinitionRevision(key: string, revisionNo: number): Promise<DefinitionRevisionDetailResponse> {
+    return requestJson(`/definitions/${encodeURIComponent(key)}/revisions/${revisionNo}`);
+  },
+
+  rollbackDefinition(
+    key: string,
+    revisionNo: number,
+    body: RollbackDefinitionRequest = {},
+  ): Promise<RollbackDefinitionResponse> {
+    return requestJson(`/definitions/${encodeURIComponent(key)}/revisions/${revisionNo}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listCalendars(params: CalendarListParams = {}): Promise<PageResult<ExclusionCalendarResponse>> {
+    return requestJson(
+      `/calendars${toQueryString({
+        includeGlobal: params.includeGlobal,
+        keyword: params.keyword,
+        page: params.page ?? 1,
+        size: params.size ?? 50,
+      })}`,
+    );
+  },
+
+  getCalendar(
+    key: string,
+    scope: 'resolved' | 'tenant' | 'global' = 'resolved',
+  ): Promise<ExclusionCalendarResponse> {
+    return requestJson(`/calendars/${encodeURIComponent(key)}${toQueryString({ scope })}`);
+  },
+
+  createCalendar(body: CreateCalendarRequest): Promise<ExclusionCalendarResponse> {
+    return requestJson('/calendars', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateCalendar(key: string, body: UpdateCalendarRequest): Promise<ExclusionCalendarResponse> {
+    return requestJson(`/calendars/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteCalendar(key: string, scope: 'tenant' | 'global' = 'tenant'): Promise<void> {
+    return requestJson(`/calendars/${encodeURIComponent(key)}${toQueryString({ scope })}`, {
+      method: 'DELETE',
+    });
+  },
+
+  exportCalendars(params: CalendarExportParams = {}): Promise<CalendarExportResponse> {
+    const keys = params.keys?.filter((k) => k.trim().length > 0).join(',');
+    return requestJson(
+      `/calendars/export${toQueryString({
+        includeGlobal: params.includeGlobal,
+        keys: keys || undefined,
+      })}`,
+    );
+  },
+
+  importCalendars(body: ImportCalendarsRequest): Promise<ImportCalendarsResponse> {
+    return requestJson('/calendars/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
   getOverviewMetrics(params: OverviewMetricsParams | number = 12): Promise<OverviewMetricsResponse> {
     const normalized = typeof params === 'number' ? { buckets: params } : params;
     return requestJson(
@@ -492,6 +605,10 @@ export const adminApi = {
 
   getExecution(id: string): Promise<JobExecutionResponse> {
     return requestJson(`/executions/${encodeURIComponent(id)}`);
+  },
+
+  listExecutionChildren(id: string): Promise<ExecutionChildrenResponse> {
+    return requestJson(`/executions/${encodeURIComponent(id)}/children`);
   },
 
   cancelExecution(id: string): Promise<CancelExecutionResponse> {
