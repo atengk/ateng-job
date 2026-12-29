@@ -13,7 +13,7 @@
 | **`ExecutionTransport`** | `io.github.atengk.job.core.spi` | `DirectJdbcTransport` | M2 经 `HttpPullTransport` 升级跨库微服务集群；引擎源码物理隔离禁止绕过此接口直连 DB |
 | **`ScheduleWakeupNotifier`** | `io.github.atengk.job.core.spi` | `InMemoryScheduleWakeupNotifier` / `PostgresListenWakeupNotifier` | 已交付独立插件 `ateng-job-plugin-wakeup-redis`（MIT 协议 `Lettuce` 无状态 Pub/Sub + Redis 7 分片广播，宕机零丢任务退回 DB 轮询，详见 [配置参考](../reference/configuration.md#_10-redis-无状态-pub-sub-唤醒插件-ateng-job-plugin-wakeup-redis)） |
 | **`JobLogStore`** | `io.github.atengk.job.core.spi` | `JdbcJobLogStore` | 已交付双主力纯 JDK 零 SDK 插件：`ateng-job-plugin-log-loki`（Grafana Loki 3.0+ Structured Metadata + WS/轮询尾看，见 [第 11 节](../reference/configuration.md#_11-grafana-loki-3-0-纯-jdk-零-sdk-日志存储插件-ateng-job-plugin-log-loki)）与 `ateng-job-plugin-log-s3`（S3/MinIO 轻量 AWS SigV4 热缓冷归与 Retention 兜底补归，见 [第 12 节](../reference/configuration.md#_12-s3-minio-纯-jdk-sigv4-热缓冷归日志存储插件-ateng-job-plugin-log-s3)）；日志永远脱离执行器本地磁盘 |
-| **`ExecutionEventSink`** | `io.github.atengk.job.core.spi` | `LoggingAlertExecutionEventSink`（多 Bean 自动经 `CompositeExecutionEventSink` 聚合） | 只读旁路推送飞书/钉钉/企微/Webhook/MQ，异常严格隔离不阻断主状态机 |
+| **`ExecutionEventSink`** | `io.github.atengk.job.core.spi` | `LoggingAlertExecutionEventSink`（多 Bean 自动经 `CompositeExecutionEventSink` 聚合） | 内核沉淀共享异步背压基座（`AsyncExecutionEventSink`），已交付 `ateng-job-plugin-event-webhook`（纯 JDK 防 SSRF + HMAC-SHA256 验签，见 [第 13 节](../reference/configuration.md#_13-webhook-纯-jdk-零-sdk-旁路事件插件-ateng-job-plugin-event-webhook)）与 `ateng-job-plugin-event-kafka`（Apache-2.0 `kafka-clients` 分区广播与宿主配置复用，见 [第 14 节](../reference/configuration.md#_14-apache-kafka-旁路事件插件-ateng-job-plugin-event-kafka)），下游抖动与队列满均非阻塞安全降级不阻断主状态机 |
 
 ### 1.2 宿主桥接与内核扩展 SPI
 

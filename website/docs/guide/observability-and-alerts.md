@@ -48,6 +48,8 @@ ateng:
 | `ateng.job.schedule.dispatched` | `Counter` | 无 | 周期调度器推进到期的定义总数 |
 | `ateng.job.lease.sweep` | `Counter` | `outcome`（`RECOVERED`/`FAILED`/`CANCELLED`） | 过期租约回收巡检处置计数（突增往往预示某节点频繁宕机或租约过短） |
 
+> **旁路事件插件追加指标**：当按需启用 `ateng-job-plugin-event-webhook`、`ateng-job-plugin-event-kafka` 等接缝四事件插件时，共享 `MicrometerEventDeliveryMetrics` 还会按通道（`channel="webhook"|"kafka"`）自动注册 **6 项旁路背压观测指标**：`ateng.job.event.queue.size`（Gauge）、`ateng.job.event.enqueued` / `ateng.job.event.delivered` / `ateng.job.event.retried` / `ateng.job.event.dropped`（`reason=queue_full|filtered|closed`）/ `ateng.job.event.failed`（`reason=exhausted|non_retryable|interrupted`）（Counter）及 `ateng.job.event.delivery.duration`（Timer）；宿主也可注册自定义 `EventDeliveryMetrics` Bean 全局接管。
+
 ### 常用 PromQL 告警与看板查询范例
 
 ```text
@@ -118,7 +120,7 @@ AtengJob 将连续失败计数与冷却截止时间持久化在 `ateng_job_defin
 
 ### 默认 SLF4J 留痕 + 自定义飞书/钉钉/Webhook 告警监听
 
-Spring Boot 默认开启 `ateng.job.alert.log-enabled: true`（自动装配 `LoggingAlertExecutionEventSink`，输出 `[AtengJob][ALERT_TRIGGERED]` / `[AtengJob][ALERT_RECOVERED]` 日志）。宿主可任意注册一个或多个 `ExecutionEventSink` Bean，自动装配层会通过 **`CompositeExecutionEventSink`** 聚合广播并隔离每个监听器的异常（**旁路 Webhook 超时绝不阻塞或影响主调度状态机**）：
+Spring Boot 默认开启 `ateng.job.alert.log-enabled: true`（自动装配 `LoggingAlertExecutionEventSink`，输出 `[AtengJob][ALERT_TRIGGERED]` / `[AtengJob][ALERT_RECOVERED]` 日志）。生产需要开箱即用的异步背压、防 SSRF Webhook 签名推送或 Apache Kafka 广播时，可直接按需引入官方独立插件 [`ateng-job-plugin-event-webhook`](../reference/configuration.md#_13-webhook-纯-jdk-零-sdk-旁路事件插件-ateng-job-plugin-event-webhook) 或 [`ateng-job-plugin-event-kafka`](../reference/configuration.md#_14-apache-kafka-旁路事件插件-ateng-job-plugin-event-kafka)；宿主亦可任意注册一个或多个自定义 `ExecutionEventSink` Bean（或继承 `AsyncExecutionEventSink` 复用共享有界队列与背压降级基座），自动装配层会通过 **`CompositeExecutionEventSink`** 聚合广播并隔离每个监听器的异常（**旁路通道超时或积压绝不阻塞主调度状态机**）：
 
 ```java
 import io.github.atengk.job.core.model.ExecutionEvent;
