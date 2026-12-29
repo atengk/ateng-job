@@ -25,15 +25,25 @@ final class AtengJobStartupDiagnosticReporter {
     private final SchemaMigrationConfig migrationConfig;
     private final AtengJobProperties properties;
     private final ObjectProvider<AtengJobAuthDiagnostic> authDiagnosticProvider;
+    private final boolean dedicatedDataSourceSeparated;
 
     AtengJobStartupDiagnosticReporter(SqlDialect sqlDialect,
                                       SchemaMigrationConfig migrationConfig,
                                       AtengJobProperties properties,
                                       ObjectProvider<AtengJobAuthDiagnostic> authDiagnosticProvider) {
+        this(sqlDialect, migrationConfig, properties, authDiagnosticProvider, false);
+    }
+
+    AtengJobStartupDiagnosticReporter(SqlDialect sqlDialect,
+                                      SchemaMigrationConfig migrationConfig,
+                                      AtengJobProperties properties,
+                                      ObjectProvider<AtengJobAuthDiagnostic> authDiagnosticProvider,
+                                      boolean dedicatedDataSourceSeparated) {
         this.sqlDialect = sqlDialect;
         this.migrationConfig = migrationConfig;
         this.properties = properties;
         this.authDiagnosticProvider = authDiagnosticProvider;
+        this.dedicatedDataSourceSeparated = dedicatedDataSourceSeparated;
     }
 
     void report(JobEngine jobEngine) {
@@ -53,6 +63,12 @@ final class AtengJobStartupDiagnosticReporter {
                     basePath, apiPrefix);
         }
 
+        if (dedicatedDataSourceSeparated) {
+            log.info("[AtengJob][DATASOURCE] 检测到多数据源宿主并已优先绑定专用数据源 atengJobDataSource；"
+                    + "同事务入队（TransactionalEnqueue）仅对绑定该专用数据源的事务生效，"
+                    + "在其他数据源 @Transactional 方法内调用 enqueue() 将以独立短事务落盘并立即触发唤醒。");
+        }
+
         List<String> roles = new ArrayList<>(3);
         if (cfg.schedulerEnabled()) {
             roles.add("SCHEDULER");
@@ -69,9 +85,9 @@ final class AtengJobStartupDiagnosticReporter {
         int registeredHandlers = jobEngine.handlerRegistry().all().size();
 
         log.info("[AtengJob] 启动完成诊断摘要: nodeId={}, workerGroup={}, roles={}, dialect={}, claimStrategy={}, "
-                        + "autoMigrate={}, registeredHandlers={}, authMode={}, basePath={}",
+                        + "autoMigrate={}, registeredHandlers={}, authMode={}, basePath={}, dedicatedDataSource={}",
                 cfg.nodeId(), cfg.workerGroup(), roles, dialectName, claimStrategy,
-                autoMigrate, registeredHandlers, authMode, basePath);
+                autoMigrate, registeredHandlers, authMode, basePath, dedicatedDataSourceSeparated);
     }
 
     static String normalizeBasePath(String raw) {
