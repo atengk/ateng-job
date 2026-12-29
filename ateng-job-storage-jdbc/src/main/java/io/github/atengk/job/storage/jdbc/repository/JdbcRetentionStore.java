@@ -27,12 +27,16 @@ import java.util.Objects;
 public final class JdbcRetentionStore implements RetentionStore {
 
     private static final String SELECT_EXPIRED_EXECUTIONS_BASE_SQL = """
-            SELECT id
-            FROM ateng_job_execution
-            WHERE status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
-              AND finished_at IS NOT NULL
-              AND finished_at < ?
-            ORDER BY finished_at ASC, id ASC
+            SELECT e.id
+            FROM ateng_job_execution e
+            WHERE e.status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
+              AND e.finished_at IS NOT NULL
+              AND e.finished_at < ?
+              AND (e.parent_execution_id IS NULL
+                   OR NOT EXISTS (
+                       SELECT 1 FROM ateng_job_execution_active p WHERE p.id = e.parent_execution_id
+                   ))
+            ORDER BY e.finished_at ASC, e.id ASC
             """;
 
     private static final String DELETE_EXECUTION_BY_ID_SQL = """
@@ -41,6 +45,10 @@ public final class JdbcRetentionStore implements RetentionStore {
               AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
               AND finished_at IS NOT NULL
               AND finished_at < ?
+              AND (parent_execution_id IS NULL
+                   OR NOT EXISTS (
+                       SELECT 1 FROM ateng_job_execution_active p WHERE p.id = ateng_job_execution.parent_execution_id
+                   ))
             """;
 
     private static final String SELECT_EXPIRED_LOGS_BASE_SQL = """

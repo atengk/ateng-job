@@ -42,6 +42,7 @@
 | `409` | `ACTIVE_EXECUTIONS_EXIST` | 尝试删除仍存在活跃 `PENDING`/`RUNNING` 执行的定义 | 先取消或等待活跃执行进入终态后再删除 |
 | `409` | `EXECUTION_ALREADY_RUNNING` | 对 `RUNNING` 状态活跃 `bizKey` 发起 `RESCHEDULE_IF_PENDING` | 改为先取消或换用 `IGNORE_EXISTING` 策略 |
 | `409` | `BIZ_KEY_CONFLICT` | 重跑或触发指定的 `bizKey` 与既有活跃实例冲突 | 更换新 `bizKey` 或先取消既有活跃执行 |
+| `409` | `TARGET_NODE_OFFLINE` | 对广播子执行或定向执行发起单子重跑时，原 `targetNodeId` 节点已离线或不再持有目标处理器 | 确认目标节点重新上线并上报心跳后重试，或改对广播父实例发起重跑以按最新在线节点集重新扇出 |
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |
 | `500` | `INTERNAL_ERROR` | 服务器发生未预期内部异常 | 查看服务端日志堆栈并核对数据库连接与配置 |

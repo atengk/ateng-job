@@ -29,6 +29,7 @@ import java.util.Objects;
  * @param enabled               首次建档初始启停状态
  * @param alertFailureThreshold 告警连续失败次数阈值
  * @param alertCooldownMs       告警冷却窗口（毫秒）
+ * @param executionMode         执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
  * @author Ateng
  * @since 2026-12-29
  */
@@ -53,7 +54,8 @@ public record HandlerRegistration(
         long timeoutMs,
         boolean enabled,
         int alertFailureThreshold,
-        long alertCooldownMs
+        long alertCooldownMs,
+        ExecutionMode executionMode
 ) {
 
     public HandlerRegistration {
@@ -65,5 +67,42 @@ public record HandlerRegistration(
         Objects.requireNonNull(triggerConfig, "triggerConfig 不能为空");
         Objects.requireNonNull(overlappingPolicy, "overlappingPolicy 不能为空");
         Objects.requireNonNull(misfirePolicy, "misfirePolicy 不能为空");
+        executionMode = executionMode != null ? executionMode : ExecutionMode.CLUSTER;
+    }
+
+    /**
+     * 向后兼容 21 参构造器（默认 {@link ExecutionMode#CLUSTER}）。
+     */
+    public HandlerRegistration(
+            String tenantId,
+            String handlerName,
+            String workerGroup,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            long misfireThresholdMs,
+            int maxConcurrency,
+            int maxQueueSize,
+            int maxRetries,
+            long retryBackoffMs,
+            int failoverMaxRetries,
+            long timeoutMs,
+            boolean enabled,
+            int alertFailureThreshold,
+            long alertCooldownMs
+    ) {
+        this(
+                tenantId, handlerName, workerGroup, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
+                ExecutionMode.CLUSTER
+        );
     }
 }

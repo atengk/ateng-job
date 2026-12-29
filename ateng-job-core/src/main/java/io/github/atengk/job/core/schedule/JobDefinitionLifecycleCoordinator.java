@@ -7,6 +7,7 @@ import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobDefinitionDefaults;
 import io.github.atengk.job.core.model.JobInputValidator;
@@ -175,7 +176,7 @@ public final class JobDefinitionLifecycleCoordinator {
                 expectedVersion + 1L,
                 existing.createdAt(),
                 nowMs,
-                existing.executionMode()
+                request.executionMode() == null ? existing.executionMode() : request.executionMode()
         );
         if (!definitionStore.update(updated, expectedVersion)) {
             throw new JobConflictException(
@@ -244,7 +245,7 @@ public final class JobDefinitionLifecycleCoordinator {
                     expectedVersion + 1L,
                     existing.createdAt(),
                     nowMs,
-                    existing.executionMode()
+                    spec.executionMode()
             );
             if (definitionStore.update(updated, expectedVersion)) {
                 return definitionStore.findByKey(existing.tenantId(), existing.definitionKey()).orElse(updated);
@@ -494,7 +495,8 @@ public final class JobDefinitionLifecycleCoordinator {
                         "alertCooldownMs"),
                 req.calendarKey(),
                 req.source(),
-                req.updatedBy()
+                req.updatedBy(),
+                req.executionMode() == null ? ExecutionMode.CLUSTER : req.executionMode()
         );
     }
 
@@ -537,7 +539,8 @@ public final class JobDefinitionLifecycleCoordinator {
                 spec.updatedBy(),
                 0L,
                 nowMs,
-                nowMs
+                nowMs,
+                spec.executionMode()
         );
     }
 
@@ -583,7 +586,8 @@ public final class JobDefinitionLifecycleCoordinator {
             long alertCooldownMs,
             String calendarKey,
             io.github.atengk.job.core.model.DefinitionSource source,
-            String updatedBy
+            String updatedBy,
+            ExecutionMode executionMode
     ) {
     }
 }

@@ -27,7 +27,7 @@
 | `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 24 个）
+## 全量端点速查（共 25 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -48,6 +48,7 @@
 | `POST` | [`/executions/cancel-by-biz-key`](#post-cancelexecutionbybizkey) | `ateng-job:execution:cancel` | 按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution |
 | `GET` | [`/executions/{id}`](#get-getexecution) | `ateng-job:read` | 查询单个 JobExecution 详情 |
 | `POST` | [`/executions/{id}/cancel`](#post-cancelexecution) | `ateng-job:execution:cancel` | 取消活跃 JobExecution |
+| `GET` | [`/executions/{id}/children`](#get-listexecutionchildren) | `ateng-job:read` | 查询广播父执行实例下的子执行明细与聚合进度统计 |
 | `GET` | [`/executions/{id}/logs`](#get-listexecutionlogs) | `ateng-job:log:read` | 按 (attempt, seq) 游标分页查询执行结构化日志 |
 | `GET` | [`/executions/{id}/logs/stream`](#get-streamexecutionlogs) | `ateng-job:log:read` | 原生鉴权 SSE 实时执行日志流（支持 Last-Event-ID 断点续传与终态收口） |
 | `POST` | [`/executions/{id}/rerun`](#post-rerunexecution) | `ateng-job:execution:trigger` | 人工重跑并派生全新不可变 JobExecution |
@@ -632,6 +633,33 @@ curl -X POST \
   "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/cancel"
 ```
 
+### `GET /executions/{id}/children` {#get-listexecutionchildren}
+
+**查询广播父执行实例下的子执行明细与聚合进度统计** · 所需权限：`ateng-job:read` · Operation ID：`listExecutionChildren`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ExecutionChildrenResponse](#schema-executionchildrenresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/children"
+```
+
 ### `GET /executions/{id}/logs` {#get-listexecutionlogs}
 
 **按 (attempt, seq) 游标分页查询执行结构化日志** · 所需权限：`ateng-job:log:read` · Operation ID：`listExecutionLogs`
@@ -860,6 +888,7 @@ curl -X GET \
 | `description` | string | 否 | - |
 | `displayName` | string | 否 | - |
 | `enabled` | boolean | 否 | - |
+| `executionMode` | string（`CLUSTER` / `BROADCAST`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `maxConcurrency` | integer | 否 | - |
@@ -900,6 +929,22 @@ curl -X GET \
 | `definitionKey` | string | 否 | - |
 | `handlerName` | string | 否 | - |
 | `paramsSchema` | string | 否 | - |
+
+### ExecutionChildrenResponse {#schema-executionchildrenresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `cancelled` | integer | 否 | - |
+| `discarded` | integer | 否 | - |
+| `failed` | integer | 否 | - |
+| `items` | array&lt;object&gt; | 否 | - |
+| `parentExecutionId` | string | 否 | - |
+| `parentExecutionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD`） | 否 | - |
+| `parentStatus` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
+| `pending` | integer | 否 | - |
+| `running` | integer | 否 | - |
+| `succeeded` | integer | 否 | - |
+| `total` | integer | 否 | - |
 
 ### ExecutionLogEndEvent {#schema-executionlogendevent}
 
@@ -967,6 +1012,7 @@ curl -X GET \
 | `description` | string | 否 | - |
 | `displayName` | string | 否 | - |
 | `enabled` | boolean | 否 | - |
+| `executionMode` | string（`CLUSTER` / `BROADCAST`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `handlerRegistered` | boolean | 否 | - |
@@ -1009,6 +1055,7 @@ curl -X GET \
 | `errorCode` | string | 否 | - |
 | `errorMessage` | string | 否 | - |
 | `errorStack` | string | 否 | - |
+| `executionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD`） | 否 | - |
 | `failoverAttempts` | integer | 否 | - |
 | `finishedAt` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
@@ -1105,6 +1152,7 @@ curl -X GET \
 | `description` | string | 否 | - |
 | `displayName` | string | 否 | - |
 | `enabled` | boolean | 否 | - |
+| `executionMode` | string（`CLUSTER` / `BROADCAST`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `maxConcurrency` | integer | 否 | - |

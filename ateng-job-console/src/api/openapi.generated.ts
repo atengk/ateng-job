@@ -245,6 +245,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executions/{id}/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询广播父执行实例下的子执行明细与聚合进度统计 */
+        get: operations["listExecutionChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/executions/{id}/logs": {
         parameters: {
             query?: never;
@@ -434,6 +451,8 @@ export interface components {
             description?: string;
             displayName?: string;
             enabled?: boolean;
+            /** @enum {string} */
+            executionMode?: "CLUSTER" | "BROADCAST";
             failoverMaxRetries?: number;
             handlerName?: string;
             maxConcurrency?: number;
@@ -471,6 +490,56 @@ export interface components {
             definitionKey?: string;
             handlerName?: string;
             paramsSchema?: string;
+        };
+        ExecutionChildrenResponse: {
+            cancelled?: number;
+            discarded?: number;
+            failed?: number;
+            items?: {
+                active?: boolean;
+                attempt?: number;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                errorStack?: string;
+                /** @enum {string} */
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
+                failoverAttempts?: number;
+                finishedAt?: number;
+                handlerName?: string;
+                id?: string;
+                leaseOwner?: string;
+                maxRetries?: number;
+                paramsSnapshot?: string;
+                parentExecutionId?: string;
+                resultSummary?: string;
+                rootExecutionId?: string;
+                scheduledAt?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                targetNodeId?: string;
+                tenantId?: string;
+                traceParent?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                workerGroup?: string;
+            }[];
+            parentExecutionId?: string;
+            /** @enum {string} */
+            parentExecutionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
+            /** @enum {string} */
+            parentStatus?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+            pending?: number;
+            running?: number;
+            succeeded?: number;
+            total?: number;
         };
         ExecutionLogEndEvent: {
             executionId?: string;
@@ -530,6 +599,8 @@ export interface components {
             description?: string;
             displayName?: string;
             enabled?: boolean;
+            /** @enum {string} */
+            executionMode?: "CLUSTER" | "BROADCAST";
             failoverMaxRetries?: number;
             handlerName?: string;
             handlerRegistered?: boolean;
@@ -573,6 +644,8 @@ export interface components {
             errorCode?: string;
             errorMessage?: string;
             errorStack?: string;
+            /** @enum {string} */
+            executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
             failoverAttempts?: number;
             finishedAt?: number;
             handlerName?: string;
@@ -654,6 +727,8 @@ export interface components {
                 errorCode?: string;
                 errorMessage?: string;
                 errorStack?: string;
+                /** @enum {string} */
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
                 failoverAttempts?: number;
                 finishedAt?: number;
                 handlerName?: string;
@@ -695,6 +770,8 @@ export interface components {
             description?: string;
             displayName?: string;
             enabled?: boolean;
+            /** @enum {string} */
+            executionMode?: "CLUSTER" | "BROADCAST";
             failoverMaxRetries?: number;
             handlerName?: string;
             maxConcurrency?: number;
@@ -1682,6 +1759,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelExecutionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listExecutionChildren: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionChildrenResponse"];
                 };
             };
             /** @description RFC 9457 Problem Details */

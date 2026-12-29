@@ -58,6 +58,12 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
               )
             """;
 
+    private static final String INC_RUNNING_COUNT_SQL = """
+            UPDATE ateng_job_definition
+            SET running_count = running_count + 1
+            WHERE id = ?
+            """;
+
     private static final String DEC_RUNNING_COUNT_SQL = """
             UPDATE ateng_job_definition
             SET running_count = CASE WHEN running_count > 0 THEN running_count - 1 ELSE 0 END
@@ -82,17 +88,23 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
             SELECT d.id
             FROM ateng_job_definition d
             LEFT JOIN (
-                SELECT definition_id, COUNT(*) AS actual_running
-                FROM ateng_job_execution_active
-                WHERE status = 'RUNNING'
-                GROUP BY definition_id
-            ) a ON a.definition_id = d.id
-            WHERE d.running_count <> COALESCE(a.actual_running, 0)
+                SELECT a.definition_id, COUNT(*) AS actual_running
+                FROM ateng_job_execution_active a
+                INNER JOIN ateng_job_execution e ON e.id = a.id
+                WHERE a.status = 'RUNNING'
+                  AND e.execution_kind <> 'BROADCAST_CHILD'
+                GROUP BY a.definition_id
+            ) r ON r.definition_id = d.id
+            WHERE d.running_count <> COALESCE(r.actual_running, 0)
             """;
 
     private static final String COUNT_ACTUAL_RUNNING_SQL = """
-            SELECT COUNT(*) FROM ateng_job_execution_active
-            WHERE definition_id = ? AND status = 'RUNNING'
+            SELECT COUNT(*)
+            FROM ateng_job_execution_active a
+            INNER JOIN ateng_job_execution e ON e.id = a.id
+            WHERE a.definition_id = ?
+              AND a.status = 'RUNNING'
+              AND e.execution_kind <> 'BROADCAST_CHILD'
             """;
 
     private static final String SET_RUNNING_COUNT_SQL = """
@@ -167,6 +179,22 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
             try (ResultSet rs = ps.executeQuery()) {
                 return !rs.next();
             }
+        }
+    }
+
+    /**
+     * 递增父定义运行计数（专供已持父定义锁的 {@code BROADCAST_PARENT} 扇出时占用 1 槽位使用）。
+     *
+     * @param conn         当前事务连接
+     * @param definitionId 目标定义 ID
+     */
+    public static void incrementRunningCount(Connection conn, String definitionId) throws SQLException {
+        if (definitionId == null || definitionId.isBlank()) {
+            return;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(INC_RUNNING_COUNT_SQL)) {
+            ps.setString(1, definitionId);
+            ps.executeUpdate();
         }
     }
 

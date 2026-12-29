@@ -2,6 +2,7 @@ package io.github.atengk.job.spring.handler;
 
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.JobHandler;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.MisfirePolicy;
@@ -63,6 +64,7 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
     private final int alertFailureThreshold;
     private final long alertCooldownMs;
     private final boolean enabled;
+    private final ExecutionMode executionMode;
 
     public AnnotatedJobHandlerAdapter(Object bean,
                                       Method targetMethod,
@@ -165,6 +167,7 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
         this.alertFailureThreshold = annotation.alertFailureThreshold();
         this.alertCooldownMs = annotation.alertCooldownMs();
         this.enabled = annotation.enabled();
+        this.executionMode = annotation.executionMode();
     }
 
     private static void validateSignature(Method method) {
@@ -375,6 +378,11 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
     @Override
     public boolean enabled() {
         return enabled;
+    }
+
+    @Override
+    public ExecutionMode executionMode() {
+        return executionMode;
     }
 
     private record TriggerSpec(TriggerType type, String configJson) {

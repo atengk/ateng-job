@@ -9,6 +9,7 @@ import io.github.atengk.job.core.handler.SimpleJobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
@@ -22,6 +23,7 @@ import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.MisfirePolicy;
+import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
@@ -684,6 +686,110 @@ abstract class AbstractMultiDatabaseChaosIT {
                         .extracting(ExecutionLogEntry::message).containsExactly("healthy-attempt=2");
             }
         }
+    }
+
+    @Test
+    void broadcastFanOutClaimExemptionAndParentSettlementAcrossDialects() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-29T00:00:00Z"));
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
+        DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec, clock);
+        Set<String> executedNodes = ConcurrentHashMap.newKeySet();
+        CountDownLatch allRunning = new CountDownLatch(3);
+        CountDownLatch release = new CountDownLatch(1);
+
+        SimpleJobHandler w1Handler = broadcastTestHandler("bc-node-1", executedNodes, allRunning, release);
+        SimpleJobHandler w2Handler = broadcastTestHandler("bc-node-2", executedNodes, allRunning, release);
+        SimpleJobHandler w3Handler = broadcastTestHandler("bc-node-3", executedNodes, allRunning, release);
+
+        List<JobEngine> engines = new ArrayList<>();
+        try {
+            JobEngine n1 = buildEngine("bc-node-1", clock, wakeup, w1Handler, false, true, 2);
+            JobEngine n2 = buildEngine("bc-node-2", clock, wakeup, w2Handler, false, true, 2);
+            JobEngine n3 = buildEngine("bc-node-3", clock, wakeup, w3Handler, false, true, 2);
+            engines.addAll(List.of(n1, n2, n3));
+            for (JobEngine engine : engines) {
+                engine.start();
+                engine.sendNodeHeartbeatOnce();
+            }
+
+            JobClient client = n1.client();
+            client.createDefinition(CreateJobDefinitionRequest.builder("chaos-broadcast", "chaos-broadcast-handler")
+                    .workerGroup("default")
+                    .executionMode(ExecutionMode.BROADCAST)
+                    .overlappingPolicy(OverlappingPolicy.SKIP)
+                    .build());
+
+            // 1. 真实 PostgreSQL / MySQL 8 / MariaDB SKIP LOCKED 路径验证：1 父占 1 槽，3 子豁免配额并发定向认领
+            JobExecution parent = client.triggerDefinition("chaos-broadcast");
+            assertThat(parent.executionKind()).isEqualTo(ExecutionKind.BROADCAST_PARENT);
+            assertThat(parent.status()).isEqualTo(JobExecutionStatus.RUNNING);
+            assertThat(allRunning.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(executedNodes).containsExactlyInAnyOrder("bc-node-1", "bc-node-2", "bc-node-3");
+            assertThat(queryRunningCount("chaos-broadcast")).isEqualTo(1);
+
+            release.countDown();
+            JobExecution settled = awaitTerminal(client, parent.id(), Duration.ofSeconds(10));
+            assertThat(settled.status()).isEqualTo(JobExecutionStatus.SUCCEEDED);
+            assertThat(settled.resultSummary()).contains("total=3", "succeeded=3", "failed=0", "cancelled=0");
+            assertThat(queryRunningCount("chaos-broadcast")).isZero();
+
+            // 2. 真实库 REPEATABLE READ / READ COMMITTED 下混合态取消：1 子失败 + 1 子待执行 -> 取消剩余子立即原子收口父为 FAILED
+            long now = clock.millis();
+            transport.registerNodeHeartbeat(new WorkerNodeHeartbeat(
+                    "bc-manual-1", "manual-bc", "host-1", "127.0.0.1",
+                    NodeRole.toMask(Set.of(NodeRole.WORKER)), List.of("manual-bc-h"), 2, 0, now, now));
+            transport.registerNodeHeartbeat(new WorkerNodeHeartbeat(
+                    "bc-manual-2", "manual-bc", "host-2", "127.0.0.1",
+                    NodeRole.toMask(Set.of(NodeRole.WORKER)), List.of("manual-bc-h"), 2, 0, now, now));
+            client.createDefinition(CreateJobDefinitionRequest.builder("chaos-broadcast-cancel", "manual-bc-h")
+                    .workerGroup("manual-bc")
+                    .executionMode(ExecutionMode.BROADCAST)
+                    .build());
+
+            JobExecution cancelParent = client.triggerDefinition("chaos-broadcast-cancel");
+            List<ClaimedExecution> claimed1 = transport.claimBatch(
+                    "bc-manual-1", "manual-bc", List.of("manual-bc-h"), now, now + 10_000L, 4);
+            assertThat(claimed1).hasSize(1);
+            assertThat(transport.completeWithEvents(new ExecutionCompletion(
+                    claimed1.get(0).id(), "bc-manual-1", 1, JobExecutionStatus.FAILED, now + 50L,
+                    null, "ERR", "child-1-fail", null)).settled()).isTrue();
+
+            CancelResult cancelResult = client.cancelById(cancelParent.id());
+            assertThat(cancelResult).isEqualTo(CancelResult.CANCELLED_IMMEDIATELY);
+            JobExecution settledCancel = client.findExecution(cancelParent.id()).orElseThrow();
+            assertThat(settledCancel.status()).isEqualTo(JobExecutionStatus.FAILED);
+            assertThat(settledCancel.resultSummary()).contains("total=2", "succeeded=0", "failed=1", "cancelled=1");
+            assertThat(queryRunningCount("chaos-broadcast-cancel")).isZero();
+        } finally {
+            release.countDown();
+            closeQuietly(engines);
+        }
+    }
+
+    private static SimpleJobHandler broadcastTestHandler(String nodeId,
+                                                         Set<String> executedNodes,
+                                                         CountDownLatch allRunning,
+                                                         CountDownLatch release) {
+        return new SimpleJobHandler() {
+            @Override
+            public String name() {
+                return "chaos-broadcast-handler";
+            }
+
+            @Override
+            public boolean autoRegisterDefinition() {
+                return false;
+            }
+
+            @Override
+            public JobResult execute(JobContext ctx) throws Exception {
+                executedNodes.add(nodeId);
+                allRunning.countDown();
+                release.await(10, TimeUnit.SECONDS);
+                return JobResult.ok("ok-" + nodeId);
+            }
+        };
     }
 
     protected JobEngine buildEngine(String nodeId,

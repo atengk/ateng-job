@@ -4,6 +4,7 @@ import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.HandlerRegistration;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.JobExecutionStatus;
@@ -37,8 +38,17 @@ class WorkerProtocolCodecTest {
                 "{\"batch\":10}", "{\"type\":\"object\"}",
                 OverlappingPolicy.SKIP, MisfirePolicy.IGNORE, 60_000L,
                 2, 10, 3, 5_000L, 1, 30_000L, true, 2, 300_000L);
-        RegisterHandlersPayload regReq = new RegisterHandlersPayload("worker-1", "orders", List.of(registration));
-        assertThat(codec.fromJson(codec.toJson(regReq), RegisterHandlersPayload.class)).isEqualTo(regReq);
+        HandlerRegistration broadcastRegistration = new HandlerRegistration(
+                "default", "cache-evict", "orders", "缓存清理", "广播清理",
+                TriggerType.MANUAL, "{}", null, null,
+                OverlappingPolicy.SKIP, MisfirePolicy.IGNORE, 60_000L,
+                1, 0, 0, 5_000L, 1, 30_000L, true, 1, 300_000L, ExecutionMode.BROADCAST);
+        RegisterHandlersPayload regReq = new RegisterHandlersPayload(
+                "worker-1", "orders", List.of(registration, broadcastRegistration));
+        RegisterHandlersPayload decodedReg = codec.fromJson(codec.toJson(regReq), RegisterHandlersPayload.class);
+        assertThat(decodedReg).isEqualTo(regReq);
+        assertThat(decodedReg.handlers().get(0).executionMode()).isEqualTo(ExecutionMode.CLUSTER);
+        assertThat(decodedReg.handlers().get(1).executionMode()).isEqualTo(ExecutionMode.BROADCAST);
 
         ClaimBatchPayload claimReq = new ClaimBatchPayload(
                 "worker-1", "orders", List.of("order-sync"), 4, 60_000L, 20_000L);

@@ -1,5 +1,6 @@
 package io.github.atengk.job.admin.dto;
 
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -39,6 +40,7 @@ public record JobExecutionResponse(
         String targetNodeId,
         String parentExecutionId,
         String rootExecutionId,
+        ExecutionKind executionKind,
         long createdAt,
         long updatedAt
 ) {
@@ -52,7 +54,7 @@ public record JobExecutionResponse(
                 exec.cancelRequested(), exec.bizKey(), exec.paramsSnapshot(), exec.resultSummary(),
                 exec.errorCode(), exec.errorMessage(), exec.errorStack(), exec.traceParent(),
                 exec.targetNodeId(), exec.parentExecutionId(), exec.rootExecutionId(),
-                exec.createdAt(), exec.updatedAt()
+                exec.executionKind(), exec.createdAt(), exec.updatedAt()
         );
     }
 }

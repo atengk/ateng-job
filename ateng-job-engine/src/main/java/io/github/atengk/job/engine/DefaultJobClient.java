@@ -6,17 +6,22 @@ import io.github.atengk.job.core.exception.JobResourceNotFoundException;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.CancelOutcome;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.EnqueueRequest;
+import io.github.atengk.job.core.model.ExecutionEvent;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.ExecutionQuery;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
@@ -25,8 +30,10 @@ import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
+import io.github.atengk.job.core.model.WorkerNodeStatus;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
+import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.JobObservationListener;
@@ -68,6 +75,7 @@ final class DefaultJobClient implements JobClient {
     private final WorkerNodeStore workerNodeStore;
     private final TraceContextProvider traceContextProvider;
     private final JobObservationListener observationListener;
+    private final ExecutionEventSink eventSink;
     private final JobDefinitionLifecycleCoordinator definitionCoordinator;
 
     DefaultJobClient(Clock clock,
@@ -81,7 +89,7 @@ final class DefaultJobClient implements JobClient {
                      JobJsonCodec jsonCodec) {
         this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
                 transactionHookRegistry, workerNodeStore, jsonCodec,
-                TraceContextProvider.noop(), JobObservationListener.noop());
+                TraceContextProvider.noop(), JobObservationListener.noop(), ExecutionEventSink.noop());
     }
 
     DefaultJobClient(Clock clock,
@@ -95,6 +103,23 @@ final class DefaultJobClient implements JobClient {
                      JobJsonCodec jsonCodec,
                      TraceContextProvider traceContextProvider,
                      JobObservationListener observationListener) {
+        this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
+                transactionHookRegistry, workerNodeStore, jsonCodec,
+                traceContextProvider, observationListener, ExecutionEventSink.noop());
+    }
+
+    DefaultJobClient(Clock clock,
+                     UuidV7Generator idGenerator,
+                     JobDefinitionStore definitionStore,
+                     JobExecutionStore executionStore,
+                     JobLogStore logStore,
+                     ScheduleWakeupNotifier wakeupNotifier,
+                     TransactionHookRegistry transactionHookRegistry,
+                     WorkerNodeStore workerNodeStore,
+                     JobJsonCodec jsonCodec,
+                     TraceContextProvider traceContextProvider,
+                     JobObservationListener observationListener,
+                     ExecutionEventSink eventSink) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
@@ -107,6 +132,7 @@ final class DefaultJobClient implements JobClient {
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.traceContextProvider = traceContextProvider != null ? traceContextProvider : TraceContextProvider.noop();
         this.observationListener = observationListener != null ? observationListener : JobObservationListener.noop();
+        this.eventSink = eventSink != null ? eventSink : ExecutionEventSink.noop();
         this.definitionCoordinator = new JobDefinitionLifecycleCoordinator(
                 this.clock,
                 this.idGenerator,
@@ -118,10 +144,13 @@ final class DefaultJobClient implements JobClient {
 
     @Override
     public String enqueue(EnqueueRequest request) {
-        return enqueueInternal(request, true).outcome().executionId();
+        return enqueueInternal(request, true, null, null).outcome().executionId();
     }
 
-    private PlannedEnqueue enqueueInternal(EnqueueRequest request, boolean inheritDefaultParamsWhenNull) {
+    private PlannedEnqueue enqueueInternal(EnqueueRequest request,
+                                           boolean inheritDefaultParamsWhenNull,
+                                           String explicitTargetNodeId,
+                                           String explicitRootExecutionId) {
         Objects.requireNonNull(request, "request 不能为空");
         JobDefinition definition = definitionStore.findByKey(request.tenantId(), request.definitionKey())
                 .orElseThrow(() -> new JobResourceNotFoundException(
@@ -150,6 +179,8 @@ final class DefaultJobClient implements JobClient {
                 traceParent, "traceParent", JobInputValidator.MAX_TRACE_PARENT_LENGTH);
 
         String plannedExecutionId = idGenerator.generate();
+        boolean broadcastFanOut = explicitTargetNodeId == null
+                && definition.executionMode() == ExecutionMode.BROADCAST;
         JobExecution execution = new JobExecution(
                 plannedExecutionId,
                 definition.tenantId(),
@@ -175,24 +206,36 @@ final class DefaultJobClient implements JobClient {
                 null,
                 null,
                 traceParent,
+                explicitTargetNodeId,
                 null,
-                null,
-                null,
+                explicitRootExecutionId,
                 nowMs,
-                nowMs
+                nowMs,
+                broadcastFanOut ? ExecutionKind.BROADCAST_PARENT : ExecutionKind.STANDARD
         );
 
-        EnqueueOutcome outcome = executionStore.enqueue(execution, request.conflictPolicy());
+        EnqueueOutcome outcome = broadcastFanOut
+                ? executionStore.enqueueBroadcast(execution, request.conflictPolicy(), nowMs)
+                : executionStore.enqueue(execution, request.conflictPolicy());
         String workerGroup = definition.workerGroup();
         String tenantId = definition.tenantId();
         String definitionKey = definition.definitionKey();
         boolean wakeupNeeded = outcome.wakeupNeeded();
-        // 若处于外部事务内，入队指标与唤醒信号严格推迟到事务成功提交后触发，避免回滚导致指标虚增或误唤醒
+        List<ExecutionEvent> events = outcome.events();
+        // 若处于外部事务内，入队指标、衍生告警事件与唤醒信号严格推迟到事务成功提交后触发，避免回滚导致虚增或误告警
         transactionHookRegistry.afterCommit(() -> {
             try {
                 observationListener.onEnqueue(tenantId, definitionKey, workerGroup, wakeupNeeded);
             } catch (Exception e) {
                 log.warn("观测监听器 onEnqueue 回调异常: definitionKey={}", definitionKey, e);
+            }
+            for (ExecutionEvent event : events) {
+                try {
+                    eventSink.onEvent(event);
+                } catch (Exception e) {
+                    log.warn("旁路 ExecutionEventSink 发布入队衍生事件异常: type={}, executionId={}",
+                            event.type(), event.executionId(), e);
+                }
             }
             if (wakeupNeeded) {
                 wakeupNotifier.notifyDue(workerGroup);
@@ -218,7 +261,10 @@ final class DefaultJobClient implements JobClient {
         String effectiveTenantId = JobInputValidator.defaultOrWithinLength(
                 tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
         JobInputValidator.requireWithinLength(bizKey, "bizKey", JobInputValidator.MAX_BIZ_KEY_LENGTH);
-        return executionStore.cancelByBizKey(effectiveTenantId, effectiveKey, bizKey, clock.millis());
+        CancelOutcome outcome = executionStore.cancelByBizKeyWithEvents(
+                effectiveTenantId, effectiveKey, bizKey, clock.millis());
+        publishCancelSideEffects(outcome);
+        return outcome.result();
     }
 
     @Override
@@ -226,7 +272,31 @@ final class DefaultJobClient implements JobClient {
         if (executionId == null || executionId.isBlank()) {
             return CancelResult.NOT_FOUND;
         }
-        return executionStore.cancelById(executionId, clock.millis());
+        CancelOutcome outcome = executionStore.cancelByIdWithEvents(executionId, clock.millis());
+        publishCancelSideEffects(outcome);
+        return outcome.result();
+    }
+
+    private void publishCancelSideEffects(CancelOutcome outcome) {
+        if (outcome.events().isEmpty() && outcome.wakeupWorkerGroups().isEmpty()) {
+            return;
+        }
+        List<ExecutionEvent> events = outcome.events();
+        Set<String> wakeupGroups = outcome.wakeupWorkerGroups();
+        // 外部事务内严格推迟到事务成功提交后投递父汇总终态/防风暴告警事件与接力唤醒信号，避免回滚导致误告警
+        transactionHookRegistry.afterCommit(() -> {
+            for (ExecutionEvent event : events) {
+                try {
+                    eventSink.onEvent(event);
+                } catch (Exception e) {
+                    log.warn("旁路 ExecutionEventSink 发布取消衍生事件异常: type={}, executionId={}",
+                            event.type(), event.executionId(), e);
+                }
+            }
+            for (String group : wakeupGroups) {
+                wakeupNotifier.notifyDue(group);
+            }
+        });
     }
 
     private static long resolveScheduledAt(EnqueueRequest request, long nowMs) {
@@ -328,8 +398,30 @@ final class DefaultJobClient implements JobClient {
         Objects.requireNonNull(request, "request 不能为空");
         JobExecution source = executionStore.findById(request.executionId())
                 .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobExecution: " + request.executionId()));
-        definitionStore.findByKey(source.tenantId(), source.definitionKey())
+        JobDefinition definition = definitionStore.findByKey(source.tenantId(), source.definitionKey())
                 .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + source.definitionKey()));
+
+        // 单子实例定向重跑：沿用原 target_node_id，若目标节点已离线/不存在或未注册目标处理器则明确返回冲突错误 TARGET_NODE_OFFLINE
+        String targetedNodeId = source.targetNodeId();
+        String targetedRootId = null;
+        if (targetedNodeId != null && !targetedNodeId.isBlank()) {
+            WorkerNodeInfo targetNode = workerNodeStore.findByNodeId(targetedNodeId)
+                    .orElseThrow(() -> new JobConflictException(
+                            JobConflictException.CODE_TARGET_NODE_OFFLINE,
+                            "目标执行节点已离线或不存在，无法定向重跑: targetNodeId=" + targetedNodeId
+                    ));
+            boolean eligible = targetNode.status() == WorkerNodeStatus.ONLINE
+                    && NodeRole.hasRole(targetNode.rolesMask(), NodeRole.WORKER)
+                    && Objects.equals(targetNode.workerGroup(), definition.workerGroup())
+                    && targetNode.registeredHandlers().contains(definition.handlerName());
+            if (!eligible) {
+                throw new JobConflictException(
+                        JobConflictException.CODE_TARGET_NODE_OFFLINE,
+                        "目标执行节点当前不可执行该任务（节点离线或未注册目标处理器）: targetNodeId=" + targetedNodeId
+                );
+            }
+            targetedRootId = source.rootExecutionId() != null ? source.rootExecutionId() : source.parentExecutionId();
+        }
 
         String requestedBizKey = request.bizKey();
         if (requestedBizKey != null) {
@@ -366,7 +458,7 @@ final class DefaultJobClient implements JobClient {
             builder.bizKey(requestedBizKey);
         }
 
-        PlannedEnqueue planned = enqueueInternal(builder.build(), false);
+        PlannedEnqueue planned = enqueueInternal(builder.build(), false, targetedNodeId, targetedRootId);
         String newExecutionId = planned.outcome().executionId();
         // 以本次生成的 plannedExecutionId 精确判重，杜绝同毫秒并发同 bizKey 静默复用既有实例
         if (!newExecutionId.equals(planned.plannedExecutionId()) || newExecutionId.equals(source.id())) {
@@ -395,6 +487,11 @@ final class DefaultJobClient implements JobClient {
     @Override
     public List<JobExecution> findExecutionsByDefinition(String tenantId, String definitionKey, int limit) {
         return executionStore.findByDefinition(tenantId, definitionKey, limit);
+    }
+
+    @Override
+    public List<JobExecution> findChildExecutions(String parentExecutionId) {
+        return executionStore.findChildrenByParentId(parentExecutionId);
     }
 
     @Override

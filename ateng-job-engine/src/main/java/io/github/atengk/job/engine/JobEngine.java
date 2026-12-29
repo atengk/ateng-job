@@ -7,6 +7,7 @@ import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.handler.JobHandlerRegistry;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
+import io.github.atengk.job.core.model.BroadcastDispatchResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.DefinitionSource;
@@ -193,7 +194,8 @@ public final class JobEngine implements AutoCloseable {
                     workerNodeStore,
                     jsonCodec,
                     traceContextProvider,
-                    observationListener);
+                    observationListener,
+                    eventSink);
         } else {
             this.jobClient = null;
         }
@@ -528,6 +530,19 @@ public final class JobEngine implements AutoCloseable {
                 log.error("ateng-job 推进到期定义失败，已跳过避免队头阻塞: definitionKey={}, tenantId={}",
                         definition.definitionKey(), definition.tenantId(), e);
             }
+        }
+        // 同步推进到期且待扇出的延迟/排队 BROADCAST_PARENT 实例（到期按最新在线节点快照扇出或 0 节点直败告警）
+        try {
+            BroadcastDispatchResult broadcastResult = executionStore.dispatchDueBroadcastParents(
+                    nowMs, config.schedulerBatchSize());
+            for (ExecutionEvent event : broadcastResult.events()) {
+                emitEvent(event);
+            }
+            for (String group : broadcastResult.wakeupWorkerGroups()) {
+                wakeupNotifier.notifyDue(group);
+            }
+        } catch (Exception e) {
+            log.error("ateng-job 推进到期排队广播父实例失败，下轮重试: nodeId={}", config.nodeId(), e);
         }
         notifyScheduleScanQuietly(advancedCount);
         return advancedCount;
@@ -903,7 +918,8 @@ public final class JobEngine implements AutoCloseable {
                     null,
                     0L,
                     nowMs,
-                    nowMs
+                    nowMs,
+                    registration.executionMode()
             );
             definitionStore.insertIfAbsent(definition);
         }
@@ -948,7 +964,8 @@ public final class JobEngine implements AutoCloseable {
                 handler.timeoutMs(),
                 handler.enabled(),
                 handler.alertFailureThreshold(),
-                handler.alertCooldownMs()
+                handler.alertCooldownMs(),
+                handler.executionMode()
         );
     }
 
@@ -1002,14 +1019,14 @@ public final class JobEngine implements AutoCloseable {
             if (System.nanoTime() - nextSweepNano >= 0L) {
                 nextSweepNano = System.nanoTime() + sweepIntervalNanos;
                 try {
-                    sweepExpiredLeasesOnce();
-                } catch (Exception e) {
-                    log.error("ateng-job 过期租约巡检异常: nodeId={}", config.nodeId(), e);
-                }
-                try {
                     markOfflineNodesOnce();
                 } catch (Exception e) {
                     log.error("ateng-job 节点离线判定异常: nodeId={}", config.nodeId(), e);
+                }
+                try {
+                    sweepExpiredLeasesOnce();
+                } catch (Exception e) {
+                    log.error("ateng-job 过期租约巡检异常: nodeId={}", config.nodeId(), e);
                 }
             }
             if (config.retentionEnabled() && System.nanoTime() - nextRetentionNano >= 0L) {

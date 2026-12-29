@@ -1,6 +1,7 @@
 package io.github.atengk.job.admin.dto;
 
 import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
@@ -43,6 +44,7 @@ public record JobDefinitionResponse(
         Long lastAlertAt,
         int suppressedAlertCount,
         String calendarKey,
+        ExecutionMode executionMode,
         DefinitionSource source,
         String updatedBy,
         long version,
@@ -61,7 +63,7 @@ public record JobDefinitionResponse(
                 def.maxRetries(), def.retryBackoffMs(), def.failoverMaxRetries(), def.timeoutMs(),
                 def.enabled(), def.nextFireAt(), def.lastFireAt(), def.consecutiveFailures(),
                 def.alertFailureThreshold(), def.alertCooldownMs(), def.lastAlertAt(),
-                def.suppressedAlertCount(), def.calendarKey(), def.source(), def.updatedBy(),
+                def.suppressedAlertCount(), def.calendarKey(), def.executionMode(), def.source(), def.updatedBy(),
                 def.version(), def.createdAt(), def.updatedAt(), handlerRegistered, onlineWorkerCount
         );
     }

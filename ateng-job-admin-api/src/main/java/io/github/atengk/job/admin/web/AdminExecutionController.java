@@ -3,6 +3,7 @@ package io.github.atengk.job.admin.web;
 import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
@@ -84,6 +85,12 @@ public final class AdminExecutionController implements AdminApiControllerMarker 
     public JobExecutionResponse getExecution(HttpServletRequest request, @PathVariable("id") String id) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
         return service.getExecution(ctx, id);
+    }
+
+    @GetMapping("/executions/{id}/children")
+    public ExecutionChildrenResponse listExecutionChildren(HttpServletRequest request, @PathVariable("id") String id) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
+        return service.listExecutionChildren(ctx, id);
     }
 
     @PostMapping("/executions/cancel-by-biz-key")

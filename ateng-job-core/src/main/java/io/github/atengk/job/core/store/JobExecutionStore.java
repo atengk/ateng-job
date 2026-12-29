@@ -1,6 +1,8 @@
 package io.github.atengk.job.core.store;
 
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.BroadcastDispatchResult;
+import io.github.atengk.job.core.model.CancelOutcome;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
@@ -42,6 +44,26 @@ public interface JobExecutionStore {
     }
 
     /**
+     * 同事务以 {@code BROADCAST} 父子轻聚合模式入队：
+     * <ul>
+     *   <li>若目标 {@code workerGroup} 下在线且持有该 {@code handlerName} 的 {@code WorkerNode} 快照为空，
+     *       父实例直接以终态 {@code FAILED (NO_ONLINE_WORKERS)} 落盘冷表并评估三阶防风暴告警；</li>
+     *   <li>若存在 N 个在线可执行节点，同事务写入 1 条父汇总实例（热表 {@code RUNNING}、{@code lease_owner=NULL}、
+     *       {@code lease_until=NULL}，父级 {@code running_count + 1}）与 N 条定向 {@code BROADCAST_CHILD} 子执行。</li>
+     * </ul>
+     *
+     * @param parentTemplate 父汇总执行模板（含定义标识、入参快照、{@code bizKey}、{@code scheduledAt} 等元信息）
+     * @param conflictPolicy 活跃业务键冲突策略
+     * @param nowMs          当前校准 UTC 毫秒时间戳
+     * @return 入队结果（包含父实例 ID、是否需唤醒以及 0 节点场景下的终态与告警事件）
+     */
+    default EnqueueOutcome enqueueBroadcast(JobExecution parentTemplate,
+                                            BizKeyConflictPolicy conflictPolicy,
+                                            long nowMs) {
+        return enqueue(parentTemplate, conflictPolicy);
+    }
+
+    /**
      * 按活跃 {@code (tenantId, definitionKey, bizKey)} 执行原子取消：
      * {@code PENDING} 立即删热表并将冷表置为 {@code CANCELLED}；
      * {@code RUNNING} 在热表与冷表同时设置 {@code cancel_requested = 1}。
@@ -55,6 +77,16 @@ public interface JobExecutionStore {
     CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey, long nowMs);
 
     /**
+     * 按活跃 {@code (tenantId, definitionKey, bizKey)} 执行原子取消并返回需提交后发布的衍生事件与待唤醒工作组。
+     */
+    default CancelOutcome cancelByBizKeyWithEvents(String tenantId,
+                                                   String definitionKey,
+                                                   String bizKey,
+                                                   long nowMs) {
+        return CancelOutcome.of(cancelByBizKey(tenantId, definitionKey, bizKey, nowMs));
+    }
+
+    /**
      * 按执行实例 ID 原子取消活跃任务：{@code PENDING} 立即删热表并将冷表置为 {@code CANCELLED}；
      * {@code RUNNING} 在热表与冷表同时设置 {@code cancel_requested = 1}。
      *
@@ -64,6 +96,26 @@ public interface JobExecutionStore {
      */
     default CancelResult cancelById(String executionId, long nowMs) {
         throw new UnsupportedOperationException("当前 JobExecutionStore 未实现 cancelById");
+    }
+
+    /**
+     * 按执行实例 ID 原子取消活跃任务并返回需提交后发布的衍生事件与待唤醒工作组。
+     */
+    default CancelOutcome cancelByIdWithEvents(String executionId, long nowMs) {
+        return CancelOutcome.of(cancelById(executionId, nowMs));
+    }
+
+    /**
+     * 扫描并推进已到期（{@code scheduled_at <= nowMs}）且处于 {@code PENDING} 排队等待态的
+     * {@code BROADCAST_PARENT} 实例：在原子获取定义级槽位后按最新在线节点快照扇出 N 条子执行
+     * （0 在线节点直转 {@code FAILED (NO_ONLINE_WORKERS)} 并触发防风暴告警）。
+     *
+     * @param nowMs     当前校准 UTC 毫秒时间戳
+     * @param batchSize 单批扫描上限
+     * @return 推进统计、需唤醒工作组与衍生领域事件
+     */
+    default BroadcastDispatchResult dispatchDueBroadcastParents(long nowMs, int batchSize) {
+        return BroadcastDispatchResult.empty();
     }
 
     /**
@@ -138,6 +190,16 @@ public interface JobExecutionStore {
      * @return 执行实例快照列表
      */
     List<JobExecution> findByDefinition(String tenantId, String definitionKey, int limit);
+
+    /**
+     * 按父执行实例 ID 查询全部子执行实例快照（按 {@code created_at ASC, id ASC} 升序，供广播父子聚合视图使用）。
+     *
+     * @param parentExecutionId 父执行实例 ID
+     * @return 子执行实例列表
+     */
+    default List<JobExecution> findChildrenByParentId(String parentExecutionId) {
+        return List.of();
+    }
 
     /**
      * 扫描并裁决过期 {@code ExecutionLease}：已取消直转 {@code CANCELLED}、

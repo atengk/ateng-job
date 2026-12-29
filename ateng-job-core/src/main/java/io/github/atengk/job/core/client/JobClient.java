@@ -328,6 +328,16 @@ public interface JobClient {
     List<JobExecution> findExecutionsByDefinition(String tenantId, String definitionKey, int limit);
 
     /**
+     * 查询广播父执行实例下的全部子执行实例（按 {@code created_at ASC, id ASC} 升序）。
+     *
+     * @param parentExecutionId 父执行实例 ID
+     * @return 子执行列表
+     */
+    default List<JobExecution> findChildExecutions(String parentExecutionId) {
+        return List.of();
+    }
+
+    /**
      * 按节点 ID 查询已登记 {@code WorkerNode} 快照。
      *
      * @param nodeId 节点唯一标识

@@ -1,5 +1,6 @@
 package io.github.atengk.job.core.handler;
 
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinitionDefaults;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.MisfirePolicy;
@@ -183,5 +184,14 @@ public interface JobHandler<P> {
 
     default long timeoutMs() {
         return JobDefinitionDefaults.DEFAULT_TIMEOUT_MS;
+    }
+
+    /**
+     * 声明首次自动建档时的执行分发模式，默认 {@link ExecutionMode#CLUSTER}。
+     *
+     * @return 执行分发模式（{@code CLUSTER} 或 {@code BROADCAST}）
+     */
+    default ExecutionMode executionMode() {
+        return ExecutionMode.CLUSTER;
     }
 }
