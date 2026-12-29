@@ -12,6 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 DIALECT="all"
+VERSION="all"
 OUT_DIR="./ddl"
 TO_STDOUT=false
 LIST_ONLY=false
@@ -22,17 +23,19 @@ print_help() {
 用法: bash scripts/export-ddl.sh [选项]
 
 选项:
-  --dialect <name|all>  目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|ansi|<custom>|all，默认 all）
-  --out <dir>           导出目录（默认 ./ddl）
-  --stdout              直接输出 SQL 到标准输出（不写文件）
-  --list                列出全部受支持的数据库方言
-  --rebuild             强制重新编译 ateng-job-storage-jdbc 模块后再导出
-  -h, --help            显示帮助信息
+  --dialect <name|all>    目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|ansi|<custom>|all，默认 all）
+  --version <all|V001|V002> 导出版本（all=全量 V001+V002，V001=基线，V002=存量增量升级，默认 all）
+  --out <dir>             导出目录（默认 ./ddl）
+  --stdout                直接输出 SQL 到标准输出（不写文件）
+  --list                  列出全部受支持的数据库方言
+  --rebuild               强制重新编译 ateng-job-storage-jdbc 模块后再导出
+  -h, --help              显示帮助信息
 
 示例:
   bash scripts/export-ddl.sh --dialect all --out ./ddl
+  bash scripts/export-ddl.sh --dialect all --version V002 --out ./ddl
   bash scripts/export-ddl.sh --dialect oracle --out ./ddl
-  bash scripts/export-ddl.sh --dialect postgresql --stdout
+  bash scripts/export-ddl.sh --dialect postgresql --version V002 --stdout
 EOF
 }
 
@@ -44,6 +47,14 @@ while [ $# -gt 0 ]; do
         exit 1
       fi
       DIALECT="$2"
+      shift 2
+      ;;
+    --version)
+      if [ -z "${2:-}" ]; then
+        echo "[ERROR] --version 缺少参数值" >&2
+        exit 1
+      fi
+      VERSION="$2"
       shift 2
       ;;
     --out)
@@ -129,9 +140,9 @@ EXPORTER_ARGS=()
 if [ "${LIST_ONLY}" = "true" ]; then
   EXPORTER_ARGS+=(--list)
 elif [ "${TO_STDOUT}" = "true" ]; then
-  EXPORTER_ARGS+=(--dialect "${DIALECT}" --stdout)
+  EXPORTER_ARGS+=(--dialect "${DIALECT}" --version "${VERSION}" --stdout)
 else
-  EXPORTER_ARGS+=(--dialect "${DIALECT}" --out "${OUT_DIR}")
+  EXPORTER_ARGS+=(--dialect "${DIALECT}" --version "${VERSION}" --out "${OUT_DIR}")
 fi
 
 exec java -Dfile.encoding=UTF-8 -cp "${CLASSPATH}" \

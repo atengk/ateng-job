@@ -15,6 +15,7 @@ import java.util.List;
  * @param activeCount        当前在途执行数
  * @param startedAt          节点启动 UTC 毫秒时间戳
  * @param lastHeartbeatAt    本次心跳 UTC 毫秒时间戳
+ * @param transportMode      节点通信接入模式（默认 {@link WorkerTransportMode#DIRECT_JDBC}）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -28,6 +29,34 @@ public record WorkerNodeHeartbeat(
         int maxConcurrency,
         int activeCount,
         long startedAt,
-        long lastHeartbeatAt
+        long lastHeartbeatAt,
+        WorkerTransportMode transportMode
 ) {
+
+    public WorkerNodeHeartbeat {
+        transportMode = transportMode != null ? transportMode : WorkerTransportMode.DIRECT_JDBC;
+    }
+
+    /**
+     * 向后兼容构造器（默认 {@link WorkerTransportMode#DIRECT_JDBC}）。
+     */
+    public WorkerNodeHeartbeat(
+            String nodeId,
+            String workerGroup,
+            String hostName,
+            String ipAddress,
+            int rolesMask,
+            List<String> registeredHandlers,
+            int maxConcurrency,
+            int activeCount,
+            long startedAt,
+            long lastHeartbeatAt
+    ) {
+        this(
+                nodeId, workerGroup, hostName, ipAddress, rolesMask,
+                registeredHandlers, maxConcurrency, activeCount,
+                startedAt, lastHeartbeatAt,
+                WorkerTransportMode.DIRECT_JDBC
+        );
+    }
 }

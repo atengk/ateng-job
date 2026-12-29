@@ -3,6 +3,7 @@ package io.github.atengk.job.storage.jdbc.repository;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerNodeStatus;
+import io.github.atengk.job.core.model.WorkerTransportMode;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.JobJsonCodec;
@@ -33,14 +34,16 @@ public final class JdbcWorkerNodeStore implements WorkerNodeStore {
 
     private static final String SELECT_BY_ID_SQL = """
             SELECT node_id, worker_group, host_name, ip_address, roles_mask,
-                   registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at
+                   registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at,
+                   transport_mode
             FROM ateng_job_worker_node
             WHERE node_id = ?
             """;
 
     private static final String SELECT_ALL_SQL = """
             SELECT node_id, worker_group, host_name, ip_address, roles_mask,
-                   registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at
+                   registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at,
+                   transport_mode
             FROM ateng_job_worker_node
             ORDER BY node_id ASC
             """;
@@ -150,7 +153,9 @@ public final class JdbcWorkerNodeStore implements WorkerNodeStore {
                 rs.getInt("active_count"),
                 WorkerNodeStatus.valueOf(rs.getString("status")),
                 rs.getLong("started_at"),
-                rs.getLong("last_heartbeat_at")
+                rs.getLong("last_heartbeat_at"),
+                JdbcSupport.parseEnumOrDefault(
+                        rs.getString("transport_mode"), WorkerTransportMode.class, WorkerTransportMode.DIRECT_JDBC)
         );
     }
 

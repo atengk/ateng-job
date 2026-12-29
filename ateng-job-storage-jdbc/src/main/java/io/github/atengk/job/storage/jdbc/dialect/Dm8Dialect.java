@@ -57,6 +57,12 @@ public final class Dm8Dialect implements SqlDialect {
     }
 
     @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        // DM8 错误码：-2116（列已存在）、-2114（重复的列名）
+        return SqlStateMatcher.hasSqlState(ex, "42S21") || SqlStateMatcher.hasErrorCode(ex, -2116, -2114);
+    }
+
+    @Override
     public String seedSchemaVersionSql(String version, String description, String checksum) {
         String ver = SqlDialect.escapeSqlLiteral(version);
         String desc = SqlDialect.escapeSqlLiteral(description);

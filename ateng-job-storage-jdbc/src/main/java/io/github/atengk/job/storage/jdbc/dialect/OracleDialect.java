@@ -54,6 +54,11 @@ public final class OracleDialect implements SqlDialect {
     }
 
     @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        return SqlStateMatcher.hasErrorCode(ex, 1430);
+    }
+
+    @Override
     public boolean isTransientConcurrencyFailure(SQLException ex) {
         return SqlStateMatcher.hasErrorCode(ex, 60);
     }

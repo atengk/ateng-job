@@ -8,6 +8,7 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionMetricBucket;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
 import io.github.atengk.job.core.model.ExecutionQuery;
@@ -58,7 +59,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
             biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
             trace_parent, target_node_id, parent_execution_id, root_execution_id,
-            created_at, updated_at
+            created_at, updated_at, execution_kind
             """;
 
     private static final String SELECT_COLD_BY_ID_SQL = "SELECT " + COLD_COLUMNS
@@ -1166,7 +1167,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 rs.getString("parent_execution_id"),
                 rs.getString("root_execution_id"),
                 rs.getLong("created_at"),
-                rs.getLong("updated_at")
+                rs.getLong("updated_at"),
+                JdbcSupport.parseEnumOrDefault(rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD)
         );
     }
 

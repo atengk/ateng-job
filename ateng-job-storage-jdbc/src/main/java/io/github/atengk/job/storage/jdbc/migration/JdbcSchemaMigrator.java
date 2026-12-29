@@ -42,6 +42,9 @@ public final class JdbcSchemaMigrator {
 
     static final String V001_VERSION = "V001";
     static final String V001_DESCRIPTION = "初始化 ateng-job M1 六张热冷核心表与预留列";
+    static final String V002_VERSION = "V002";
+    static final String V002_DESCRIPTION = "扩展 M2 广播、排除日历、变更审计与远程节点接入表结构";
+    static final String LATEST_VERSION = V002_VERSION;
 
     private static final Logger log = LoggerFactory.getLogger(JdbcSchemaMigrator.class);
     private static final HexFormat HEX = HexFormat.of();
@@ -49,7 +52,8 @@ public final class JdbcSchemaMigrator {
     private static final long POLL_INTERVAL_MS = 50L;
 
     private static final List<MigrationMeta> MIGRATIONS = List.of(
-            new MigrationMeta(V001_VERSION, V001_DESCRIPTION)
+            new MigrationMeta(V001_VERSION, V001_DESCRIPTION),
+            new MigrationMeta(V002_VERSION, V002_DESCRIPTION)
     );
 
     private final ConnectionProvider connectionProvider;
@@ -89,6 +93,20 @@ public final class JdbcSchemaMigrator {
      * 绝不获取数据库连接或执行任何 DDL 语句。</p>
      */
     public void migrate() {
+        migrateUpTo(LATEST_VERSION);
+    }
+
+    /**
+     * 幂等执行至指定目标版本号（含）的迁移脚本并校验已应用脚本 SHA-256 校验和。
+     *
+     * <p>供灰度升级演练与存量版本升级验证使用；当 {@link SchemaMigrationConfig#autoMigrate()} 为
+     * {@code false} 时直接跳过并返回，绝不获取数据库连接或执行任何 DDL 语句。</p>
+     *
+     * @param targetVersion 目标迁移版本号，如 {@code V001} 或 {@code V002}
+     */
+    public void migrateUpTo(String targetVersion) {
+        MigrationMeta target = findMigration(targetVersion)
+                .orElseThrow(() -> new IllegalArgumentException("不支持的目标迁移版本: " + targetVersion));
         if (!config.autoMigrate()) {
             log.info("ateng-job 已禁用自动建表迁移（{}=false），跳过启动期 DDL 执行",
                     SchemaMigrationConfig.PROPERTY_AUTO_MIGRATE);
@@ -102,6 +120,9 @@ public final class JdbcSchemaMigrator {
             String sql = loadScript(dialect, meta.version());
             String checksum = sha256(sql);
             applyScript(dialect, meta, sql, checksum);
+            if (meta.version().equals(target.version())) {
+                break;
+            }
         }
     }
 
@@ -112,6 +133,25 @@ public final class JdbcSchemaMigrator {
      */
     static List<MigrationMeta> migrations() {
         return MIGRATIONS;
+    }
+
+    /**
+     * 按版本号查找内置迁移元信息（忽略大小写与首尾空白）。
+     *
+     * @param version 版本号，如 {@code V001} / {@code V002}
+     * @return 匹配到的迁移元信息
+     */
+    static Optional<MigrationMeta> findMigration(String version) {
+        if (version == null || version.isBlank()) {
+            return Optional.empty();
+        }
+        String normalized = version.trim();
+        for (MigrationMeta meta : MIGRATIONS) {
+            if (meta.version().equalsIgnoreCase(normalized)) {
+                return Optional.of(meta);
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -255,7 +295,9 @@ public final class JdbcSchemaMigrator {
                     try (Statement stmt = conn.createStatement()) {
                         stmt.execute(statement);
                     } catch (SQLException e) {
-                        if (dialect.isTableAlreadyExists(e) || dialect.isIndexAlreadyExists(e)) {
+                        if (dialect.isTableAlreadyExists(e)
+                                || dialect.isIndexAlreadyExists(e)
+                                || dialect.isColumnAlreadyExists(e)) {
                             continue;
                         }
                         throw e;

@@ -43,14 +43,14 @@ final class JdbcExecutionWriter {
                 attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
                 biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
                 trace_parent, target_node_id, parent_execution_id, root_execution_id,
-                created_at, updated_at
+                created_at, updated_at, execution_kind
             ) VALUES (
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
-                ?, ?
+                ?, ?, ?
             )
             """;
 
@@ -146,6 +146,7 @@ final class JdbcExecutionWriter {
         JdbcSupport.setNullableString(ps, i++, exec.parentExecutionId());
         JdbcSupport.setNullableString(ps, i++, exec.rootExecutionId());
         ps.setLong(i++, exec.createdAt());
-        ps.setLong(i, exec.updatedAt());
+        ps.setLong(i++, exec.updatedAt());
+        ps.setString(i, exec.executionKind().name());
     }
 }

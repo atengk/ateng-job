@@ -61,6 +61,11 @@ public final class MariaDbDialect implements SqlDialect {
     }
 
     @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        return SqlStateMatcher.hasSqlState(ex, "42S21") || SqlStateMatcher.hasErrorCode(ex, 1060);
+    }
+
+    @Override
     public boolean isTransientConcurrencyFailure(SQLException ex) {
         return SqlStateMatcher.hasSqlState(ex, "40001") || SqlStateMatcher.hasErrorCode(ex, 1213, 1205);
     }

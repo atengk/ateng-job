@@ -70,6 +70,14 @@ public final class SqliteDialect implements SqlDialect {
     }
 
     @Override
+    public boolean isColumnAlreadyExists(SQLException ex) {
+        return SqlStateMatcher.matches(ex, sqlEx -> {
+            String msg = sqlEx.getMessage() == null ? "" : sqlEx.getMessage().toLowerCase(Locale.ROOT);
+            return msg.contains("duplicate column name");
+        });
+    }
+
+    @Override
     public boolean isTransientConcurrencyFailure(SQLException ex) {
         return SqlStateMatcher.hasErrorCode(ex, 5, 6);
     }

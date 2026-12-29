@@ -6,6 +6,7 @@ import io.github.atengk.job.core.model.DefinitionQuery;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
@@ -47,7 +48,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
                 enabled, next_fire_at, last_fire_at,
                 consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-                calendar_key, source, updated_by, version, created_at, updated_at
+                calendar_key, source, updated_by, version, created_at, updated_at, execution_mode
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
@@ -56,7 +57,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 ?, ?, ?, ?,
                 ?, ?, ?,
                 ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?
             )
             """;
 
@@ -68,7 +69,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
             enabled, next_fire_at, last_fire_at,
             consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-            calendar_key, source, updated_by, version, created_at, updated_at
+            calendar_key, source, updated_by, version, created_at, updated_at, execution_mode
             """;
 
     private static final String SELECT_BY_KEY_SQL = "SELECT " + SELECT_COLUMNS
@@ -92,7 +93,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 max_concurrency = ?, max_queue_size = ?,
                 max_retries = ?, retry_backoff_ms = ?, failover_max_retries = ?, timeout_ms = ?,
                 enabled = ?, next_fire_at = ?,
-                alert_failure_threshold = ?, alert_cooldown_ms = ?, calendar_key = ?,
+                alert_failure_threshold = ?, alert_cooldown_ms = ?, calendar_key = ?, execution_mode = ?,
                 updated_by = ?, version = version + 1, updated_at = ?
             WHERE tenant_id = ? AND definition_key = ? AND version = ?
             """;
@@ -575,11 +576,12 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 ps.setInt(20, updated.alertFailureThreshold());
                 ps.setLong(21, updated.alertCooldownMs());
                 JdbcSupport.setNullableString(ps, 22, updated.calendarKey());
-                JdbcSupport.setNullableString(ps, 23, updated.updatedBy());
-                ps.setLong(24, updated.updatedAt());
-                ps.setString(25, updated.tenantId());
-                ps.setString(26, updated.definitionKey());
-                ps.setLong(27, expectedVersion);
+                ps.setString(23, updated.executionMode().name());
+                JdbcSupport.setNullableString(ps, 24, updated.updatedBy());
+                ps.setLong(25, updated.updatedAt());
+                ps.setString(26, updated.tenantId());
+                ps.setString(27, updated.definitionKey());
+                ps.setLong(28, expectedVersion);
                 int rows = ps.executeUpdate();
                 if (!externalTx) {
                     conn.commit();
@@ -863,7 +865,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 false, exec.bizKey(), exec.paramsSnapshot(), null,
                 errorCode, errorMessage, null, exec.traceParent(),
                 exec.targetNodeId(), exec.parentExecutionId(), exec.rootExecutionId(),
-                exec.createdAt(), finishedAt
+                exec.createdAt(), finishedAt, exec.executionKind()
         );
     }
 
@@ -929,7 +931,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         JdbcSupport.setNullableString(ps, i++, def.updatedBy());
         ps.setLong(i++, def.version());
         ps.setLong(i++, def.createdAt());
-        ps.setLong(i, def.updatedAt());
+        ps.setLong(i++, def.updatedAt());
+        ps.setString(i, def.executionMode().name());
     }
 
     private static JobDefinition mapDefinition(ResultSet rs) throws SQLException {
@@ -968,7 +971,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 rs.getString("updated_by"),
                 rs.getLong("version"),
                 rs.getLong("created_at"),
-                rs.getLong("updated_at")
+                rs.getLong("updated_at"),
+                JdbcSupport.parseEnumOrDefault(rs.getString("execution_mode"), ExecutionMode.class, ExecutionMode.CLUSTER)
         );
     }
 }

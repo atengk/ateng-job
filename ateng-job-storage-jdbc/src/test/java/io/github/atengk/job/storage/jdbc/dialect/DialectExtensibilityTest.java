@@ -209,8 +209,13 @@ class DialectExtensibilityTest {
 
             Path cliOutDir = tempDir.resolve("cli-all");
             SchemaDdlExporter.main(new String[]{"--dialect", "all", "--out", cliOutDir.toString()});
-            assertThat(cliOutDir.resolve("ateng-job-ansi-V001.sql")).exists();
-            assertThat(cliOutDir.resolve("ateng-job-tiext-V001.sql")).exists();
+            assertThat(cliOutDir.resolve("ateng-job-ansi-V002.sql")).exists();
+            assertThat(cliOutDir.resolve("ateng-job-tiext-V002.sql")).exists();
+
+            Path cliIncDir = tempDir.resolve("cli-inc");
+            SchemaDdlExporter.main(new String[]{"--dialect", "all", "--version", "V002", "--out", cliIncDir.toString()});
+            assertThat(cliIncDir.resolve("ateng-job-ansi-V002-incremental.sql")).exists();
+            assertThat(cliIncDir.resolve("ateng-job-tiext-V002-incremental.sql")).exists();
         } finally {
             Thread.currentThread().setContextClassLoader(prevTccl);
         }
@@ -227,6 +232,8 @@ class DialectExtensibilityTest {
         assertThat(ansi.isUniqueConstraintViolation(new SQLException("not null", "23502"))).isFalse();
         assertThat(ansi.isTableAlreadyExists(new SQLException("exists", "42S01"))).isTrue();
         assertThat(ansi.isTableAlreadyExists(new SQLException("exists", "42P07"))).isTrue();
+        assertThat(ansi.isColumnAlreadyExists(new SQLException("dup col", "42S21"))).isTrue();
+        assertThat(ansi.isColumnAlreadyExists(new SQLException("dup col", "42701"))).isTrue();
         assertThat(ansi.isTransientConcurrencyFailure(new SQLException("deadlock", "40001"))).isTrue();
 
         JdbcDataSource ds = newH2DataSource();
@@ -239,7 +246,10 @@ class DialectExtensibilityTest {
         assertThat(exported)
                 .contains("ateng_job_definition")
                 .contains("ateng_job_execution_active")
-                .contains(JdbcSchemaMigrator.computeChecksum(ansi, "V001"));
+                .contains("ateng_job_calendar")
+                .contains("ateng_job_definition_revision")
+                .contains(JdbcSchemaMigrator.computeChecksum(ansi, "V001"))
+                .contains(JdbcSchemaMigrator.computeChecksum(ansi, "V002"));
     }
 
     @Test
@@ -330,7 +340,8 @@ class DialectExtensibilityTest {
     @Test
     void loadsDdlFromInlineHookAndFromContextClassLoader(@TempDir Path tempDir) throws Exception {
         // 1. 内联 loadDdlScript 口子
-        String ansiDdl = JdbcSchemaMigrator.loadScript(new AnsiSqlDialect(), "V001");
+        String ansiV1 = JdbcSchemaMigrator.loadScript(new AnsiSqlDialect(), "V001");
+        String ansiV2 = JdbcSchemaMigrator.loadScript(new AnsiSqlDialect(), "V002");
         SqlDialect inlineDialect = new AbstractAnsiSqlDialect() {
             @Override
             public String name() {
@@ -339,18 +350,21 @@ class DialectExtensibilityTest {
 
             @Override
             public Optional<String> loadDdlScript(String version) {
-                return Optional.of(ansiDdl);
+                return Optional.of("V002".equals(version) ? ansiV2 : ansiV1);
             }
         };
         ConnectionProvider inlineProvider = new DataSourceConnectionProvider(newH2DataSource());
         new JdbcSchemaMigrator(inlineProvider, inlineDialect, FIXED_CLOCK).migrate();
-        assertThat(SchemaDdlExporter.exportDdl(inlineDialect)).contains("ateng_job_definition");
+        assertThat(SchemaDdlExporter.exportDdl(inlineDialect))
+                .contains("ateng_job_definition")
+                .contains("ateng_job_calendar");
 
         // 2. 外部驱动目录 ClassLoader 携带的方言脚本资源（JdbcSchemaMigrator 自身 ClassLoader 不可见）
-        String customPath = "io/github/atengk/job/storage/jdbc/migration/extcl/V001__init_ateng_job_schema.sql";
-        Path scriptFile = tempDir.resolve(customPath);
-        Files.createDirectories(scriptFile.getParent());
-        Files.writeString(scriptFile, ansiDdl, StandardCharsets.UTF_8);
+        Path v1ScriptFile = tempDir.resolve("io/github/atengk/job/storage/jdbc/migration/extcl/V001__init_ateng_job_schema.sql");
+        Path v2ScriptFile = tempDir.resolve("io/github/atengk/job/storage/jdbc/migration/extcl/V002__m2_governance_and_broadcast.sql");
+        Files.createDirectories(v1ScriptFile.getParent());
+        Files.writeString(v1ScriptFile, ansiV1, StandardCharsets.UTF_8);
+        Files.writeString(v2ScriptFile, ansiV2, StandardCharsets.UTF_8);
 
         SqlDialect extClDialect = new AbstractAnsiSqlDialect() {
             @Override
@@ -363,7 +377,9 @@ class DialectExtensibilityTest {
             Thread.currentThread().setContextClassLoader(extLoader);
             ConnectionProvider extProvider = new DataSourceConnectionProvider(newH2DataSource());
             new JdbcSchemaMigrator(extProvider, extClDialect, FIXED_CLOCK).migrate();
-            assertThat(SchemaDdlExporter.exportDdl(extClDialect)).contains("ateng_job_definition");
+            assertThat(SchemaDdlExporter.exportDdl(extClDialect))
+                    .contains("ateng_job_definition")
+                    .contains("ateng_job_definition_revision");
         } finally {
             Thread.currentThread().setContextClassLoader(prevTccl);
         }

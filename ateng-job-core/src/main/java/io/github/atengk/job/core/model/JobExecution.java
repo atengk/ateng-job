@@ -27,11 +27,12 @@ package io.github.atengk.job.core.model;
  * @param errorMessage      失败简短原因，可为空
  * @param errorStack        失败异常堆栈，可为空
  * @param traceParent       W3C 链路追踪上下文，可为空
- * @param targetNodeId      M2 预留：广播定向认领目标节点 ID，可为空
- * @param parentExecutionId M3 预留：父执行实例 ID，可为空
- * @param rootExecutionId   M3 预留：根执行实例 ID，可为空
+ * @param targetNodeId      广播定向认领目标节点 ID，可为空
+ * @param parentExecutionId 父执行实例 ID（用于广播汇总及后续分片/编排），可为空
+ * @param rootExecutionId   根执行实例 ID，可为空
  * @param createdAt         创建 UTC 毫秒时间戳
  * @param updatedAt         最后更新 UTC 毫秒时间戳
+ * @param executionKind     执行实例结构分类（默认 {@link ExecutionKind#STANDARD}）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -64,6 +65,56 @@ public record JobExecution(
         String parentExecutionId,
         String rootExecutionId,
         long createdAt,
-        long updatedAt
+        long updatedAt,
+        ExecutionKind executionKind
 ) {
+
+    public JobExecution {
+        executionKind = executionKind != null ? executionKind : ExecutionKind.STANDARD;
+    }
+
+    /**
+     * 向后兼容构造器（默认 {@link ExecutionKind#STANDARD}）。
+     */
+    public JobExecution(
+            String id,
+            String tenantId,
+            String definitionId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            TriggerSource triggerSource,
+            String triggeredBy,
+            JobExecutionStatus status,
+            long scheduledAt,
+            Long startedAt,
+            Long finishedAt,
+            int attempt,
+            int maxRetries,
+            int failoverAttempts,
+            String leaseOwner,
+            boolean cancelRequested,
+            String bizKey,
+            String paramsSnapshot,
+            String resultSummary,
+            String errorCode,
+            String errorMessage,
+            String errorStack,
+            String traceParent,
+            String targetNodeId,
+            String parentExecutionId,
+            String rootExecutionId,
+            long createdAt,
+            long updatedAt
+    ) {
+        this(
+                id, tenantId, definitionId, definitionKey, workerGroup, handlerName,
+                triggerSource, triggeredBy, status, scheduledAt, startedAt, finishedAt,
+                attempt, maxRetries, failoverAttempts, leaseOwner, cancelRequested,
+                bizKey, paramsSnapshot, resultSummary, errorCode, errorMessage, errorStack,
+                traceParent, targetNodeId, parentExecutionId, rootExecutionId,
+                createdAt, updatedAt,
+                ExecutionKind.STANDARD
+        );
+    }
 }

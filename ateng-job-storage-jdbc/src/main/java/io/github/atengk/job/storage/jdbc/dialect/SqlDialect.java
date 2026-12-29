@@ -70,6 +70,16 @@ public interface SqlDialect {
     }
 
     /**
+     * 判断数据库异常是否表示列已存在（增量 {@code ALTER TABLE ... ADD COLUMN} 重复执行容错）。
+     *
+     * @param ex SQL 异常
+     * @return 列已存在时返回 {@code true}
+     */
+    default boolean isColumnAlreadyExists(SQLException ex) {
+        return false;
+    }
+
+    /**
      * 判断数据库异常是否属于瞬时并发锁冲突或死锁（可安全回滚并短暂重试）。
      *
      * @param ex SQL 异常
@@ -214,7 +224,12 @@ public interface SqlDialect {
      * @return 类路径资源路径
      */
     default String ddlResourcePath(String version) {
-        return "io/github/atengk/job/storage/jdbc/migration/" + name() + "/" + version + "__init_ateng_job_schema.sql";
+        String suffix = switch (version) {
+            case "V001" -> "__init_ateng_job_schema.sql";
+            case "V002" -> "__m2_governance_and_broadcast.sql";
+            default -> "__migration.sql";
+        };
+        return "io/github/atengk/job/storage/jdbc/migration/" + name() + "/" + version + suffix;
     }
 
     /**

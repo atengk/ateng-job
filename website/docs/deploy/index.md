@@ -116,13 +116,13 @@ ateng:
 2. **任务定义页**：自动出现 `order-reconcile` 及其 DTO JSON Schema 动态表单，且「处理器未注册」告警徽标消失；
 3. **手动/定时触发与实时日志**：在独立控制台点击手动触发后，任务由 `order-worker-1` 自动 Pull 认领执行，业务 `ctx.log()` 经共享库实时回流至独立控制台 SSE 终端。
 
-> 如业务系统自身拥有独立的业务数据库、只想把 6 张调度表放在 `ateng-job-server` 所在库，在业务应用中额外声明一个 `@Bean(name = "atengJobDataSource")` 指向调度库即可（详见 [场景模板 3：多数据源宿主](../reference/configuration.md#场景-3-多数据源宿主与独立-schema-隔离)）。
+> 如业务系统自身拥有独立的业务数据库、只想把 8 张调度表放在 `ateng-job-server` 所在库，在业务应用中额外声明一个 `@Bean(name = "atengJobDataSource")` 指向调度库即可（详见 [场景模板 3：多数据源宿主](../reference/configuration.md#场景-3-多数据源宿主与独立-schema-隔离)）。
 
 ## 生产上线前统一核验清单
 
 无论选择哪种形态，上线前均建议核验以下 5 项基础设施基线：
 
-1. **数据库权限收敛**：生产关闭 `ateng.job.schema.auto-migrate: false`，使用 `scripts/export-ddl.sh` 导出目标方言 SQL 交由 DBA 审批建表，应用账号仅保留 6 张表的最小 DML 权限（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）；
+1. **数据库权限收敛**：生产关闭 `ateng.job.schema.auto-migrate: false`，使用 `scripts/export-ddl.sh` 导出目标方言全量或 `V002` 增量 SQL 交由 DBA 审批建表/升级，应用账号仅保留 8 张表的最小 DML 权限（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）；
 2. **显式节点标识与工作组**：为每个副本注入稳定 `ateng.job.node-id` 与明确的 `ateng.job.worker-group`，防止不同业务服务混用默认组；
 3. **鉴权与代理安全**：严禁在生产环境保持 `ATENG_JOB_SERVER_AUTH_MODE=NONE`；独立部署优先使用 `TRUSTED_HEADER` + 共享密钥或高熵 `STATIC_TOKEN`，嵌入式部署严格配置宿主鉴权与 `frame-ancestors` 白名单；
 4. **SSE 长连接代理调优**：经过 Nginx / Ingress / Envoy 时务必关闭响应缓冲（`proxy_buffering off`）并放宽读超时，避免实时日志卡顿或断链；

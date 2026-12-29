@@ -136,15 +136,16 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             UPDATE ateng_job_worker_node
             SET worker_group = ?, host_name = ?, ip_address = ?, roles_mask = ?,
                 registered_handlers = ?, max_concurrency = ?, active_count = ?,
-                status = 'ONLINE', last_heartbeat_at = ?
+                status = 'ONLINE', last_heartbeat_at = ?, transport_mode = ?
             WHERE node_id = ?
             """;
 
     private static final String INSERT_NODE_SQL = """
             INSERT INTO ateng_job_worker_node (
                 node_id, worker_group, host_name, ip_address, roles_mask,
-                registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?)
+                registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at,
+                transport_mode
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?)
             """;
 
     private static final String DEREGISTER_NODE_SQL = """
@@ -904,6 +905,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         insertPs.setInt(8, heartbeat.activeCount());
                         insertPs.setLong(9, heartbeat.startedAt());
                         insertPs.setLong(10, heartbeat.lastHeartbeatAt());
+                        insertPs.setString(11, heartbeat.transportMode().name());
                         insertPs.executeUpdate();
                     } catch (SQLException e) {
                         if (!dialect.isUniqueConstraintViolation(e)) {
@@ -966,7 +968,8 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             ps.setInt(6, heartbeat.maxConcurrency());
             ps.setInt(7, heartbeat.activeCount());
             ps.setLong(8, heartbeat.lastHeartbeatAt());
-            ps.setString(9, heartbeat.nodeId());
+            ps.setString(9, heartbeat.transportMode().name());
+            ps.setString(10, heartbeat.nodeId());
             return ps.executeUpdate();
         }
     }
