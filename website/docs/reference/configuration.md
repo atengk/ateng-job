@@ -313,6 +313,7 @@ ateng:
 | `ateng.job.log.mirror-to-slf4j` | `true` | 是否将 `ctx.log()` 同步镜像输出至宿主 SLF4J 控制台（自动规避 MDC 回环） |
 | `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 Service SLF4J 日志（零 `synchronized` 防回环） |
 | `ateng.job.log.loki.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-loki` 的 Grafana Loki 3.0+ 纯 JDK 零 SDK 外置日志存储配置（详见下文第 11 节） |
+| `ateng.job.log.s3.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-s3` 的 S3 / MinIO 纯 JDK SigV4 热缓冷归与兜底补归配置（详见下文第 12 节） |
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
 | `ateng.job.retention.enabled` | `true` | 是否在 `scheduler.enabled=true` 节点自动清理历史数据 |
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
@@ -401,7 +402,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~11 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~12 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
 
@@ -646,3 +647,99 @@ INFO  AtengJobLokiLogAutoConfiguration -- 已启用 ateng-job Grafana Loki 3.0+ 
   }
   ```
 - **实时尾随与自动降级**：`tail()` 先经 `query_range` 完成断点历史补齐，再优先建立纯 JDK `WebSocket` 订阅 `/loki/api/v1/tail`（支持多帧文本重组与 `(attempt, seq)` 严格去重排序）；当反向代理或网关拒绝 WebSocket 升级（如 HTTP `426`/`429`）或长连接运行期断开时，自动记录 `WARN` 并无缝切换至 `query_range` 短轮询续跑；探测到任务进入终态并排空尾批日志后回调唯一一次 `onComplete()`，取消订阅即刻释放 WebSocket 与后台线程。
+
+### 12. S3 / MinIO 纯 JDK SigV4 热缓冷归日志存储插件（`ateng-job-plugin-log-s3`）
+
+> **场景痛点**：长周期合规审计往往要求留存数月乃至数年的任务执行日志，若长期堆积在关系库 `ateng_job_execution_log` 表会导致主库磁盘膨胀与备份拖慢，而引入官方 AWS SDK v2 又会带入约 15~20 MB 传递依赖。引入物理隔离的接缝三插件 **`ateng-job-plugin-log-s3`**（纯 JDK 17 `HttpClient` + 自研标准 AWS SigV4 签名，零 AWS/MinIO SDK 依赖），可在运行期复用关系表作为多副本一致热缓冲承接实时 SSE 尾看，任务终态后自动压缩 `.jsonl.gz` 归档至 S3 / MinIO / 阿里云 OSS / 腾讯云 COS / 华为云 OBS 并清理热行，且由调度节点周期 Retention 兜底补归确保节点崩溃零漏归。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；在嵌入式业务应用或自定义服务端中按需声明以下坐标并显式开启开关即可同时接管 `JobLogStore`、`RetentionStore`（自动装饰兜底补归）与终态异步归档旁路监听（独立发行版 `ateng-job-server` 可经 `-Dloader.path=./plugins` 外挂启用）。
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-log-s3</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（Spring Boot 自动装配，默认关闭须显式开启）
+
+**MinIO / 自建对象存储（Path-Style 寻址）**
+
+```yaml
+ateng:
+  job:
+    log:
+      s3:
+        enabled: true                    # 显式开启后自动接管 JobLogStore 与 RetentionStore 兜底补归
+        endpoint: "http://minio.internal:9000"
+        region: "us-east-1"
+        bucket: "ateng-job-logs"
+        access-key: "${S3_ACCESS_KEY}"
+        secret-key: "${S3_SECRET_KEY}"
+        addressing-style: PATH_STYLE     # MinIO / 自建对象存储推荐 PATH_STYLE
+        auto-create-bucket: false        # 生产推荐由运维预先建桶并配置原生 Bucket Lifecycle
+```
+
+**AWS S3 / 阿里云 OSS / 腾讯云 COS / 华为云 OBS（Virtual-Hosted-Style 寻址）**
+
+```yaml
+ateng:
+  job:
+    log:
+      s3:
+        enabled: true
+        endpoint: "https://oss-cn-hangzhou.aliyuncs.com"
+        region: "oss-cn-hangzhou"
+        bucket: "ateng-job-prod-logs"
+        key-prefix: "prod"
+        access-key: "${S3_ACCESS_KEY}"
+        secret-key: "${S3_SECRET_KEY}"
+        session-token: "${S3_SESSION_TOKEN:}"
+        addressing-style: VIRTUAL_HOSTED_STYLE
+        segment-archive-threshold: 10000
+        archive-grace-period: 2s
+```
+
+#### 全量属性表（`ateng.job.log.s3.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.log.s3.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `JobLogStore` 与 `RetentionStore`（受全局 `ateng.job.enabled` 与存在 `DataSource` 约束） |
+| `ateng.job.log.s3.endpoint` | `http://127.0.0.1:9000` | 对象存储服务端点（支持 `http`/`https`，禁止内嵌凭据、查询串与片段；日志中自动脱敏） |
+| `ateng.job.log.s3.region` | `us-east-1` | AWS SigV4 签名使用的区域标识 |
+| `ateng.job.log.s3.bucket` | `""`（启用时必填） | 目标存储桶名称（3..63 位小写字母/数字/连字符/点号） |
+| `ateng.job.log.s3.key-prefix` | `""` | 可选全局对象键前缀（留空时路径自 `tenants/...` 起始） |
+| `ateng.job.log.s3.access-key` / `secret-key` | `""`（启用时必填） | S3 访问密钥对（日志与 `toString()` 严格脱敏，禁止控制字符） |
+| `ateng.job.log.s3.session-token` | `""` | 可选 STS 临时安全令牌（自动注入并签入 `x-amz-security-token`） |
+| `ateng.job.log.s3.addressing-style` | `PATH_STYLE` | 寻址模式：`PATH_STYLE`（`endpoint/bucket/key`，适配 MinIO）或 `VIRTUAL_HOSTED_STYLE`（`bucket.host/key`，适配公有云 S3/OSS/COS/OBS） |
+| `ateng.job.log.s3.connect-timeout` / `request-timeout` | `5s` / `30s` | HTTP 建连超时与单次对象读写超时 |
+| `ateng.job.log.s3.max-retries` | `3` | 请求遭遇网络抖动、HTTP `408`/`429`/`5xx` 时的最大重试次数（`0..10`） |
+| `ateng.job.log.s3.retry-initial-backoff` | `100ms` | 指数退避重试初始等待间隔（逐次翻倍，封顶 `5s`） |
+| `ateng.job.log.s3.max-lines-per-execution` | `50000` | 单次 `JobExecution` 日志软上限（若需调大至 >50000，须同步调大引擎侧 `ateng.job.log.max-lines-per-execution`） |
+| `ateng.job.log.s3.tail-poll-interval` | `500ms` | 实时 SSE 尾随热表轮询间隔（最小 `10ms`） |
+| `ateng.job.log.s3.tail-batch-size` | `200` | 尾随单批回调条目数上限（`1..5000`） |
+| `ateng.job.log.s3.async-archive-enabled` | `true` | 执行进入终态时是否立即异步触发 S3 压缩归档（设为 `false` 时仅由周期 Retention 扫表兜底补归） |
+| `ateng.job.log.s3.segment-archive-threshold` | `10000` | 运行期热表分段归档行数阈值（`0` 表示关闭运行期分段，仅终态统一归档） |
+| `ateng.job.log.s3.archive-grace-period` | `2s` | 执行进入终态后的归档宽限期，便于在途 SSE 实时订阅平滑排空热表 |
+| `ateng.job.log.s3.archive-batch-size` | `50` | 单轮周期 Retention 兜底扫表最多补归的终态执行实例数（`1..500`） |
+| `ateng.job.log.s3.archive-worker-threads` | `2` | 后台异步归档工作线程池大小（`1..16`） |
+| `ateng.job.log.s3.auto-create-bucket` | `false` | 首次归档前是否自动 `HEAD`/`PUT` 探测建桶（仅建议本地开发测试开启） |
+
+#### 预期运行态日志与冷归档对象形态
+
+```text
+INFO  AtengJobS3LogAutoConfiguration -- 已启用 ateng-job S3/MinIO 热缓冷归日志存储插件 [endpoint=http://minio.internal:9000, bucket=ateng-job-logs, region=us-east-1, style=PATH_STYLE, asyncArchive=true, segmentThreshold=10000]
+```
+
+- **规范对象键与 UTF-8 `.jsonl.gz` 内容形态**：
+  - 终态权威归档路径：`[keyPrefix/]tenants/{tenantId}/{yyyy}/{MM}/{dd}/{executionId}/attempt-{n}.jsonl.gz`（按执行创建时间的 UTC 日期分目录）；
+  - 解压后每行为紧凑 UTF-8 JSON 对象（可直接用 `zcat`/`jq`/Athena/Trino 离线检索）：
+    ```json
+    {"executionId":"019c...","attempt":1,"seq":1,"tenantId":"default","level":"INFO","loggedAt":1798540800123,"message":"order settled successfully"}
+    ```
+- **零漏归、防误删与冷对象淘汰**：
+  - 仅在对象存储返回 `200 OK` 确认对象落盘后，才按已归档最高序号水位删除对应的 `ateng_job_execution_log` 热表行；若 S3 临时故障则完整保留热行，且 `S3ArchivingRetentionStore` 自动暂缓删除待归档终态执行与旧热行；
+  - 调度节点在周期 Retention 节拍自动扫描“冷表已终态但热表仍有残余日志”的 `execution_id` 执行幂等补归，防单节点终态崩溃漏归且零新增归档状态表；冷对象的长期过期淘汰直接由对象存储原生 Bucket Lifecycle 策略管控。
