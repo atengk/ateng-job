@@ -13,10 +13,10 @@
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-host-integration -am package -DskipTests
 
 # 2. Spring Security 零代码软桥接模式（默认）
-java -jar samples/sample-host-integration/target/sample-host-integration-0.1.0-SNAPSHOT.jar
+java -jar samples/sample-host-integration/target/sample-host-integration-0.2.0-SNAPSHOT.jar
 
 # 3. Sa-Token 自定义 SPI 委派模式（含 Bearer + 同源 Cookie 兼容）
-java -jar samples/sample-host-integration/target/sample-host-integration-0.1.0-SNAPSHOT.jar --spring.profiles.active=sa-token
+java -jar samples/sample-host-integration/target/sample-host-integration-0.2.0-SNAPSHOT.jar --spring.profiles.active=sa-token
 ```
 
 启动后打开 `http://localhost:8081/host/index.html`，即可在模拟宿主门户中切换账号（`platform-admin`、`orders-operator`、`billing-viewer`）、租户（`tenant-alpha`、`tenant-beta`、`global`）、主题/主色/密度/控制台侧栏模式（`hidden` / `collapsed` / `expanded`）、触发 Token 吊销静默续期与 `?jobPath=` 深链同步。

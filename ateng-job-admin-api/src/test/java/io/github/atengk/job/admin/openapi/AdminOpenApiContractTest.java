@@ -39,7 +39,7 @@ class AdminOpenApiContractTest {
     @Test
     void matchesCommittedOpenApiSpecAndCoversAllControllerEndpoints() throws Exception {
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
-        String generated = new AdminOpenApiDocumentBuilder(mapper, "0.1.0-SNAPSHOT").buildJson();
+        String generated = new AdminOpenApiDocumentBuilder(mapper, "0.2.0-SNAPSHOT").buildJson();
         assertThat(generated).doesNotContain("\r");
 
         JsonNode root = mapper.readTree(generated);
