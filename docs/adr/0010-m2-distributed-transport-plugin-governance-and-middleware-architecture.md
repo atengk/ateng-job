@@ -1,0 +1,44 @@
+---
+status: accepted
+date: 2026-12-29
+---
+
+# ADR-0010：M2 跨库 HTTP 长轮询传输、插件分层依赖治理与云原生中间件插件架构
+
+在 [ADR-0003](./0003-pull-based-unified-topology-and-dual-mode-roadmap.md)（Pull 统一拓扑与四大插件接缝）、[ADR-0006](./0006-frameworks-middleware-plugins-and-virtual-threads.md)（中间件合理性裁决与虚拟线程规范）与 [ADR-0007](./0007-project-coordinates-server-distribution-and-dx-standards.md)（工程分层与发行壳）的基础上，面向 M2 跨库分布式中心与全量云原生中间件插件交付阶段，我们确立以下六项难以逆转的底层传输、依赖治理与插件架构裁决：
+
+1. **跨库 HTTP Pull 协议、远程 Worker 能力同源与 Server 单一时钟主权**：
+   - `ateng-job-transport-http` 与 `ateng-job-worker-spring-boot-starter` 保持零数据库连接依赖，通过 JDK 17 原生 `java.net.http.HttpClient` 与 `ateng-job-server` 暴露的 `/internal/worker/*` 端点通信，支持单 LB/Ingress 域名或逗号分隔多 Hub 地址列表（轮询 + 失败节点短熔断切流）；
+   - `JobEngine` 支持零数据库 Store 的纯 Worker 运行模式；远程 Worker 启动时经 `ExecutionTransport` 上报本地 `@AtengJob` 元数据与 DTO JSON Schema，由 `ateng-job-server` 沿用统一 DB-Wins 规则幂等建档；同时 `ateng-job-worker-spring-boot-starter` 提供同接口的远程 `HttpJobClient`（覆盖显式非同事务 `enqueue`、`cancelByBizKey` 与动态定义管控）；
+   - `POST /internal/worker/claim` 支持非阻塞长轮询（默认 `longPollWaitMs = 20s`，上限 `30s`），Server 侧基于 Spring WebMVC `DeferredResult` 异步挂起并订阅 `ScheduleWakeupNotifier`，实现跨节点亚 10ms 打断唤醒与超时返回空列表 `200 []`；
+   - `complete` / `retry` / `appendLogs` 携带 `Idempotency-Key` 并支持网络抖动短指数退避重试（≤3 次）：Server 对 `complete` 在热表已删但冷表已由同一 `(leaseOwner, attempt)` 进入相同终态时按幂等成功返回，`appendLogs` 复用既有 `(attempt, seq)` 去重；日志统一由 Worker 批量上报至 `/internal/worker/logs` 并由 Server 写入 `JobLogStore`，Worker 节点零外部日志存储凭据暴露；
+   - **独立机器鉴权与时钟主权**：`/internal/worker/*` 鉴权与控制台人机鉴权（`/ateng-job/api/v1/*`）彻底解耦，支持 `NONE`（仅开发体验，启动强告警）、`STATIC_TOKEN` 与生产推荐的 `HMAC_SHA256`（支持全局或按 `WorkerGroup` 维度配置密钥、时间窗防重放并强绑定校验 `workerGroup` 防止跨组越权）；全链路时间基准强制由 `ateng-job-server` 侧 `DatabaseSyncedClock` 裁决，忽略 Worker 墙上时钟。
+2. **Enforcer 分层依赖封锁与 `ateng-job-server` 相对路径外挂治理**：
+   - 保持 `ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-job-engine`、`ateng-job-admin-api`、`ateng-job-spring-boot-starter` 与 `ateng-job-worker-spring-boot-starter` 对 `io.netty:*` 及所有中间件插件传递依赖的零容忍硬拦截；仅在经 ADR 批准的特定独立插件模块（如 `ateng-job-plugin-wakeup-redis` 引入 MIT 协议 `Lettuce` 所需 Netty）内定点放行；
+   - 作为独立部署发行壳（不作为库被业务宿主依赖）的 `ateng-job-server` 默认内置全部 M2 官方插件且默认处于关闭态，运维通过环境变量按需激活；外置扩展目录统一采用**相对路径 `loader.path=./drivers,./plugins`**（物理机与容器 `WORKDIR /app` 保持一致），支持按需挂载 JDBC 驱动、自定义 `SqlDialectProvider` 及三方扩展 JAR；嵌入式用户则按需显式声明插件 Maven 坐标。
+3. **接缝二（`ateng-job-plugin-wakeup-redis`）**：
+   - 基于 MIT 协议 `Lettuce` 仅承担无状态 Pub/Sub（含 Redis 7+ 集群分片广播选项）唤醒信号，复用宿主既有 `RedisConnectionFactory`（如存在）；Redis 不可用或消息丢失时零丢任务、自动静默回退数据库轮询。
+4. **接缝三（`ateng-job-plugin-log-loki` 与 `ateng-job-plugin-log-s3`）纯 JDK 零 SDK 双主力架构**：
+   - **`ateng-job-plugin-log-loki`**：基于纯 JDK `HttpClient` + `WebSocket` 零 SDK、零 AGPL 传染直连 Loki 3.0+；Stream Labels 严格锁定低基数（`service="ateng-job"`、`tenant_id`、`worker_group`），高基数的 `execution_id` / `attempt` / `seq` / `level` 写入 Structured Metadata；写入走 `/loki/api/v1/push`（支持 gzip 与 `X-Scope-OrgID`），历史分页走 `/loki/api/v1/query_range`，实时 `tail` 优先走 WebSocket `/loki/api/v1/tail` 并在代理受限时自动降级为短轮询 `query_range`（严格按 `(attempt, seq)` 去重并保障终态排空）；
+   - **`ateng-job-plugin-log-s3`**：采用纯 JDK `HttpClient` + 自研轻量 AWS SigV4 签名（零 AWS SDK v2 依赖），同时支持 Path-Style（MinIO / 自建对象存储）与 Virtual-Hosted-Style（AWS S3 / 阿里云 OSS 等）寻址；运行期复用 `ateng_job_execution_log` 表作为**跨副本一致的短命热缓冲**（保障多副本 `ateng-job-server` 下跨节点实时 SSE 尾看与 50,000 行截断护栏），终态后（或单次热行超分段阈值）打包为 `tenants/{tenantId}/{yyyy}/{MM}/{dd}/{executionId}/attempt-{n}.jsonl.gz` 幂等上传 S3，确认 `200 OK` 后再删除 JDBC 热行；调度节点在周期 Retention 节拍中兜底扫描“冷表已终态但热表仍有残余日志”的 `execution_id` 执行幂等补归，防单节点崩溃漏归且零新增归档状态表；冷日志长期过期交由对象存储原生 Bucket Lifecycle 管控。
+5. **接缝四（全量 4 类只读旁路事件插件）统一异步背压基座**：
+   - M2 同期交付 `ateng-job-plugin-event-webhook`（纯 JDK 零依赖，内置防 SSRF 与可选 `X-Ateng-Job-Signature` HMAC-SHA256 签名）、`ateng-job-plugin-event-kafka`、`ateng-job-plugin-event-rabbitmq` 与 `ateng-job-plugin-event-rocketmq`；
+   - **`ateng-job-plugin-event-rocketmq` 选定 Apache RocketMQ 5.x 官方 Shaded 客户端（`org.apache.rocketmq:rocketmq-client-java`，Apache-2.0）**，其内部已将 Guava / gRPC / Netty / Protobuf 重定位至 `org.apache.rocketmq.shaded.*`，保持全仓零黑名单传递暴露，面向 RocketMQ 5.x Proxy；
+   - 全部 4 类旁路事件插件共享有界内存队列 + 独立后台异步线程 + 有限次退避重试，队列满或下游故障时安全降级丢弃并上报 Micrometer 指标与限频告警日志，严禁阻塞主调度与终态结算路径。
+6. **跨库集群示例与可复现公开压测**：
+   - 新增 `samples/sample-distributed-cluster`（一键 `docker compose` 编排 2 副本 `ateng-job-server` + Nginx L7 + PostgreSQL + Redis + Loki + MinIO + 2 个跨库微服务 Worker）；
+   - 建设 `benchmarks/` 可复现压测套件，输出包含纯 DB 基线、Redis 唤醒前后 P99 延迟与空轮询 DB 负载降幅、跨库 HTTP 长轮询多 Worker 扩展性及 JDBC/Loki/S3 日志写耗时与库表体积对比的公开基准报告。
+
+## Considered Options
+
+- **将 `ateng-job-plugin-log-s3` 热缓冲置于单机 JVM 内存或引入官方 AWS SDK v2**：已被否决。多副本 `ateng-job-server` 下 Worker 日志写入与控制台 SSE 订阅常命中不同节点，单机内存热缓会导致跨节点实时日志断流；AWS SDK v2 则会引入约 15~20 MB 传递依赖与 HTTP 客户端冲突，纯 JDK SigV4 + JDBC 短命热缓 + 扫表兜底归档更轻且多副本强一致。
+- **使用传统 RocketMQ 4.x Remoting 客户端（`org.apache.rocketmq:rocketmq-client`）**：已被否决。该包传递引入 `io.netty:*`、`commons-lang3`、`commons-validator`、`commons-collections` 等大量黑名单依赖，冲击全仓依赖洁癖；采用官方 5.x Shaded 客户端 `rocketmq-client-java` 既符合云原生 Proxy 演进方向，又实现零黑名单暴露。
+- **将 M2 官方插件全部移出 `ateng-job-server` 镜像要求运维手工下载 JAR 放入外挂目录**：已被否决。Lettuce、Kafka、RabbitMQ、RocketMQ 存在多层传递依赖，手工拼装极易缺包报错；`ateng-job-server` 作为终端运行壳内置官方插件（默认关闭、配置激活）同时保留相对路径 `./drivers,./plugins` 外挂能力，兼顾零冲突与开箱即用。
+- **跨库 `/internal/worker/*` 复用控制台人机令牌或信任 Worker 本机时间戳**：已被否决。人机操作与机器拉取权限边界不同，混用密钥会扩大凭据泄露半径；微服务节点间时钟漂移若直接参与租约与超时结算，会诱发误回收与双跑。
+
+## Consequences
+
+- **根 POM 门禁精确分层**：根 `pom.xml` 需将 `io.netty:*` 拦截下沉为面向核心层、适配层与默认/Worker Starter 的硬规则，并在 `ateng-job-plugins/pom.xml` 中为各插件设定最小白名单与许可证校验，严禁黑名单回流至任何业务宿主 Starter。
+- **`ateng-job-server` 启动参数统一**：Dockerfile、Helm Chart、K8s YAML 与官方文档同步将默认外挂路径更新为相对路径 `LOADER_PATH=./drivers,./plugins`（保留对旧自定义环境变量的兼容覆盖）。
+- **核心 `JobEngine` 与 `ExecutionTransport` 契约演进**：`ExecutionTransport` 需向后兼容地扩展 `registerHandlers` 与可选长轮询参数，`JobEngine` 构造器允许在纯远程 Worker 模式下省略数据库 Store 依赖。
+- **RocketMQ 版本兼容提示**：文档须明确说明 `ateng-job-plugin-event-rocketmq` 面向 RocketMQ 5.x Proxy 协议，不直连 RocketMQ 4.x NameServer。

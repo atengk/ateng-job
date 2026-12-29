@@ -20,6 +20,8 @@
 | 配置工程模块、CI 门禁、测试金字塔、示例或服务端发行物 | [ADR-0007](./docs/adr/0007-project-coordinates-server-distribution-and-dx-standards.md) |
 | 设计物理表结构、跨库 `bizKey` 唯一键、时钟配额或零表细粒度权限 | [ADR-0008](./docs/adr/0008-storage-schema-clock-and-auth-invariants.md) |
 | 权衡二维隔离（拒绝 `Namespace`）、自定义方言 SPI、动态 `JobClient` 或独立态解锁边界 | [ADR-0009](./docs/adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md) |
+| 实现 M2 跨库 HTTP 长轮询、远程 Worker 鉴权、插件 Enforcer 分层、相对 `loader.path` 或 Redis/Loki/S3/MQ 插件 | [ADR-0010](./docs/adr/0010-m2-distributed-transport-plugin-governance-and-middleware-architecture.md) |
+| 实现 M2 `BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚、`HttpJob` 或 `V002` 迁移 | [ADR-0011](./docs/adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md) |
 | 复核选型背后的业界竞品、许可证与源码实证 | [docs/research/](./docs/research/) |
 
 ---
@@ -59,6 +61,7 @@
 2. **特性即文档三板斧**：新增能力、对外接口或配置变更须在同一 PR 同步交付配套文档与可运行用例，并完整覆盖：① 一句话场景痛点、② 复制即用的最小配置/代码、③ 预期输出/响应/落库形态。
 3. **验证闭环**：修改源码、脚本或配置后，提交前必须执行最小范围验证（编译、单测/对拍、Lint 或链接校验），如实报告结果，绝不虚报通过。
 4. **零凭据落盘**：源码、配置、文档与脚本中凭据统一使用大写占位符（如 `YOUR_API_TOKEN`、`user@example.com`）或环境变量（`${API_KEY}`），严禁硬编码任何真实密钥或个人敏感凭据。
+5. **本地 Docker 依赖服务使用**：开发、联调与验证过程需要数据库（如 PostgreSQL、MySQL、MariaDB、达梦 DM8、人大金仓、Oracle）或中间件（如 Redis、Grafana Loki、MinIO/S3、Kafka、RabbitMQ、RocketMQ 等）时，可直接使用本机 Docker（`docker` / `docker compose` / Testcontainers）拉起并操作对应容器实例；临时容器在验证结束后应及时清理，避免端口占用或脏状态影响后续任务。
 
 ---
 
@@ -74,4 +77,4 @@
 
 ### Domain docs
 
-采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0009`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
+采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0011`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
