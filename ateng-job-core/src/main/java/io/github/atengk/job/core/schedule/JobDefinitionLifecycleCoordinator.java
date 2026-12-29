@@ -1,5 +1,6 @@
 package io.github.atengk.job.core.schedule;
 
+import io.github.atengk.job.core.calendar.ExclusionCalendarEvaluator;
 import io.github.atengk.job.core.cron.CronExpression;
 import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.exception.JobResourceNotFoundException;
@@ -7,6 +8,7 @@ import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
+import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobDefinitionDefaults;
@@ -16,7 +18,10 @@ import io.github.atengk.job.core.model.TriggerConfig;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.spi.JobJsonCodec;
+import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.DateTimeException;
@@ -39,6 +44,7 @@ import java.util.Optional;
  */
 public final class JobDefinitionLifecycleCoordinator {
 
+    private static final Logger log = LoggerFactory.getLogger(JobDefinitionLifecycleCoordinator.class);
     public static final int DEFAULT_CRON_PREVIEW_COUNT = 5;
     public static final int MAX_CRON_PREVIEW_COUNT = 50;
     private static final int MAX_UPSERT_ATTEMPTS = 3;
@@ -46,6 +52,7 @@ public final class JobDefinitionLifecycleCoordinator {
     private final Clock clock;
     private final UuidV7Generator idGenerator;
     private final JobDefinitionStore definitionStore;
+    private final ExclusionCalendarStore calendarStore;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
 
@@ -54,9 +61,19 @@ public final class JobDefinitionLifecycleCoordinator {
                                              JobDefinitionStore definitionStore,
                                              JobJsonCodec jsonCodec,
                                              TriggerScheduleCalculator scheduleCalculator) {
+        this(clock, idGenerator, definitionStore, ExclusionCalendarStore.noop(), jsonCodec, scheduleCalculator);
+    }
+
+    public JobDefinitionLifecycleCoordinator(Clock clock,
+                                             UuidV7Generator idGenerator,
+                                             JobDefinitionStore definitionStore,
+                                             ExclusionCalendarStore calendarStore,
+                                             JobJsonCodec jsonCodec,
+                                             TriggerScheduleCalculator scheduleCalculator) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
+        this.calendarStore = calendarStore != null ? calendarStore : ExclusionCalendarStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = Objects.requireNonNull(scheduleCalculator, "scheduleCalculator 不能为空");
     }
@@ -120,7 +137,8 @@ public final class JobDefinitionLifecycleCoordinator {
 
         boolean enabled = request.enabled() == null ? existing.enabled() : request.enabled();
         long nowMs = clock.millis();
-        Long nextFireAt = resolveUpdatedNextFireAt(existing, triggerType, triggerConfig, enabled, nowMs);
+        Long nextFireAt = resolveUpdatedNextFireAt(
+                existing, triggerType, triggerConfig, targetCalendarKey, enabled, nowMs);
 
         String defaultParams = request.defaultParams() == null
                 ? existing.defaultParams()
@@ -206,7 +224,7 @@ public final class JobDefinitionLifecycleCoordinator {
             }
             JobDefinition existing = existingOpt.get();
             Long nextFireAt = resolveUpdatedNextFireAt(
-                    existing, spec.triggerType(), spec.triggerConfig(), spec.enabled(), nowMs);
+                    existing, spec.triggerType(), spec.triggerConfig(), spec.calendarKey(), spec.enabled(), nowMs);
             String effectiveSchema = spec.paramsSchema() != null ? spec.paramsSchema() : existing.paramsSchema();
             long expectedVersion = existing.version();
             JobDefinition updated = new JobDefinition(
@@ -277,7 +295,9 @@ public final class JobDefinitionLifecycleCoordinator {
                 .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey));
         long nowMs = clock.millis();
         Long nextFireAt = enabled
-                ? scheduleCalculator.computeInitialNextFireAt(existing.triggerType(), existing.triggerConfig(), nowMs)
+                ? computeNextFireAtWithCalendar(
+                        existing.tenantId(), existing.definitionKey(),
+                        existing.triggerType(), existing.triggerConfig(), existing.calendarKey(), nowMs)
                 : null;
         if (!definitionStore.setEnabled(effectiveTenant, effectiveKey, enabled, nextFireAt, effectiveActor, nowMs)) {
             throw new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey);
@@ -311,6 +331,18 @@ public final class JobDefinitionLifecycleCoordinator {
      * 按字符串 IANA 时区 ID 预演 6 位 Cron 表达式未来触发时刻。
      */
     public CronPreviewResult previewCron(String expression, String zoneIdStr, int count, Long fromMs) {
+        return previewCron(TenantScope.DEFAULT_ID, expression, zoneIdStr, count, fromMs, null);
+    }
+
+    /**
+     * 按字符串 IANA 时区 ID 与可选排除日历预演 6 位 Cron 表达式未来触发时刻（租户日历优先于 {@code global}）。
+     */
+    public CronPreviewResult previewCron(String tenantId,
+                                         String expression,
+                                         String zoneIdStr,
+                                         int count,
+                                         Long fromMs,
+                                         String calendarKey) {
         ZoneId zoneId;
         String trimmedZone = JobInputValidator.trimToNull(zoneIdStr);
         try {
@@ -322,13 +354,25 @@ public final class JobDefinitionLifecycleCoordinator {
                     ex
             );
         }
-        return previewCron(expression, zoneId, count, fromMs);
+        return previewCron(tenantId, expression, zoneId, count, fromMs, calendarKey);
     }
 
     /**
      * 按 {@link ZoneId} 预演 6 位 Cron 表达式未来触发时刻。
      */
     public CronPreviewResult previewCron(String expression, ZoneId zoneId, int count, Long fromMs) {
+        return previewCron(TenantScope.DEFAULT_ID, expression, zoneId, count, fromMs, null);
+    }
+
+    /**
+     * 按 {@link ZoneId} 与可选排除日历预演 6 位 Cron 表达式未来触发时刻。
+     */
+    public CronPreviewResult previewCron(String tenantId,
+                                         String expression,
+                                         ZoneId zoneId,
+                                         int count,
+                                         Long fromMs,
+                                         String calendarKey) {
         String trimmedExpr = JobInputValidator.trimToNull(expression);
         if (trimmedExpr == null) {
             throw new JobValidationException(JobValidationException.CODE_INVALID_CRON, "cron expression 不能为空");
@@ -345,15 +389,27 @@ public final class JobDefinitionLifecycleCoordinator {
                     "count 必须在 1.." + MAX_CRON_PREVIEW_COUNT + " 之间"
             );
         }
+        String normalizedCalendarKey = JobInputValidator.validateOptionalWithinLength(
+                calendarKey, "calendarKey", JobInputValidator.MAX_CALENDAR_KEY_LENGTH);
+        ExclusionCalendarEvaluator evaluator = null;
+        if (normalizedCalendarKey != null) {
+            String effectiveTenant = JobInputValidator.defaultOrWithinLength(
+                    tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+            ExclusionCalendar calendar = calendarStore.resolveForTenant(effectiveTenant, normalizedCalendarKey)
+                    .orElseThrow(() -> new JobResourceNotFoundException(
+                            "未找到 ExclusionCalendar: " + normalizedCalendarKey));
+            evaluator = ExclusionCalendarEvaluator.fromCalendar(calendar, jsonCodec);
+        }
         ZoneId effectiveZone = zoneId == null ? ZoneId.of("UTC") : zoneId;
         long effectiveFromMs = fromMs == null ? clock.millis() : fromMs;
-        ZonedDateTime start = ZonedDateTime.ofInstant(Instant.ofEpochMilli(effectiveFromMs), effectiveZone);
-        List<CronPreviewResult.FireTime> items = cron.preview(start, count).stream()
+        TriggerScheduleCalculator.CronPreviewBatch batch = scheduleCalculator.previewCron(
+                cron, effectiveZone, effectiveFromMs, count, evaluator);
+        List<CronPreviewResult.FireTime> items = batch.times().stream()
                 .map(zdt -> new CronPreviewResult.FireTime(
                         zdt.toOffsetDateTime().toString(),
                         zdt.toInstant().toEpochMilli()))
                 .toList();
-        return new CronPreviewResult(cron.expression(), effectiveZone.getId(), items);
+        return new CronPreviewResult(cron.expression(), effectiveZone.getId(), items, normalizedCalendarKey, batch.truncated());
     }
 
     // ===== 3. 触发配置与 JSON 校验归一化 =====
@@ -502,7 +558,9 @@ public final class JobDefinitionLifecycleCoordinator {
 
     private JobDefinition buildNewDefinition(ValidatedCreateSpec spec, long nowMs) {
         Long nextFireAt = spec.enabled()
-                ? scheduleCalculator.computeInitialNextFireAt(spec.triggerType(), spec.triggerConfig(), nowMs)
+                ? computeNextFireAtWithCalendar(
+                        spec.tenantId(), spec.definitionKey(),
+                        spec.triggerType(), spec.triggerConfig(), spec.calendarKey(), nowMs)
                 : null;
         return new JobDefinition(
                 idGenerator.generate(),
@@ -547,18 +605,52 @@ public final class JobDefinitionLifecycleCoordinator {
     private Long resolveUpdatedNextFireAt(JobDefinition existing,
                                           TriggerType triggerType,
                                           String triggerConfig,
+                                          String calendarKey,
                                           boolean enabled,
                                           long nowMs) {
         if (!enabled) {
             return null;
         }
-        // 仅当触发类型/配置变更或由停用切至启用时重算 nextFireAt，避免无关字段修改破坏运行期 FIXED_DELAY 的 null 语义
+        // 仅当触发类型/配置/绑定排除日历变更或由停用切至启用时重算 nextFireAt，避免无关字段修改破坏运行期 FIXED_DELAY 的 null 语义
         boolean scheduleChanged = !existing.enabled()
                 || triggerType != existing.triggerType()
-                || !Objects.equals(triggerConfig, existing.triggerConfig());
+                || !Objects.equals(triggerConfig, existing.triggerConfig())
+                || !Objects.equals(calendarKey, existing.calendarKey());
         return scheduleChanged
-                ? scheduleCalculator.computeInitialNextFireAt(triggerType, triggerConfig, nowMs)
+                ? computeNextFireAtWithCalendar(
+                        existing.tenantId(), existing.definitionKey(), triggerType, triggerConfig, calendarKey, nowMs)
                 : existing.nextFireAt();
+    }
+
+    private Long computeNextFireAtWithCalendar(String tenantId,
+                                               String definitionKey,
+                                               TriggerType triggerType,
+                                               String triggerConfig,
+                                               String calendarKey,
+                                               long nowMs) {
+        ExclusionCalendarEvaluator evaluator = resolveOptionalEvaluator(tenantId, definitionKey, calendarKey);
+        TriggerScheduleCalculator.ProbeResult probe = scheduleCalculator.probeInitialNextFireAt(
+                triggerType, triggerConfig, nowMs, evaluator);
+        if (probe.limitExceeded()) {
+            log.warn("ateng-job 计算下次触发时刻命中排除日历 366 天 / 1000 次探查上限，已暂停自动推进: "
+                    + "tenantId={}, definitionKey={}, calendarKey={}", tenantId, definitionKey, calendarKey);
+        }
+        return probe.nextFireAt();
+    }
+
+    private ExclusionCalendarEvaluator resolveOptionalEvaluator(String tenantId,
+                                                                String definitionKey,
+                                                                String calendarKey) {
+        if (calendarKey == null || calendarKey.isBlank() || calendarStore.isNoop()) {
+            return null;
+        }
+        Optional<ExclusionCalendar> resolved = calendarStore.resolveForTenant(tenantId, calendarKey);
+        if (resolved.isEmpty()) {
+            log.warn("ateng-job 定义绑定的排除日历尚不存在，将按未排除继续计算并在日历创建后自动重算: "
+                    + "tenantId={}, definitionKey={}, calendarKey={}", tenantId, definitionKey, calendarKey);
+            return null;
+        }
+        return ExclusionCalendarEvaluator.fromCalendar(resolved.get(), jsonCodec);
     }
 
     private record ValidatedCreateSpec(

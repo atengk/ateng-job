@@ -17,6 +17,7 @@ public class JobValidationException extends IllegalArgumentException {
     public static final String CODE_INVALID_TRIGGER_CONFIG = "INVALID_TRIGGER_CONFIG";
     public static final String CODE_INVALID_JSON = "INVALID_JSON";
     public static final String CODE_INVALID_PARAMS_JSON = "INVALID_PARAMS_JSON";
+    public static final String CODE_INVALID_CALENDAR_RULES = "INVALID_CALENDAR_RULES";
 
     private final String errorCode;
 

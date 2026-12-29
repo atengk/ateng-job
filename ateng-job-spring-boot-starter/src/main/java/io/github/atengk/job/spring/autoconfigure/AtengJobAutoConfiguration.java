@@ -22,6 +22,7 @@ import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.LoggingAlertExecutionEventSink;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
+import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.RetentionStore;
@@ -37,6 +38,7 @@ import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
+import io.github.atengk.job.storage.jdbc.repository.JdbcExclusionCalendarStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
@@ -186,6 +188,13 @@ public class AtengJobAutoConfiguration {
     public RetentionStore atengJobRetentionStore(ConnectionProvider connectionProvider,
                                                  SqlDialect sqlDialect) {
         return new JdbcRetentionStore(connectionProvider, sqlDialect);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ExclusionCalendarStore atengJobExclusionCalendarStore(ConnectionProvider connectionProvider,
+                                                                 SqlDialect sqlDialect) {
+        return new JdbcExclusionCalendarStore(connectionProvider, sqlDialect);
     }
 
     @Bean
@@ -346,6 +355,7 @@ public class AtengJobAutoConfiguration {
                                     JobExecutionStore executionStore,
                                     WorkerNodeStore workerNodeStore,
                                     RetentionStore retentionStore,
+                                    ExclusionCalendarStore calendarStore,
                                     ExecutionTransport executionTransport,
                                     ScheduleWakeupNotifier wakeupNotifier,
                                     JobLogStore logStore,
@@ -363,6 +373,7 @@ public class AtengJobAutoConfiguration {
                 .executionStore(executionStore)
                 .workerNodeStore(workerNodeStore)
                 .retentionStore(retentionStore)
+                .calendarStore(calendarStore)
                 .executionTransport(executionTransport)
                 .wakeupNotifier(wakeupNotifier)
                 .transactionHookRegistry(connectionProvider)

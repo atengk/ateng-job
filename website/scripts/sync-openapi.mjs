@@ -11,7 +11,8 @@ import { pathToFileURL } from 'node:url';
 
 const GROUP_META = [
   { id: 'system', title: '系统引导与运行大盘', description: '运行时引导配置、大盘聚合 KPI/趋势桶与在线节点处理器清单。' },
-  { id: 'definitions', title: '任务定义与 Cron 预演', description: 'JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区预演。' },
+  { id: 'definitions', title: '任务定义与 Cron 预演', description: 'JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区/排除日历预演。' },
+  { id: 'calendars', title: '业务排除日历（ExclusionCalendar）', description: '排除日历 CRUD、租户与 global 公共域复用以及年度节假日批量 JSON 导入导出。' },
   { id: 'executions', title: '执行历史与实时 SSE 日志', description: '多维精确时间窗执行检索、协作式取消、人工重跑派生新实例与原生鉴权 SSE 日志流。' },
   { id: 'cluster', title: '集群节点观测', description: '集群 WorkerNode 心跳存活、角色掩码与实时并发槽位容量。' },
   { id: 'openapi', title: '契约导出', description: '运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。' },
@@ -31,6 +32,9 @@ export function groupOperation(apiPath) {
   }
   if (apiPath.startsWith('/definitions') || apiPath === '/cron/preview') {
     return 'definitions';
+  }
+  if (apiPath.startsWith('/calendars')) {
+    return 'calendars';
   }
   if (apiPath.startsWith('/executions')) {
     return 'executions';

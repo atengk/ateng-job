@@ -9,6 +9,7 @@ import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
+import io.github.atengk.job.admin.web.AdminCalendarController;
 import io.github.atengk.job.admin.web.AdminConsoleResourceWebMvcConfigurer;
 import io.github.atengk.job.admin.web.AdminConsoleUiController;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
@@ -128,6 +129,14 @@ public class AtengJobAdminWebAutoConfiguration {
             AdminControlPlaneService service,
             AdminContextResolver contextResolver) {
         return new AdminDefinitionController(service, contextResolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminCalendarController atengJobAdminCalendarController(
+            AdminControlPlaneService service,
+            AdminContextResolver contextResolver) {
+        return new AdminCalendarController(service, contextResolver);
     }
 
     @Bean(destroyMethod = "close")

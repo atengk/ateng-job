@@ -89,6 +89,8 @@ test('groupOperation 按路径前缀将无 tag 端点确定性分组', () => {
   assert.equal(groupOperation('/definitions'), 'definitions');
   assert.equal(groupOperation('/definitions/{key}/trigger'), 'definitions');
   assert.equal(groupOperation('/cron/preview'), 'definitions');
+  assert.equal(groupOperation('/calendars'), 'calendars');
+  assert.equal(groupOperation('/calendars/import'), 'calendars');
   assert.equal(groupOperation('/executions/{id}/logs/stream'), 'executions');
   assert.equal(groupOperation('/nodes'), 'cluster');
   assert.equal(groupOperation('/openapi.json'), 'openapi');

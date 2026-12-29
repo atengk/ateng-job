@@ -1,15 +1,18 @@
 package io.github.atengk.job.core.client;
 
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
 import io.github.atengk.job.core.model.EnqueueRequest;
+import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.RerunJobRequest;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
+import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.spi.LogTailListener;
@@ -315,6 +318,90 @@ public interface JobClient {
      */
     default CronPreviewResult previewCron(String expression, String zoneId, int count, Long fromMs) {
         throw new UnsupportedOperationException("当前 JobClient 未实现 previewCron");
+    }
+
+    /**
+     * 按字符串 IANA 时区 ID 与可选排除日历预演 6 位 Cron 表达式未来 {@code count} 次触发时刻
+     * （解析 {@code calendarKey} 时租户域优先于 {@code global}）。
+     *
+     * @param tenantId    租户隔离域标识，为空时默认 {@link TenantScope#DEFAULT_ID}
+     * @param expression  6 位 Cron 表达式
+     * @param zoneId      IANA 时区字符串，为空时默认 {@code UTC}
+     * @param count       预演次数（1..50）
+     * @param fromMs      基准 UTC 毫秒时间戳，为空时取引擎当前时钟
+     * @param calendarKey 可选排除日历业务键
+     * @return 预演结果
+     */
+    default CronPreviewResult previewCron(String tenantId,
+                                          String expression,
+                                          String zoneId,
+                                          int count,
+                                          Long fromMs,
+                                          String calendarKey) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现带排除日历的 previewCron");
+    }
+
+    /**
+     * 创建受管 {@link ExclusionCalendar} 业务排除日历；若已有定义预先绑定该键则自动重算下次触发时刻。
+     */
+    default ExclusionCalendar createCalendar(CreateExclusionCalendarRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 createCalendar");
+    }
+
+    /**
+     * 基于乐观锁版本更新既有 {@link ExclusionCalendar}，并联动重算所有受影响启用中定义的 {@code next_fire_at}。
+     */
+    default ExclusionCalendar updateCalendar(UpdateExclusionCalendarRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 updateCalendar");
+    }
+
+    /**
+     * 幂等创建或更新 {@link ExclusionCalendar}，并联动重算受影响启用中定义的 {@code next_fire_at}。
+     */
+    default ExclusionCalendar saveOrUpdateCalendar(CreateExclusionCalendarRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 saveOrUpdateCalendar");
+    }
+
+    /**
+     * 原子删除未被任意 {@code JobDefinition} 引用的 {@link ExclusionCalendar}；在用时抛 {@code CALENDAR_IN_USE}。
+     */
+    default void deleteCalendar(String tenantId, String calendarKey) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 deleteCalendar");
+    }
+
+    /**
+     * 在缺省租户域下删除未被任意 {@code JobDefinition} 引用的 {@link ExclusionCalendar}。
+     */
+    default void deleteCalendar(String calendarKey) {
+        deleteCalendar(TenantScope.DEFAULT_ID, calendarKey);
+    }
+
+    /**
+     * 精确按租户域与日历键查询 {@link ExclusionCalendar}（不回落 {@code global}）。
+     */
+    default Optional<ExclusionCalendar> findCalendar(String tenantId, String calendarKey) {
+        return Optional.empty();
+    }
+
+    /**
+     * 在缺省租户域下精确查询 {@link ExclusionCalendar}。
+     */
+    default Optional<ExclusionCalendar> findCalendar(String calendarKey) {
+        return findCalendar(TenantScope.DEFAULT_ID, calendarKey);
+    }
+
+    /**
+     * 按租户优先、{@code global} 回落解析生效的 {@link ExclusionCalendar}。
+     */
+    default Optional<ExclusionCalendar> resolveCalendar(String tenantId, String calendarKey) {
+        return Optional.empty();
+    }
+
+    /**
+     * 列出指定租户（及可选 {@code global} 公共域）下的全部 {@link ExclusionCalendar}。
+     */
+    default List<ExclusionCalendar> listCalendars(String tenantId, boolean includeGlobal) {
+        return List.of();
     }
 
     /**

@@ -1150,7 +1150,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                         wakeupGroups.addAll(settlement.wakeupWorkerGroups());
                     } else {
                         JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
-                        JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
+                        JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, candidate.id(), nowMs);
                         JdbcBroadcastSupport.ActivationBatch activated =
                                 JdbcBroadcastSupport.activateDuePendingParentsForDefinition(
                                         conn, candidate.definitionId(), nowMs,
@@ -1237,7 +1237,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                             ),
                             dialect
                     ).ifPresent(followUps::add);
-                    JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, candidate.id(), nowMs);
+                    JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, candidate.id(), nowMs);
                     JdbcBroadcastSupport.ActivationBatch activated =
                             JdbcBroadcastSupport.activateDuePendingParentsForDefinition(
                                     conn, candidate.definitionId(), nowMs,

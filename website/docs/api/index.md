@@ -27,12 +27,19 @@
 | `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 25 个）
+## 全量端点速查（共 32 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | [`/bootstrap`](#get-bootstrap) | `authenticated` | 获取运行时引导配置、主体权限与租户域 |
-| `POST` | [`/cron/preview`](#post-previewcron) | `ateng-job:read` | 按指定时区预演 6 位 Cron 未来 N 次触发时刻 |
+| `GET` | [`/calendars`](#get-listcalendars) | `ateng-job:read` | 分页查询当前租户及可选平台公共 ExclusionCalendar |
+| `POST` | [`/calendars`](#post-createcalendar) | `ateng-job:definition:write` | 新建 ExclusionCalendar（写 global 域须 TENANT_ADMIN） |
+| `GET` | [`/calendars/export`](#get-exportcalendars) | `ateng-job:read` | 导出 ExclusionCalendar 年度节假日批量 JSON |
+| `POST` | [`/calendars/import`](#post-importcalendars) | `ateng-job:definition:write` | 批量导入 ExclusionCalendar JSON（写 global 域须 TENANT_ADMIN） |
+| `GET` | [`/calendars/{key}`](#get-getcalendar) | `ateng-job:read` | 查询单个 ExclusionCalendar（默认租户优先回落 global） |
+| `PUT` | [`/calendars/{key}`](#put-updatecalendar) | `ateng-job:definition:write` | 乐观锁更新 ExclusionCalendar 并联动重算受影响启用定义 |
+| `DELETE` | [`/calendars/{key}`](#delete-deletecalendar) | `ateng-job:definition:write` | 删除未被任意 JobDefinition 引用的 ExclusionCalendar |
+| `POST` | [`/cron/preview`](#post-previewcron) | `ateng-job:read` | 按指定时区与可选排除日历预演 6 位 Cron 未来 N 次触发时刻 |
 | `GET` | [`/definitions`](#get-listdefinitions) | `ateng-job:read` | 分页查询 JobDefinition |
 | `POST` | [`/definitions`](#post-createdefinition) | `ateng-job:definition:write` | 新建 JobDefinition |
 | `POST` | [`/definitions/batch-disable`](#post-batchdisabledefinitions) | `ateng-job:definition:write` | 批量停用 JobDefinition（返回逐项成功与失败明细） |
@@ -143,11 +150,17 @@ curl -X GET \
 
 ## 任务定义与 Cron 预演
 
-JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区预演。
+JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区/排除日历预演。
 
 ### `POST /cron/preview` {#post-previewcron}
 
-**按指定时区预演 6 位 Cron 未来 N 次触发时刻** · 所需权限：`ateng-job:read` · Operation ID：`previewCron`
+**按指定时区与可选排除日历预演 6 位 Cron 未来 N 次触发时刻** · 所需权限：`ateng-job:read` · Operation ID：`previewCron`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
 
 **请求体**
 
@@ -161,6 +174,7 @@ JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON S
 | `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
 | `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
 | `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
 
 ```bash
 curl -X POST \
@@ -504,6 +518,227 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{}' \
   "http://localhost:8080/ateng-job/api/v1/definitions/daily-report/trigger"
+```
+
+## 业务排除日历（ExclusionCalendar）
+
+排除日历 CRUD、租户与 global 公共域复用以及年度节假日批量 JSON 导入导出。
+
+### `GET /calendars` {#get-listcalendars}
+
+**分页查询当前租户及可选平台公共 ExclusionCalendar** · 所需权限：`ateng-job:read` · Operation ID：`listCalendars`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `includeGlobal` | `query` | 否 | boolean | - |
+| `keyword` | `query` | 否 | string | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/calendars"
+```
+
+### `POST /calendars` {#post-createcalendar}
+
+**新建 ExclusionCalendar（写 global 域须 TENANT_ADMIN）** · 所需权限：`ateng-job:definition:write` · Operation ID：`createCalendar`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[CreateCalendarRequest](#schema-createcalendarrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [ExclusionCalendarResponse](#schema-exclusioncalendarresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/calendars"
+```
+
+### `GET /calendars/export` {#get-exportcalendars}
+
+**导出 ExclusionCalendar 年度节假日批量 JSON** · 所需权限：`ateng-job:read` · Operation ID：`exportCalendars`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `includeGlobal` | `query` | 否 | boolean | - |
+| `keys` | `query` | 否 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CalendarExportResponse](#schema-calendarexportresponse) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/calendars/export"
+```
+
+### `POST /calendars/import` {#post-importcalendars}
+
+**批量导入 ExclusionCalendar JSON（写 global 域须 TENANT_ADMIN）** · 所需权限：`ateng-job:definition:write` · Operation ID：`importCalendars`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[ImportCalendarsRequest](#schema-importcalendarsrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ImportCalendarsResponse](#schema-importcalendarsresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/calendars/import"
+```
+
+### `GET /calendars/{key}` {#get-getcalendar}
+
+**查询单个 ExclusionCalendar（默认租户优先回落 global）** · 所需权限：`ateng-job:read` · Operation ID：`getCalendar`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `scope` | `query` | 否 | string（`resolved` / `tenant` / `global`） | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ExclusionCalendarResponse](#schema-exclusioncalendarresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/calendars/daily-report"
+```
+
+### `PUT /calendars/{key}` {#put-updatecalendar}
+
+**乐观锁更新 ExclusionCalendar 并联动重算受影响启用定义** · 所需权限：`ateng-job:definition:write` · Operation ID：`updateCalendar`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[UpdateCalendarRequest](#schema-updatecalendarrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ExclusionCalendarResponse](#schema-exclusioncalendarresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X PUT \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/calendars/daily-report"
+```
+
+### `DELETE /calendars/{key}` {#delete-deletecalendar}
+
+**删除未被任意 JobDefinition 引用的 ExclusionCalendar** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteCalendar`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `scope` | `query` | 否 | string（`tenant` / `global`） | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `204` | 操作成功 | - |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/calendars/daily-report"
 ```
 
 ## 执行历史与实时 SSE 日志
@@ -851,6 +1086,15 @@ curl -X GET \
 | `tenantScope` | object | 否 | - |
 | `version` | string | 否 | - |
 
+### CalendarExportResponse {#schema-calendarexportresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `calendars` | array&lt;object&gt; | 否 | - |
+| `exportedAt` | integer | 否 | - |
+| `formatVersion` | string | 否 | - |
+| `tenantId` | string | 否 | - |
+
 ### CancelByBizKeyRequest {#schema-cancelbybizkeyrequest}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -875,6 +1119,18 @@ curl -X GET \
 | `cancelledBy` | string | 否 | - |
 | `executionId` | string | 否 | - |
 | `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
+
+### CreateCalendarRequest {#schema-createcalendarrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `calendarKey` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `global` | boolean | 否 | - |
+| `rules` | object | 否 | - |
+| `rulesJson` | string | 否 | - |
+| `zoneId` | string | 否 | - |
 
 ### CreateDefinitionRequest {#schema-createdefinitionrequest}
 
@@ -908,6 +1164,7 @@ curl -X GET \
 
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
+| `calendarKey` | string | 否 | - |
 | `count` | integer | 否 | - |
 | `expression` | string | 否 | - |
 | `fromMs` | integer | 否 | - |
@@ -917,8 +1174,10 @@ curl -X GET \
 
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
+| `calendarKey` | string | 否 | - |
 | `expression` | string | 否 | - |
 | `nextTimes` | array&lt;object&gt; | 否 | - |
+| `truncated` | boolean | 否 | - |
 | `zoneId` | string | 否 | - |
 
 ### DefinitionSchemaResponse {#schema-definitionschemaresponse}
@@ -929,6 +1188,25 @@ curl -X GET \
 | `definitionKey` | string | 否 | - |
 | `handlerName` | string | 否 | - |
 | `paramsSchema` | string | 否 | - |
+
+### ExclusionCalendarResponse {#schema-exclusioncalendarresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `calendarKey` | string | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `id` | string | 否 | - |
+| `readOnly` | boolean | 否 | - |
+| `referencingDefinitionCount` | integer | 否 | - |
+| `rules` | object | 否 | - |
+| `rulesJson` | string | 否 | - |
+| `tenantId` | string | 否 | - |
+| `updatedAt` | integer | 否 | - |
+| `updatedBy` | string | 否 | - |
+| `version` | integer | 否 | - |
+| `zoneId` | string | 否 | - |
 
 ### ExecutionChildrenResponse {#schema-executionchildrenresponse}
 
@@ -997,6 +1275,25 @@ curl -X GET \
 | `paramsSchema` | string | 否 | - |
 | `registeredLocally` | boolean | 否 | - |
 | `workerGroup` | string | 否 | - |
+
+### ImportCalendarsRequest {#schema-importcalendarsrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `calendars` | array&lt;object&gt; | 否 | - |
+| `global` | boolean | 否 | - |
+| `overwrite` | boolean | 否 | - |
+
+### ImportCalendarsResponse {#schema-importcalendarsresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `created` | integer | 否 | - |
+| `items` | array&lt;object&gt; | 否 | - |
+| `skipped` | integer | 否 | - |
+| `tenantId` | string | 否 | - |
+| `total` | integer | 否 | - |
+| `updated` | integer | 否 | - |
 
 ### JobDefinitionResponse {#schema-jobdefinitionresponse}
 
@@ -1140,6 +1437,18 @@ curl -X GET \
 | `delayMs` | integer | 否 | - |
 | `params` | object | 否 | - |
 | `scheduledAt` | integer | 否 | - |
+
+### UpdateCalendarRequest {#schema-updatecalendarrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `global` | boolean | 否 | - |
+| `rules` | object | 否 | - |
+| `rulesJson` | string | 否 | - |
+| `version` | integer | 否 | - |
+| `zoneId` | string | 否 | - |
 
 ### UpdateDefinitionRequest {#schema-updatedefinitionrequest}
 

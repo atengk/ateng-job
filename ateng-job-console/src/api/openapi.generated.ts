@@ -21,6 +21,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/calendars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询当前租户及可选平台公共 ExclusionCalendar */
+        get: operations["listCalendars"];
+        put?: never;
+        /** 新建 ExclusionCalendar（写 global 域须 TENANT_ADMIN） */
+        post: operations["createCalendar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendars/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出 ExclusionCalendar 年度节假日批量 JSON */
+        get: operations["exportCalendars"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendars/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量导入 ExclusionCalendar JSON（写 global 域须 TENANT_ADMIN） */
+        post: operations["importCalendars"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendars/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单个 ExclusionCalendar（默认租户优先回落 global） */
+        get: operations["getCalendar"];
+        /** 乐观锁更新 ExclusionCalendar 并联动重算受影响启用定义 */
+        put: operations["updateCalendar"];
+        post?: never;
+        /** 删除未被任意 JobDefinition 引用的 ExclusionCalendar */
+        delete: operations["deleteCalendar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cron/preview": {
         parameters: {
             query?: never;
@@ -30,7 +101,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按指定时区预演 6 位 Cron 未来 N 次触发时刻 */
+        /** 按指定时区与可选排除日历预演 6 位 Cron 未来 N 次触发时刻 */
         post: operations["previewCron"];
         delete?: never;
         options?: never;
@@ -424,6 +495,29 @@ export interface components {
             };
             version?: string;
         };
+        CalendarExportResponse: {
+            calendars?: {
+                calendarKey?: string;
+                description?: string;
+                displayName?: string;
+                rules?: {
+                    excludedDailyWindows?: {
+                        end?: string;
+                        start?: string;
+                    }[];
+                    excludedDates?: string[];
+                    excludedDaysOfWeek?: string[];
+                    excludedRanges?: {
+                        end?: string;
+                        start?: string;
+                    }[];
+                };
+                zoneId?: string;
+            }[];
+            exportedAt?: number;
+            formatVersion?: string;
+            tenantId?: string;
+        };
         CancelByBizKeyRequest: {
             bizKey?: string;
             definitionKey?: string;
@@ -441,6 +535,26 @@ export interface components {
             executionId?: string;
             /** @enum {string} */
             result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
+        };
+        CreateCalendarRequest: {
+            calendarKey?: string;
+            description?: string;
+            displayName?: string;
+            global?: boolean;
+            rules?: {
+                excludedDailyWindows?: {
+                    end?: string;
+                    start?: string;
+                }[];
+                excludedDates?: string[];
+                excludedDaysOfWeek?: string[];
+                excludedRanges?: {
+                    end?: string;
+                    start?: string;
+                }[];
+            };
+            rulesJson?: string;
+            zoneId?: string;
         };
         CreateDefinitionRequest: {
             alertCooldownMs?: number;
@@ -472,17 +586,20 @@ export interface components {
             workerGroup?: string;
         };
         CronPreviewRequest: {
+            calendarKey?: string;
             count?: number;
             expression?: string;
             fromMs?: number;
             zoneId?: string;
         };
         CronPreviewResponse: {
+            calendarKey?: string;
             expression?: string;
             nextTimes?: {
                 epochMs?: number;
                 iso?: string;
             }[];
+            truncated?: boolean;
             zoneId?: string;
         };
         DefinitionSchemaResponse: {
@@ -490,6 +607,33 @@ export interface components {
             definitionKey?: string;
             handlerName?: string;
             paramsSchema?: string;
+        };
+        ExclusionCalendarResponse: {
+            calendarKey?: string;
+            createdAt?: number;
+            description?: string;
+            displayName?: string;
+            id?: string;
+            readOnly?: boolean;
+            referencingDefinitionCount?: number;
+            rules?: {
+                excludedDailyWindows?: {
+                    end?: string;
+                    start?: string;
+                }[];
+                excludedDates?: string[];
+                excludedDaysOfWeek?: string[];
+                excludedRanges?: {
+                    end?: string;
+                    start?: string;
+                }[];
+            };
+            rulesJson?: string;
+            tenantId?: string;
+            updatedAt?: number;
+            updatedBy?: string;
+            version?: number;
+            zoneId?: string;
         };
         ExecutionChildrenResponse: {
             cancelled?: number;
@@ -587,6 +731,62 @@ export interface components {
             paramsSchema?: string;
             registeredLocally?: boolean;
             workerGroup?: string;
+        };
+        ImportCalendarsRequest: {
+            calendars?: {
+                calendarKey?: string;
+                description?: string;
+                displayName?: string;
+                rules?: {
+                    excludedDailyWindows?: {
+                        end?: string;
+                        start?: string;
+                    }[];
+                    excludedDates?: string[];
+                    excludedDaysOfWeek?: string[];
+                    excludedRanges?: {
+                        end?: string;
+                        start?: string;
+                    }[];
+                };
+                zoneId?: string;
+            }[];
+            global?: boolean;
+            overwrite?: boolean;
+        };
+        ImportCalendarsResponse: {
+            created?: number;
+            items?: {
+                calendarKey?: string;
+                createdAt?: number;
+                description?: string;
+                displayName?: string;
+                id?: string;
+                readOnly?: boolean;
+                referencingDefinitionCount?: number;
+                rules?: {
+                    excludedDailyWindows?: {
+                        end?: string;
+                        start?: string;
+                    }[];
+                    excludedDates?: string[];
+                    excludedDaysOfWeek?: string[];
+                    excludedRanges?: {
+                        end?: string;
+                        start?: string;
+                    }[];
+                };
+                rulesJson?: string;
+                tenantId?: string;
+                updatedAt?: number;
+                updatedBy?: string;
+                version?: number;
+                zoneId?: string;
+            }[];
+            skipped?: number;
+            tenantId?: string;
+            total?: number;
+            updated?: number;
         };
         JobDefinitionResponse: {
             alertCooldownMs?: number;
@@ -762,6 +962,26 @@ export interface components {
             params?: unknown;
             scheduledAt?: number;
         };
+        UpdateCalendarRequest: {
+            description?: string;
+            displayName?: string;
+            global?: boolean;
+            rules?: {
+                excludedDailyWindows?: {
+                    end?: string;
+                    start?: string;
+                }[];
+                excludedDates?: string[];
+                excludedDaysOfWeek?: string[];
+                excludedRanges?: {
+                    end?: string;
+                    start?: string;
+                }[];
+            };
+            rulesJson?: string;
+            version?: number;
+            zoneId?: string;
+        };
         UpdateDefinitionRequest: {
             alertCooldownMs?: number;
             alertFailureThreshold?: number;
@@ -858,10 +1078,450 @@ export interface operations {
             };
         };
     };
+    listCalendars: {
+        parameters: {
+            query?: {
+                includeGlobal?: boolean;
+                keyword?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["ExclusionCalendarResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    createCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCalendarRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExclusionCalendarResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    exportCalendars: {
+        parameters: {
+            query?: {
+                includeGlobal?: boolean;
+                keys?: string;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarExportResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    importCalendars: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportCalendarsRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportCalendarsResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getCalendar: {
+        parameters: {
+            query?: {
+                scope?: "resolved" | "tenant" | "global";
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExclusionCalendarResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    updateCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCalendarRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExclusionCalendarResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteCalendar: {
+        parameters: {
+            query?: {
+                scope?: "tenant" | "global";
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     previewCron: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -900,6 +1560,15 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

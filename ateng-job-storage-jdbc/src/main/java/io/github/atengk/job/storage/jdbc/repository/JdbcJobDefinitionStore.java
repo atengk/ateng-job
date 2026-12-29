@@ -1,5 +1,6 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
+import io.github.atengk.job.core.calendar.ExclusionCalendarEvaluator;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
@@ -15,6 +16,7 @@ import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
 import io.github.atengk.job.core.spi.ConnectionProvider;
@@ -22,6 +24,8 @@ import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -41,6 +45,8 @@ import java.util.Optional;
  * @since 2026-12-27
  */
 public final class JdbcJobDefinitionStore implements JobDefinitionStore {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcJobDefinitionStore.class);
 
     private static final String INSERT_SQL = """
             INSERT INTO ateng_job_definition (
@@ -123,6 +129,31 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             SELECT DISTINCT tenant_id FROM ateng_job_definition ORDER BY tenant_id ASC
             """;
 
+    private static final String SELECT_ENABLED_BY_TENANT_CALENDAR_SQL = "SELECT " + SELECT_COLUMNS
+            + " FROM ateng_job_definition WHERE enabled = 1 AND tenant_id = ? AND calendar_key = ? "
+            + "ORDER BY definition_key ASC";
+
+    private static final String SELECT_ENABLED_BY_GLOBAL_CALENDAR_SQL = "SELECT "
+            + "d.id, d.tenant_id, d.definition_key, d.worker_group, d.handler_name, d.display_name, d.description, "
+            + "d.trigger_type, d.trigger_config, d.default_params, d.params_schema, "
+            + "d.overlapping_policy, d.misfire_policy, d.misfire_threshold_ms, "
+            + "d.max_concurrency, d.max_queue_size, d.running_count, "
+            + "d.max_retries, d.retry_backoff_ms, d.failover_max_retries, d.timeout_ms, "
+            + "d.enabled, d.next_fire_at, d.last_fire_at, "
+            + "d.consecutive_failures, d.alert_failure_threshold, d.alert_cooldown_ms, d.last_alert_at, d.suppressed_alert_count, "
+            + "d.calendar_key, d.source, d.updated_by, d.version, d.created_at, d.updated_at, d.execution_mode "
+            + "FROM ateng_job_definition d "
+            + "WHERE d.enabled = 1 AND d.calendar_key = ? "
+            + "AND (d.tenant_id = 'global' OR NOT EXISTS ("
+            + "SELECT 1 FROM ateng_job_calendar tc WHERE tc.tenant_id = d.tenant_id AND tc.calendar_key = d.calendar_key"
+            + ")) ORDER BY d.tenant_id ASC, d.definition_key ASC";
+
+    private static final String UPDATE_NEXT_FIRE_AT_CAS_SQL = """
+            UPDATE ateng_job_definition
+            SET next_fire_at = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND version = ? AND enabled = 1
+            """;
+
     private static final String ADVANCE_SCHEDULE_CAS_SQL = """
             UPDATE ateng_job_definition
             SET next_fire_at = ?, last_fire_at = ?, version = version + 1, updated_at = ?
@@ -130,8 +161,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             """;
 
     private static final String SELECT_POLICY_SQL = """
-            SELECT overlapping_policy, max_queue_size, max_concurrency, running_count,
-                   trigger_type, trigger_config, execution_mode, worker_group, handler_name
+            SELECT tenant_id, definition_key, calendar_key, overlapping_policy, max_queue_size, max_concurrency,
+                   running_count, trigger_type, trigger_config, execution_mode, worker_group, handler_name
             FROM ateng_job_definition
             WHERE id = ?
             """;
@@ -144,6 +175,13 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     private static final String COUNT_ACTIVE_BY_DEF_SQL = """
             SELECT COUNT(*) FROM ateng_job_execution_active WHERE definition_id = ?
+            """;
+
+    private static final String COUNT_ACTIVE_SCHEDULED_BY_DEF_SQL = """
+            SELECT COUNT(*)
+            FROM ateng_job_execution_active a
+            INNER JOIN ateng_job_execution e ON e.id = a.id
+            WHERE a.definition_id = ? AND e.trigger_source = 'SCHEDULED'
             """;
 
     private static final String COUNT_PENDING_NON_CHILD_BY_DEF_SQL = """
@@ -367,7 +405,10 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     return AdvanceScheduleResult.advancedNoDispatch();
                 }
 
-                // 2. 同事务读取 DB-Wins 最新策略、并发配置、执行分发模式与触发配置
+                // 2. 同事务读取 DB-Wins 最新策略、并发配置、执行分发模式、排除日历与触发配置
+                String tenantId = definition.tenantId();
+                String definitionKey = definition.definitionKey();
+                String calendarKey = definition.calendarKey();
                 OverlappingPolicy policy = definition.overlappingPolicy();
                 int maxQueueSize = definition.maxQueueSize();
                 int maxConcurrency = definition.maxConcurrency();
@@ -381,6 +422,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     ps.setString(1, definition.id());
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
+                            tenantId = rs.getString("tenant_id");
+                            definitionKey = rs.getString("definition_key");
+                            calendarKey = rs.getString("calendar_key");
                             policy = OverlappingPolicy.valueOf(rs.getString("overlapping_policy"));
                             maxQueueSize = rs.getInt("max_queue_size");
                             maxConcurrency = rs.getInt("max_concurrency");
@@ -406,7 +450,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                                 executionToDispatch, discardedKind, updatedAt,
                                 "OVERLAP_SKIPPED", "前序实例仍活跃，按 SKIP 策略丢弃");
                         JdbcExecutionWriter.insertColdOnly(conn, discarded, dialect);
-                        rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
+                        rearmFixedDelayAfterDiscard(
+                                conn, definition.id(), tenantId, definitionKey, calendarKey,
+                                triggerType, triggerConfig, nextFireAt, updatedAt);
                         conn.commit();
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
@@ -419,7 +465,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                                 executionToDispatch, discardedKind, updatedAt,
                                 "QUEUE_FULL", "待执行队列已达上限 " + maxQueueSize + "，按 QUEUE 策略丢弃");
                         JdbcExecutionWriter.insertColdOnly(conn, discarded, dialect);
-                        rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
+                        rearmFixedDelayAfterDiscard(
+                                conn, definition.id(), tenantId, definitionKey, calendarKey,
+                                triggerType, triggerConfig, nextFireAt, updatedAt);
                         conn.commit();
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
@@ -453,7 +501,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definition.id());
                     events.addAll(JdbcBroadcastSupport.persistNoOnlineWorkersAndAlert(
                             conn, executionToDispatch, updatedAt, dialect));
-                    rearmFixedDelayAfterDiscard(conn, definition.id(), triggerType, triggerConfig, nextFireAt, updatedAt);
+                    rearmFixedDelayAfterDiscard(
+                            conn, definition.id(), tenantId, definitionKey, calendarKey,
+                            triggerType, triggerConfig, nextFireAt, updatedAt);
                     conn.commit();
                     return new AdvanceScheduleResult(true, false, events);
                 }
@@ -726,6 +776,24 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     }
 
     @Override
+    public long countActiveScheduledExecutions(String definitionId) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(COUNT_ACTIVE_SCHEDULED_BY_DEF_SQL)) {
+                ps.setString(1, definitionId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getLong(1) : 0L;
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("统计定义活跃周期执行数失败: " + definitionId, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
     public boolean deleteByKeyIfNoActive(String tenantId, String definitionKey) {
         return executeDelete(DELETE_BY_KEY_IF_NO_ACTIVE_SQL, tenantId, definitionKey);
     }
@@ -795,6 +863,86 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             return tenants;
         } catch (SQLException e) {
             throw new AtengJobException("查询已存在租户列表失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public List<JobDefinition> findEnabledByCalendarKey(String calendarTenantId, String calendarKey) {
+        if (calendarKey == null || calendarKey.isBlank()) {
+            return List.of();
+        }
+        String effectiveTenant = (calendarTenantId == null || calendarTenantId.isBlank())
+                ? TenantScope.DEFAULT_ID
+                : calendarTenantId;
+        List<JobDefinition> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            if (TenantScope.GLOBAL_ID.equals(effectiveTenant)) {
+                try (PreparedStatement ps = conn.prepareStatement(SELECT_ENABLED_BY_GLOBAL_CALENDAR_SQL)) {
+                    ps.setString(1, calendarKey);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            result.add(mapDefinition(rs));
+                        }
+                    }
+                }
+            } else {
+                try (PreparedStatement ps = conn.prepareStatement(SELECT_ENABLED_BY_TENANT_CALENDAR_SQL)) {
+                    ps.setString(1, effectiveTenant);
+                    ps.setString(2, calendarKey);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            result.add(mapDefinition(rs));
+                        }
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("按排除日历查询受影响启用定义失败: " + calendarKey, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public boolean updateNextFireAt(String definitionId, long expectedVersion, Long nextFireAt, long updatedAt) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try (PreparedStatement ps = conn.prepareStatement(UPDATE_NEXT_FIRE_AT_CAS_SQL)) {
+                JdbcSupport.setNullableLong(ps, 1, nextFireAt);
+                ps.setLong(2, updatedAt);
+                ps.setString(3, definitionId);
+                ps.setLong(4, expectedVersion);
+                int rows = ps.executeUpdate();
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return rows == 1;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("联动更新 JobDefinition next_fire_at 失败: " + definitionId, e);
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
         } finally {
             connectionProvider.releaseConnection(conn);
         }
@@ -881,21 +1029,31 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     private void rearmFixedDelayAfterDiscard(Connection conn,
                                              String definitionId,
+                                             String tenantId,
+                                             String definitionKey,
+                                             String calendarKey,
                                              TriggerType triggerType,
                                              String triggerConfig,
                                              Long dispatchedNextFireAt,
                                              long updatedAt) throws SQLException {
-        // FIXED_DELAY 在派发时会将 next_fire_at 置空；若因活跃 MANUAL/ONE_SHOT 导致本次 SCHEDULED 被丢弃，
-        // 必须在同事务立即回填下次触发时间，避免后续再无 SCHEDULED 终态触发回填而永久停摆
+        // FIXED_DELAY 在派发时会将 next_fire_at 置空；若因活跃 MANUAL/ONE_SHOT 或 0 节点广播导致本次 SCHEDULED 被丢弃，
+        // 必须在同事务立即回填下次触发时间（叠加排除日历），避免后续再无 SCHEDULED 终态触发回填而永久停摆
         if (triggerType != TriggerType.FIXED_DELAY || dispatchedNextFireAt != null) {
             return;
         }
-        Long recomputed = scheduleCalculator.computeNextAfterCompletion(triggerType, triggerConfig, updatedAt);
-        if (recomputed == null) {
+        ExclusionCalendarEvaluator evaluator = JdbcCalendarSupport.resolveEvaluator(
+                conn, tenantId, calendarKey, jsonCodec).orElse(null);
+        TriggerScheduleCalculator.ProbeResult probe = scheduleCalculator.probeNextAfterCompletion(
+                triggerType, triggerConfig, updatedAt, evaluator);
+        if (probe.limitExceeded()) {
+            log.warn("ateng-job FIXED_DELAY 丢弃回填命中排除日历 366 天 / 1000 次探查上限，已暂停自动推进: "
+                    + "tenantId={}, definitionKey={}, calendarKey={}", tenantId, definitionKey, calendarKey);
+        }
+        if (probe.nextFireAt() == null) {
             return;
         }
         try (PreparedStatement ps = conn.prepareStatement(REARM_FIXED_DELAY_AFTER_DISCARD_SQL)) {
-            ps.setLong(1, recomputed);
+            ps.setLong(1, probe.nextFireAt());
             ps.setLong(2, updatedAt);
             ps.setString(3, definitionId);
             ps.executeUpdate();
