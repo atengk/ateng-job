@@ -17,8 +17,11 @@ import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
@@ -258,6 +261,57 @@ public final class WorkerClientService {
             builder.bizKey(payload.bizKey());
         }
         return jobClient.rerunExecution(builder.build());
+    }
+
+    public ClientExecutionProtocol.QueryShardsResponse findShardExecutions(
+            AuthenticatedWorker auth, ClientExecutionProtocol.QueryShardsPayload payload) {
+        String parentId = JobInputValidator.requireNonBlankWithinLength(
+                payload.parentExecutionId(), "parentExecutionId", JobInputValidator.MAX_ID_LENGTH);
+        JobExecution parent = executionStore.findById(parentId)
+                .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobExecution: " + parentId));
+        auth.requireAllowedWorkerGroup(parent.workerGroup());
+
+        ShardExecutionPage page = jobClient.findShardExecutions(
+                new ShardExecutionQuery(parentId, payload.status(), payload.page(), payload.size()));
+        return new ClientExecutionProtocol.QueryShardsResponse(
+                page.parentExecutionId(),
+                page.parentStatus(),
+                page.resumedFromExecutionId(),
+                page.summary(),
+                page.progressPercent(),
+                page.page(),
+                page.size(),
+                page.total(),
+                page.items()
+        );
+    }
+
+    public JobExecution resumeShardingExecution(AuthenticatedWorker auth,
+                                                ClientExecutionProtocol.ResumeShardingPayload payload) {
+        String parentId = JobInputValidator.requireNonBlankWithinLength(
+                payload.parentExecutionId(), "parentExecutionId", JobInputValidator.MAX_ID_LENGTH);
+        JobExecution source = executionStore.findById(parentId)
+                .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobExecution: " + parentId));
+        auth.requireAllowedWorkerGroup(source.workerGroup());
+        definitionStore.findByKey(source.tenantId(), source.definitionKey())
+                .ifPresent(def -> auth.requireAllowedWorkerGroup(def.workerGroup()));
+
+        ResumeShardingRequest.Builder builder = ResumeShardingRequest.builder(parentId)
+                .triggeredBy(payload.triggeredBy())
+                .traceParent(payload.traceParent());
+        if (payload.scheduledAt() != null && payload.delayMs() != null) {
+            throw new JobValidationException(JobValidationException.CODE_INVALID_ARGUMENT,
+                    "delayMs 与 scheduledAt 不能同时指定");
+        }
+        if (payload.delayMs() != null) {
+            builder.delayMs(payload.delayMs());
+        } else if (payload.scheduledAt() != null) {
+            builder.scheduledAt(payload.scheduledAt());
+        }
+        if (payload.bizKey() != null) {
+            builder.bizKey(payload.bizKey());
+        }
+        return jobClient.resumeShardingExecution(builder.build());
     }
 
     // ===== 2. 动态定义 CRUD、启停、删除、触发、审计回滚与 Cron 预演 =====

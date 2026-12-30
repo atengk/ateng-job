@@ -23,6 +23,9 @@ import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardDispatchItem;
+import io.github.atengk.job.core.model.ShardResultItem;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
@@ -120,6 +123,32 @@ class WorkerProtocolCodecTest {
 
         WorkerErrorResponse err = new WorkerErrorResponse(403, "WORKER_GROUP_FORBIDDEN", "forbidden", "/internal/worker/claim");
         assertThat(codec.fromJson(codec.toJson(err), WorkerErrorResponse.class)).isEqualTo(err);
+
+        DispatchShardsPayload dispatchShardsReq = new DispatchShardsPayload(
+                "parent-1", "map-1", "orders", "worker-1", 1, 2,
+                List.of(new ShardDispatchItem(0, "{\"id\":1}"), new ShardDispatchItem(1, "{\"id\":2}")));
+        assertThat(codec.fromJson(codec.toJson(dispatchShardsReq), DispatchShardsPayload.class))
+                .isEqualTo(dispatchShardsReq);
+        DispatchShardsResponse dispatchShardsResp = new DispatchShardsResponse(true, 2, 0, 1_767_000_003_000L);
+        assertThat(codec.fromJson(codec.toJson(dispatchShardsResp), DispatchShardsResponse.class))
+                .isEqualTo(dispatchShardsResp);
+
+        QueryShardResultsPayload queryShardResultsReq = new QueryShardResultsPayload("parent-1", "orders", -1, 200);
+        assertThat(codec.fromJson(codec.toJson(queryShardResultsReq), QueryShardResultsPayload.class))
+                .isEqualTo(queryShardResultsReq);
+        QueryShardResultsResponse queryShardResultsResp = new QueryShardResultsResponse(
+                List.of(new ShardResultItem("s-0", 0, JobExecutionStatus.SUCCEEDED, "ok", "{\"sum\":10}", null, null)),
+                0, true, 1_767_000_004_000L);
+        assertThat(codec.fromJson(codec.toJson(queryShardResultsResp), QueryShardResultsResponse.class))
+                .isEqualTo(queryShardResultsResp);
+
+        GetShardSummaryPayload shardSummaryReq = new GetShardSummaryPayload("parent-1", "orders");
+        assertThat(codec.fromJson(codec.toJson(shardSummaryReq), GetShardSummaryPayload.class))
+                .isEqualTo(shardSummaryReq);
+        GetShardSummaryResponse shardSummaryResp = new GetShardSummaryResponse(
+                new ShardSummaryStats(10, 1, 2, 6, 1, 0, 0), 1_767_000_005_000L);
+        assertThat(codec.fromJson(codec.toJson(shardSummaryResp), GetShardSummaryResponse.class))
+                .isEqualTo(shardSummaryResp);
     }
 
     @Test
@@ -211,5 +240,19 @@ class WorkerProtocolCodecTest {
                 new ClientNodeProtocol.WorkerNodeLookupResponse(true, nodeInfo);
         assertThat(codec.fromJson(codec.toJson(nodeLookup), ClientNodeProtocol.WorkerNodeLookupResponse.class))
                 .isEqualTo(nodeLookup);
+
+        ClientExecutionProtocol.QueryShardsPayload queryShardsReq =
+                new ClientExecutionProtocol.QueryShardsPayload("parent-1", JobExecutionStatus.FAILED, 1, 50);
+        assertThat(codec.fromJson(codec.toJson(queryShardsReq), ClientExecutionProtocol.QueryShardsPayload.class))
+                .isEqualTo(queryShardsReq);
+        ClientExecutionProtocol.QueryShardsResponse queryShardsResp = new ClientExecutionProtocol.QueryShardsResponse(
+                "parent-1", JobExecutionStatus.FAILED, null,
+                new ShardSummaryStats(4, 0, 0, 3, 1, 0, 0), 100.0, 1, 50, 1L, List.of(execution));
+        assertThat(codec.fromJson(codec.toJson(queryShardsResp), ClientExecutionProtocol.QueryShardsResponse.class))
+                .isEqualTo(queryShardsResp);
+        ClientExecutionProtocol.ResumeShardingPayload resumeShardingReq =
+                new ClientExecutionProtocol.ResumeShardingPayload("parent-1", null, 5_000L, "biz-r", "ops", null);
+        assertThat(codec.fromJson(codec.toJson(resumeShardingReq), ClientExecutionProtocol.ResumeShardingPayload.class))
+                .isEqualTo(resumeShardingReq);
     }
 }

@@ -10,6 +10,8 @@ import io.github.atengk.job.core.model.ExecutionQuery;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.ShardingDispatchResult;
 
 import java.util.Collection;
@@ -83,6 +85,50 @@ public interface JobExecutionStore {
                                            BizKeyConflictPolicy conflictPolicy,
                                            long nowMs) {
         return enqueue(parentTemplate, conflictPolicy);
+    }
+
+    /**
+     * 同事务以不可变派生模式对已终态（{@code FAILED} / {@code CANCELLED}）动态切片父汇总实例执行「续跑失败分片」：
+     * <ul>
+     *   <li>严格校验来源父实例属于 {@code SHARD_PARENT}、已进入 {@code FAILED}/{@code CANCELLED} 终态，
+     *       且源 {@code SHARD_MAP} 已成功产出分片清单；若仅因 {@code SHARD_REDUCE} 失败且全部分片已成功，
+     *       则直接继承全部成功分片并派发新 {@code SHARD_REDUCE}；</li>
+     *   <li>生成 1 条全新父汇总 {@code SHARD_PARENT}（记录 {@code resumed_from_execution_id}），
+     *       复制 1 条已 {@code SUCCEEDED} 的合成 {@code SHARD_MAP} 元数据快照记录（仅写冷表）以跳过重跑
+     *       {@code map()}，继承全部原 {@code SUCCEEDED} 分片的冷表终态与 {@code output_json} 快照，
+     *       仅对原非成功分片写入新的活跃 {@code PENDING SHARD_TASK}（若为未来/满载排队态则先驻留热表
+     *       {@code PENDING SHARD_PARENT}，待到期/槽位释放后自动激活派发）。</li>
+     * </ul>
+     *
+     * @param sourceParentExecutionId 原终态动态切片父汇总实例 ID
+     * @param newParentTemplate       新派生的父汇总模板（携带新 UUIDv7 ID、可选 {@code bizKey}、{@code scheduledAt} 等）
+     * @param nowMs                   当前校准 UTC 毫秒时间戳
+     * @return 入队结果（含新父汇总实例 ID 与是否需提交后唤醒工作组）
+     */
+    default EnqueueOutcome resumeShardingExecution(String sourceParentExecutionId,
+                                                   JobExecution newParentTemplate,
+                                                   long nowMs) {
+        throw new UnsupportedOperationException("当前 JobExecutionStore 未实现 resumeShardingExecution");
+    }
+
+    /**
+     * 按父汇总执行 ID 与可选状态分页查询动态切片子分片（{@code SHARD_TASK}，按 {@code shard_index ASC} 升序）。
+     *
+     * @param query 分片分页筛选查询条件
+     * @return 分页子分片执行实例列表
+     */
+    default PageResult<JobExecution> queryShardExecutions(ShardExecutionQuery query) {
+        return PageResult.empty(query.page(), query.size());
+    }
+
+    /**
+     * 聚合查询指定动态切片父汇总实例下全部 {@code SHARD_TASK} 子分片的实时状态计数。
+     *
+     * @param parentExecutionId 父汇总执行实例 ID
+     * @return 分片聚合状态统计
+     */
+    default ShardSummaryStats getShardSummary(String parentExecutionId) {
+        return ShardSummaryStats.empty();
     }
 
     /**

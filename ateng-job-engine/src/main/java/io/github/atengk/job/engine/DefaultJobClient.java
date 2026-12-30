@@ -29,8 +29,12 @@ import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -579,6 +583,139 @@ final class DefaultJobClient implements JobClient {
         }
         return executionStore.findById(newExecutionId)
                 .orElseThrow(() -> new JobResourceNotFoundException("新重跑的执行实例未落库: " + newExecutionId));
+    }
+
+    @Override
+    public JobExecution resumeShardingExecution(ResumeShardingRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        JobExecution source = executionStore.findById(request.parentExecutionId())
+                .orElseThrow(() -> new JobResourceNotFoundException(
+                        "未找到 JobExecution: " + request.parentExecutionId()));
+        if (source.executionKind() != ExecutionKind.SHARD_PARENT) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "仅支持对动态切片父汇总实例（SHARD_PARENT）执行续跑失败分片，当前类型: " + source.executionKind()
+            );
+        }
+        JobDefinition definition = definitionStore.findByKey(source.tenantId(), source.definitionKey())
+                .orElseThrow(() -> new JobResourceNotFoundException(
+                        "未找到 JobDefinition: " + source.definitionKey()));
+        if (definition.executionMode() != ExecutionMode.SHARDING) {
+            throw new JobConflictException(
+                    JobConflictException.CODE_SHARDING_NOT_RESUMABLE,
+                    "目标 JobDefinition 当前执行模式为 " + definition.executionMode()
+                            + "，不再属于 SHARDING 模式，无法续跑失败分片: " + definition.definitionKey()
+            );
+        }
+
+        long nowMs = clock.millis();
+        long scheduledAt = resolveResumeScheduledAt(request, nowMs);
+        String traceParent = (request.traceParent() != null && !request.traceParent().isBlank())
+                ? request.traceParent()
+                : resolveTraceParentQuietly();
+        JobInputValidator.requireWithinLength(
+                traceParent, "traceParent", JobInputValidator.MAX_TRACE_PARENT_LENGTH);
+
+        String newParentId = idGenerator.generate();
+        JobExecution newParentTemplate = new JobExecution(
+                newParentId,
+                definition.tenantId(),
+                definition.id(),
+                definition.definitionKey(),
+                definition.workerGroup(),
+                definition.handlerName(),
+                TriggerSource.RERUN,
+                request.triggeredBy(),
+                JobExecutionStatus.PENDING,
+                scheduledAt,
+                null,
+                null,
+                1,
+                definition.maxRetries(),
+                0,
+                null,
+                false,
+                request.bizKey(),
+                source.paramsSnapshot(),
+                null,
+                null,
+                null,
+                null,
+                traceParent,
+                null,
+                null,
+                null,
+                nowMs,
+                nowMs,
+                ExecutionKind.SHARD_PARENT,
+                null,
+                null,
+                source.shardTotal(),
+                null,
+                source.id(),
+                null
+        );
+
+        EnqueueOutcome outcome = executionStore.resumeShardingExecution(source.id(), newParentTemplate, nowMs);
+        String workerGroup = definition.workerGroup();
+        String tenantId = definition.tenantId();
+        String definitionKey = definition.definitionKey();
+        boolean wakeupNeeded = outcome.wakeupNeeded();
+        List<ExecutionEvent> events = outcome.events();
+        transactionHookRegistry.afterCommit(() -> {
+            try {
+                observationListener.onEnqueue(tenantId, definitionKey, workerGroup, wakeupNeeded);
+            } catch (Exception e) {
+                log.warn("观测监听器 onEnqueue 回调异常: definitionKey={}", definitionKey, e);
+            }
+            for (ExecutionEvent event : events) {
+                try {
+                    eventSink.onEvent(event);
+                } catch (Exception e) {
+                    log.warn("旁路 ExecutionEventSink 发布续跑衍生事件异常: type={}, executionId={}",
+                            event.type(), event.executionId(), e);
+                }
+            }
+            if (wakeupNeeded) {
+                wakeupNotifier.notifyDue(workerGroup);
+            }
+        });
+        return executionStore.findById(outcome.executionId())
+                .orElseThrow(() -> new JobResourceNotFoundException("新续跑的父汇总执行实例未落库: " + outcome.executionId()));
+    }
+
+    @Override
+    public ShardExecutionPage findShardExecutions(ShardExecutionQuery query) {
+        Objects.requireNonNull(query, "query 不能为空");
+        JobExecution parent = executionStore.findById(query.parentExecutionId())
+                .orElseThrow(() -> new JobResourceNotFoundException(
+                        "未找到 JobExecution: " + query.parentExecutionId()));
+        if (parent.executionKind() != ExecutionKind.SHARD_PARENT) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "目标执行实例不是动态切片父汇总实例（SHARD_PARENT）: executionId=" + parent.id()
+                            + ", executionKind=" + parent.executionKind()
+            );
+        }
+        ShardSummaryStats summary = executionStore.getShardSummary(parent.id());
+        PageResult<JobExecution> page = executionStore.queryShardExecutions(query);
+        return ShardExecutionPage.of(parent, summary, page);
+    }
+
+    private static long resolveResumeScheduledAt(ResumeShardingRequest request, long nowMs) {
+        if (request.scheduledAt() != null) {
+            return request.scheduledAt();
+        }
+        if (request.delay() != null) {
+            try {
+                return Math.addExact(nowMs, request.delay().toMillis());
+            } catch (ArithmeticException ex) {
+                throw new JobValidationException(
+                        JobValidationException.CODE_INVALID_ARGUMENT,
+                        "ResumeShardingRequest.delay 超出时间戳可表示范围: " + request.delay(), ex);
+            }
+        }
+        return nowMs;
     }
 
     @Override

@@ -97,6 +97,25 @@ final class JdbcExecutionWriter {
     }
 
     /**
+     * 批量仅写入冷表 {@code ateng_job_execution}（用于不可变「续跑失败分片」继承原父实例已 {@code SUCCEEDED} 分片快照）。
+     */
+    static void insertColdOnlyBatch(Connection conn,
+                                    List<JobExecution> executions,
+                                    SqlDialect dialect) throws SQLException {
+        if (executions == null || executions.isEmpty()) {
+            return;
+        }
+        int clobSqlType = dialect != null ? dialect.clobSqlType() : Types.VARCHAR;
+        try (PreparedStatement coldPs = conn.prepareStatement(INSERT_COLD_SQL)) {
+            for (JobExecution exec : executions) {
+                bindColdExecution(coldPs, exec, clobSqlType);
+                coldPs.addBatch();
+            }
+            coldPs.executeBatch();
+        }
+    }
+
+    /**
      * 批量按“先热表、再冷表”顺序写入无 {@code bizKey} 子执行（专供 {@code SHARD_TASK} 批量派发高吞吐落盘）。
      */
     static void insertActiveAndColdBatch(Connection conn,

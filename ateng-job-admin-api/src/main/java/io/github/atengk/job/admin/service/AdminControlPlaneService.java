@@ -18,6 +18,7 @@ import io.github.atengk.job.admin.dto.ExclusionCalendarResponse;
 import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
+import io.github.atengk.job.admin.dto.ExecutionShardsResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
 import io.github.atengk.job.admin.dto.ImportCalendarsRequest;
 import io.github.atengk.job.admin.dto.ImportCalendarsResponse;
@@ -26,6 +27,8 @@ import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
+import io.github.atengk.job.admin.dto.ResumeShardingExecutionRequest;
+import io.github.atengk.job.admin.dto.ResumeShardingExecutionResponse;
 import io.github.atengk.job.admin.dto.RollbackDefinitionRequest;
 import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
@@ -72,8 +75,12 @@ import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -404,6 +411,9 @@ public final class AdminControlPlaneService {
                 .alertCooldownMs(req.alertCooldownMs())
                 .calendarKey(req.calendarKey())
                 .executionMode(req.executionMode())
+                .shardMaxConcurrency(req.shardMaxConcurrency())
+                .shardFailFast(req.shardFailFast())
+                .shardReduceOnPartialFailure(req.shardReduceOnPartialFailure())
                 .reason(req.reason())
                 .source(DefinitionSource.CONSOLE)
                 .updatedBy(ctx.principal().userId())
@@ -456,6 +466,9 @@ public final class AdminControlPlaneService {
                 .alertCooldownMs(req.alertCooldownMs())
                 .calendarKey(req.calendarKey())
                 .executionMode(req.executionMode())
+                .shardMaxConcurrency(req.shardMaxConcurrency())
+                .shardFailFast(req.shardFailFast())
+                .shardReduceOnPartialFailure(req.shardReduceOnPartialFailure())
                 .reason(req.reason())
                 .updatedBy(ctx.principal().userId())
                 .build();
@@ -1186,6 +1199,88 @@ public final class AdminControlPlaneService {
         log.info("控制台人工重跑派生新实例: tenantId={}, sourceExecutionId={}, newExecutionId={}, triggeredBy={}",
                 source.tenantId(), source.id(), created.id(), ctx.principal().userId());
         return new RerunExecutionResponse(
+                source.id(),
+                JobExecutionResponse.from(created, executionStore.isActive(created.id()))
+        );
+    }
+
+    /**
+     * 分页并可选按状态筛选查询动态切片父汇总实例（{@code SHARD_PARENT}）的实时进度、聚合统计与分片明细，
+     * 强校验租户域与 {@code allowedWorkerGroups} 数据域边界。
+     */
+    public ExecutionShardsResponse listExecutionShards(AdminRequestContext ctx,
+                                                       String executionId,
+                                                       JobExecutionStatus status,
+                                                       int page,
+                                                       int size) {
+        JobExecution parent = requireExecutionAccessible(ctx, executionId);
+        ShardExecutionPage shardPage = jobClient.findShardExecutions(
+                new ShardExecutionQuery(parent.id(), status, page, size));
+        List<String> activeCandidates = new ArrayList<>();
+        for (JobExecution shard : shardPage.items()) {
+            if (shard.status().isActive()) {
+                activeCandidates.add(shard.id());
+            }
+        }
+        Set<String> activeIds = activeCandidates.isEmpty()
+                ? Set.of()
+                : executionStore.findActiveIds(activeCandidates);
+        List<JobExecutionResponse> items = shardPage.items().stream()
+                .map(s -> JobExecutionResponse.from(s, activeIds.contains(s.id())))
+                .toList();
+        ShardSummaryStats summary = shardPage.summary();
+        return new ExecutionShardsResponse(
+                parent.id(),
+                parent.status(),
+                parent.executionKind(),
+                parent.resumedFromExecutionId(),
+                summary.total(),
+                summary.pending(),
+                summary.running(),
+                summary.succeeded(),
+                summary.failed(),
+                summary.cancelled(),
+                summary.discarded(),
+                summary.completed(),
+                shardPage.progressPercent(),
+                shardPage.page(),
+                shardPage.size(),
+                shardPage.total(),
+                items
+        );
+    }
+
+    /**
+     * 对已终态（{@code FAILED}/{@code CANCELLED}）动态切片父汇总实例执行不可变「续跑失败分片」，
+     * 强校验 {@code TenantScope}（含 {@code global} 域）与目标定义/执行实例所属 {@code allowedWorkerGroups}。
+     */
+    public ResumeShardingExecutionResponse resumeFailedShards(AdminRequestContext ctx,
+                                                              String executionId,
+                                                              ResumeShardingExecutionRequest req) {
+        JobExecution source = requireExecutionAccessible(ctx, executionId);
+        contextResolver.requireGlobalAdminIfNeeded(ctx, source.tenantId());
+        // 核验原定义仍存在且当前主体有该定义所属工作组访问权限（已删除返 404，越权返 403）
+        requireDefinitionAccessible(ctx, source.definitionKey());
+
+        ResumeShardingExecutionRequest safeReq = req == null
+                ? new ResumeShardingExecutionRequest(null, null, null)
+                : req;
+        ResumeShardingRequest.Builder builder = ResumeShardingRequest.builder(source.id())
+                .triggeredBy(ctx.principal().userId());
+        if (safeReq.delayMs() != null) {
+            builder.delay(Duration.ofMillis(safeReq.delayMs()));
+        }
+        if (safeReq.scheduledAt() != null) {
+            builder.scheduledAt(safeReq.scheduledAt());
+        }
+        if (trimToNull(safeReq.bizKey()) != null) {
+            builder.bizKey(safeReq.bizKey().trim());
+        }
+
+        JobExecution created = jobClient.resumeShardingExecution(builder.build());
+        log.info("控制台续跑动态切片失败分片并派生新父实例: tenantId={}, sourceExecutionId={}, newExecutionId={}, triggeredBy={}",
+                source.tenantId(), source.id(), created.id(), ctx.principal().userId());
+        return new ResumeShardingExecutionResponse(
                 source.id(),
                 JobExecutionResponse.from(created, executionStore.isActive(created.id()))
         );

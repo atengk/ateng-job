@@ -12,9 +12,13 @@ import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
@@ -362,6 +366,54 @@ public interface JobClient {
      */
     default JobExecution rerunExecution(String executionId) {
         return rerunExecution(RerunJobRequest.builder(executionId).build());
+    }
+
+    /**
+     * 面向终态（{@code FAILED} / {@code CANCELLED}）动态切片父汇总实例（{@code SHARD_PARENT}）执行
+     * 不可变派生式「续跑失败分片」。
+     *
+     * <p>严禁修改原父实例与原分片终态：创建 1 条全新 {@code SHARD_PARENT}（记录
+     * {@code resumedFromExecutionId}），跳过 {@code SHARD_MAP}，继承原父实例全部已 {@code SUCCEEDED}
+     * 分片的 {@code output_json} 快照，仅对原失败/取消分片派发新 {@code SHARD_TASK}，全部成功后自动触发
+     * {@code SHARD_REDUCE} 收口。</p>
+     *
+     * @param request 失败分片续跑请求
+     * @return 新派生的不可变父汇总 {@code JobExecution} 快照
+     */
+    default JobExecution resumeShardingExecution(ResumeShardingRequest request) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 resumeShardingExecution");
+    }
+
+    /**
+     * 立即对指定终态动态切片父汇总实例执行不可变「续跑失败分片」。
+     *
+     * @param parentExecutionId 原终态动态切片父汇总实例 ID
+     * @return 新派生的不可变父汇总 {@code JobExecution} 快照
+     */
+    default JobExecution resumeShardingExecution(String parentExecutionId) {
+        return resumeShardingExecution(ResumeShardingRequest.builder(parentExecutionId).build());
+    }
+
+    /**
+     * 分页并可选按状态筛选查询指定动态切片父汇总实例（{@code SHARD_PARENT}）的子分片清单及实时聚合进度统计。
+     *
+     * @param query 分片分页筛选查询条件
+     * @return 实时聚合进度统计与分页分片列表
+     */
+    default ShardExecutionPage findShardExecutions(ShardExecutionQuery query) {
+        throw new UnsupportedOperationException("当前 JobClient 未实现 findShardExecutions");
+    }
+
+    /**
+     * 在不按状态过滤的前提下分页查询指定动态切片父汇总实例的子分片清单及实时进度统计。
+     *
+     * @param parentExecutionId 父汇总执行实例 ID
+     * @param page              1-based 页码
+     * @param size              每页条数
+     * @return 实时聚合进度统计与分页分片列表
+     */
+    default ShardExecutionPage findShardExecutions(String parentExecutionId, int page, int size) {
+        return findShardExecutions(ShardExecutionQuery.of(parentExecutionId, page, size));
     }
 
     /**

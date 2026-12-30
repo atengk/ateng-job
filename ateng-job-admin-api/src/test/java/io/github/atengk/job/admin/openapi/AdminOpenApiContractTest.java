@@ -66,7 +66,7 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(35);
+        assertThat(controllerOps).hasSize(37);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
 
         JsonNode revList = paths.path("/definitions/{key}/revisions").path("get");
@@ -98,11 +98,31 @@ class AdminOpenApiContractTest {
         JsonNode childrenGet = paths.path("/executions/{id}/children").path("get");
         assertThat(childrenGet.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
         assertThat(root.path("components").path("schemas").has("ExecutionChildrenResponse")).isTrue();
+        JsonNode shardsGet = paths.path("/executions/{id}/shards").path("get");
+        assertThat(shardsGet.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
+        JsonNode resumeFailedShardsPost = paths.path("/executions/{id}/resume-failed-shards").path("post");
+        assertThat(resumeFailedShardsPost.path("x-required-permission").asText())
+                .isEqualTo(JobPermission.EXECUTION_TRIGGER.code());
+        assertThat(root.path("components").path("schemas").has("ExecutionShardsResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("ResumeShardingExecutionRequest")).isTrue();
+        assertThat(root.path("components").path("schemas").has("ResumeShardingExecutionResponse")).isTrue();
         assertThat(root.path("components").path("schemas").path("CreateDefinitionRequest").path("properties").has("executionMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CreateDefinitionRequest").path("properties").has("shardMaxConcurrency")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CreateDefinitionRequest").path("properties").has("shardFailFast")).isTrue();
+        assertThat(root.path("components").path("schemas").path("CreateDefinitionRequest").path("properties").has("shardReduceOnPartialFailure")).isTrue();
         assertThat(root.path("components").path("schemas").path("UpdateDefinitionRequest").path("properties").has("executionMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("UpdateDefinitionRequest").path("properties").has("shardMaxConcurrency")).isTrue();
+        assertThat(root.path("components").path("schemas").path("UpdateDefinitionRequest").path("properties").has("shardFailFast")).isTrue();
+        assertThat(root.path("components").path("schemas").path("UpdateDefinitionRequest").path("properties").has("shardReduceOnPartialFailure")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("executionMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("shardMaxConcurrency")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("shardFailFast")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("shardReduceOnPartialFailure")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("executionKind")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("outputJson")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("shardIndex")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("shardTotal")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("resumedFromExecutionId")).isTrue();
         assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("transportMode")).isTrue();
 
         JsonNode cancelByBizKey = paths.path("/executions/cancel-by-biz-key").path("post");

@@ -19,6 +19,12 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.ShardDispatchItem;
+import io.github.atengk.job.core.model.ShardDispatchRequest;
+import io.github.atengk.job.core.model.ShardDispatchResult;
+import io.github.atengk.job.core.model.ShardResultPage;
+import io.github.atengk.job.core.model.ShardSummaryStats;
+import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
@@ -40,10 +46,16 @@ import io.github.atengk.job.transport.http.protocol.ClaimBatchPayload;
 import io.github.atengk.job.transport.http.protocol.ClaimBatchResponse;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionPayload;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionResponse;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsPayload;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsResponse;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryPayload;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryResponse;
 import io.github.atengk.job.transport.http.protocol.HeartbeatPayload;
 import io.github.atengk.job.transport.http.protocol.HeartbeatResultPayload;
 import io.github.atengk.job.transport.http.protocol.NodeDeregisterPayload;
 import io.github.atengk.job.transport.http.protocol.NodeHeartbeatPayload;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsPayload;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsResponse;
 import io.github.atengk.job.transport.http.protocol.RegisterHandlersPayload;
 import io.github.atengk.job.transport.http.protocol.RegisterHandlersResponse;
 import io.github.atengk.job.transport.http.protocol.RetryExecutionPayload;
@@ -99,10 +111,15 @@ public final class WorkerTransportService {
     private final long minLeaseDurationMs;
     private final long maxLeaseDurationMs;
     private final int maxOutputBytes;
+    private final int maxShards;
+    private final int maxShardPayloadBytes;
+    private final int maxDispatchBatchSize;
 
     private final BoundedTtlCache<String, CompleteFingerprint> completeIdempotencyCache =
             new BoundedTtlCache<>(MAX_IDEMPOTENCY_ENTRIES);
     private final BoundedTtlCache<String, RetryFingerprint> retryIdempotencyCache =
+            new BoundedTtlCache<>(MAX_IDEMPOTENCY_ENTRIES);
+    private final BoundedTtlCache<String, DispatchShardsFingerprint> dispatchShardsIdempotencyCache =
             new BoundedTtlCache<>(MAX_IDEMPOTENCY_ENTRIES);
 
     public WorkerTransportService(Clock clock,
@@ -154,6 +171,31 @@ public final class WorkerTransportService {
                                   long minLeaseDurationMs,
                                   long maxLeaseDurationMs,
                                   int maxOutputBytes) {
+        this(clock, localTransport, definitionStore, executionStore, workerNodeStore,
+                definitionRevisionStore, wakeupNotifier, eventSink, jsonCodec, longPollClaimService,
+                defaultLeaseDurationMs, minLeaseDurationMs, maxLeaseDurationMs, maxOutputBytes,
+                ShardingDefaults.DEFAULT_MAX_SHARDS,
+                ShardingDefaults.DEFAULT_MAX_SHARD_PAYLOAD_BYTES,
+                ShardingDefaults.DEFAULT_DISPATCH_BATCH_SIZE);
+    }
+
+    public WorkerTransportService(Clock clock,
+                                  ExecutionTransport localTransport,
+                                  JobDefinitionStore definitionStore,
+                                  JobExecutionStore executionStore,
+                                  WorkerNodeStore workerNodeStore,
+                                  DefinitionRevisionStore definitionRevisionStore,
+                                  ScheduleWakeupNotifier wakeupNotifier,
+                                  ExecutionEventSink eventSink,
+                                  JobJsonCodec jsonCodec,
+                                  WorkerLongPollClaimService longPollClaimService,
+                                  long defaultLeaseDurationMs,
+                                  long minLeaseDurationMs,
+                                  long maxLeaseDurationMs,
+                                  int maxOutputBytes,
+                                  int maxShards,
+                                  int maxShardPayloadBytes,
+                                  int maxDispatchBatchSize) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = new UuidV7Generator(clock);
         this.localTransport = Objects.requireNonNull(localTransport, "localTransport 不能为空");
@@ -178,6 +220,13 @@ public final class WorkerTransportService {
         this.maxLeaseDurationMs = Math.max(this.minLeaseDurationMs, maxLeaseDurationMs);
         this.defaultLeaseDurationMs = clampLeaseDuration(defaultLeaseDurationMs);
         this.maxOutputBytes = maxOutputBytes > 0 ? maxOutputBytes : JobResult.DEFAULT_MAX_OUTPUT_BYTES;
+        this.maxShards = maxShards > 0 ? maxShards : ShardingDefaults.DEFAULT_MAX_SHARDS;
+        this.maxShardPayloadBytes = maxShardPayloadBytes > 0
+                ? maxShardPayloadBytes
+                : ShardingDefaults.DEFAULT_MAX_SHARD_PAYLOAD_BYTES;
+        this.maxDispatchBatchSize = maxDispatchBatchSize > 0
+                ? maxDispatchBatchSize
+                : ShardingDefaults.DEFAULT_DISPATCH_BATCH_SIZE;
     }
 
     /**
@@ -554,6 +603,142 @@ public final class WorkerTransportService {
         localTransport.deregisterNode(nodeId, clock.millis());
     }
 
+    /**
+     * 受理远程 {@code SHARD_MAP} 阶段分批幂等提交子分片请求：
+     * 服务端双重校验工作组归属、总分片数上限、单批条数与单分片字节上限，并以服务端权威时钟落盘。
+     */
+    public DispatchShardsResponse dispatchShards(AuthenticatedWorker auth,
+                                                 DispatchShardsPayload payload,
+                                                 String idempotencyKey) {
+        requirePayload(payload, "shards/dispatch");
+        String parentExecutionId = requireNonBlank(payload.parentExecutionId(), "parentExecutionId");
+        String mapExecutionId = requireNonBlank(payload.mapExecutionId(), "mapExecutionId");
+        String leaseOwner = requireNonBlank(payload.leaseOwner(), "leaseOwner");
+        String workerGroup = JobInputValidator.requireNonBlankWithinLength(
+                payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
+        auth.requireAllowedWorkerGroup(workerGroup);
+        if (payload.mapAttempt() < 1) {
+            throw WorkerRequestException.badRequest("INVALID_ARGUMENT", "mapAttempt 必须 >= 1");
+        }
+        if (payload.shardTotal() < 0 || payload.shardTotal() > maxShards) {
+            throw WorkerRequestException.badRequest(
+                    ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED,
+                    "分片总数超出服务端护栏上限: shardTotal=" + payload.shardTotal() + ", maxShards=" + maxShards);
+        }
+        List<ShardDispatchItem> items = payload.items();
+        if (items.size() > maxDispatchBatchSize) {
+            throw WorkerRequestException.badRequest(
+                    ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED,
+                    "单批拆片条数超出上限: actual=" + items.size() + ", maxBatchSize=" + maxDispatchBatchSize);
+        }
+        for (ShardDispatchItem item : items) {
+            if (item == null) {
+                throw WorkerRequestException.badRequest("INVALID_ARGUMENT", "分片项不能为空");
+            }
+            if (item.shardIndex() < 0 || (payload.shardTotal() > 0 && item.shardIndex() >= payload.shardTotal())) {
+                throw WorkerRequestException.badRequest(
+                        "INVALID_ARGUMENT",
+                        "分片序号越界: shardIndex=" + item.shardIndex() + ", shardTotal=" + payload.shardTotal());
+            }
+            String snapshot = item.paramsSnapshot();
+            if (snapshot != null) {
+                int bytes = snapshot.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                if (bytes > maxShardPayloadBytes) {
+                    throw WorkerRequestException.badRequest(
+                            ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED,
+                            "单分片载荷超出服务端字节上限: shardIndex=" + item.shardIndex()
+                                    + ", actualBytes=" + bytes + ", maxBytes=" + maxShardPayloadBytes);
+                }
+            }
+        }
+
+        // 纵深防越权：核验 SHARD_PARENT 与 SHARD_MAP 均属于当前授权工作组
+        verifyExistingExecutionBelongsToAuthGroup(auth, parentExecutionId);
+        verifyExistingExecutionBelongsToAuthGroup(auth, mapExecutionId);
+
+        long serverNowMs = clock.millis();
+        int firstShardIndex = items.isEmpty() ? -1 : items.get(0).shardIndex();
+        int lastShardIndex = items.isEmpty() ? -1 : items.get(items.size() - 1).shardIndex();
+        String normalizedKey = trimToNull(idempotencyKey);
+        if (normalizedKey != null) {
+            DispatchShardsFingerprint cached = dispatchShardsIdempotencyCache.getIfValid(normalizedKey, serverNowMs);
+            if (cached != null
+                    && cached.parentExecutionId.equals(parentExecutionId)
+                    && cached.mapExecutionId.equals(mapExecutionId)
+                    && cached.leaseOwner.equals(leaseOwner)
+                    && cached.mapAttempt == payload.mapAttempt()
+                    && cached.shardTotal == payload.shardTotal()
+                    && cached.itemCount == items.size()
+                    && cached.firstShardIndex == firstShardIndex
+                    && cached.lastShardIndex == lastShardIndex) {
+                return new DispatchShardsResponse(true, 0, items.size(), serverNowMs);
+            }
+        }
+
+        ShardDispatchResult result = localTransport.dispatchShards(new ShardDispatchRequest(
+                parentExecutionId,
+                mapExecutionId,
+                leaseOwner,
+                payload.mapAttempt(),
+                payload.shardTotal(),
+                items,
+                serverNowMs
+        ));
+        if (result.accepted()) {
+            if (normalizedKey != null) {
+                dispatchShardsIdempotencyCache.put(
+                        normalizedKey,
+                        new DispatchShardsFingerprint(
+                                parentExecutionId, mapExecutionId, leaseOwner, payload.mapAttempt(),
+                                payload.shardTotal(), items.size(), firstShardIndex, lastShardIndex),
+                        serverNowMs,
+                        serverNowMs + IDEMPOTENCY_TTL_MS);
+            }
+            if (result.insertedCount() > 0) {
+                Optional<JobExecution> parentOpt = executionStore.findById(parentExecutionId);
+                String effectiveGroup = parentOpt.map(JobExecution::workerGroup).orElse(workerGroup);
+                wakeupNotifier.notifyDue(effectiveGroup);
+            }
+        }
+        return new DispatchShardsResponse(
+                result.accepted(), result.insertedCount(), result.duplicateCount(), serverNowMs);
+    }
+
+    /**
+     * 受理远程 {@code SHARD_REDUCE} 阶段游标分页拉取分片结果与受控 {@code output_json} 请求。
+     */
+    public QueryShardResultsResponse queryShardResults(AuthenticatedWorker auth, QueryShardResultsPayload payload) {
+        requirePayload(payload, "shards/results");
+        String parentExecutionId = requireNonBlank(payload.parentExecutionId(), "parentExecutionId");
+        String workerGroup = JobInputValidator.requireNonBlankWithinLength(
+                payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
+        auth.requireAllowedWorkerGroup(workerGroup);
+        verifyExistingExecutionBelongsToAuthGroup(auth, parentExecutionId);
+
+        int effectiveLimit = payload.limit() > 0
+                ? Math.min(payload.limit(), ShardingDefaults.MAX_REDUCE_PAGE_SIZE)
+                : ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+        ShardResultPage page = localTransport.queryShardResults(
+                parentExecutionId, payload.afterShardIndex(), effectiveLimit);
+        return new QueryShardResultsResponse(
+                page.items(), page.nextAfterShardIndex(), page.hasMore(), clock.millis());
+    }
+
+    /**
+     * 受理远程 {@code SHARD_REDUCE} 阶段查询父汇总分片聚合统计请求。
+     */
+    public GetShardSummaryResponse getShardSummary(AuthenticatedWorker auth, GetShardSummaryPayload payload) {
+        requirePayload(payload, "shards/summary");
+        String parentExecutionId = requireNonBlank(payload.parentExecutionId(), "parentExecutionId");
+        String workerGroup = JobInputValidator.requireNonBlankWithinLength(
+                payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
+        auth.requireAllowedWorkerGroup(workerGroup);
+        verifyExistingExecutionBelongsToAuthGroup(auth, parentExecutionId);
+
+        ShardSummaryStats summary = localTransport.getShardSummary(parentExecutionId);
+        return new GetShardSummaryResponse(summary, clock.millis());
+    }
+
     private void verifyExecutionBelongsToAuthGroup(AuthenticatedWorker auth, String executionId) {
         Optional<JobExecution> existing = executionStore.findById(executionId);
         if (existing.isPresent()) {
@@ -738,5 +923,16 @@ public final class WorkerTransportService {
     }
 
     private record RetryFingerprint(String executionId, String leaseOwner, int attempt) {
+    }
+
+    private record DispatchShardsFingerprint(
+            String parentExecutionId,
+            String mapExecutionId,
+            String leaseOwner,
+            int mapAttempt,
+            int shardTotal,
+            int itemCount,
+            int firstShardIndex,
+            int lastShardIndex) {
     }
 }

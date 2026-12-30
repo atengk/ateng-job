@@ -27,7 +27,7 @@
 | `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 35 个）
+## 全量端点速查（共 37 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -62,6 +62,8 @@
 | `GET` | [`/executions/{id}/logs`](#get-listexecutionlogs) | `ateng-job:log:read` | 按 (attempt, seq) 游标分页查询执行结构化日志 |
 | `GET` | [`/executions/{id}/logs/stream`](#get-streamexecutionlogs) | `ateng-job:log:read` | 原生鉴权 SSE 实时执行日志流（支持 Last-Event-ID 断点续传与终态收口） |
 | `POST` | [`/executions/{id}/rerun`](#post-rerunexecution) | `ateng-job:execution:trigger` | 人工重跑并派生全新不可变 JobExecution |
+| `POST` | [`/executions/{id}/resume-failed-shards`](#post-resumefailedshards) | `ateng-job:execution:trigger` | 面向终态动态切片父实例派生全新不可变实例续跑失败/取消分片 |
+| `GET` | [`/executions/{id}/shards`](#get-listexecutionshards) | `ateng-job:read` | 分页筛选查询动态切片父执行实例的实时进度、聚合统计与子分片明细 |
 | `GET` | [`/handlers`](#get-listhandlers) | `ateng-job:read` | 列出本地与在线节点注册的 JobHandler |
 | `GET` | [`/nodes`](#get-listnodes) | `ateng-job:read` | 分页查询集群 WorkerNode 存活与容量 |
 | `GET` | [`/openapi.json`](#get-openapi) | `ateng-job:read` | 导出 OpenAPI 3.1.0 文档 |
@@ -1093,6 +1095,72 @@ curl -X POST \
   "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/rerun"
 ```
 
+### `POST /executions/{id}/resume-failed-shards` {#post-resumefailedshards}
+
+**面向终态动态切片父实例派生全新不可变实例续跑失败/取消分片** · 所需权限：`ateng-job:execution:trigger` · Operation ID：`resumeFailedShards`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[ResumeShardingExecutionRequest](#schema-resumeshardingexecutionrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [ResumeShardingExecutionResponse](#schema-resumeshardingexecutionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/resume-failed-shards"
+```
+
+### `GET /executions/{id}/shards` {#get-listexecutionshards}
+
+**分页筛选查询动态切片父执行实例的实时进度、聚合统计与子分片明细** · 所需权限：`ateng-job:read` · Operation ID：`listExecutionShards`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `id` | `path` | 是 | string | - |
+| `status` | `query` | 否 | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ExecutionShardsResponse](#schema-executionshardsresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/shards"
+```
+
 ## 集群节点观测
 
 集群 WorkerNode 心跳存活、角色掩码与实时并发槽位容量。
@@ -1255,6 +1323,9 @@ curl -X GET \
 | `paramsSchema` | string | 否 | - |
 | `reason` | string | 否 | - |
 | `retryBackoffMs` | integer | 否 | - |
+| `shardFailFast` | boolean | 否 | - |
+| `shardMaxConcurrency` | integer | 否 | - |
+| `shardReduceOnPartialFailure` | boolean | 否 | - |
 | `timeoutMs` | integer | 否 | - |
 | `triggerConfig` | string | 否 | - |
 | `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
@@ -1397,6 +1468,28 @@ curl -X GET \
 | `nextAfterSeq` | integer | 否 | - |
 | `truncated` | boolean | 否 | - |
 
+### ExecutionShardsResponse {#schema-executionshardsresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `cancelled` | integer | 否 | - |
+| `completed` | integer | 否 | - |
+| `discarded` | integer | 否 | - |
+| `failed` | integer | 否 | - |
+| `items` | array&lt;object&gt; | 否 | - |
+| `page` | integer | 否 | - |
+| `parentExecutionId` | string | 否 | - |
+| `parentExecutionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | 否 | - |
+| `parentStatus` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
+| `pending` | integer | 否 | - |
+| `progressPercent` | number | 否 | - |
+| `resumedFromExecutionId` | string | 否 | - |
+| `running` | integer | 否 | - |
+| `size` | integer | 否 | - |
+| `succeeded` | integer | 否 | - |
+| `total` | integer | 否 | - |
+| `totalShards` | integer | 否 | - |
+
 ### HandlerSummaryResponse {#schema-handlersummaryresponse}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -1460,6 +1553,9 @@ curl -X GET \
 | `paramsSchema` | string | 否 | - |
 | `retryBackoffMs` | integer | 否 | - |
 | `runningCount` | integer | 否 | - |
+| `shardFailFast` | boolean | 否 | - |
+| `shardMaxConcurrency` | integer | 否 | - |
+| `shardReduceOnPartialFailure` | boolean | 否 | - |
 | `source` | string（`CODE` / `CONSOLE` / `API`） | 否 | - |
 | `suppressedAlertCount` | integer | 否 | - |
 | `tenantId` | string | 否 | - |
@@ -1496,8 +1592,11 @@ curl -X GET \
 | `paramsSnapshot` | string | 否 | - |
 | `parentExecutionId` | string | 否 | - |
 | `resultSummary` | string | 否 | - |
+| `resumedFromExecutionId` | string | 否 | - |
 | `rootExecutionId` | string | 否 | - |
 | `scheduledAt` | integer | 否 | - |
+| `shardIndex` | integer | 否 | - |
+| `shardTotal` | integer | 否 | - |
 | `startedAt` | integer | 否 | - |
 | `status` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
 | `targetNodeId` | string | 否 | - |
@@ -1507,6 +1606,7 @@ curl -X GET \
 | `triggeredBy` | string | 否 | - |
 | `updatedAt` | integer | 否 | - |
 | `workerGroup` | string | 否 | - |
+| `workflowNodeId` | string | 否 | - |
 
 ### OverviewMetricsResponse {#schema-overviewmetricsresponse}
 
@@ -1556,6 +1656,21 @@ curl -X GET \
 | `scheduledAt` | integer | 否 | - |
 
 ### RerunExecutionResponse {#schema-rerunexecutionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `execution` | object | 否 | - |
+| `sourceExecutionId` | string | 否 | - |
+
+### ResumeShardingExecutionRequest {#schema-resumeshardingexecutionrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `delayMs` | integer | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+
+### ResumeShardingExecutionResponse {#schema-resumeshardingexecutionresponse}
 
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
@@ -1622,6 +1737,9 @@ curl -X GET \
 | `paramsSchema` | string | 否 | - |
 | `reason` | string | 否 | - |
 | `retryBackoffMs` | integer | 否 | - |
+| `shardFailFast` | boolean | 否 | - |
+| `shardMaxConcurrency` | integer | 否 | - |
+| `shardReduceOnPartialFailure` | boolean | 否 | - |
 | `timeoutMs` | integer | 否 | - |
 | `triggerConfig` | string | 否 | - |
 | `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |

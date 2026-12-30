@@ -5,9 +5,12 @@ import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
 import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
+import io.github.atengk.job.admin.dto.ExecutionShardsResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
+import io.github.atengk.job.admin.dto.ResumeShardingExecutionRequest;
+import io.github.atengk.job.admin.dto.ResumeShardingExecutionResponse;
 import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AdminRequestContext;
 import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
@@ -91,6 +94,26 @@ public final class AdminExecutionController implements AdminApiControllerMarker 
     public ExecutionChildrenResponse listExecutionChildren(HttpServletRequest request, @PathVariable("id") String id) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
         return service.listExecutionChildren(ctx, id);
+    }
+
+    @GetMapping("/executions/{id}/shards")
+    public ExecutionShardsResponse listExecutionShards(
+            HttpServletRequest request,
+            @PathVariable("id") String id,
+            @RequestParam(name = "status", required = false) JobExecutionStatus status,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
+        return service.listExecutionShards(ctx, id, status, page, size);
+    }
+
+    @PostMapping("/executions/{id}/resume-failed-shards")
+    public ResponseEntity<ResumeShardingExecutionResponse> resumeFailedShards(
+            HttpServletRequest request,
+            @PathVariable("id") String id,
+            @RequestBody(required = false) ResumeShardingExecutionRequest body) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.EXECUTION_TRIGGER);
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.resumeFailedShards(ctx, id, body));
     }
 
     @PostMapping("/executions/cancel-by-biz-key")

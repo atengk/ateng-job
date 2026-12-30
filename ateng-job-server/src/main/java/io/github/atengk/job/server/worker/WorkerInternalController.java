@@ -8,10 +8,16 @@ import io.github.atengk.job.transport.http.protocol.ClaimBatchPayload;
 import io.github.atengk.job.transport.http.protocol.ClaimBatchResponse;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionPayload;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionResponse;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsPayload;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsResponse;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryPayload;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryResponse;
 import io.github.atengk.job.transport.http.protocol.HeartbeatPayload;
 import io.github.atengk.job.transport.http.protocol.HeartbeatResultPayload;
 import io.github.atengk.job.transport.http.protocol.NodeDeregisterPayload;
 import io.github.atengk.job.transport.http.protocol.NodeHeartbeatPayload;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsPayload;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsResponse;
 import io.github.atengk.job.transport.http.protocol.RegisterHandlersPayload;
 import io.github.atengk.job.transport.http.protocol.RegisterHandlersResponse;
 import io.github.atengk.job.transport.http.protocol.RetryExecutionPayload;
@@ -126,6 +132,30 @@ public final class WorkerInternalController {
                 request, WorkerProtocolPaths.NODE_DEREGISTER, NodeDeregisterPayload.class);
         service.deregisterNode(parsed.worker(), parsed.payload());
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/shards/dispatch", produces = MediaType.APPLICATION_JSON_VALUE)
+    public DispatchShardsResponse dispatchShards(HttpServletRequest request) {
+        var parsed = decoder.authenticateAndDecode(
+                request, WorkerProtocolPaths.SHARDS_DISPATCH, DispatchShardsPayload.class);
+        return service.dispatchShards(
+                parsed.worker(),
+                parsed.payload(),
+                request.getHeader(WorkerAuthHeaders.IDEMPOTENCY_KEY));
+    }
+
+    @PostMapping(value = "/shards/results", produces = MediaType.APPLICATION_JSON_VALUE)
+    public QueryShardResultsResponse queryShardResults(HttpServletRequest request) {
+        var parsed = decoder.authenticateAndDecode(
+                request, WorkerProtocolPaths.SHARDS_RESULTS, QueryShardResultsPayload.class);
+        return service.queryShardResults(parsed.worker(), parsed.payload());
+    }
+
+    @PostMapping(value = "/shards/summary", produces = MediaType.APPLICATION_JSON_VALUE)
+    public GetShardSummaryResponse getShardSummary(HttpServletRequest request) {
+        var parsed = decoder.authenticateAndDecode(
+                request, WorkerProtocolPaths.SHARDS_SUMMARY, GetShardSummaryPayload.class);
+        return service.getShardSummary(parsed.worker(), parsed.payload());
     }
 
     @ExceptionHandler(WorkerRequestException.class)

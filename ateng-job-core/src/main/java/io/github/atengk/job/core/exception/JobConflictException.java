@@ -16,6 +16,7 @@ public class JobConflictException extends AtengJobException {
     public static final String CODE_TARGET_NODE_OFFLINE = "TARGET_NODE_OFFLINE";
     public static final String CODE_CALENDAR_ALREADY_EXISTS = "CALENDAR_ALREADY_EXISTS";
     public static final String CODE_CALENDAR_IN_USE = "CALENDAR_IN_USE";
+    public static final String CODE_SHARDING_NOT_RESUMABLE = "SHARDING_NOT_RESUMABLE";
 
     private final String errorCode;
 

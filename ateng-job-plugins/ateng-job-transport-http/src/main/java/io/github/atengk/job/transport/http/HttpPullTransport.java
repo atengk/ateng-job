@@ -1,6 +1,7 @@
 package io.github.atengk.job.transport.http;
 
 import io.github.atengk.job.core.exception.JobValidationException;
+import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
@@ -9,6 +10,11 @@ import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HandlerRegistration;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.ShardDispatchRequest;
+import io.github.atengk.job.core.model.ShardDispatchResult;
+import io.github.atengk.job.core.model.ShardResultPage;
+import io.github.atengk.job.core.model.ShardSummaryStats;
+import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.transport.http.protocol.AppendLogsPayload;
@@ -17,10 +23,16 @@ import io.github.atengk.job.transport.http.protocol.ClaimBatchPayload;
 import io.github.atengk.job.transport.http.protocol.ClaimBatchResponse;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionPayload;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionResponse;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsPayload;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsResponse;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryPayload;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryResponse;
 import io.github.atengk.job.transport.http.protocol.HeartbeatPayload;
 import io.github.atengk.job.transport.http.protocol.HeartbeatResultPayload;
 import io.github.atengk.job.transport.http.protocol.NodeDeregisterPayload;
 import io.github.atengk.job.transport.http.protocol.NodeHeartbeatPayload;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsPayload;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsResponse;
 import io.github.atengk.job.transport.http.protocol.RegisterHandlersPayload;
 import io.github.atengk.job.transport.http.protocol.RegisterHandlersResponse;
 import io.github.atengk.job.transport.http.protocol.RetryExecutionPayload;
@@ -168,6 +180,9 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
             }
             for (ClaimedExecution claimed : response.executions()) {
                 rememberExecutionGroup(claimed.id(), claimed.workerGroup());
+                if (claimed.parentExecutionId() != null && !claimed.parentExecutionId().isBlank()) {
+                    rememberExecutionGroup(claimed.parentExecutionId(), claimed.workerGroup());
+                }
             }
             return response.executions();
         } catch (InterruptedException ex) {
@@ -395,6 +410,108 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
                     null);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    @Override
+    public ShardDispatchResult dispatchShards(ShardDispatchRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        String workerGroup = lookupExecutionGroup(request.mapExecutionId());
+        int firstIndex = request.items().isEmpty() ? -1 : request.items().get(0).shardIndex();
+        int lastIndex = request.items().isEmpty() ? -1 : request.items().get(request.items().size() - 1).shardIndex();
+        String idempotencyKey = "shards:" + request.parentExecutionId() + ":"
+                + request.mapExecutionId() + ":" + request.mapAttempt() + ":"
+                + firstIndex + "-" + lastIndex + ":" + request.items().size();
+        DispatchShardsPayload payload = new DispatchShardsPayload(
+                request.parentExecutionId(),
+                request.mapExecutionId(),
+                workerGroup,
+                request.leaseOwner(),
+                request.mapAttempt(),
+                request.shardTotal(),
+                request.items()
+        );
+        try {
+            DispatchShardsResponse response = httpClient.postJson(
+                    WorkerProtocolPaths.SHARDS_DISPATCH,
+                    workerGroup,
+                    payload,
+                    DispatchShardsResponse.class,
+                    config.requestTimeout(),
+                    true,
+                    true,
+                    idempotencyKey);
+            if (response == null || !response.accepted()) {
+                return ShardDispatchResult.rejected();
+            }
+            return new ShardDispatchResult(true, response.insertedCount(), response.skippedCount());
+        } catch (HttpTransportException ex) {
+            if (ex.httpStatus() == 400
+                    && ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED.equals(ex.errorCode())) {
+                throw new NonRetryableJobException(ex.errorCode(), ex.getMessage(), ex);
+            }
+            throw ex;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new HttpTransportException(0, "INTERRUPTED", "分批幂等下发动态分片被中断", ex);
+        }
+    }
+
+    @Override
+    public ShardResultPage queryShardResults(String parentExecutionId, int afterShardIndex, int limit) {
+        if (parentExecutionId == null || parentExecutionId.isBlank()) {
+            return ShardResultPage.empty(afterShardIndex);
+        }
+        String workerGroup = lookupExecutionGroup(parentExecutionId);
+        QueryShardResultsPayload payload = new QueryShardResultsPayload(
+                parentExecutionId.trim(),
+                workerGroup,
+                afterShardIndex,
+                limit
+        );
+        try {
+            QueryShardResultsResponse response = httpClient.postJson(
+                    WorkerProtocolPaths.SHARDS_RESULTS,
+                    workerGroup,
+                    payload,
+                    QueryShardResultsResponse.class,
+                    config.requestTimeout(),
+                    true,
+                    false,
+                    null);
+            if (response == null) {
+                return ShardResultPage.empty(afterShardIndex);
+            }
+            return new ShardResultPage(response.items(), response.nextAfterShardIndex(), response.hasMore());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new HttpTransportException(0, "INTERRUPTED", "游标分页读取动态分片结果被中断", ex);
+        }
+    }
+
+    @Override
+    public ShardSummaryStats getShardSummary(String parentExecutionId) {
+        if (parentExecutionId == null || parentExecutionId.isBlank()) {
+            return ShardSummaryStats.empty();
+        }
+        String workerGroup = lookupExecutionGroup(parentExecutionId);
+        GetShardSummaryPayload payload = new GetShardSummaryPayload(parentExecutionId.trim(), workerGroup);
+        try {
+            GetShardSummaryResponse response = httpClient.postJson(
+                    WorkerProtocolPaths.SHARDS_SUMMARY,
+                    workerGroup,
+                    payload,
+                    GetShardSummaryResponse.class,
+                    config.requestTimeout(),
+                    true,
+                    false,
+                    null);
+            return (response == null || response.summary() == null)
+                    ? ShardSummaryStats.empty()
+                    : response.summary();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new HttpTransportException(0, "INTERRUPTED", "查询动态分片聚合统计被中断", ex);
         }
     }
 

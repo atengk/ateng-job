@@ -26,14 +26,16 @@ AtengJob 将完整的编程式动态定义管控与同事务一次性/延迟入�
 | **配置审计与回滚** | `queryDefinitionRevisions([tenantId,] key[, action], page, size)` | 分页倒序查询 `DefinitionRevision` 变更历史（可选按动作过滤） |
 | | `findDefinitionRevision([tenantId,] key, revisionNo)` / `listDefinitionRevisions([tenantId,] key)` | 精确查询单条修订详情或按 `revisionNo ASC` 列出全量修订链 |
 | | `rollbackDefinition(RollbackJobDefinitionRequest)` | 基于乐观锁追加式回滚至历史版本 `R`（生成新 `ROLLBACK` 修订并联动重算 `next_fire_at`） |
-| **触发与重跑** | `triggerDefinition(TriggerJobRequest)` / `(key[, params])` | 立即或延迟手动触发一次，支持覆写参数与 `bizKey`（广播模式返回 `BROADCAST_PARENT`） |
+| **触发与重跑** | `triggerDefinition(TriggerJobRequest)` / `(key[, params])` | 立即或延迟手动触发一次，支持覆写参数与 `bizKey`（广播模式返回 `BROADCAST_PARENT`，动态切片模式返回 `SHARD_PARENT`） |
 | | `rerunExecution(RerunJobRequest)` / `(executionId)` | 不可变人工重跑：永不修改原记录，派生全新 `executionId`（广播父实例重新扇出、子实例沿用 `targetNodeId`） |
+| | `resumeShardingExecution(ResumeShardingRequest)` / `(parentExecutionId)` | 动态切片不可变「续跑失败分片」：面向终态 `FAILED`/`CANCELLED` 父实例派生全新 `SHARD_PARENT`（记录 `resumedFromExecutionId`），跳过 `SHARD_MAP`、继承已成功分片 `output_json` 快照，仅重派原失败/取消分片并自动触发 `SHARD_REDUCE` |
 | **同事务延迟与取消** | `enqueue(EnqueueRequest)` | 投递一次性/延迟 `JobExecution`（同库嵌入式自动复用当前事务连接并在 `afterCommit` 触发唤醒；远程 `HttpJobClient` 为显式非同事务 HTTP 调用） |
 | | `cancelByBizKey([tenantId,] definitionKey, bizKey)` | 按活跃业务幂等键原子取消：`PENDING` 删热表置 `CANCELLED`，`RUNNING` 双表置位 `cancel_requested=1` |
 | | `cancelById(executionId)` | 按执行实例 ID 原子取消活跃任务（取消广播父实例自动级联取消全部活跃子实例） |
 | **执行、日志与节点观测** | `findExecution(executionId)` / `isExecutionActive(executionId)` | 查询冷表执行快照 / 判断是否仍驻留活跃热表 |
 | | `findExecutionsByDefinition(tenantId, definitionKey, limit)` | 按定义查询执行历史（按 `created_at ASC, id ASC` 返回） |
-| | `findChildExecutions(parentExecutionId)` | 按广播父执行 ID 查询全部 `BROADCAST_CHILD` 子执行快照 |
+| | `findChildExecutions(parentExecutionId)` | 按广播/切片父执行 ID 查询全部子执行快照 |
+| | `findShardExecutions(ShardExecutionQuery)` / `(parentId, page, size)` | 按可选状态筛选分页查询动态切片 `SHARD_TASK` 分片清单，并返回实时完成百分比与全量聚合统计（嵌入式与远程 `HttpJobClient` 对称支持） |
 | | `queryLogs(executionId, attempt, afterSeq, limit)` | 按 `(attempt, seq)` 游标分页读取结构化执行日志 |
 | | `tailLogs(executionId, lastAttempt, lastSeq, listener)` | 编程式实时尾随订阅执行日志，返回可取消订阅句柄 `AutoCloseable` |
 | | `findWorkerNode(nodeId)` / `listWorkerNodes()` | 查询集群内已心跳登记的 `WorkerNode` 快照（含 `transportMode`） |
@@ -133,7 +135,7 @@ public class MerchantScheduleService {
 
 - **来源与版本追踪**：通过 `JobClient` 创建的定义落库 `ateng_job_definition.source = 'API'`（区别于注解扫描的 `CODE` 与控制台建档的 `CONSOLE`），`version` 初始为 `1` 且每次更新/启停自增；应用重启后严格遵循 **DB-Wins**；
 - **写库前统一校验**：所有字符串与 JSON 载荷在写库前均经过 `JobInputValidator` 校验（如 `definitionKey ≤ 128`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`bizKey ≤ 255`、JSON 载荷 `≤ 1 MiB`），超限直接抛出 `JobValidationException`（HTTP 控制面映射为 `400 INVALID_ARGUMENT`）；
-- **非 Java 远程管控等价性**：外部系统可通过控制面 `POST/PUT/DELETE /definitions`、`batch-enable` / `batch-disable`、`/calendars`、`/definitions/{key}/revisions`、`cancel-by-biz-key`、`GET /executions/{id}/children` 等 35 个 OpenAPI 3.1.0 端点执行等价管控（详见 [OpenAPI 3.1.0 参考](../api/index.md)）。
+- **非 Java 远程管控等价性**：外部系统可通过控制面 `POST/PUT/DELETE /definitions`、`batch-enable` / `batch-disable`、`/calendars`、`/definitions/{key}/revisions`、`cancel-by-biz-key`、`GET /executions/{id}/children`、`GET /executions/{id}/shards`、`POST /executions/{id}/resume-failed-shards` 等 37 个 OpenAPI 3.1.0 端点执行等价管控（详见 [OpenAPI 3.1.0 参考](../api/index.md)）。
 
 ## 3. `TransactionalEnqueue` 同事务延迟入队与活跃态 `bizKey`
 
@@ -208,6 +210,54 @@ sequenceDiagram
 | **`ExclusionCalendar` 排除日历** | `createCalendar` / `updateCalendar` / `resolveCalendar` + 带日历 `previewCron` | [2. `ExclusionCalendar` 业务排除日历](./m2-governance-features.md#_2-exclusioncalendar-业务排除日历) |
 | **`DefinitionRevision` 审计回滚** | `queryDefinitionRevisions` / `findDefinitionRevision` / `rollbackDefinition` | [3. `DefinitionRevision` 配置变更审计与回滚](./m2-governance-features.md#_3-definitionrevision-配置变更审计与一键追加式回滚) |
 | **零代码 `HttpJob`（`ateng.http`）** | `HttpJobParams` + `JsonPathAssertion`（10 类操作符）+ 4 层防 SSRF 护栏 | [4. 零代码 `HttpJob` 与防 SSRF 纵深护栏](./m2-governance-features.md#_4-零代码-httpjob-ateng-http-与防-ssrf-纵深护栏) |
+
+## 5. `DynamicSharding` 分片进度观测与不可变「续跑失败分片」
+
+> **场景痛点**：批处理对账或大表数据清洗被动态拆成上千片并行执行后，若其中 2 个分片因下游抖动失败导致父作业收口为 `FAILED`，整批重跑会白白重复计算已成功的 998 个分片，而在原记录上直接修改终态又会破坏审计追溯。
+
+AtengJob 在嵌入式 `JobClient`、远程零 DB `HttpJobClient` 与控制面 REST API 三端对称提供 **分片进度分页筛选** 与 **不可变派生式「续跑失败分片」**：
+
+### 编程式最小调用（嵌入式与跨库 `HttpJobClient` 一致）
+
+```java
+import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
+
+// 1. 查询动态切片父作业实时进度、全量状态统计并仅筛出 FAILED 分片
+ShardExecutionPage failedPage = jobClient.findShardExecutions(
+        ShardExecutionQuery.of(failedParentId, JobExecutionStatus.FAILED, 1, 20));
+double progress = failedPage.progressPercent();      // 全量已完成百分比（0.0..100.0）
+int succeeded = failedPage.summary().succeeded();    // 全量已成功分片数（不因 status 筛选失真）
+
+// 2. 不可变「续跑失败分片」：派生全新 SHARD_PARENT，跳过 SHARD_MAP，仅重派失败/取消分片
+JobExecution resumedParent = jobClient.resumeShardingExecution(
+        ResumeShardingRequest.builder(failedParentId)
+                .triggeredBy("ops-reconcile")
+                .build());
+```
+
+### 控制面等价 REST 请求与预期落库形态
+
+```bash
+# 1. 查询分片实时进度与 FAILED 分片分页（需 ateng-job:read + allowedWorkerGroups）
+curl -s "http://127.0.0.1:8080/ateng-job/api/v1/executions/${PARENT_ID}/shards?status=FAILED&page=1&size=20" \
+  -H "Authorization: Bearer ${YOUR_API_TOKEN}"
+
+# 2. 不可变续跑失败分片（需 ateng-job:execution:trigger + allowedWorkerGroups，返回 HTTP 201）
+curl -s -X POST "http://127.0.0.1:8080/ateng-job/api/v1/executions/${PARENT_ID}/resume-failed-shards" \
+  -H "Authorization: Bearer ${YOUR_API_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+- **预期响应与不可变落库形态**：
+  - `GET /executions/{id}/shards` 返回 `totalShards`、`succeeded`、`failed`、`completed`、`progressPercent` 与按 `shardIndex ASC` 排序的当前页 `items`；
+  - `POST /executions/{id}/resume-failed-shards` 返回 `201 Created` 及新派生的 `SHARD_PARENT`（`resumedFromExecutionId = sourceExecutionId`、`triggerSource = RERUN`）；
+  - 调度引擎自动写入冷表合成 `SUCCEEDED SHARD_MAP` 跳过 `map()`，全部原已成功分片仅写冷表继承 `output_json`（零热表入队、零重复执行），仅对原非成功分片派发新 `SHARD_TASK`，补跑全部收敛后自动触发 `SHARD_REDUCE` 汇总全量输出；原父实例终态保持 100% 不可变（若对非终态、已 `SUCCEEDED` 或拆片未成功的父实例发起续跑，返回 `409 SHARDING_NOT_RESUMABLE`）。
 
 ## 下一步
 

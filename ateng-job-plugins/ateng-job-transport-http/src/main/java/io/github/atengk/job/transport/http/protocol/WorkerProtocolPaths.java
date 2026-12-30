@@ -17,6 +17,9 @@ public final class WorkerProtocolPaths {
     public static final String RETRY = BASE_PATH + "/retry";
     public static final String NODE_HEARTBEAT = BASE_PATH + "/node/heartbeat";
     public static final String NODE_DEREGISTER = BASE_PATH + "/node/deregister";
+    public static final String SHARDS_DISPATCH = BASE_PATH + "/shards/dispatch";
+    public static final String SHARDS_RESULTS = BASE_PATH + "/shards/results";
+    public static final String SHARDS_SUMMARY = BASE_PATH + "/shards/summary";
 
     /**
      * 远程编程管控客户端（{@code HttpJobClient}）机器端点基础路径。
@@ -31,6 +34,8 @@ public final class WorkerProtocolPaths {
     public static final String CLIENT_EXECUTION_BY_DEFINITION = CLIENT_BASE_PATH + "/executions/by-definition";
     public static final String CLIENT_EXECUTION_CHILDREN = CLIENT_BASE_PATH + "/executions/children";
     public static final String CLIENT_EXECUTION_RERUN = CLIENT_BASE_PATH + "/executions/rerun";
+    public static final String CLIENT_EXECUTION_SHARDS_QUERY = CLIENT_BASE_PATH + "/executions/shards/query";
+    public static final String CLIENT_EXECUTION_SHARDS_RESUME = CLIENT_BASE_PATH + "/executions/shards/resume";
     public static final String CLIENT_DEFINITION_GET = CLIENT_BASE_PATH + "/definitions/get";
     public static final String CLIENT_DEFINITION_LIST = CLIENT_BASE_PATH + "/definitions/list";
     public static final String CLIENT_DEFINITION_CREATE = CLIENT_BASE_PATH + "/definitions/create";

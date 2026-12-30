@@ -126,6 +126,22 @@ public final class WorkerClientInternalController {
         return clientService.rerunExecution(parsed.worker(), parsed.payload());
     }
 
+    @PostMapping(value = "/executions/shards/query", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ClientExecutionProtocol.QueryShardsResponse findShardExecutions(HttpServletRequest request) {
+        var parsed = decoder.authenticateAndDecode(
+                request, WorkerProtocolPaths.CLIENT_EXECUTION_SHARDS_QUERY,
+                ClientExecutionProtocol.QueryShardsPayload.class);
+        return clientService.findShardExecutions(parsed.worker(), parsed.payload());
+    }
+
+    @PostMapping(value = "/executions/shards/resume", produces = MediaType.APPLICATION_JSON_VALUE)
+    public JobExecution resumeShardingExecution(HttpServletRequest request) {
+        var parsed = decoder.authenticateAndDecode(
+                request, WorkerProtocolPaths.CLIENT_EXECUTION_SHARDS_RESUME,
+                ClientExecutionProtocol.ResumeShardingPayload.class);
+        return clientService.resumeShardingExecution(parsed.worker(), parsed.payload());
+    }
+
     @PostMapping(value = "/definitions/get", produces = MediaType.APPLICATION_JSON_VALUE)
     public ClientDefinitionProtocol.DefinitionLookupResponse findDefinition(HttpServletRequest request) {
         var parsed = decoder.authenticateAndDecode(

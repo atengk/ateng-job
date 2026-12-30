@@ -782,7 +782,7 @@ public final class JdbcBroadcastSupport {
         Set<String> wakeupGroups = new LinkedHashSet<>(activated.wakeupWorkerGroups());
         JdbcShardingSupport.ActivationBatch shardingActivated =
                 JdbcShardingSupport.activateDuePendingParentsForDefinition(
-                        conn, parent.definitionId(), settledAtMs, idGenerator, dialect);
+                        conn, parent.definitionId(), settledAtMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
         wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
         return new SettlementOutcome(true, events, wakeupGroups);
     }

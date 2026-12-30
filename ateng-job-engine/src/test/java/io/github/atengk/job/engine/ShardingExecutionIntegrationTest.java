@@ -30,9 +30,12 @@ import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.ShardDispatchItem;
 import io.github.atengk.job.core.model.ShardDispatchRequest;
 import io.github.atengk.job.core.model.ShardDispatchResult;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
 import io.github.atengk.job.core.model.ShardResultItem;
 import io.github.atengk.job.core.model.ShardResultPage;
 import io.github.atengk.job.core.model.ShardSummaryStats;
@@ -285,6 +288,217 @@ class ShardingExecutionIntegrationTest {
             node1.close();
             node2.close();
             node3.close();
+        }
+    }
+
+    @Test
+    void resumeFailedShardsCreatesImmutableParentSkipsMapReusesSucceededOutputsAndAutoReduces() throws Exception {
+        TestCluster cluster = TestCluster.create();
+        JobJsonCodec codec = cluster.jsonCodec;
+        AtomicInteger mapCalls = new AtomicInteger();
+        AtomicInteger reduceCalls = new AtomicInteger();
+        ConcurrentHashMap<Integer, AtomicInteger> shardExecCounts = new ConcurrentHashMap<>();
+        java.util.concurrent.atomic.AtomicBoolean failOddShards = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        SimpleShardingJobHandler<Integer> handler = new SimpleShardingJobHandler<>() {
+            @Override
+            public String name() {
+                return "resumable-sharding-etl";
+            }
+
+            @Override
+            public String workerGroup() {
+                return "etl";
+            }
+
+            @Override
+            public Class<Integer> shardType() {
+                return Integer.class;
+            }
+
+            @Override
+            public boolean reduceEnabled() {
+                return true;
+            }
+
+            @Override
+            public List<Integer> map(JobContext context) {
+                mapCalls.incrementAndGet();
+                return List.of(10, 20, 30, 40, 50, 60);
+            }
+
+            @Override
+            public JobResult process(ShardTaskContext<Integer> context) {
+                shardExecCounts.computeIfAbsent(context.shardIndex(), ignored -> new AtomicInteger()).incrementAndGet();
+                if (failOddShards.get() && (context.shardIndex() == 1 || context.shardIndex() == 4)) {
+                    return JobResult.failed("SHARD_BIZ_ERR", "模拟分片故障 idx=" + context.shardIndex());
+                }
+                return JobResult.ok(
+                        "ok-" + context.shardIndex(),
+                        codec.toJson(new ShardPartialSum(context.shardIndex(), context.shard(), "worker-1"))
+                );
+            }
+
+            @Override
+            public JobResult reduce(ShardReduceContext context) {
+                reduceCalls.incrementAndGet();
+                assertThat(context.summary().total()).isEqualTo(6);
+                assertThat(context.summary().succeeded()).isEqualTo(6);
+                assertThat(context.summary().failed()).isZero();
+                long total = 0L;
+                int count = 0;
+                for (ShardResultItem item : context.collectAll()) {
+                    ShardPartialSum parsed = context.parseOutput(item, ShardPartialSum.class);
+                    total += parsed.partialSum();
+                    count++;
+                }
+                return JobResult.ok("reduced=" + total, codec.toJson(new ReducedGrandTotal(total, 1, count, List.of())));
+            }
+        };
+
+        JobEngine worker = cluster.createWorkerEngine("worker-1", "etl", 4, 100, 16_384, 3, 2, List.of(handler));
+        try {
+            worker.start();
+            // 1. 首次触发：分片 1 与 4 失败，父作业以 FAILED 终态收口且未触发 Reduce
+            JobExecution parent1 = worker.client().triggerDefinition("resumable-sharding-etl");
+            awaitCondition(() -> !worker.client().isExecutionActive(parent1.id()), 8_000L);
+
+            JobExecution failedParent = worker.client().findExecution(parent1.id()).orElseThrow();
+            assertThat(failedParent.status()).isEqualTo(JobExecutionStatus.FAILED);
+            assertThat(failedParent.errorCode()).isEqualTo(ShardingDefaults.ERROR_CODE_SHARD_TASK_FAILED);
+            assertThat(mapCalls.get()).isEqualTo(1);
+            assertThat(reduceCalls.get()).isZero();
+
+            // 1a. 验证 findShardExecutions 分页、状态筛选与全量聚合统计
+            ShardExecutionPage allPage = worker.client().findShardExecutions(parent1.id(), 1, 4);
+            assertThat(allPage.summary().total()).isEqualTo(6);
+            assertThat(allPage.summary().succeeded()).isEqualTo(4);
+            assertThat(allPage.summary().failed()).isEqualTo(2);
+            assertThat(allPage.progressPercent()).isEqualTo(100.0);
+            assertThat(allPage.total()).isEqualTo(6);
+            assertThat(allPage.items()).hasSize(4);
+
+            ShardExecutionPage failedOnly = worker.client().findShardExecutions(
+                    ShardExecutionQuery.of(parent1.id(), JobExecutionStatus.FAILED, 1, 10));
+            assertThat(failedOnly.summary().total()).isEqualTo(6);
+            assertThat(failedOnly.total()).isEqualTo(2);
+            assertThat(failedOnly.items()).extracting(JobExecution::shardIndex).containsExactly(1, 4);
+
+            // 2. 修复故障后执行不可变「续跑失败分片」
+            failOddShards.set(false);
+            JobExecution resumedParent = worker.client().resumeShardingExecution(
+                    ResumeShardingRequest.builder(parent1.id()).triggeredBy("ops-resume").build());
+            assertThat(resumedParent.id()).isNotEqualTo(parent1.id());
+            assertThat(resumedParent.executionKind()).isEqualTo(ExecutionKind.SHARD_PARENT);
+            assertThat(resumedParent.resumedFromExecutionId()).isEqualTo(parent1.id());
+            assertThat(resumedParent.triggeredBy()).isEqualTo("ops-resume");
+
+            awaitCondition(() -> !worker.client().isExecutionActive(resumedParent.id()), 8_000L);
+
+            JobExecution settledResumed = worker.client().findExecution(resumedParent.id()).orElseThrow();
+            assertThat(settledResumed.status()).isEqualTo(JobExecutionStatus.SUCCEEDED);
+            assertThat(settledResumed.resumedFromExecutionId()).isEqualTo(parent1.id());
+            ReducedGrandTotal reduced = codec.fromJson(settledResumed.outputJson(), ReducedGrandTotal.class);
+            assertThat(reduced.grandTotal()).isEqualTo(210L); // 10+20+30+40+50+60
+            assertThat(reduced.processedShards()).isEqualTo(6);
+
+            // 3. 验证：SHARD_MAP 零重复调用、已成功分片（0,2,3,5）零重复执行、失败分片（1,4）各补跑 1 次、Reduce 执行 1 次
+            assertThat(mapCalls.get()).isEqualTo(1);
+            assertThat(reduceCalls.get()).isEqualTo(1);
+            assertThat(shardExecCounts.get(0).get()).isEqualTo(1);
+            assertThat(shardExecCounts.get(2).get()).isEqualTo(1);
+            assertThat(shardExecCounts.get(3).get()).isEqualTo(1);
+            assertThat(shardExecCounts.get(5).get()).isEqualTo(1);
+            assertThat(shardExecCounts.get(1).get()).isEqualTo(2);
+            assertThat(shardExecCounts.get(4).get()).isEqualTo(2);
+
+            // 4. 验证原父实例与原失败分片 100% 不可变，且对已 SUCCEEDED 父实例调用续跑被 409 SHARDING_NOT_RESUMABLE 拦截
+            JobExecution parent1After = worker.client().findExecution(parent1.id()).orElseThrow();
+            assertThat(parent1After.status()).isEqualTo(JobExecutionStatus.FAILED);
+            assertThat(parent1After.finishedAt()).isEqualTo(failedParent.finishedAt());
+            assertThat(worker.client().findShardExecutions(
+                    ShardExecutionQuery.of(parent1.id(), JobExecutionStatus.FAILED, 1, 10)).total()).isEqualTo(2);
+
+            assertThatThrownBy(() -> worker.client().resumeShardingExecution(settledResumed.id()))
+                    .isInstanceOf(JobConflictException.class)
+                    .extracting(ex -> ((JobConflictException) ex).errorCode())
+                    .isEqualTo(JobConflictException.CODE_SHARDING_NOT_RESUMABLE);
+        } finally {
+            worker.close();
+        }
+    }
+
+    @Test
+    void resumeShardingHandlesReduceOnlyFailureWithoutReexecutingAnyShard() throws Exception {
+        TestCluster cluster = TestCluster.create();
+        JobJsonCodec codec = cluster.jsonCodec;
+        AtomicInteger mapCalls = new AtomicInteger();
+        AtomicInteger shardProcessCalls = new AtomicInteger();
+        AtomicInteger reduceCalls = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean failReduceOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        SimpleShardingJobHandler<Integer> handler = new SimpleShardingJobHandler<>() {
+            @Override
+            public String name() {
+                return "reduce-only-resume-job";
+            }
+
+            @Override
+            public Class<Integer> shardType() {
+                return Integer.class;
+            }
+
+            @Override
+            public boolean reduceEnabled() {
+                return true;
+            }
+
+            @Override
+            public List<Integer> map(JobContext context) {
+                mapCalls.incrementAndGet();
+                return List.of(5, 10, 15);
+            }
+
+            @Override
+            public JobResult process(ShardTaskContext<Integer> context) {
+                shardProcessCalls.incrementAndGet();
+                return JobResult.ok("v=" + context.shard(), codec.toJson(new ShardPartialSum(context.shardIndex(), context.shard(), "w1")));
+            }
+
+            @Override
+            public JobResult reduce(ShardReduceContext context) {
+                reduceCalls.incrementAndGet();
+                if (failReduceOnce.compareAndSet(true, false)) {
+                    return JobResult.failed("REDUCE_TEMP_ERR", "首次汇总失败");
+                }
+                long sum = 0L;
+                for (ShardResultItem item : context.collectAll()) {
+                    sum += context.parseOutput(item, ShardPartialSum.class).partialSum();
+                }
+                return JobResult.ok("sum=" + sum, codec.toJson(new ReducedGrandTotal(sum, 1, 3, List.of())));
+            }
+        };
+
+        JobEngine worker = cluster.createWorkerEngine("worker-1", "default", 4, 100, 16_384, 5, 5, List.of(handler));
+        try {
+            worker.start();
+            JobExecution parent1 = worker.client().triggerDefinition("reduce-only-resume-job");
+            awaitCondition(() -> !worker.client().isExecutionActive(parent1.id()), 8_000L);
+            assertThat(worker.client().findExecution(parent1.id()).orElseThrow().status())
+                    .isEqualTo(JobExecutionStatus.FAILED);
+            assertThat(shardProcessCalls.get()).isEqualTo(3);
+
+            // 续跑：全部分片已继承，零分片重算、直接补跑 SHARD_REDUCE 并收敛 SUCCEEDED
+            JobExecution resumed = worker.client().resumeShardingExecution(parent1.id());
+            awaitCondition(() -> !worker.client().isExecutionActive(resumed.id()), 8_000L);
+            JobExecution settled = worker.client().findExecution(resumed.id()).orElseThrow();
+            assertThat(settled.status()).isEqualTo(JobExecutionStatus.SUCCEEDED);
+            assertThat(codec.fromJson(settled.outputJson(), ReducedGrandTotal.class).grandTotal()).isEqualTo(30L);
+            assertThat(mapCalls.get()).isEqualTo(1);
+            assertThat(shardProcessCalls.get()).isEqualTo(3);
+            assertThat(reduceCalls.get()).isEqualTo(2);
+        } finally {
+            worker.close();
         }
     }
 

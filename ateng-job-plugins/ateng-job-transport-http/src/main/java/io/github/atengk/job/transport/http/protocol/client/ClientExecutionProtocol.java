@@ -4,6 +4,8 @@ import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobExecution;
+import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.TriggerSource;
 
 import java.util.List;
@@ -150,5 +152,49 @@ public final class ClientExecutionProtocol {
                                      String traceParent) {
             this(executionId, paramsJson, paramsJson != null, scheduledAt, delayMs, bizKey, triggeredBy, traceParent);
         }
+    }
+
+    /**
+     * 远程分页筛选查询动态切片子分片及聚合进度请求（{@code POST /internal/worker/client/executions/shards/query}）。
+     */
+    public record QueryShardsPayload(
+            String parentExecutionId,
+            JobExecutionStatus status,
+            int page,
+            int size
+    ) {
+    }
+
+    /**
+     * 远程分页动态切片子分片与聚合进度响应。
+     */
+    public record QueryShardsResponse(
+            String parentExecutionId,
+            JobExecutionStatus parentStatus,
+            String resumedFromExecutionId,
+            ShardSummaryStats summary,
+            double progressPercent,
+            int page,
+            int size,
+            long total,
+            List<JobExecution> items
+    ) {
+        public QueryShardsResponse {
+            summary = summary != null ? summary : ShardSummaryStats.empty();
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    /**
+     * 远程不可变「续跑失败分片」请求（{@code POST /internal/worker/client/executions/shards/resume}）。
+     */
+    public record ResumeShardingPayload(
+            String parentExecutionId,
+            Long scheduledAt,
+            Long delayMs,
+            String bizKey,
+            String triggeredBy,
+            String traceParent
+    ) {
     }
 }
