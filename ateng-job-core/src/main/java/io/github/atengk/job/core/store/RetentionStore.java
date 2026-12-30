@@ -41,8 +41,8 @@ public interface RetentionStore {
      * 按单个定义保留最新 {@code maxRevisionsPerDefinition} 条修订的策略，小批量优先裁剪最旧超额
      * {@code DefinitionRevision} 审计记录。
      *
-     * @param maxRevisionsPerDefinition 单个定义保留的最新版本条数上限（<= 0 时不删除）
-     * @param batchSize                 单批删除上限（<= 0 时不删除）
+     * @param maxRevisionsPerDefinition 单个定义保留的最新版本条数上限（{@code <= 0} 时不删除）
+     * @param batchSize                 单批删除上限（{@code <= 0} 时不删除）
      * @return 实际删除行数
      */
     default int deleteExcessDefinitionRevisions(int maxRevisionsPerDefinition, int batchSize) {

@@ -24,7 +24,7 @@ public final class RetryBackoffCalculator {
     /**
      * 使用线程安全随机源计算下一次业务重试的退避延迟（毫秒）。
      *
-     * @param baseBackoffMs 基准退避毫秒数（<= 0 时直接返回 0）
+     * @param baseBackoffMs 基准退避毫秒数（{@code <= 0} 时直接返回 0）
      * @param attemptNumber 1-based 退避序号（首次重试传 1，第二次传 2，依此类推）
      * @return 含 ±20% 抖动且不超过 1 小时的非负延迟毫秒数
      */
@@ -35,7 +35,7 @@ public final class RetryBackoffCalculator {
     /**
      * 使用可注入 {@code [0, 1]} 均匀随机源计算退避延迟（供确定性单测使用）。
      *
-     * @param baseBackoffMs 基准退避毫秒数（<= 0 时直接返回 0）
+     * @param baseBackoffMs 基准退避毫秒数（{@code <= 0} 时直接返回 0）
      * @param attemptNumber 1-based 退避序号
      * @param randomUnit    返回 {@code [0.0, 1.0]} 区间样本的随机源
      * @return 含 ±20% 抖动且裁剪至 {@code [0, 3_600_000]} 的延迟毫秒数

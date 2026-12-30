@@ -7,8 +7,8 @@ package io.github.atengk.job.core.model;
  * @param definitionId  所属定义 ID（精确限定当前定义实例，避免同名删后重建混入历史记录）
  * @param definitionKey 定义键（与 {@code tenantId} 联合辅助校验）
  * @param action        可选变更动作过滤
- * @param page          1-based 页码（<= 0 时归为 1）
- * @param size          每页条数（<= 0 时默认 20，上限 200）
+ * @param page          1-based 页码（{@code <= 0} 时归为 1）
+ * @param size          每页条数（{@code <= 0} 时默认 20，上限 200）
  * @author Ateng
  * @since 2026-12-29
  */

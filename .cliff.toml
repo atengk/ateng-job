@@ -55,7 +55,7 @@ commit_parsers = [
   { body = ".*", group = "💼 其他变更 (Other)" },
 ]
 
-# 过滤与标签匹配规则
+# 过滤与标签匹配规则（正式版由 release.yml 动态叠加 ignore_tags = "-(alpha|beta|rc)" 完整聚合）
 protect_breaking_commits = false
 filter_commits = false
 tag_pattern = "v?[0-9].*"
