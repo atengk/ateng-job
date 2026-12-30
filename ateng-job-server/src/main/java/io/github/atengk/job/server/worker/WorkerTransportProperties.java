@@ -1,5 +1,6 @@
 package io.github.atengk.job.server.worker;
 
+import io.github.atengk.job.core.model.JobResult;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
@@ -21,6 +22,7 @@ public class WorkerTransportProperties {
     private int maxDecompressedBodyBytes = 8 * 1024 * 1024;
     private Duration minLeaseDuration = Duration.ofSeconds(1);
     private Duration maxLeaseDuration = Duration.ofHours(1);
+    private int maxOutputBytes = JobResult.DEFAULT_MAX_OUTPUT_BYTES;
 
     public boolean isEnabled() {
         return enabled;
@@ -84,5 +86,13 @@ public class WorkerTransportProperties {
         this.maxLeaseDuration = (maxLeaseDuration == null || maxLeaseDuration.isZero() || maxLeaseDuration.isNegative())
                 ? Duration.ofHours(1)
                 : maxLeaseDuration;
+    }
+
+    public int getMaxOutputBytes() {
+        return maxOutputBytes;
+    }
+
+    public void setMaxOutputBytes(int maxOutputBytes) {
+        this.maxOutputBytes = maxOutputBytes <= 0 ? JobResult.DEFAULT_MAX_OUTPUT_BYTES : maxOutputBytes;
     }
 }

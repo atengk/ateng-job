@@ -1,5 +1,6 @@
 package io.github.atengk.job.engine;
 
+import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
 
@@ -46,6 +47,7 @@ import java.util.UUID;
  * @param mirrorLogToSlf4j               是否将 {@code ctx.log()} 同步镜像输出到宿主 SLF4J（默认 {@code true}）
  * @param claimLongPollWait              跨库长轮询认领单次挂起等待上限，默认 {@link Duration#ZERO}（立即返回），不能为负
  * @param definitionRevisionRetentionCount 单个定义保留的最新 {@code DefinitionRevision} 修订条数上限，默认 {@code 100}，必须 > 0
+ * @param maxOutputBytes                   单次执行受控结构化输出 {@code output_json} 最大 UTF-8 字节上限，默认 {@code 65,536}（64 KiB），必须 > 0
  * @author Ateng
  * @since 2026-12-27
  */
@@ -82,13 +84,66 @@ public record JobEngineConfig(
         int logMaxLinesPerExecution,
         boolean mirrorLogToSlf4j,
         Duration claimLongPollWait,
-        int definitionRevisionRetentionCount
+        int definitionRevisionRetentionCount,
+        int maxOutputBytes
 ) {
 
     /**
      * 单个 {@code JobDefinition} 默认保留的最新审计修订版本数上限。
      */
     public static final int DEFAULT_DEFINITION_REVISION_RETENTION_COUNT = 100;
+
+    /**
+     * 单次 {@code JobExecution} 结构化输出 {@code output_json} 默认最大 UTF-8 字节上限（64 KiB）。
+     */
+    public static final int DEFAULT_MAX_OUTPUT_BYTES = JobResult.DEFAULT_MAX_OUTPUT_BYTES;
+
+    /**
+     * 兼容 M2 33 参构造器（缺省 {@code maxOutputBytes = 65_536}）。
+     */
+    public JobEngineConfig(String nodeId,
+                           String workerGroup,
+                           boolean schedulerEnabled,
+                           boolean workerEnabled,
+                           boolean consoleEnabled,
+                           Duration schedulerScanInterval,
+                           int schedulerBatchSize,
+                           int maxConcurrency,
+                           int claimBatchSize,
+                           Duration leaseDuration,
+                           Duration heartbeatInterval,
+                           Duration leaseSweepInterval,
+                           int leaseSweepBatchSize,
+                           Duration timeoutGracePeriod,
+                           Duration workerOfflineThreshold,
+                           Duration pollMinBackoff,
+                           Duration pollMaxBackoff,
+                           Duration shutdownTimeout,
+                           boolean virtualThreads,
+                           Set<Class<? extends Throwable>> fatalExceptions,
+                           boolean retentionEnabled,
+                           Duration retentionInterval,
+                           Duration executionRetention,
+                           Duration logRetention,
+                           Duration offlineNodeRetention,
+                           int retentionBatchSize,
+                           Duration retentionBatchPause,
+                           int logBatchSize,
+                           Duration logFlushInterval,
+                           int logMaxLinesPerExecution,
+                           boolean mirrorLogToSlf4j,
+                           Duration claimLongPollWait,
+                           int definitionRevisionRetentionCount) {
+        this(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
+                schedulerScanInterval, schedulerBatchSize, maxConcurrency, claimBatchSize,
+                leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                definitionRevisionRetentionCount, DEFAULT_MAX_OUTPUT_BYTES);
+    }
 
     /**
      * 兼容 M2-04 32 参构造器（缺省 {@code definitionRevisionRetentionCount = 100}）。
@@ -243,6 +298,9 @@ public record JobEngineConfig(
         if (definitionRevisionRetentionCount <= 0) {
             throw new IllegalArgumentException("definitionRevisionRetentionCount 必须大于 0");
         }
+        if (maxOutputBytes <= 0) {
+            throw new IllegalArgumentException("maxOutputBytes 必须大于 0");
+        }
     }
 
     private static void requirePositive(Duration value, String name) {
@@ -290,6 +348,7 @@ public record JobEngineConfig(
         private boolean mirrorLogToSlf4j = true;
         private Duration claimLongPollWait = Duration.ZERO;
         private int definitionRevisionRetentionCount = DEFAULT_DEFINITION_REVISION_RETENTION_COUNT;
+        private int maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -464,6 +523,11 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder maxOutputBytes(int maxOutputBytes) {
+            this.maxOutputBytes = maxOutputBytes;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -474,7 +538,7 @@ public record JobEngineConfig(
                     retentionInterval, executionRetention, logRetention, offlineNodeRetention,
                     retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
                     logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
-                    definitionRevisionRetentionCount);
+                    definitionRevisionRetentionCount, maxOutputBytes);
         }
     }
 }

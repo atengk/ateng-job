@@ -22,8 +22,9 @@ final class JdbcExecutionWriter {
             (
                 id, tenant_id, definition_id, definition_key, worker_group, handler_name,
                 status, scheduled_at, attempt, lease_owner, lease_until, cancel_requested,
-                biz_key, active_biz_key_hash, target_node_id, version, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?)
+                biz_key, active_biz_key_hash, target_node_id, parent_execution_id, execution_kind,
+                version, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?)
             """;
 
     private static final String INSERT_ACTIVE_SQL =
@@ -41,14 +42,14 @@ final class JdbcExecutionWriter {
                 id, tenant_id, definition_id, definition_key, worker_group, handler_name,
                 trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
                 attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
-                biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                biz_key, params_snapshot, result_summary, output_json, error_code, error_message, error_stack,
                 trace_parent, target_node_id, parent_execution_id, root_execution_id,
                 created_at, updated_at, execution_kind
             ) VALUES (
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?, ?
             )
@@ -111,7 +112,9 @@ final class JdbcExecutionWriter {
             JdbcSupport.setNullableString(activePs, 12, execution.bizKey());
             JdbcSupport.setNullableString(activePs, 13, activeBizKeyHash);
             JdbcSupport.setNullableString(activePs, 14, execution.targetNodeId());
-            activePs.setLong(15, execution.createdAt());
+            JdbcSupport.setNullableString(activePs, 15, execution.parentExecutionId());
+            activePs.setString(16, execution.executionKind().name());
+            activePs.setLong(17, execution.createdAt());
             return activePs.executeUpdate();
         }
     }
@@ -138,6 +141,7 @@ final class JdbcExecutionWriter {
         JdbcSupport.setNullableString(ps, i++, exec.bizKey());
         JdbcSupport.setNullableClob(ps, i++, exec.paramsSnapshot(), clobSqlType);
         JdbcSupport.setNullableString(ps, i++, exec.resultSummary());
+        JdbcSupport.setNullableClob(ps, i++, exec.outputJson(), clobSqlType);
         JdbcSupport.setNullableString(ps, i++, exec.errorCode());
         JdbcSupport.setNullableString(ps, i++, exec.errorMessage());
         JdbcSupport.setNullableClob(ps, i++, exec.errorStack(), clobSqlType);

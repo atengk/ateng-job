@@ -16,6 +16,7 @@ import io.github.atengk.job.core.model.JobExecutionStatus;
  * @param errorCode      失败错误码，可为空
  * @param errorMessage   失败简短信息，可为空
  * @param errorStack     失败异常堆栈，可为空
+ * @param outputJson     成功时的受控结构化 JSON 输出（默认上限 64 KiB），可为空
  * @author Ateng
  * @since 2026-12-29
  */
@@ -28,6 +29,25 @@ public record CompleteExecutionPayload(
         String resultSummary,
         String errorCode,
         String errorMessage,
-        String errorStack
+        String errorStack,
+        String outputJson
 ) {
+
+    /**
+     * 向后兼容 9 参构造器（缺省 {@code outputJson = null}）。
+     */
+    public CompleteExecutionPayload(
+            String executionId,
+            String workerGroup,
+            String leaseOwner,
+            int attempt,
+            JobExecutionStatus terminalStatus,
+            String resultSummary,
+            String errorCode,
+            String errorMessage,
+            String errorStack
+    ) {
+        this(executionId, workerGroup, leaseOwner, attempt, terminalStatus,
+                resultSummary, errorCode, errorMessage, errorStack, null);
+    }
 }

@@ -209,13 +209,13 @@ class DialectExtensibilityTest {
 
             Path cliOutDir = tempDir.resolve("cli-all");
             SchemaDdlExporter.main(new String[]{"--dialect", "all", "--out", cliOutDir.toString()});
-            assertThat(cliOutDir.resolve("ateng-job-ansi-V002.sql")).exists();
-            assertThat(cliOutDir.resolve("ateng-job-tiext-V002.sql")).exists();
+            assertThat(cliOutDir.resolve("ateng-job-ansi-V003.sql")).exists();
+            assertThat(cliOutDir.resolve("ateng-job-tiext-V003.sql")).exists();
 
             Path cliIncDir = tempDir.resolve("cli-inc");
-            SchemaDdlExporter.main(new String[]{"--dialect", "all", "--version", "V002", "--out", cliIncDir.toString()});
-            assertThat(cliIncDir.resolve("ateng-job-ansi-V002-incremental.sql")).exists();
-            assertThat(cliIncDir.resolve("ateng-job-tiext-V002-incremental.sql")).exists();
+            SchemaDdlExporter.main(new String[]{"--dialect", "all", "--version", "V003", "--out", cliIncDir.toString()});
+            assertThat(cliIncDir.resolve("ateng-job-ansi-V003-incremental.sql")).exists();
+            assertThat(cliIncDir.resolve("ateng-job-tiext-V003-incremental.sql")).exists();
         } finally {
             Thread.currentThread().setContextClassLoader(prevTccl);
         }
@@ -342,6 +342,7 @@ class DialectExtensibilityTest {
         // 1. 内联 loadDdlScript 口子
         String ansiV1 = JdbcSchemaMigrator.loadScript(new AnsiSqlDialect(), "V001");
         String ansiV2 = JdbcSchemaMigrator.loadScript(new AnsiSqlDialect(), "V002");
+        String ansiV3 = JdbcSchemaMigrator.loadScript(new AnsiSqlDialect(), "V003");
         SqlDialect inlineDialect = new AbstractAnsiSqlDialect() {
             @Override
             public String name() {
@@ -350,21 +351,28 @@ class DialectExtensibilityTest {
 
             @Override
             public Optional<String> loadDdlScript(String version) {
-                return Optional.of("V002".equals(version) ? ansiV2 : ansiV1);
+                return Optional.of(switch (version) {
+                    case "V002" -> ansiV2;
+                    case "V003" -> ansiV3;
+                    default -> ansiV1;
+                });
             }
         };
         ConnectionProvider inlineProvider = new DataSourceConnectionProvider(newH2DataSource());
         new JdbcSchemaMigrator(inlineProvider, inlineDialect, FIXED_CLOCK).migrate();
         assertThat(SchemaDdlExporter.exportDdl(inlineDialect))
                 .contains("ateng_job_definition")
-                .contains("ateng_job_calendar");
+                .contains("ateng_job_calendar")
+                .contains("ateng_job_workflow");
 
         // 2. 外部驱动目录 ClassLoader 携带的方言脚本资源（JdbcSchemaMigrator 自身 ClassLoader 不可见）
         Path v1ScriptFile = tempDir.resolve("io/github/atengk/job/storage/jdbc/migration/extcl/V001__init_ateng_job_schema.sql");
         Path v2ScriptFile = tempDir.resolve("io/github/atengk/job/storage/jdbc/migration/extcl/V002__m2_governance_and_broadcast.sql");
+        Path v3ScriptFile = tempDir.resolve("io/github/atengk/job/storage/jdbc/migration/extcl/V003__m3_sharding_and_workflow.sql");
         Files.createDirectories(v1ScriptFile.getParent());
         Files.writeString(v1ScriptFile, ansiV1, StandardCharsets.UTF_8);
         Files.writeString(v2ScriptFile, ansiV2, StandardCharsets.UTF_8);
+        Files.writeString(v3ScriptFile, ansiV3, StandardCharsets.UTF_8);
 
         SqlDialect extClDialect = new AbstractAnsiSqlDialect() {
             @Override
@@ -379,7 +387,8 @@ class DialectExtensibilityTest {
             new JdbcSchemaMigrator(extProvider, extClDialect, FIXED_CLOCK).migrate();
             assertThat(SchemaDdlExporter.exportDdl(extClDialect))
                     .contains("ateng_job_definition")
-                    .contains("ateng_job_definition_revision");
+                    .contains("ateng_job_definition_revision")
+                    .contains("ateng_job_workflow");
         } finally {
             Thread.currentThread().setContextClassLoader(prevTccl);
         }

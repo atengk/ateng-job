@@ -14,8 +14,8 @@ import java.util.Objects;
 /**
  * 全方言幂等 DDL 导出器与命令行工具，供关闭 {@code ateng.job.schema.auto-migrate=false} 后交付 DBA 审核执行。
  *
- * <p>支持两种导出形态：全量脚本（{@code V001 + V002}，面向全新库初始化，覆盖 8 张 {@code ateng_job_*} 核心表与索引）
- * 与单版本/增量脚本（如 {@code --version V002}，面向 {@code V001} 存量库零破坏升级）。Oracle 自动包装为 PL/SQL 幂等异常块，
+ * <p>支持两种导出形态：全量脚本（{@code V001..V003}，面向全新库初始化，覆盖 12 张 {@code ateng_job_*} 核心表与索引）
+ * 与单版本/增量脚本（如 {@code --version V002} / {@code --version V003}，面向存量库零破坏升级）。Oracle 自动包装为 PL/SQL 幂等异常块，
  * 且每个版本均附带与 {@link JdbcSchemaMigrator} 运行期校验完全一致的 SHA-256 版本账本幂等入账语句。</p>
  *
  * @author Ateng
@@ -27,7 +27,7 @@ public final class SchemaDdlExporter {
     }
 
     /**
-     * 导出指定方言的完整幂等 DDL 文本（含 {@code V001 + V002}，统一 LF 换行）。
+     * 导出指定方言的完整幂等 DDL 文本（含 {@code V001..V003}，统一 LF 换行）。
      *
      * @param dialect 目标数据库方言
      * @return 可重复执行的 SQL 全文
@@ -38,10 +38,10 @@ public final class SchemaDdlExporter {
     }
 
     /**
-     * 导出指定方言与单一迁移版本的幂等 DDL 文本（例如仅导出 {@code V002} 增量升级脚本或 {@code V001} 基线脚本）。
+     * 导出指定方言与单一迁移版本的幂等 DDL 文本（例如仅导出 {@code V003} / {@code V002} 增量升级脚本或 {@code V001} 基线脚本）。
      *
      * @param dialect 目标数据库方言
-     * @param version 迁移版本号，如 {@code V001} 或 {@code V002}
+     * @param version 迁移版本号，如 {@code V001}、{@code V002} 或 {@code V003}
      * @return 指定版本的 SQL 文本
      */
     public static String exportVersionDdl(SqlDialect dialect, String version) {
@@ -63,7 +63,7 @@ public final class SchemaDdlExporter {
                 .append("，方言: ").append(dialect.name()).append("）\n");
         out.append("-- 说明: 本文件由 SchemaDdlExporter 自动生成，可直接交付 DBA 审批执行。\n");
         if ("dm8".equals(dialect.name()) || "sqlite".equals(dialect.name()) || "ansi".equals(dialect.name())) {
-            out.append("--       注：当前方言原生不支持 ADD COLUMN IF NOT EXISTS，DBA 重复执行 V002 增量脚本时需跳过重复列错误码（自动迁移器已内置跳过）。\n");
+            out.append("--       注：当前方言原生不支持 ADD COLUMN IF NOT EXISTS，DBA 重复执行增量脚本时需跳过重复列错误码（自动迁移器已内置跳过）。\n");
         } else {
             out.append("--       本方言脚本支持重复幂等执行，可直接交付 DBA 审批或重入。\n");
         }
@@ -120,7 +120,7 @@ public final class SchemaDdlExporter {
     /**
      * 批量导出当前环境全部可用方言的指定版本（含增量）DDL。
      *
-     * @param version   目标版本，如 {@code V001} 或 {@code V002}
+     * @param version   目标版本，如 {@code V001}、{@code V002} 或 {@code V003}
      * @param outputDir 输出目录
      * @return 实际生成的 SQL 文件路径列表
      * @throws IOException 写入失败时抛出
@@ -145,7 +145,7 @@ public final class SchemaDdlExporter {
     }
 
     /**
-     * 导出指定方言完整 DDL（{@code V001 + V002}）到 {@code <outputDir>/ateng-job-<dialect>-V002.sql}。
+     * 导出指定方言完整 DDL（{@code V001..V003}）到 {@code <outputDir>/ateng-job-<dialect>-V003.sql}。
      *
      * @param dialect   目标方言
      * @param outputDir 输出目录
@@ -163,10 +163,10 @@ public final class SchemaDdlExporter {
 
     /**
      * 导出指定方言单版本 DDL 至文件：{@code V001} 写出 {@code ateng-job-<dialect>-V001.sql}，
-     * 增量版本（如 {@code V002}）写出 {@code ateng-job-<dialect>-V002-incremental.sql}。
+     * 增量版本（如 {@code V002} / {@code V003}）写出 {@code ateng-job-<dialect>-<version>-incremental.sql}。
      *
      * @param dialect   目标方言
-     * @param version   版本号，如 {@code V001} 或 {@code V002}
+     * @param version   版本号，如 {@code V001}、{@code V002} 或 {@code V003}
      * @param outputDir 输出目录
      * @return 生成的文件路径
      * @throws IOException 写入失败时抛出

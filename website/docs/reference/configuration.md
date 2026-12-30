@@ -325,6 +325,7 @@ ateng:
 | `ateng.job.worker.poll-min-backoff` | `200ms` | 空闲退避轮询最小间隔 |
 | `ateng.job.worker.poll-max-backoff` | `2s` | 空闲退避轮询最大间隔 |
 | `ateng.job.worker.shutdown-timeout` | `10s` | 优雅停机等待在途任务排空超时 |
+| `ateng.job.worker.max-output-bytes` | `65536`（64 KiB） | 单次执行结构化输出 `output_json` 的 UTF-8 字节硬上限；超限或非法 JSON 拒绝写入并收口为 `FAILED` |
 | `ateng.job.worker.fatal-exceptions` | `[]` | 命中列表的异常类直接短路进入终态 `FAILED`，跳过重试 |
 
 ### 3. 控制台、SSE 容量与权限软桥接（`console.*`）
@@ -394,7 +395,30 @@ ateng:
 | `failoverMaxRetries` | `1` | 节点宕机租约过期允许自动回收重派 1 次（严格至多一次可置 `0`） |
 | `alertFailureThreshold` / `alertCooldownMs` | `1` / `300000`（5m） | 连续失败达阈值触发告警，冷却期内精准抑制并累计抑制次数 |
 | 标识符物理列宽上限 | `id ≤ 36`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`definitionKey ≤ 128`、`handlerName ≤ 128`、`calendarKey ≤ 128`、`updatedBy/triggeredBy/traceParent ≤ 128`、`reason ≤ 512` | 写库前统一拦截，避免不同数据库截断行为不一致 |
-| 文本与 JSON 载荷上限 | `displayName ≤ 255`、`bizKey ≤ 255`、`description ≤ 1024`、JSON 载荷 `≤ 1048576`（1 MiB 字符） | 超限直接抛出 `JobValidationException`（HTTP `400 INVALID_ARGUMENT`） |
+| 文本与 JSON 载荷上限 | `displayName ≤ 255`、`bizKey ≤ 255`、`description ≤ 1024`、入参 JSON 载荷 `≤ 1048576`（1 MiB 字符）、受控输出 `output_json ≤ 65536`（默认 64 KiB UTF-8 字节，可通过 `max-output-bytes` 调整） | 入参超限抛出 `JobValidationException`（HTTP `400 INVALID_ARGUMENT`）；输出超限或非法 JSON 在 Worker 侧与中心/存储侧双向拒绝写入，直接收口为不可重试 `FAILED`（`OUTPUT_LIMIT_EXCEEDED` / `INVALID_OUTPUT_JSON`） |
+
+#### 受控结构化输出（`output_json`）最小用法与预期形态
+
+> **场景痛点**：动态切片汇总与工作流下游条件路由需要消费上游任务返回的结构化结果，但直接把业务大报文或无界 JSON 塞进数据库会引发冷表膨胀与截断坏数据。`JobResult.okWithOutput(...)` / `JobResult.ok(summary, output)` 在 Worker 侧与服务端/存储侧双向校验合法 JSON 与 UTF-8 字节上限（默认 64 KiB），只传递控制面元数据与摘要，拒绝截断写入。
+
+```yaml
+ateng:
+  job:
+    worker:
+      max-output-bytes: 65536 # 可按需调整单次执行 output_json 的 UTF-8 字节上限
+```
+
+```java
+@AtengJob(name = "daily-export", displayName = "每日账单导出")
+public JobResult execute(JobContext ctx) {
+    // 返回摘要与受控 JSON 对象（对象体建议仅放游标、条数、文件路径等小体积元数据）
+    String outputJson = "{\"rows\":1280,\"fileKey\":\"s3://exports/2026-12-30.parquet\"}";
+    return JobResult.ok("导出 1280 行完成", outputJson);
+}
+```
+
+- **正常落库与接口形态**：`ateng_job_execution.output_json` 原样保存规范化后的 JSON 字符串，控制面 `GET /api/v1/executions/{id}` 返回同值 `outputJson` 字段；未显式输出时保持 `null`，零额外存储开销。
+- **超限或非法 JSON 拦截**：当 UTF-8 字节数超过 `max-output-bytes` 或内容无法解析为合法 JSON 时，不写入任何残缺内容（`output_json` 保持 `null`），执行直接进入终态 `FAILED` 且不触发重试，错误码明确记录为 `OUTPUT_LIMIT_EXCEEDED` 或 `INVALID_OUTPUT_JSON`（跨库 `/internal/worker/complete` 同步返回 HTTP `400` 同名错误码）。
 
 ### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
@@ -427,6 +451,7 @@ ateng:
 | `ATENG_JOB_WORKER_ENABLED` | `ateng.job.worker.enabled` | `false` | 独立服务端本地执行开关（默认关闭） |
 | `ATENG_JOB_WORKER_MAX_CONCURRENCY` | `ateng.job.worker.max-concurrency` | `8` | 启用本地执行时的并发槽位上限 |
 | `ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT` | `ateng.job.worker.shutdown-timeout` | `20s` | 停机等待在途任务排空超时 |
+| `ATENG_JOB_WORKER_MAX_OUTPUT_BYTES` | `ateng.job.worker.max-output-bytes` | `65536` | 本地执行与存储层默认单次结构化输出 `output_json` UTF-8 字节上限 |
 | `ATENG_JOB_CONSOLE_ENABLED` | `ateng.job.console.enabled` | `true` | 控制台 REST/SSE 与 SPA 开关 |
 | `ATENG_JOB_CONSOLE_BASE_PATH` | `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径 |
 | `ATENG_JOB_CONSOLE_OPENAPI_ENABLED` | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
@@ -457,6 +482,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT` | `ateng.job.server.worker-transport.max-long-poll-wait` | `30s` | `/internal/worker/claim` 单次长轮询挂起时长硬上限 |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_OUTPUT_BYTES` | `ateng.job.server.worker-transport.max-output-bytes` | `65536` | 远程 Worker 上报 `/internal/worker/complete` 时允许的 `output_json` UTF-8 字节硬上限（默认 64 KiB） |
 
 > **按 `WorkerGroup` 环境变量 HMAC 密钥映射与优先级规则**：
 > - **命名建议与双键兼容**：`WorkerGroup` 推荐统一使用小写短横线（kebab-case，如 `combo-workers`）。使用 `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_COMBO_WORKERS` 时，服务端按两阶段规则先注册原小写键 `combo_workers`，再补充连字符别名 `combo-workers`，无需改用特殊转义语法即可开箱命中。
@@ -468,15 +494,15 @@ ateng:
 
 > **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~17 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
-### 7. 纯 Java `JobEngineConfig` 参数对照（33 项）
+### 7. 纯 Java `JobEngineConfig` 参数对照（34 项）
 
-脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 33 个强类型构造参数与上方 Spring 属性一一对应：
+脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 34 个强类型构造参数与上方 Spring 属性一一对应：
 
 | 分组 | `JobEngineConfig.Builder` 参数及默认值 |
 | :--- | :--- |
 | **节点与角色（5 项）** | `nodeId`（随机 `node-<uuid>`）、`workerGroup`（`default`）、`schedulerEnabled`（`true`）、`workerEnabled`（`true`）、`consoleEnabled`（`false`，纯 Java 默认无控制台） |
 | **调度与巡检（5 项）** | `schedulerScanInterval`（`500ms`）、`schedulerBatchSize`（`100`）、`leaseSweepInterval`（`15s`）、`leaseSweepBatchSize`（`100`）、`workerOfflineThreshold`（`45s`） |
-| **执行器、长轮询与自愈（11 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`claimLongPollWait`（`Duration.ZERO`，跨库长轮询单次挂起上限）、`shutdownTimeout`（`10s`）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
+| **执行器、长轮询与自愈（12 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`claimLongPollWait`（`Duration.ZERO`，跨库长轮询单次挂起上限）、`shutdownTimeout`（`10s`）、`maxOutputBytes`（`65536`，结构化输出 `output_json` UTF-8 字节上限）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
 | **历史 Retention（8 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`definitionRevisionRetentionCount`（`100`，单定义保留的最新审计修订数上限）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
 | **结构化日志（4 项）** | `logBatchSize`（`100`）、`logFlushInterval`（`250ms`）、`logMaxLinesPerExecution`（`50000`）、`mirrorLogToSlf4j`（`true`） |
 

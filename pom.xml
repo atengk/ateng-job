@@ -57,8 +57,9 @@
     <maven.compiler.release>17</maven.compiler.release>
     <ateng.job.virtual-threads>false</ateng.job.virtual-threads>
     <ateng.job.publish.skip>false</ateng.job.publish.skip>
-    <!-- 分层依赖红线开关（ADR-0010）：默认严格禁止 io.netty 与可选插件/远程传输传递，仅经 ADR 批准的特定模块可显式放行 -->
+    <!-- 分层依赖红线开关（ADR-0010 / ADR-0013）：默认严格禁止 io.netty、CEL 传递依赖与可选插件/远程传输传递，仅经 ADR 批准的特定模块可显式放行 -->
     <ateng.job.enforcer.allow-netty>false</ateng.job.enforcer.allow-netty>
+    <ateng.job.enforcer.allow-cel-deps>false</ateng.job.enforcer.allow-cel-deps>
     <ateng.job.enforcer.allow-plugins>false</ateng.job.enforcer.allow-plugins>
     <ateng.job.enforcer.allow-remote-transport>false</ateng.job.enforcer.allow-remote-transport>
 
@@ -70,6 +71,7 @@
     <victools.version>4.38.0</victools.version>
     <sa-token.version>1.46.0</sa-token.version>
     <rocketmq-client-java.version>5.2.2</rocketmq-client-java.version>
+    <dev-cel.version>0.16.0</dev-cel.version>
     <testcontainers.version>1.21.4</testcontainers.version>
     <postgresql.version>42.7.5</postgresql.version>
     <mysql.version>8.4.0</mysql.version>
@@ -173,6 +175,22 @@
         <artifactId>ateng-job-plugin-event-rocketmq</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <!-- M3 独立插件层模块统一版本管控（仅托管版本，绝不向任何默认或 Worker Starter 隐式传递） -->
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-es</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-clickhouse</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-expr-cel</artifactId>
+        <version>${project.version}</version>
+      </dependency>
 
       <!-- 内核允许依赖 -->
       <dependency>
@@ -201,6 +219,12 @@
         <groupId>org.apache.rocketmq</groupId>
         <artifactId>rocketmq-client-java</artifactId>
         <version>${rocketmq-client-java.version}</version>
+      </dependency>
+      <!-- Google CEL-Java（Apache-2.0，仅由 ateng-job-plugin-expr-cel 声明使用，业务宿主默认硬拦截其传递依赖） -->
+      <dependency>
+        <groupId>dev.cel</groupId>
+        <artifactId>cel</artifactId>
+        <version>${dev-cel.version}</version>
       </dependency>
 
       <!-- 仅测试期依赖（H2 / Spring Context / HikariCP 版本统一交由 spring-boot-dependencies 管控，避免覆盖下游作用域） -->
@@ -353,7 +377,6 @@
                   <excludes>
                     <!-- 全 scope 严禁引入的黑名单依赖 -->
                     <exclude>cn.hutool:*</exclude>
-                    <exclude>com.google.guava:*</exclude>
                     <exclude>org.projectlombok:*</exclude>
                     <exclude>org.mybatis:*</exclude>
                     <exclude>org.mybatis.spring.boot:*</exclude>
@@ -410,6 +433,29 @@
                   <message>触发分层 Netty 拦截门禁（ADR-0010）：内核层、适配层、嵌入式/Worker Starter 及未授权插件模块严禁引入 io.netty:*（仅经 ADR 批准的特定模块可显式开启 ateng.job.enforcer.allow-netty=true）。</message>
                   <excludes>
                     <exclude>io.netty:*</exclude>
+                  </excludes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+          <execution>
+            <id>enforce-no-cel-deps</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <skip>${ateng.job.enforcer.allow-cel-deps}</skip>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发分层 CEL 传递依赖拦截门禁（ADR-0013）：内核层、适配层、嵌入式/Worker Starter 及未授权插件模块严禁引入 dev.cel / Guava / Protobuf / ANTLR4（仅经 ADR-0013 批准的 ateng-job-plugin-expr-cel 与终端发行壳 ateng-job-server 可显式开启 ateng.job.enforcer.allow-cel-deps=true）。</message>
+                  <excludes>
+                    <exclude>dev.cel:*</exclude>
+                    <exclude>com.google.guava:*</exclude>
+                    <exclude>com.google.protobuf:*</exclude>
+                    <exclude>org.antlr:*</exclude>
                   </excludes>
                 </bannedDependencies>
               </rules>

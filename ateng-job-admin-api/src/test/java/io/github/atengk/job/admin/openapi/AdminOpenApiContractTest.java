@@ -102,6 +102,7 @@ class AdminOpenApiContractTest {
         assertThat(root.path("components").path("schemas").path("UpdateDefinitionRequest").path("properties").has("executionMode")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("executionMode")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("executionKind")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("outputJson")).isTrue();
         assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("transportMode")).isTrue();
 
         JsonNode cancelByBizKey = paths.path("/executions/cancel-by-biz-key").path("post");

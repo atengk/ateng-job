@@ -114,6 +114,22 @@
         <artifactId>ateng-job-plugin-event-rocketmq</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <!-- M3 独立可选插件层坐标（物理隔离，按需显式声明引入） -->
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-es</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-log-clickhouse</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.atengk</groupId>
+        <artifactId>ateng-job-plugin-expr-cel</artifactId>
+        <version>${project.version}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
 

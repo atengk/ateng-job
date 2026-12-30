@@ -16,5 +16,10 @@ public enum ExecutionMode {
     /**
      * 全在线节点广播模式：触发时创建父汇总实例，并按目标工作组在线且持有该 {@code JobHandler} 的节点快照扇出子执行。
      */
-    BROADCAST
+    BROADCAST,
+
+    /**
+     * 动态切片模式：触发时创建父汇总实例并依次驱动 {@code SHARD_MAP -> N x SHARD_TASK -> SHARD_REDUCE} 三阶段 Pull 执行。
+     */
+    SHARDING
 }
