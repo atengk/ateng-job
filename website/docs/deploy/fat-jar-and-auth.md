@@ -225,7 +225,7 @@ curl -s \
 | **`STATIC_TOKEN`** | 校验独立机器 `Authorization: Bearer` 令牌（绝不接受人机控制台令牌，反之亦然）；令牌为空启动快速失败 |
 | **`HMAC_SHA256`**（生产推荐） | 校验请求方法、标准路径、`X-Ateng-Worker-Timestamp` 防重放时间窗、`X-Ateng-Worker-Nonce` 有界去重、`X-Ateng-Worker-Group` 与原始请求体 SHA-256 摘要签名；支持按 `WorkerGroup` 独立配置密钥并强核验目标载荷与执行归属工作组，越权立即返回 `403 WORKER_GROUP_FORBIDDEN` |
 
-生产推荐按 `WorkerGroup` 独立下发 HMAC 密钥启动中心：
+生产推荐按 `WorkerGroup` 独立下发 HMAC 密钥启动中心（`WorkerGroup` 推荐使用小写短横线 kebab-case，含连字符组名如 `combo-workers` 可直接通过大写下划线环境变量注入）：
 
 ```bash
 ATENG_JOB_SERVER_AUTH_MODE="TRUSTED_HEADER" \
@@ -234,14 +234,23 @@ ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED="true" \
 ATENG_JOB_SERVER_WORKER_AUTH_MODE="HMAC_SHA256" \
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS="YOUR_ORDERS_HMAC_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING="YOUR_BILLING_HMAC_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_COMBO_WORKERS="YOUR_COMBO_WORKERS_HMAC_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT="20s" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT="30s" \
 java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
+> **含连字符与特殊字符 `WorkerGroup` 映射边界**：
+> - `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_COMBO_WORKERS` 会优先绑定原小写键 `combo_workers`，并在 `combo-workers` 未被精确配置占用时自动补充连字符别名 `combo-workers`（`combo-workers` 与 `combo_workers` 均可用该密钥通过验签，未配置组仍返回 `403 WORKER_GROUP_FORBIDDEN`）；
+> - 优先级严格遵循 `规范属性精确键（YAML / CLI / SPRING_APPLICATION_JSON） > 环境变量原键 > 环境变量连字符别名`，请勿在同一工作组同时混配 `application.yml` 与环境变量；当原键被规范属性显式覆盖时，对应环境变量的连字符别名也会同步跳过以防旧密钥残留；
+> - 请避免在同一集群混用仅 `_`/`-` 不同的两个工作组名；若确需精确隔离，或组名含大写字母、点号、混合 `_` 与 `-`，统一改用 YAML 或 `SPRING_APPLICATION_JSON` 传入精确 Map 键：
+>   ```bash
+>   SPRING_APPLICATION_JSON='{"ateng":{"job":{"server":{"worker-auth":{"hmac":{"group-secrets":{"combo-workers":"YOUR_COMBO_WORKERS_HMAC_SECRET_MIN_32_CHARS"}}}}}}}'
+>   ```
+
 预期安全边界验证：
 - 使用控制台人机令牌请求 `/internal/worker/claim` 返回 `401 UNAUTHORIZED`；使用机器凭证请求 `/ateng-job/api/v1/bootstrap` 同样返回 `401 UNAUTHORIZED`；
-- 使用 `orders` 组密钥尝试认领或结算 `billing` 组执行实例返回 `403 {"code":"WORKER_GROUP_FORBIDDEN"}`；
+- 使用 `orders` 组密钥尝试认领或结算 `billing` 组执行实例返回 `403 {"code":"WORKER_GROUP_FORBIDDEN"}`；使用 `combo-workers` 组密钥可正常注册处理器并认领 `combo-workers` 任务；
 - 篡改报文返回 `401 AUTH_INVALID_SIGNATURE`，过期时间戳返回 `401 AUTH_TIMESTAMP_EXPIRED`，重复 Nonce 重放返回 `401 AUTH_NONCE_REPLAYED`。
 
 ## 下一步：接入业务执行端（Worker-Only）

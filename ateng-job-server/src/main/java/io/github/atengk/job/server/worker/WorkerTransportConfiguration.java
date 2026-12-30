@@ -29,10 +29,13 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.PropertySource;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * {@code ateng-job-server} 跨库 {@code /internal/worker/*} 机器传输与独立鉴权装配类。
@@ -54,7 +57,10 @@ public class WorkerTransportConfiguration {
     public WorkerMachineAuthenticator workerMachineAuthenticator(WorkerAuthProperties authProperties,
                                                                  Environment environment,
                                                                  Clock clock) {
-        return new WorkerMachineAuthenticator(resolveEffectiveAuthProperties(authProperties, environment), clock);
+        ResolvedWorkerAuth resolved = resolveWorkerAuth(authProperties, environment);
+        resolved.envHyphenAliases().forEach((primaryKey, hyphenAlias) ->
+                log.debug("已为环境变量映射的 HMAC 工作组 [{}] 自动补充连字符别名 [{}]", primaryKey, hyphenAlias));
+        return new WorkerMachineAuthenticator(resolved.properties(), clock);
     }
 
     @Bean(destroyMethod = "close")
@@ -124,7 +130,8 @@ public class WorkerTransportConfiguration {
 
     @Bean
     ApplicationRunner workerMachineSecurityStartupGuard(WorkerAuthProperties authProperties, Environment environment) {
-        WorkerAuthProperties effectiveProperties = resolveEffectiveAuthProperties(authProperties, environment);
+        ResolvedWorkerAuth resolved = resolveWorkerAuth(authProperties, environment);
+        WorkerAuthProperties effectiveProperties = resolved.properties();
         return args -> {
             WorkerAuthMode mode = effectiveProperties.getMode();
             if (mode == WorkerAuthMode.NONE) {
@@ -148,12 +155,9 @@ public class WorkerTransportConfiguration {
                     log.warn("[SECURITY WARNING] /internal/worker/* HMAC global-secret 长度低于建议值 {} 位。",
                             MIN_RECOMMENDED_SECRET_LENGTH);
                 }
-                for (Map.Entry<String, String> entry : effectiveProperties.getHmac().getGroupSecrets().entrySet()) {
-                    String val = entry.getValue();
-                    if (val != null && val.trim().length() < MIN_RECOMMENDED_SECRET_LENGTH) {
-                        log.warn("[SECURITY WARNING] /internal/worker/* 工作组 [{}] 的 HMAC 密钥长度低于建议值 {} 位。",
-                                entry.getKey(), MIN_RECOMMENDED_SECRET_LENGTH);
-                    }
+                for (String weakGroupLabel : collectWeakGroupSecretLabels(resolved)) {
+                    log.warn("[SECURITY WARNING] /internal/worker/* 工作组 [{}] 的 HMAC 密钥长度低于建议值 {} 位。",
+                            weakGroupLabel, MIN_RECOMMENDED_SECRET_LENGTH);
                 }
             }
         };
@@ -163,9 +167,17 @@ public class WorkerTransportConfiguration {
      * 合并规范配置属性与标准环境变量 {@code ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>}。
      *
      * <p>Spring Boot 原生 Relaxed Binding 会将下划线拆分为点号（{@code group.secrets.<group>}），无法直接绑定到含连字符的
-     * {@code Map} 属性 {@code group-secrets}；此处显式补齐环境变量映射（后缀转小写，空值忽略，且不覆盖规范属性显式配置）。</p>
+     * {@code Map} 属性 {@code group-secrets}；此处以两阶段确定性规则显式补齐环境变量映射，确保三级优先级与配置源迭代顺序无关：
+     * 规范属性精确键（YAML / CLI / {@code SPRING_APPLICATION_JSON}）&gt; 环境变量原小写键 &gt; 环境变量连字符别名（{@code _} → {@code -}）。</p>
      */
     static WorkerAuthProperties resolveEffectiveAuthProperties(WorkerAuthProperties source, Environment environment) {
+        return resolveWorkerAuth(source, environment).properties();
+    }
+
+    /**
+     * 执行两阶段合并并保留环境变量派生连字符别名映射，供认证器调试日志与启动期弱密钥告警去重复用。
+     */
+    static ResolvedWorkerAuth resolveWorkerAuth(WorkerAuthProperties source, Environment environment) {
         WorkerAuthProperties effective = new WorkerAuthProperties();
         effective.setMode(source.getMode());
         effective.setStaticToken(source.getStaticToken());
@@ -174,7 +186,12 @@ public class WorkerTransportConfiguration {
         effective.getHmac().setMaxCachedNonces(source.getHmac().getMaxCachedNonces());
 
         Map<String, String> mergedGroupSecrets = new LinkedHashMap<>(source.getHmac().getGroupSecrets());
+        // 仅记录阶段一实际胜出的环境变量原键；若原键被规范属性遮蔽，则阶段二联动跳过别名，防止旧环境变量密钥经别名残留
+        Map<String, String> winningEnvSecrets = new LinkedHashMap<>();
+        Map<String, String> envHyphenAliases = new LinkedHashMap<>();
+
         if (environment instanceof ConfigurableEnvironment configurableEnv) {
+            // 1. 阶段一：按 PropertySource 优先级收集全部环境变量原小写键（空值忽略，且不覆盖规范属性显式配置）
             for (PropertySource<?> propertySource : configurableEnv.getPropertySources()) {
                 if (!(propertySource instanceof EnumerablePropertySource<?> enumerable)) {
                     continue;
@@ -190,12 +207,63 @@ public class WorkerTransportConfiguration {
                     }
                     String resolvedValue = environment.getProperty(rawName);
                     if (resolvedValue != null && !resolvedValue.isBlank()) {
-                        mergedGroupSecrets.put(groupKey, resolvedValue.trim());
+                        String trimmedValue = resolvedValue.trim();
+                        mergedGroupSecrets.put(groupKey, trimmedValue);
+                        winningEnvSecrets.put(groupKey, trimmedValue);
                     }
                 }
             }
+
+            // 2. 阶段二：仅为阶段一胜出且含下划线的原键补写连字符别名（不覆盖已存在的规范属性键或环境变量原键）
+            for (Map.Entry<String, String> entry : winningEnvSecrets.entrySet()) {
+                String primaryKey = entry.getKey();
+                if (primaryKey.indexOf('_') < 0) {
+                    continue;
+                }
+                String hyphenAlias = primaryKey.replace('_', '-');
+                if (mergedGroupSecrets.containsKey(hyphenAlias)) {
+                    continue;
+                }
+                mergedGroupSecrets.put(hyphenAlias, entry.getValue());
+                envHyphenAliases.put(primaryKey, hyphenAlias);
+            }
         }
         effective.getHmac().setGroupSecrets(mergedGroupSecrets);
-        return effective;
+        return new ResolvedWorkerAuth(effective, Map.copyOf(envHyphenAliases));
+    }
+
+    /**
+     * 汇总长度低于安全建议阈值的 HMAC 分组标签，将同一环境变量派生的原键与连字符别名合并为单条告警项。
+     */
+    static List<String> collectWeakGroupSecretLabels(ResolvedWorkerAuth resolved) {
+        Map<String, String> groupSecrets = resolved.properties().getHmac().getGroupSecrets();
+        Map<String, String> envHyphenAliases = resolved.envHyphenAliases();
+        Set<String> aliasKeys = new HashSet<>(envHyphenAliases.values());
+        List<String> weakLabels = new ArrayList<>();
+        for (Map.Entry<String, String> entry : groupSecrets.entrySet()) {
+            String key = entry.getKey();
+            if (aliasKeys.contains(key)) {
+                continue;
+            }
+            String val = entry.getValue();
+            if (val != null && val.trim().length() < MIN_RECOMMENDED_SECRET_LENGTH) {
+                String hyphenAlias = envHyphenAliases.get(key);
+                if (hyphenAlias != null) {
+                    weakLabels.add(key + "（及别名 " + hyphenAlias + "）");
+                } else {
+                    weakLabels.add(key);
+                }
+            }
+        }
+        return weakLabels;
+    }
+
+    /**
+     * 服务端有效机器鉴权属性及其环境变量连字符别名解析快照。
+     *
+     * @param properties       合并后的有效机器鉴权配置
+     * @param envHyphenAliases 环境变量原小写键到其派生连字符别名的映射（仅包含实际补写生效的别名）
+     */
+    record ResolvedWorkerAuth(WorkerAuthProperties properties, Map<String, String> envHyphenAliases) {
     }
 }
