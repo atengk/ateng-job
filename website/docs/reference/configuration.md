@@ -607,7 +607,7 @@ ateng:
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `ateng.job.log.loki.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `JobLogStore`（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.log.loki.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `JobLogStore`（受全局 `ateng.job.enabled` 约束；严禁与 `ateng.job.log.s3.enabled=true` 同时开启，双开将在容器刷新阶段抛出 `IllegalStateException` 快失败） |
 | `ateng.job.log.loki.endpoint` | `http://127.0.0.1:3100` | Loki 服务根地址（支持 `http`/`https` 及网关子路径，禁止查询串与片段；日志中自动脱敏内嵌凭据） |
 | `ateng.job.log.loki.scope-org-id` | `""` | 可选 Loki 多租户请求头 `X-Scope-OrgID`，非空时自动注入 Push、QueryRange 与 WebSocket Tail 全部请求 |
 | `ateng.job.log.loki.auth-mode` | `NONE` | 鉴权模式：`NONE`（无鉴权头）、`BASIC`（需填 `username`/`password`）、`BEARER`（需填 `bearer-token`） |
@@ -711,7 +711,7 @@ ateng:
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `ateng.job.log.s3.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `JobLogStore` 与 `RetentionStore`（受全局 `ateng.job.enabled` 与存在 `DataSource` 约束） |
+| `ateng.job.log.s3.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才接管 `JobLogStore` 与 `RetentionStore`（受全局 `ateng.job.enabled` 与存在 `DataSource` 约束；严禁与 `ateng.job.log.loki.enabled=true` 同时开启，双开将在容器刷新阶段抛出 `IllegalStateException` 快失败） |
 | `ateng.job.log.s3.endpoint` | `http://127.0.0.1:9000` | 对象存储服务端点（支持 `http`/`https`，禁止内嵌凭据、查询串与片段；日志中自动脱敏） |
 | `ateng.job.log.s3.region` | `us-east-1` | AWS SigV4 签名使用的区域标识 |
 | `ateng.job.log.s3.bucket` | `""`（启用时必填） | 目标存储桶名称（3..63 位小写字母/数字/连字符/点号） |

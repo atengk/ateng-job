@@ -15,6 +15,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import javax.sql.DataSource;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,6 +99,73 @@ class AtengJobS3LogAutoConfigurationTest {
                     assertThat(cfg.keyPrefix()).isEqualTo("prod");
                     assertThat(cfg.addressingStyle()).isEqualTo(S3LogStoreConfig.AddressingStyle.VIRTUAL_HOSTED_STYLE);
                     assertThat(cfg.segmentArchiveThreshold()).isEqualTo(5000);
+                });
+    }
+
+    @Test
+    void failsFastWithIllegalStateExceptionWhenBothS3AndLokiAreEnabled() {
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.console.enabled=false",
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.log.s3.enabled=true",
+                        "ateng.job.log.loki.enabled=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("ateng.job.log.loki.enabled=true")
+                            .hasMessageContaining("ateng.job.log.s3.enabled=true")
+                            .hasMessageContaining("ATENG_JOB_LOG_LOKI_ENABLED")
+                            .hasMessageContaining("ATENG_JOB_LOG_S3_ENABLED");
+                });
+    }
+
+    @Test
+    void failsFastWhenBothS3AndLokiAreEnabledEvenWithCustomJobLogStoreBean() {
+        JobLogStore custom = new JobLogStore() {
+            @Override
+            public void appendBatch(List<io.github.atengk.job.core.model.ExecutionLogEntry> entries) {
+            }
+
+            @Override
+            public List<io.github.atengk.job.core.model.ExecutionLogEntry> query(
+                    String executionId, int attempt, long afterSeq, int limit) {
+                return List.of();
+            }
+        };
+        contextRunner
+                .withBean(JobLogStore.class, () -> custom)
+                .withPropertyValues(
+                        "ateng.job.console.enabled=false",
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.log.s3.enabled=true",
+                        "ateng.job.log.loki.enabled=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("Loki")
+                            .hasMessageContaining("S3");
+                });
+    }
+
+    @Test
+    void skipsConflictGuardWhenGlobalAtengJobIsDisabled() {
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.enabled=false",
+                        "ateng.job.log.s3.enabled=true",
+                        "ateng.job.log.loki.enabled=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(JobLogStore.class);
+                    assertThat(context).doesNotHaveBean(RetentionStore.class);
                 });
     }
 

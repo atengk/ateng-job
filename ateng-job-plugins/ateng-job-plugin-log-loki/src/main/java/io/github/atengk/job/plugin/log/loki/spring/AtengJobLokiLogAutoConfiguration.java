@@ -8,12 +8,15 @@ import io.github.atengk.job.plugin.log.loki.LokiLogStoreConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -38,6 +41,28 @@ import java.time.ZoneOffset;
 public class AtengJobLokiLogAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(AtengJobLokiLogAutoConfiguration.class);
+
+    private static final String LOKI_ENABLED_PROPERTY = "ateng.job.log.loki.enabled";
+    private static final String S3_ENABLED_PROPERTY = "ateng.job.log.s3.enabled";
+    private static final String LOG_BACKEND_CONFLICT_MESSAGE =
+            "不能同时启用 Grafana Loki（ateng.job.log.loki.enabled=true）与 S3/MinIO（ateng.job.log.s3.enabled=true）"
+                    + "日志存储插件；接缝三 JobLogStore 仅允许激活单一后端实现，请在 ATENG_JOB_LOG_LOKI_ENABLED 与 "
+                    + "ATENG_JOB_LOG_S3_ENABLED 中二选一。";
+
+    /**
+     * 在插件 Bean 实例化之前校验接缝三 {@link JobLogStore} 互斥开关，防止嵌入式宿主或服务端因自动装配顺序发生静默覆盖。
+     */
+    @Bean
+    public static BeanFactoryPostProcessor atengJobLokiLogConflictGuard(Environment environment) {
+        return beanFactory -> {
+            Binder binder = Binder.get(environment);
+            boolean lokiEnabled = binder.bind(LOKI_ENABLED_PROPERTY, Boolean.class).orElse(false);
+            boolean s3Enabled = binder.bind(S3_ENABLED_PROPERTY, Boolean.class).orElse(false);
+            if (lokiEnabled && s3Enabled) {
+                throw new IllegalStateException(LOG_BACKEND_CONFLICT_MESSAGE);
+            }
+        };
+    }
 
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(JobLogStore.class)

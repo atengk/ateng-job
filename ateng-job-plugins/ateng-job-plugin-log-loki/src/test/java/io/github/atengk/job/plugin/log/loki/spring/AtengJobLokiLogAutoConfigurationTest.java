@@ -111,6 +111,62 @@ class AtengJobLokiLogAutoConfigurationTest {
                 });
     }
 
+    @Test
+    void failsFastWithIllegalStateExceptionWhenBothLokiAndS3AreEnabled() {
+        baseRunner.withPropertyValues(
+                "ateng.job.log.loki.enabled=true",
+                "ateng.job.log.s3.enabled=true"
+        ).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("ateng.job.log.loki.enabled=true")
+                    .hasMessageContaining("ateng.job.log.s3.enabled=true")
+                    .hasMessageContaining("ATENG_JOB_LOG_LOKI_ENABLED")
+                    .hasMessageContaining("ATENG_JOB_LOG_S3_ENABLED");
+        });
+    }
+
+    @Test
+    void failsFastWhenBothLokiAndS3AreEnabledEvenWithCustomJobLogStoreBean() {
+        JobLogStore custom = new JobLogStore() {
+            @Override
+            public void appendBatch(List<io.github.atengk.job.core.model.ExecutionLogEntry> entries) {
+            }
+
+            @Override
+            public List<io.github.atengk.job.core.model.ExecutionLogEntry> query(
+                    String executionId, int attempt, long afterSeq, int limit) {
+                return List.of();
+            }
+        };
+        baseRunner.withBean(JobLogStore.class, () -> custom)
+                .withPropertyValues(
+                        "ateng.job.log.loki.enabled=true",
+                        "ateng.job.log.s3.enabled=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("Loki")
+                            .hasMessageContaining("S3");
+                });
+    }
+
+    @Test
+    void skipsConflictGuardWhenGlobalAtengJobIsDisabled() {
+        baseRunner.withPropertyValues(
+                "ateng.job.enabled=false",
+                "ateng.job.log.loki.enabled=true",
+                "ateng.job.log.s3.enabled=true"
+        ).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(JobLogStore.class);
+            assertThat(context).doesNotHaveBean(LokiJobLogStore.class);
+        });
+    }
+
     @Configuration(proxyBeanMethods = false)
     static class TestDataSourceConfig {
         @Bean
