@@ -64,6 +64,94 @@ ateng:
       enabled: ${ATENG_JOB_WORKER_ENABLED:false}
       max-concurrency: ${ATENG_JOB_WORKER_MAX_CONCURRENCY:8}
       shutdown-timeout: ${ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT:20s}
+    # ===== M2 官方内置可选中间件插件（默认全部关闭，运维通过标准环境变量按需组合激活） =====
+    wakeup:
+      postgres-listen-enabled: ${ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED:false}
+      postgres-channel: ${ATENG_JOB_WAKEUP_POSTGRES_CHANNEL:ateng_job_wakeup}
+      redis:
+        enabled: ${ATENG_JOB_WAKEUP_REDIS_ENABLED:false}
+        reuse-host-connection: ${ATENG_JOB_WAKEUP_REDIS_REUSE_HOST_CONNECTION:true}
+        mode: ${ATENG_JOB_WAKEUP_REDIS_MODE:STANDALONE}
+        uri: ${ATENG_JOB_WAKEUP_REDIS_URI:}
+        nodes: ${ATENG_JOB_WAKEUP_REDIS_NODES:}
+        channel-prefix: ${ATENG_JOB_WAKEUP_REDIS_CHANNEL_PREFIX:ateng:job:wakeup:}
+        sharded-pub-sub: ${ATENG_JOB_WAKEUP_REDIS_SHARDED_PUB_SUB:false}
+        sentinel-master: ${ATENG_JOB_WAKEUP_REDIS_SENTINEL_MASTER:}
+        username: ${ATENG_JOB_WAKEUP_REDIS_USERNAME:}
+        password: ${ATENG_JOB_WAKEUP_REDIS_PASSWORD:}
+        sentinel-username: ${ATENG_JOB_WAKEUP_REDIS_SENTINEL_USERNAME:}
+        sentinel-password: ${ATENG_JOB_WAKEUP_REDIS_SENTINEL_PASSWORD:}
+        connect-timeout: ${ATENG_JOB_WAKEUP_REDIS_CONNECT_TIMEOUT:2s}
+        shutdown-quiet-period: ${ATENG_JOB_WAKEUP_REDIS_SHUTDOWN_QUIET_PERIOD:100ms}
+        shutdown-timeout: ${ATENG_JOB_WAKEUP_REDIS_SHUTDOWN_TIMEOUT:2s}
+    log:
+      loki:
+        enabled: ${ATENG_JOB_LOG_LOKI_ENABLED:false}
+        endpoint: ${ATENG_JOB_LOG_LOKI_ENDPOINT:http://127.0.0.1:3100}
+        scope-org-id: ${ATENG_JOB_LOG_LOKI_SCOPE_ORG_ID:}
+        auth-mode: ${ATENG_JOB_LOG_LOKI_AUTH_MODE:NONE}
+        username: ${ATENG_JOB_LOG_LOKI_USERNAME:}
+        password: ${ATENG_JOB_LOG_LOKI_PASSWORD:}
+        bearer-token: ${ATENG_JOB_LOG_LOKI_BEARER_TOKEN:}
+        service-label: ${ATENG_JOB_LOG_LOKI_SERVICE_LABEL:ateng-job}
+        default-worker-group: ${ATENG_JOB_LOG_LOKI_DEFAULT_WORKER_GROUP:default}
+        gzip-enabled: ${ATENG_JOB_LOG_LOKI_GZIP_ENABLED:true}
+        websocket-tail-enabled: ${ATENG_JOB_LOG_LOKI_WEBSOCKET_TAIL_ENABLED:true}
+        connect-timeout: ${ATENG_JOB_LOG_LOKI_CONNECT_TIMEOUT:5s}
+        request-timeout: ${ATENG_JOB_LOG_LOKI_REQUEST_TIMEOUT:10s}
+      s3:
+        enabled: ${ATENG_JOB_LOG_S3_ENABLED:false}
+        endpoint: ${ATENG_JOB_LOG_S3_ENDPOINT:http://127.0.0.1:9000}
+        region: ${ATENG_JOB_LOG_S3_REGION:us-east-1}
+        bucket: ${ATENG_JOB_LOG_S3_BUCKET:}
+        key-prefix: ${ATENG_JOB_LOG_S3_KEY_PREFIX:}
+        access-key: ${ATENG_JOB_LOG_S3_ACCESS_KEY:}
+        secret-key: ${ATENG_JOB_LOG_S3_SECRET_KEY:}
+        session-token: ${ATENG_JOB_LOG_S3_SESSION_TOKEN:}
+        addressing-style: ${ATENG_JOB_LOG_S3_ADDRESSING_STYLE:PATH_STYLE}
+        async-archive-enabled: ${ATENG_JOB_LOG_S3_ASYNC_ARCHIVE_ENABLED:true}
+        segment-archive-threshold: ${ATENG_JOB_LOG_S3_SEGMENT_ARCHIVE_THRESHOLD:10000}
+        archive-grace-period: ${ATENG_JOB_LOG_S3_ARCHIVE_GRACE_PERIOD:2s}
+        auto-create-bucket: ${ATENG_JOB_LOG_S3_AUTO_CREATE_BUCKET:false}
+    event:
+      webhook:
+        enabled: ${ATENG_JOB_EVENT_WEBHOOK_ENABLED:false}
+        url: ${ATENG_JOB_EVENT_WEBHOOK_URL:}
+        method: ${ATENG_JOB_EVENT_WEBHOOK_METHOD:POST}
+        signing-secret: ${ATENG_JOB_EVENT_WEBHOOK_SIGNING_SECRET:}
+        signature-header: ${ATENG_JOB_EVENT_WEBHOOK_SIGNATURE_HEADER:X-Ateng-Job-Signature}
+        max-redirects: ${ATENG_JOB_EVENT_WEBHOOK_MAX_REDIRECTS:0}
+        ssrf:
+          allow-cidrs: ${ATENG_JOB_EVENT_WEBHOOK_SSRF_ALLOW_CIDRS:}
+          allow-hosts: ${ATENG_JOB_EVENT_WEBHOOK_SSRF_ALLOW_HOSTS:}
+          block-cloud-metadata: ${ATENG_JOB_EVENT_WEBHOOK_SSRF_BLOCK_CLOUD_METADATA:true}
+      kafka:
+        enabled: ${ATENG_JOB_EVENT_KAFKA_ENABLED:false}
+        bootstrap-servers: ${ATENG_JOB_EVENT_KAFKA_BOOTSTRAP_SERVERS:}
+        topic: ${ATENG_JOB_EVENT_KAFKA_TOPIC:ateng.job.events}
+        partition-key-strategy: ${ATENG_JOB_EVENT_KAFKA_PARTITION_KEY_STRATEGY:DEFINITION_KEY}
+        client-id: ${ATENG_JOB_EVENT_KAFKA_CLIENT_ID:ateng-job-event-producer}
+        acks: ${ATENG_JOB_EVENT_KAFKA_ACKS:1}
+        compression-type: ${ATENG_JOB_EVENT_KAFKA_COMPRESSION_TYPE:none}
+      rabbitmq:
+        # 连接参数（uri/host/port/virtual-host/username/password/ssl-enabled）由 Spring Boot 原生环境变量
+        # ATENG_JOB_EVENT_RABBITMQ_* Relaxed Binding 直接绑定，不在 YAML 填充空串以免覆盖 URI 内嵌凭据
+        enabled: ${ATENG_JOB_EVENT_RABBITMQ_ENABLED:false}
+        exchange: ${ATENG_JOB_EVENT_RABBITMQ_EXCHANGE:ateng.job.events}
+        exchange-type: ${ATENG_JOB_EVENT_RABBITMQ_EXCHANGE_TYPE:topic}
+        declare-exchange: ${ATENG_JOB_EVENT_RABBITMQ_DECLARE_EXCHANGE:true}
+        routing-key-template: ${ATENG_JOB_EVENT_RABBITMQ_ROUTING_KEY_TEMPLATE:ateng.job.{tenantId}.{workerGroup}.{eventType}}
+        persistent: ${ATENG_JOB_EVENT_RABBITMQ_PERSISTENT:true}
+        publisher-confirms: ${ATENG_JOB_EVENT_RABBITMQ_PUBLISHER_CONFIRMS:true}
+      rocketmq:
+        enabled: ${ATENG_JOB_EVENT_ROCKETMQ_ENABLED:false}
+        endpoints: ${ATENG_JOB_EVENT_ROCKETMQ_ENDPOINTS:}
+        topic: ${ATENG_JOB_EVENT_ROCKETMQ_TOPIC:ateng-job-events}
+        namespace: ${ATENG_JOB_EVENT_ROCKETMQ_NAMESPACE:}
+        ssl-enabled: ${ATENG_JOB_EVENT_ROCKETMQ_SSL_ENABLED:false}
+        access-key: ${ATENG_JOB_EVENT_ROCKETMQ_ACCESS_KEY:}
+        secret-key: ${ATENG_JOB_EVENT_ROCKETMQ_SECRET_KEY:}
+        tag-prefix: ${ATENG_JOB_EVENT_ROCKETMQ_TAG_PREFIX:}
     console:
       enabled: ${ATENG_JOB_CONSOLE_ENABLED:true}
       base-path: ${ATENG_JOB_CONSOLE_BASE_PATH:/ateng-job}
@@ -96,7 +184,8 @@ ateng:
           max-clock-skew: ${ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CLOCK_SKEW:5m}
           max-cached-nonces: ${ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CACHED_NONCES:100000}
       worker-transport:
-        enabled: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED:true}
+        # 跨库 /internal/worker/* 机器传输默认关闭，保障 M1 平滑升级零裸露端点，按需开启并推荐配套 HMAC_SHA256
+        enabled: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED:false}
         default-long-poll-wait: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT:20s}
         max-long-poll-wait: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT:30s}
         max-active-long-polls: ${ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS:1000}

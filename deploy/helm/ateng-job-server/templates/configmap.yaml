@@ -1,3 +1,9 @@
+{{- $plugins := .Values.config.plugins | default dict -}}
+{{- $loki := $plugins.lokiLog | default dict -}}
+{{- $s3 := $plugins.s3Log | default dict -}}
+{{- if and (eq (toString $loki.enabled) "true") (eq (toString $s3.enabled) "true") -}}
+{{- fail "不能同时启用 config.plugins.lokiLog.enabled 与 config.plugins.s3Log.enabled，请在 Loki 与 S3/MinIO 之间二选一" -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,3 +29,156 @@ data:
   ATENG_JOB_SERVER_MULTI_TENANT_ENABLED: {{ .Values.config.multiTenantEnabled | quote }}
   LOADER_PATH: {{ .Values.config.loaderPath | quote }}
   JAVA_OPTS: {{ .Values.config.javaOpts | quote }}
+  # M2 跨库 /internal/worker/* 独立传输与机器鉴权（默认关闭）
+  ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED: {{ include "ateng-job-server.strDefault" (list .Values.config.workerTransportEnabled "false") | quote }}
+  ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT: {{ include "ateng-job-server.strDefault" (list .Values.config.workerTransportDefaultLongPollWait "20s") | quote }}
+  ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT: {{ include "ateng-job-server.strDefault" (list .Values.config.workerTransportMaxLongPollWait "30s") | quote }}
+  ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS: {{ include "ateng-job-server.strDefault" (list .Values.config.workerTransportMaxActiveLongPolls "1000") | quote }}
+  ATENG_JOB_SERVER_WORKER_AUTH_MODE: {{ include "ateng-job-server.strDefault" (list .Values.config.workerAuthMode "NONE") | quote }}
+  {{- with .Values.config.httpJob }}
+  ATENG_JOB_HTTP_JOB_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if .workerGroup }}
+  ATENG_JOB_HTTP_JOB_WORKER_GROUP: {{ .workerGroup | quote }}
+  {{- end }}
+  {{- if .ssrfAllowCidrs }}
+  ATENG_JOB_HTTP_JOB_SSRF_ALLOW_CIDRS: {{ .ssrfAllowCidrs | quote }}
+  {{- end }}
+  {{- if .ssrfAllowHosts }}
+  ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS: {{ .ssrfAllowHosts | quote }}
+  {{- end }}
+  ATENG_JOB_HTTP_JOB_SSRF_BLOCK_CLOUD_METADATA: {{ include "ateng-job-server.strDefault" (list .ssrfBlockCloudMetadata "true") | quote }}
+  {{- end }}
+  {{- with $plugins.redisWakeup }}
+  ATENG_JOB_WAKEUP_REDIS_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  ATENG_JOB_WAKEUP_REDIS_MODE: {{ include "ateng-job-server.strDefault" (list .mode "STANDALONE") | quote }}
+  {{- if .uri }}
+  ATENG_JOB_WAKEUP_REDIS_URI: {{ .uri | quote }}
+  {{- end }}
+  {{- if .nodes }}
+  ATENG_JOB_WAKEUP_REDIS_NODES: {{ .nodes | quote }}
+  {{- end }}
+  ATENG_JOB_WAKEUP_REDIS_CHANNEL_PREFIX: {{ include "ateng-job-server.strDefault" (list .channelPrefix "ateng:job:wakeup:") | quote }}
+  ATENG_JOB_WAKEUP_REDIS_SHARDED_PUB_SUB: {{ include "ateng-job-server.strDefault" (list .shardedPubSub "false") | quote }}
+  {{- if .sentinelMaster }}
+  ATENG_JOB_WAKEUP_REDIS_SENTINEL_MASTER: {{ .sentinelMaster | quote }}
+  {{- end }}
+  {{- if .username }}
+  ATENG_JOB_WAKEUP_REDIS_USERNAME: {{ .username | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- with $loki }}
+  ATENG_JOB_LOG_LOKI_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  ATENG_JOB_LOG_LOKI_ENDPOINT: {{ include "ateng-job-server.strDefault" (list .endpoint "http://loki:3100") | quote }}
+  {{- if .scopeOrgId }}
+  ATENG_JOB_LOG_LOKI_SCOPE_ORG_ID: {{ .scopeOrgId | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_LOKI_AUTH_MODE: {{ include "ateng-job-server.strDefault" (list .authMode "NONE") | quote }}
+  {{- if .username }}
+  ATENG_JOB_LOG_LOKI_USERNAME: {{ .username | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_LOKI_SERVICE_LABEL: {{ include "ateng-job-server.strDefault" (list .serviceLabel "ateng-job") | quote }}
+  ATENG_JOB_LOG_LOKI_DEFAULT_WORKER_GROUP: {{ include "ateng-job-server.strDefault" (list .defaultWorkerGroup "default") | quote }}
+  ATENG_JOB_LOG_LOKI_GZIP_ENABLED: {{ include "ateng-job-server.strDefault" (list .gzipEnabled "true") | quote }}
+  ATENG_JOB_LOG_LOKI_WEBSOCKET_TAIL_ENABLED: {{ include "ateng-job-server.strDefault" (list .websocketTailEnabled "true") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $s3 }}
+  ATENG_JOB_LOG_S3_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  ATENG_JOB_LOG_S3_ENDPOINT: {{ include "ateng-job-server.strDefault" (list .endpoint "http://minio:9000") | quote }}
+  ATENG_JOB_LOG_S3_REGION: {{ include "ateng-job-server.strDefault" (list .region "us-east-1") | quote }}
+  {{- if .bucket }}
+  ATENG_JOB_LOG_S3_BUCKET: {{ .bucket | quote }}
+  {{- end }}
+  {{- if .keyPrefix }}
+  ATENG_JOB_LOG_S3_KEY_PREFIX: {{ .keyPrefix | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_S3_ADDRESSING_STYLE: {{ include "ateng-job-server.strDefault" (list .addressingStyle "PATH_STYLE") | quote }}
+  ATENG_JOB_LOG_S3_ASYNC_ARCHIVE_ENABLED: {{ include "ateng-job-server.strDefault" (list .asyncArchiveEnabled "true") | quote }}
+  ATENG_JOB_LOG_S3_SEGMENT_ARCHIVE_THRESHOLD: {{ include "ateng-job-server.strDefault" (list .segmentArchiveThreshold "10000") | quote }}
+  ATENG_JOB_LOG_S3_ARCHIVE_GRACE_PERIOD: {{ include "ateng-job-server.strDefault" (list .archiveGracePeriod "2s") | quote }}
+  ATENG_JOB_LOG_S3_AUTO_CREATE_BUCKET: {{ include "ateng-job-server.strDefault" (list .autoCreateBucket "false") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $plugins.webhookEvent }}
+  ATENG_JOB_EVENT_WEBHOOK_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  {{- if .url }}
+  ATENG_JOB_EVENT_WEBHOOK_URL: {{ .url | quote }}
+  {{- end }}
+  ATENG_JOB_EVENT_WEBHOOK_METHOD: {{ include "ateng-job-server.strDefault" (list .method "POST") | quote }}
+  ATENG_JOB_EVENT_WEBHOOK_SIGNATURE_HEADER: {{ include "ateng-job-server.strDefault" (list .signatureHeader "X-Ateng-Job-Signature") | quote }}
+  ATENG_JOB_EVENT_WEBHOOK_MAX_REDIRECTS: {{ include "ateng-job-server.strDefault" (list .maxRedirects "0") | quote }}
+  {{- if .ssrfAllowCidrs }}
+  ATENG_JOB_EVENT_WEBHOOK_SSRF_ALLOW_CIDRS: {{ .ssrfAllowCidrs | quote }}
+  {{- end }}
+  {{- if .ssrfAllowHosts }}
+  ATENG_JOB_EVENT_WEBHOOK_SSRF_ALLOW_HOSTS: {{ .ssrfAllowHosts | quote }}
+  {{- end }}
+  ATENG_JOB_EVENT_WEBHOOK_SSRF_BLOCK_CLOUD_METADATA: {{ include "ateng-job-server.strDefault" (list .ssrfBlockCloudMetadata "true") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $plugins.kafkaEvent }}
+  ATENG_JOB_EVENT_KAFKA_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  {{- if .bootstrapServers }}
+  ATENG_JOB_EVENT_KAFKA_BOOTSTRAP_SERVERS: {{ .bootstrapServers | quote }}
+  {{- end }}
+  ATENG_JOB_EVENT_KAFKA_TOPIC: {{ include "ateng-job-server.strDefault" (list .topic "ateng.job.events") | quote }}
+  ATENG_JOB_EVENT_KAFKA_PARTITION_KEY_STRATEGY: {{ include "ateng-job-server.strDefault" (list .partitionKeyStrategy "DEFINITION_KEY") | quote }}
+  ATENG_JOB_EVENT_KAFKA_CLIENT_ID: {{ include "ateng-job-server.strDefault" (list .clientId "ateng-job-event-producer") | quote }}
+  ATENG_JOB_EVENT_KAFKA_ACKS: {{ include "ateng-job-server.strDefault" (list .acks "1") | quote }}
+  ATENG_JOB_EVENT_KAFKA_COMPRESSION_TYPE: {{ include "ateng-job-server.strDefault" (list .compressionType "none") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $plugins.rabbitMqEvent }}
+  ATENG_JOB_EVENT_RABBITMQ_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  {{- if .uri }}
+  ATENG_JOB_EVENT_RABBITMQ_URI: {{ .uri | quote }}
+  {{- end }}
+  {{- if .host }}
+  ATENG_JOB_EVENT_RABBITMQ_HOST: {{ .host | quote }}
+  {{- end }}
+  {{- if not (or (kindIs "invalid" .port) (eq (toString .port) "")) }}
+  ATENG_JOB_EVENT_RABBITMQ_PORT: {{ .port | quote }}
+  {{- end }}
+  {{- if .virtualHost }}
+  ATENG_JOB_EVENT_RABBITMQ_VIRTUAL_HOST: {{ .virtualHost | quote }}
+  {{- end }}
+  {{- if .username }}
+  ATENG_JOB_EVENT_RABBITMQ_USERNAME: {{ .username | quote }}
+  {{- end }}
+  {{- if not (or (kindIs "invalid" .sslEnabled) (eq (toString .sslEnabled) "")) }}
+  ATENG_JOB_EVENT_RABBITMQ_SSL_ENABLED: {{ .sslEnabled | quote }}
+  {{- end }}
+  ATENG_JOB_EVENT_RABBITMQ_EXCHANGE: {{ include "ateng-job-server.strDefault" (list .exchange "ateng.job.events") | quote }}
+  ATENG_JOB_EVENT_RABBITMQ_EXCHANGE_TYPE: {{ include "ateng-job-server.strDefault" (list .exchangeType "topic") | quote }}
+  ATENG_JOB_EVENT_RABBITMQ_DECLARE_EXCHANGE: {{ include "ateng-job-server.strDefault" (list .declareExchange "true") | quote }}
+  ATENG_JOB_EVENT_RABBITMQ_ROUTING_KEY_TEMPLATE: {{ include "ateng-job-server.strDefault" (list .routingKeyTemplate "ateng.job.{tenantId}.{workerGroup}.{eventType}") | quote }}
+  ATENG_JOB_EVENT_RABBITMQ_PERSISTENT: {{ include "ateng-job-server.strDefault" (list .persistent "true") | quote }}
+  ATENG_JOB_EVENT_RABBITMQ_PUBLISHER_CONFIRMS: {{ include "ateng-job-server.strDefault" (list .publisherConfirms "true") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $plugins.rocketMqEvent }}
+  ATENG_JOB_EVENT_ROCKETMQ_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  {{- if .endpoints }}
+  ATENG_JOB_EVENT_ROCKETMQ_ENDPOINTS: {{ .endpoints | quote }}
+  {{- end }}
+  ATENG_JOB_EVENT_ROCKETMQ_TOPIC: {{ include "ateng-job-server.strDefault" (list .topic "ateng-job-events") | quote }}
+  {{- if .namespace }}
+  ATENG_JOB_EVENT_ROCKETMQ_NAMESPACE: {{ .namespace | quote }}
+  {{- end }}
+  ATENG_JOB_EVENT_ROCKETMQ_SSL_ENABLED: {{ include "ateng-job-server.strDefault" (list .sslEnabled "false") | quote }}
+  {{- if .accessKey }}
+  ATENG_JOB_EVENT_ROCKETMQ_ACCESS_KEY: {{ .accessKey | quote }}
+  {{- end }}
+  {{- if .tagPrefix }}
+  ATENG_JOB_EVENT_ROCKETMQ_TAG_PREFIX: {{ .tagPrefix | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}

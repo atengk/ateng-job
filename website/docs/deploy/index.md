@@ -19,7 +19,8 @@ AtengJob 在 M1 阶段依托 **RDBMS 唯一事实源** 与 **三正交角色开�
 | **业务微服务内嵌，零独立运维组件** | 嵌入式 P2P 多副本集群 | `scheduler=true`, `worker=true`, `console=true`（或仅网关节点开启） | 零额外进程、复用宿主事务（`TransactionalEnqueue`）与宿主 RBAC，多副本自动高可用与 Failover | [嵌入式多副本集群与 Failover →](./embedded-cluster.md) |
 | **物理机 / 虚拟机独立部署控制面** | `ateng-job-server` Fat Jar | 默认 `scheduler=true`, `worker=false`, `console=true` | 单可执行 JAR + SHA-256 校验，`-Dloader.path=./drivers,./plugins` 外挂驱动与插件，三态无表鉴权 | [Fat Jar 与鉴权安全 →](./fat-jar-and-auth.md) |
 | **测试环境或中小规模容器化集群** | Docker / Compose（单机或 Nginx 双副本） | 同上，前置 Nginx 关闭缓冲护航 SSE | 官方 GHCR + 阿里云 ACR 双架构镜像（`amd64`/`arm64`），一条命令拉起双活控制台与 SSE 代理 | [Docker 与 Compose 集群 →](./docker-compose.md) |
-| **企业级云原生集群与高可用编排** | Kubernetes（Helm Chart / 原生 YAML） | 多副本 `Deployment` + `PDB` + 探针 | 非 root `10001`、只读根文件系统、Liveness/Readiness 探针、`ServiceMonitor` 与优雅排空 | [Kubernetes（Helm 与 YAML） →](./kubernetes.md) |
+| **企业级云原生集群与高可用编排** | Kubernetes（Helm Chart / 原生 YAML） | 多副本 `Deployment` + `PDB` + 探针 | 非 root `10001`、只读根文件系统、Liveness/Readiness 探针、`ServiceMonitor`、全量 M2 内置插件按需配置与优雅排空 | [Kubernetes（Helm 与 YAML） →](./kubernetes.md) |
+| **跨库零 DB 微服务分布式集群** | 2 副本 `ateng-job-server` + 零 DB Worker | 中心开 `/internal/worker/*` + Redis/Loki/S3 | 一条命令拉起双活中心 + Nginx + PG + Redis + Loki + MinIO + 多组零 DB 微服务，含切流与广播演练 | [跨库云原生分布式集群实战 →](./distributed-cluster.md) |
 
 ## 三正交角色开关组合参考
 

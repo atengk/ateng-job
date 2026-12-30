@@ -4,7 +4,7 @@
 
 ## 1. 获取可执行 Fat Jar 与 SHA-256 校验
 
-`ateng-job-server` 采用 Spring Boot `ZIP`（`PropertiesLauncher`）布局打包，内置已完成联编的 React 19 控制台静态 SPA 与 `/ateng-job/embed-sdk.js`，并支持启动期通过 `-Dloader.path` 动态加载外置目录中的 JDBC 驱动与外部 `SqlDialectProvider` SPI 插件 JAR，无需重新打 Fat Jar。
+`ateng-job-server` 采用 Spring Boot `ZIP`（`PropertiesLauncher`）布局打包，内置已完成联编的 React 19 控制台静态 SPA、`/ateng-job/embed-sdk.js` 与全部 M2 官方中间件插件（Redis 无状态 Pub/Sub 唤醒、Grafana Loki 3.0+ 日志、S3/MinIO 热缓冷归日志、Webhook / Kafka / RabbitMQ / RocketMQ 5.x 旁路事件及内置 `HttpJob`，**默认全部处于关闭态**，仅凭标准 `ATENG_JOB_*` 环境变量即可按需组合激活，Loki 与 S3 同时开启时自动快速失败），并支持启动期通过相对路径 `-Dloader.path=./drivers,./plugins` 动态加载外置 JDBC 驱动与外部 `SqlDialectProvider` SPI 插件 JAR，无需重新打 Fat Jar。
 
 ### 直接下载官方预编译制品（推荐）
 
@@ -211,7 +211,7 @@ curl -s \
 ```
 
 预期形态：
-- `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`；其中 `AtengJobEngineHealthIndicator` 暴露 `nodeId`、`workerGroup`、`roles`、`activeExecutions`、`maxConcurrency`、`authMode` 6 项明细，引擎停机或未就绪时返回 `OUT_OF_SERVICE`）；
+- `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`；其中 `AtengJobEngineHealthIndicator` 暴露 `nodeId`、`workerGroup`、`roles`、`activeExecutions`、`maxConcurrency`、`authMode` 及 `plugins` 激活插件摘要，引擎停机或未就绪时返回 `OUT_OF_SERVICE`）；
 - 未认证或共享密钥不匹配返回 `401 application/problem+json`（`code: "UNAUTHORIZED"`）；
 - 认证通过返回 `200`，JSON 中准确包含当前主体 `principal.id`、`principal.permissions`、`principal.allowedWorkerGroups`、`tenantScope.current` 与 `authMode`（`server-static-token` 或 `server-trusted-header`）。
 
@@ -230,6 +230,7 @@ curl -s \
 ```bash
 ATENG_JOB_SERVER_AUTH_MODE="TRUSTED_HEADER" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED="true" \
 ATENG_JOB_SERVER_WORKER_AUTH_MODE="HMAC_SHA256" \
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS="YOUR_ORDERS_HMAC_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING="YOUR_BILLING_HMAC_SECRET_MIN_32_CHARS" \

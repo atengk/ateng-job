@@ -82,6 +82,7 @@ class WorkerClientInternalIntegrationTest {
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.server.auth.mode=NONE",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + ordersSecret,
                 "--ateng.job.server.worker-auth.hmac.group-secrets.billing=" + billingSecret
@@ -277,6 +278,7 @@ class WorkerClientInternalIntegrationTest {
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.server.auth.mode=NONE",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.ha-group=" + secret
         );
@@ -288,6 +290,7 @@ class WorkerClientInternalIntegrationTest {
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.server.auth.mode=NONE",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.ha-group=" + secret
         );

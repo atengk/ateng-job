@@ -48,8 +48,14 @@ coverage
 *.log
 logs
 
-# Node.js
+# Node.js 与前端/文档构建目录（Dockerfile 仅复制已打包的 ateng-job-server Fat Jar）
 node_modules
+**/node_modules
+**/dist
+ateng-job-ui
+website
+docs
+samples
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*

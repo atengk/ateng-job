@@ -48,6 +48,7 @@
     <module>samples/sample-embedded-quickstart</module>
     <module>samples/sample-embedded-cluster</module>
     <module>samples/sample-host-integration</module>
+    <module>samples/sample-distributed-cluster</module>
   </modules>
 
   <properties>

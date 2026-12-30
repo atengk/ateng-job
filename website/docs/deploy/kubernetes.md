@@ -70,9 +70,11 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
 | `config.schedulerEnabled` / `workerEnabled` / `consoleEnabled` | `"true"` / `"false"` / `"true"` | 三正交角色开关 |
 | `config.consoleBasePath` / `consoleFrameAncestors` | `"/ateng-job"` / `"'self'"` | 控制台挂载路径与 `CSP frame-ancestors` 白名单 |
 | `config.authMode` / `multiTenantEnabled` | `"STATIC_TOKEN"` / `"false"` | 鉴权模式（`STATIC_TOKEN`/`TRUSTED_HEADER`/`NONE`）与多租户开关 |
+| `config.workerAuthMode` / `workerTransport*` | `"NONE"` / `20s..30s` | M2 跨库 `/internal/worker/*` 独立机器鉴权（生产建议 `HMAC_SHA256`）与长轮询参数 |
+| `config.httpJob.*` / `config.plugins.*` | 全部默认 `"false"` | 一键按需启用内置 `HttpJob`、Redis 唤醒、Loki/S3 日志（模板内置互斥校验）与 Webhook/Kafka/RabbitMQ/RocketMQ 5.x 旁路事件 |
 | `config.javaOpts` | `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` | JVM 内存与 OOM 退出参数 |
-| `config.extraEnv` | `[]` | 透传任意附加环境变量（如 `ATENG_JOB_STORAGE_DIALECT`、`ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` 等） |
-| `secret.existingSecret` | `""` | 引用外部 Secret（键名：`datasource-password`、`static-token`、`trusted-secret`） |
+| `config.extraEnv` | `[]` | 透传任意附加环境变量（如 `ATENG_JOB_STORAGE_DIALECT`、按 `WorkerGroup` 隔离的 `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_*` 等） |
+| `secret.existingSecret` | `""` | 引用外部 Secret（均按 `optional: true` 挂载，100% 兼容既有 M1 三键 `datasource-password`/`static-token`/`trusted-secret`，并支持增量扩展 `worker-hmac-global-secret` 及各插件凭据键） |
 | `podDisruptionBudget.enabled` / `minAvailable` | `true` / `1` | 滚动发版与节点维护可用性保护 |
 | `startupProbe` / `livenessProbe` / `readinessProbe` | `/actuator/health/liveness` & `readiness` | 启动、存活与就绪探针（含 `db` + `atengJobEngine`） |
 | `resources.requests` / `limits` | `250m/512Mi` → `1/1Gi` | 容器 CPU 与内存配额 |

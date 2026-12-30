@@ -115,6 +115,7 @@ export default withMermaid(
               { text: 'Fat Jar 与鉴权安全', link: '/deploy/fat-jar-and-auth' },
               { text: 'Docker 与 Compose 集群', link: '/deploy/docker-compose' },
               { text: 'Kubernetes（Helm 与 YAML）', link: '/deploy/kubernetes' },
+              { text: '跨库云原生分布式集群实战', link: '/deploy/distributed-cluster' },
             ],
           },
           {

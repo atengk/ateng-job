@@ -6,7 +6,7 @@
 FROM eclipse-temurin:21-jre-alpine
 
 LABEL org.opencontainers.image.title="ateng-job-server" \
-      org.opencontainers.image.description="AtengJob 现代 Java 任务调度平台独立服务端（共享库多副本壳）" \
+      org.opencontainers.image.description="AtengJob 现代 Java 任务调度平台独立云原生分布式服务端（内置全量 M2 官方插件，按需环境变量激活）" \
       org.opencontainers.image.source="https://github.com/atengk/ateng-job" \
       org.opencontainers.image.licenses="Apache-2.0"
 

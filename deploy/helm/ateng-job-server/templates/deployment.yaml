@@ -71,6 +71,66 @@ spec:
                   name: {{ include "ateng-job-server.secretName" . }}
                   key: trusted-secret
                   optional: true
+            - name: ATENG_JOB_SERVER_WORKER_AUTH_STATIC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: worker-static-token
+                  optional: true
+            - name: ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GLOBAL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: worker-hmac-global-secret
+                  optional: true
+            - name: ATENG_JOB_WAKEUP_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: redis-password
+                  optional: true
+            - name: ATENG_JOB_LOG_LOKI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: loki-password
+                  optional: true
+            - name: ATENG_JOB_LOG_LOKI_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: loki-bearer-token
+                  optional: true
+            - name: ATENG_JOB_LOG_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: s3-access-key
+                  optional: true
+            - name: ATENG_JOB_LOG_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: s3-secret-key
+                  optional: true
+            - name: ATENG_JOB_EVENT_WEBHOOK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: webhook-signing-secret
+                  optional: true
+            - name: ATENG_JOB_EVENT_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: rabbitmq-password
+                  optional: true
+            - name: ATENG_JOB_EVENT_ROCKETMQ_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: rocketmq-secret-key
+                  optional: true
             {{- with .Values.config.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

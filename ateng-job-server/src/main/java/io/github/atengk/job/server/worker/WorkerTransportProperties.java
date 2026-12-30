@@ -14,7 +14,7 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "ateng.job.server.worker-transport")
 public class WorkerTransportProperties {
 
-    private boolean enabled = true;
+    private boolean enabled = false;
     private Duration defaultLongPollWait = Duration.ofSeconds(20);
     private Duration maxLongPollWait = Duration.ofSeconds(30);
     private int maxActiveLongPolls = 1_000;

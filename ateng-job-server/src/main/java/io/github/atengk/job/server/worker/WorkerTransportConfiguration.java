@@ -23,9 +23,15 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.EnumerablePropertySource;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.PropertySource;
 
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -36,16 +42,19 @@ import java.util.Map;
  */
 @Configuration
 @EnableConfigurationProperties({WorkerAuthProperties.class, WorkerTransportProperties.class})
-@ConditionalOnProperty(prefix = "ateng.job.server.worker-transport", name = "enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "ateng.job.server.worker-transport", name = "enabled", havingValue = "true")
 public class WorkerTransportConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerTransportConfiguration.class);
     private static final int MIN_RECOMMENDED_SECRET_LENGTH = 16;
+    private static final String ENV_GROUP_SECRET_PREFIX = "ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_";
 
     @Bean
     @ConditionalOnMissingBean
-    public WorkerMachineAuthenticator workerMachineAuthenticator(WorkerAuthProperties authProperties, Clock clock) {
-        return new WorkerMachineAuthenticator(authProperties, clock);
+    public WorkerMachineAuthenticator workerMachineAuthenticator(WorkerAuthProperties authProperties,
+                                                                 Environment environment,
+                                                                 Clock clock) {
+        return new WorkerMachineAuthenticator(resolveEffectiveAuthProperties(authProperties, environment), clock);
     }
 
     @Bean(destroyMethod = "close")
@@ -114,9 +123,10 @@ public class WorkerTransportConfiguration {
     }
 
     @Bean
-    ApplicationRunner workerMachineSecurityStartupGuard(WorkerAuthProperties authProperties) {
+    ApplicationRunner workerMachineSecurityStartupGuard(WorkerAuthProperties authProperties, Environment environment) {
+        WorkerAuthProperties effectiveProperties = resolveEffectiveAuthProperties(authProperties, environment);
         return args -> {
-            WorkerAuthMode mode = authProperties.getMode();
+            WorkerAuthMode mode = effectiveProperties.getMode();
             if (mode == WorkerAuthMode.NONE) {
                 log.warn("""
                         \n================================================================================
@@ -126,19 +136,19 @@ public class WorkerTransportConfiguration {
                         或 ATENG_JOB_SERVER_WORKER_AUTH_MODE=STATIC_TOKEN（独立机器强令牌）。
                         ================================================================================""");
             } else if (mode == WorkerAuthMode.STATIC_TOKEN) {
-                String token = authProperties.getStaticToken();
+                String token = effectiveProperties.getStaticToken();
                 if (token == null || token.trim().length() < MIN_RECOMMENDED_SECRET_LENGTH) {
                     log.warn("[SECURITY WARNING] /internal/worker/* STATIC_TOKEN 长度低于建议值 {} 位，请更换高熵随机机器令牌。",
                             MIN_RECOMMENDED_SECRET_LENGTH);
                 }
             } else if (mode == WorkerAuthMode.HMAC_SHA256) {
-                String globalSecret = authProperties.getHmac().getGlobalSecret();
+                String globalSecret = effectiveProperties.getHmac().getGlobalSecret();
                 if (globalSecret != null && !globalSecret.isBlank()
                         && globalSecret.trim().length() < MIN_RECOMMENDED_SECRET_LENGTH) {
                     log.warn("[SECURITY WARNING] /internal/worker/* HMAC global-secret 长度低于建议值 {} 位。",
                             MIN_RECOMMENDED_SECRET_LENGTH);
                 }
-                for (Map.Entry<String, String> entry : authProperties.getHmac().getGroupSecrets().entrySet()) {
+                for (Map.Entry<String, String> entry : effectiveProperties.getHmac().getGroupSecrets().entrySet()) {
                     String val = entry.getValue();
                     if (val != null && val.trim().length() < MIN_RECOMMENDED_SECRET_LENGTH) {
                         log.warn("[SECURITY WARNING] /internal/worker/* 工作组 [{}] 的 HMAC 密钥长度低于建议值 {} 位。",
@@ -147,5 +157,45 @@ public class WorkerTransportConfiguration {
                 }
             }
         };
+    }
+
+    /**
+     * 合并规范配置属性与标准环境变量 {@code ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>}。
+     *
+     * <p>Spring Boot 原生 Relaxed Binding 会将下划线拆分为点号（{@code group.secrets.<group>}），无法直接绑定到含连字符的
+     * {@code Map} 属性 {@code group-secrets}；此处显式补齐环境变量映射（后缀转小写，空值忽略，且不覆盖规范属性显式配置）。</p>
+     */
+    static WorkerAuthProperties resolveEffectiveAuthProperties(WorkerAuthProperties source, Environment environment) {
+        WorkerAuthProperties effective = new WorkerAuthProperties();
+        effective.setMode(source.getMode());
+        effective.setStaticToken(source.getStaticToken());
+        effective.getHmac().setGlobalSecret(source.getHmac().getGlobalSecret());
+        effective.getHmac().setMaxClockSkew(source.getHmac().getMaxClockSkew());
+        effective.getHmac().setMaxCachedNonces(source.getHmac().getMaxCachedNonces());
+
+        Map<String, String> mergedGroupSecrets = new LinkedHashMap<>(source.getHmac().getGroupSecrets());
+        if (environment instanceof ConfigurableEnvironment configurableEnv) {
+            for (PropertySource<?> propertySource : configurableEnv.getPropertySources()) {
+                if (!(propertySource instanceof EnumerablePropertySource<?> enumerable)) {
+                    continue;
+                }
+                for (String rawName : enumerable.getPropertyNames()) {
+                    if (rawName == null || rawName.length() <= ENV_GROUP_SECRET_PREFIX.length()
+                            || !rawName.regionMatches(true, 0, ENV_GROUP_SECRET_PREFIX, 0, ENV_GROUP_SECRET_PREFIX.length())) {
+                        continue;
+                    }
+                    String groupKey = rawName.substring(ENV_GROUP_SECRET_PREFIX.length()).trim().toLowerCase(Locale.ROOT);
+                    if (groupKey.isEmpty() || mergedGroupSecrets.containsKey(groupKey)) {
+                        continue;
+                    }
+                    String resolvedValue = environment.getProperty(rawName);
+                    if (resolvedValue != null && !resolvedValue.isBlank()) {
+                        mergedGroupSecrets.put(groupKey, resolvedValue.trim());
+                    }
+                }
+            }
+        }
+        effective.getHmac().setGroupSecrets(mergedGroupSecrets);
+        return effective;
     }
 }

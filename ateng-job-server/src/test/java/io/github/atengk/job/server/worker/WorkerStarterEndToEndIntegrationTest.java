@@ -196,6 +196,7 @@ class WorkerStarterEndToEndIntegrationTest {
                 "--ateng.job.log.tail-poll-interval=30ms",
                 "--ateng.job.server.auth.mode=STATIC_TOKEN",
                 "--ateng.job.server.auth.static-token=" + consoleToken,
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + ordersSecret,
                 "--ateng.job.server.worker-auth.hmac.group-secrets.finance=" + financeSecret
@@ -433,6 +434,7 @@ class WorkerStarterEndToEndIntegrationTest {
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.server.auth.mode=NONE",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + secret
         );
@@ -444,6 +446,7 @@ class WorkerStarterEndToEndIntegrationTest {
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.server.auth.mode=NONE",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + secret
         );

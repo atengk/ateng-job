@@ -115,6 +115,10 @@ jobs:
             bash -n samples/sample-embedded-cluster/run-cluster.sh
             shellcheck --severity=warning samples/sample-embedded-cluster/run-cluster.sh
           fi
+          if [ -f samples/sample-distributed-cluster/smoke-cluster.sh ]; then
+            bash -n samples/sample-distributed-cluster/smoke-cluster.sh
+            shellcheck --severity=warning samples/sample-distributed-cluster/smoke-cluster.sh
+          fi
           if [ -d .githooks ]; then
             # 过滤仅对包含 Shell Shebang 的实际钩子脚本执行静态校验（自动跳过文档与占位文件）
             HOOK_FILES=$(grep -l '^#!' .githooks/* 2>/dev/null || true)
@@ -207,10 +211,10 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
-      - name: 运行 PostgreSQL 16 / MySQL 8.0 / MariaDB 10.11 / Redis 7 / Loki 3 / MinIO / Kafka 4 / RabbitMQ 3.13 与 RocketMQ 5.x 混沌集成测试
+      - name: 运行 PostgreSQL 16 / MySQL 8.0 / MariaDB 10.11 / Redis 7 / Loki 3 / MinIO / Kafka 4 / RabbitMQ 3.13 / RocketMQ 5.x 与双中心跨节点长轮询唤醒集成测试
         run: |
           chmod +x mvnw scripts/export-ddl.sh scripts/verify-xinchuang.sh
-          ./mvnw -B -V verify -pl ateng-job-engine,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3,ateng-job-plugins/ateng-job-plugin-event-kafka,ateng-job-plugins/ateng-job-plugin-event-rabbitmq,ateng-job-plugins/ateng-job-plugin-event-rocketmq -am -Ptestcontainers -Dateng.job.virtual-threads=true
+          ./mvnw -B -V verify -pl ateng-job-engine,ateng-job-server,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3,ateng-job-plugins/ateng-job-plugin-event-kafka,ateng-job-plugins/ateng-job-plugin-event-rabbitmq,ateng-job-plugins/ateng-job-plugin-event-rocketmq -am -Ptestcontainers -Dateng.job.virtual-threads=true
 
       - name: 校验全方言 DDL 导出与信创验证剧本 dry-run
         run: |
@@ -415,7 +419,7 @@ jobs:
           docker rm -f ateng-job-smoke >/dev/null 2>&1 || true
           trap - EXIT
 
-      - name: 校验 Compose 编排、Helm Chart、K8s YAML 与 3 副本集群脚本 dry-run
+      - name: 校验 Compose 编排、Helm Chart、K8s YAML 与集群演练脚本 dry-run
         run: |
           POSTGRES_PASSWORD=ci-check-placeholder ATENG_JOB_SERVER_STATIC_TOKEN=ci-check-placeholder-token \
             docker compose -f deploy/docker/docker-compose.yml config -q
@@ -423,8 +427,24 @@ jobs:
             docker compose -f deploy/docker/docker-compose.cluster.yml config -q
           POSTGRES_PASSWORD=ci-check-placeholder \
             docker compose -f samples/sample-embedded-cluster/docker-compose.yml config -q
+          docker compose -f samples/sample-distributed-cluster/docker-compose.yml config -q
           helm lint deploy/helm/ateng-job-server
           helm template ateng-job deploy/helm/ateng-job-server >/dev/null
+          helm template ateng-job deploy/helm/ateng-job-server \
+            --set config.workerAuthMode=HMAC_SHA256 \
+            --set config.plugins.redisWakeup.enabled=true \
+            --set config.plugins.redisWakeup.uri=redis://redis:6379/0 \
+            --set config.plugins.lokiLog.enabled=true \
+            --set config.plugins.webhookEvent.enabled=true \
+            --set config.plugins.kafkaEvent.enabled=true \
+            --set config.plugins.rabbitMqEvent.enabled=true \
+            --set config.plugins.rocketMqEvent.enabled=true >/dev/null
+          if helm template ateng-job deploy/helm/ateng-job-server \
+            --set config.plugins.lokiLog.enabled=true \
+            --set config.plugins.s3Log.enabled=true >/dev/null 2>&1; then
+            echo "::error::Helm Chart 应拦截同时开启 lokiLog 与 s3Log 的冲突配置！"
+            exit 1
+          fi
           python3 -c "
           import glob, sys, yaml
           files = sorted(glob.glob('deploy/k8s/*.yaml') + glob.glob('deploy/k8s/*.example'))
@@ -436,6 +456,7 @@ jobs:
           print(f'已校验 {len(files)} 个 K8s YAML 文件')
           "
           bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
+          bash samples/sample-distributed-cluster/smoke-cluster.sh --dry-run
 
   # ----------------------------------------------------------------------------
   # Job 5e: 官方文档站轻量门禁 (OpenAPI 零漂移 / 规范与内链校验 / VitePress 生产构建)
