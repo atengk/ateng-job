@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-plugins</artifactId>
+    <version>0.3.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>ateng-job-plugin-expr-cel</artifactId>
+  <name>ateng-job Plugin Expression CEL</name>
+  <description>工作流条件节点 cel-java（dev.cel:cel）沙箱高级表达式插件：只读上下文编译缓存、强制求值成本上限与零反射 RCE 防护</description>
+
+  <properties>
+    <!-- ADR-0013 分层放行：仅本插件模块与后续发行壳允许引入 dev.cel:cel 及其 Apache-2.0/BSD-3-Clause 传递依赖 -->
+    <ateng.job.enforcer.allow-cel-deps>true</ateng.job.enforcer.allow-cel-deps>
+  </properties>
+
+  <dependencies>
+    <!-- 核心运行时最小依赖：ateng-job-core + dev.cel:cel + SLF4J API -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.cel</groupId>
+      <artifactId>cel</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+
+    <!-- 可选 Spring Boot 自动装配软依赖（零强制传递） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- 测试期依赖（引擎、JDBC 存储、控制面与嵌入式 Starter 端到端闭环验证） -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-storage-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-engine</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-admin-api</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-spring-boot-starter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-expr-cel-minimal-deps</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发 CEL 表达式插件最小依赖白名单门禁（ADR-0013）：非 test 作用域仅允许 ateng-job-core、slf4j-api、dev.cel:cel 经审批的最小 Apache-2.0/BSD-3-Clause 传递依赖及可选 Spring Boot 自动装配基础依赖，严禁混入 Netty、gRPC、Aviator 或其他无关第三方库。</message>
+                  <excludes>
+                    <exclude>*:*:*:*:compile</exclude>
+                    <exclude>*:*:*:*:runtime</exclude>
+                    <exclude>*:*:*:*:provided</exclude>
+                  </excludes>
+                  <includes>
+                    <include>io.github.atengk:ateng-job-core</include>
+                    <include>org.slf4j:slf4j-api</include>
+                    <!-- dev.cel:cel 及其最小经审计传递依赖 -->
+                    <include>dev.cel:*</include>
+                    <include>com.google.auto.value:auto-value-annotations</include>
+                    <include>com.google.guava:guava</include>
+                    <include>com.google.guava:failureaccess</include>
+                    <include>com.google.guava:listenablefuture</include>
+                    <include>com.google.errorprone:error_prone_annotations</include>
+                    <include>com.google.j2objc:j2objc-annotations</include>
+                    <include>com.google.protobuf:protobuf-java</include>
+                    <include>com.google.re2j:re2j</include>
+                    <include>org.antlr:antlr4-runtime</include>
+                    <include>org.jspecify:jspecify</include>
+                    <include>org.yaml:snakeyaml</include>
+                    <!-- 可选 Spring Boot 自动装配软依赖（pom 中声明 optional=true，不传递至业务方） -->
+                    <include>org.springframework.boot:spring-boot-autoconfigure</include>
+                    <include>org.springframework.boot:spring-boot-configuration-processor</include>
+                    <include>org.springframework.boot:spring-boot</include>
+                    <include>org.springframework:spring-core</include>
+                    <include>org.springframework:spring-jcl</include>
+                    <include>org.springframework:spring-beans</include>
+                    <include>org.springframework:spring-context</include>
+                    <include>org.springframework:spring-aop</include>
+                    <include>org.springframework:spring-expression</include>
+                    <include>io.micrometer:micrometer-observation</include>
+                    <include>io.micrometer:micrometer-commons</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

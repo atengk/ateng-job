@@ -16,6 +16,7 @@ import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.BroadcastDispatchResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
+import io.github.atengk.job.core.model.ConditionExpressionType;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionCompletion;
@@ -1026,6 +1027,36 @@ public final class JobEngine implements AutoCloseable {
      */
     public WorkflowRunStore workflowRunStore() {
         return workflowRunStore;
+    }
+
+    /**
+     * 获取当前引擎装配的不可变工作流条件求值器列表。
+     *
+     * @return 条件求值器扩展列表（不包含内核内置的 {@link ConditionExpressionType#RULE_TREE}）
+     */
+    public List<WorkflowConditionEvaluator> workflowConditionEvaluators() {
+        return workflowConditionEvaluators;
+    }
+
+    /**
+     * 判断当前运行时是否支持指定类型的工作流条件表达式引擎。
+     *
+     * @param expressionType 条件表达式类型
+     * @return {@link ConditionExpressionType#RULE_TREE} 恒为 {@code true}；其余扩展引擎（如 {@code CEL}）按实际装配情况返回
+     */
+    public boolean supportsConditionExpression(ConditionExpressionType expressionType) {
+        if (expressionType == null) {
+            return false;
+        }
+        if (expressionType == ConditionExpressionType.RULE_TREE) {
+            return true;
+        }
+        for (WorkflowConditionEvaluator evaluator : workflowConditionEvaluators) {
+            if (evaluator != null && evaluator.supportedType() == expressionType) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void requireLocalStorage(String operation) {

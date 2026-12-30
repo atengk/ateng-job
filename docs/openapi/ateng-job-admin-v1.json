@@ -66,6 +66,14 @@
           "basePath" : {
             "type" : "string"
           },
+          "capabilities" : {
+            "properties" : {
+              "celExpression" : {
+                "type" : "boolean"
+              }
+            },
+            "type" : "object"
+          },
           "embedMode" : {
             "type" : "boolean"
           },

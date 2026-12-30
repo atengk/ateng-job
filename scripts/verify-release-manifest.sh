@@ -5,7 +5,7 @@
 # 校验项：
 #   1. 全仓可发布业务模块清单与 ateng-job-bom/pom.xml 1:1 严格双向一致（零遗漏、零未发布坐标泄漏）；
 #   2. 独立发行壳（ateng-job-server）与全部 samples/* 显式跳过 Maven Central 发布；
-#   3. 分级 Enforcer 放行权限（allow-netty / allow-plugins / allow-remote-transport）严格限定在 ADR-0010 授权白名单；
+#   3. 分级 Enforcer 放行权限（allow-netty / allow-cel-deps / allow-plugins / allow-remote-transport）严格限定在 ADR-0010 / ADR-0013 授权白名单；
 #   4. 根 POM、BOM、插件父 POM、所有子模块父版本（及可选 benchmarks）版本完全一致。
 #
 # @author Ateng
@@ -92,6 +92,7 @@ publishable_jars: set[str] = set()
 non_publishable_must_skip: set[str] = set()
 
 allowed_netty = {"ateng-job-plugin-wakeup-redis", "ateng-job-server"}
+allowed_cel_deps = {"ateng-job-plugin-expr-cel", "ateng-job-server"}
 allowed_plugins = {"ateng-job-server"}
 allowed_remote = {"ateng-job-server", "ateng-job-worker-spring-boot-starter", "sample-distributed-cluster"}
 
@@ -117,9 +118,11 @@ for pom_path in all_module_poms:
     elif packaging != "pom" and not skip_publish:
         publishable_jars.add(artifact_id)
 
-    # 校验分层 Enforcer 放行权限精准锁死（ADR-0010）
+    # 校验分层 Enforcer 放行权限精准锁死（ADR-0010 / ADR-0013）
     if prop_of(pom, "ateng.job.enforcer.allow-netty", "false").lower() == "true" and artifact_id not in allowed_netty:
         errors.append(f"未经 ADR-0010 授权开启 allow-netty=true: {artifact_id} ({rel})")
+    if prop_of(pom, "ateng.job.enforcer.allow-cel-deps", "false").lower() == "true" and artifact_id not in allowed_cel_deps:
+        errors.append(f"未经 ADR-0013 授权开启 allow-cel-deps=true: {artifact_id} ({rel})")
     if prop_of(pom, "ateng.job.enforcer.allow-plugins", "false").lower() == "true" and artifact_id not in allowed_plugins:
         errors.append(f"未经 ADR-0010 授权开启 allow-plugins=true: {artifact_id} ({rel})")
     if prop_of(pom, "ateng.job.enforcer.allow-remote-transport", "false").lower() == "true" and artifact_id not in allowed_remote:

@@ -11,8 +11,9 @@ import java.util.List;
  * @param embedMode   是否处于 {@code iframe} 嵌入模式
  * @param roles       当前节点三正交运行角色开关
  * @param authMode    鉴权模式标识（{@code allow-all} / {@code custom-spi} / {@code spring-security}）
- * @param principal   当前操作主体权限与数据域快照
- * @param tenantScope 多租户上下文快照
+ * @param principal    当前操作主体权限与数据域快照
+ * @param tenantScope  多租户上下文快照
+ * @param capabilities 当前运行时动态激活的可选扩展能力标志（控制台据此按需启用高级交互）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -24,8 +25,29 @@ public record BootstrapResponse(
         RolesView roles,
         String authMode,
         PrincipalView principal,
-        TenantScopeView tenantScope
+        TenantScopeView tenantScope,
+        CapabilitiesView capabilities
 ) {
+
+    public BootstrapResponse {
+        capabilities = capabilities == null ? CapabilitiesView.disabled() : capabilities;
+    }
+
+    /**
+     * 兼容历史 8 参构造签名，默认所有可选扩展能力为关闭状态。
+     */
+    public BootstrapResponse(
+            String apiPrefix,
+            String basePath,
+            String version,
+            boolean embedMode,
+            RolesView roles,
+            String authMode,
+            PrincipalView principal,
+            TenantScopeView tenantScope
+    ) {
+        this(apiPrefix, basePath, version, embedMode, roles, authMode, principal, tenantScope, CapabilitiesView.disabled());
+    }
 
     public record RolesView(boolean scheduler, boolean worker, boolean console) {
     }
@@ -44,5 +66,17 @@ public record BootstrapResponse(
             boolean globalSupported,
             List<String> availableTenants
     ) {
+    }
+
+    /**
+     * 运行时可选扩展能力标志快照。
+     *
+     * @param celExpression 当前运行时是否已装配并激活 {@code CEL} 条件表达式沙箱引擎插件
+     */
+    public record CapabilitiesView(boolean celExpression) {
+
+        public static CapabilitiesView disabled() {
+            return new CapabilitiesView(false);
+        }
     }
 }

@@ -58,6 +58,7 @@ class LayeredGovernanceGuardTest {
                 .contains("<module>ateng-job-plugin-event-kafka</module>")
                 .contains("<module>ateng-job-plugin-event-rabbitmq</module>")
                 .contains("<module>ateng-job-plugin-event-rocketmq</module>")
+                .contains("<module>ateng-job-plugin-expr-cel</module>")
                 .contains("<id>enforce-plugin-isolation</id>")
                 .contains("<exclude>io.github.atengk:ateng-job-spring-boot-starter:*:*:compile</exclude>")
                 .contains("<exclude>io.github.atengk:ateng-job-server:*:*:compile</exclude>");
@@ -71,6 +72,7 @@ class LayeredGovernanceGuardTest {
                 "ateng-job-plugins/ateng-job-plugin-event-kafka/pom.xml",
                 "ateng-job-plugins/ateng-job-plugin-event-rabbitmq/pom.xml",
                 "ateng-job-plugins/ateng-job-plugin-event-rocketmq/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-expr-cel/pom.xml",
                 "ateng-job-core/pom.xml",
                 "ateng-job-storage-jdbc/pom.xml",
                 "ateng-job-engine/pom.xml",
@@ -140,7 +142,8 @@ class LayeredGovernanceGuardTest {
                 "ateng-job-admin-api/pom.xml",
                 "ateng-job-spring-boot-starter/pom.xml",
                 "ateng-job-plugins/ateng-job-transport-http/pom.xml",
-                "ateng-job-plugins/ateng-job-worker-spring-boot-starter/pom.xml")) {
+                "ateng-job-plugins/ateng-job-worker-spring-boot-starter/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-expr-cel/pom.xml")) {
             String content = Files.readString(repoRoot.resolve(protectedNettyPom), StandardCharsets.UTF_8);
             assertThat(content)
                     .as("%s 严禁放行 Netty 门禁", protectedNettyPom)

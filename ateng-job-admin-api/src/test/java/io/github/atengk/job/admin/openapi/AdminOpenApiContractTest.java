@@ -51,6 +51,9 @@ class AdminOpenApiContractTest {
         assertThat(root.path("jsonSchemaDialect").asText())
                 .isEqualTo("https://json-schema.org/draft/2020-12/schema");
         assertThat(root.path("components").path("schemas").has("ProblemDetail")).isTrue();
+        assertThat(root.path("components").path("schemas")
+                .path("BootstrapResponse").path("properties").path("capabilities")
+                .path("properties").has("celExpression")).isTrue();
         assertThat(root.path("components").path("securitySchemes").has("bearerAuth")).isTrue();
         JsonNode permsNode = root.path("x-permissions");
         for (JobPermission permission : JobPermission.values()) {

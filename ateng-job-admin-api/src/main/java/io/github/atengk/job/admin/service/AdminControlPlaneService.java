@@ -52,6 +52,7 @@ import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.ConditionExpressionType;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CronPreviewResult;
@@ -195,6 +196,9 @@ public final class AdminControlPlaneService {
                         ctx.effectiveTenantId(),
                         ctx.multiTenantEnabled() && p.hasPermission(JobPermission.TENANT_ADMIN),
                         ctx.availableTenants()
+                ),
+                new BootstrapResponse.CapabilitiesView(
+                        jobEngine.supportsConditionExpression(ConditionExpressionType.CEL)
                 )
         );
     }

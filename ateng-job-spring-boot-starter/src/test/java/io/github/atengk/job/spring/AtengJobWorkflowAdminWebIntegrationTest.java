@@ -644,6 +644,34 @@ class AtengJobWorkflowAdminWebIntegrationTest {
                     .isEqualTo("WORKER_GROUP_FORBIDDEN");
             assertThat(send(http, "POST", base + "/workflow-runs/" + crossDelayedRunId + "/cancel", null, superAuth)
                     .statusCode()).isEqualTo(200);
+
+            // 9. 默认 Starter（未引入 CEL 插件）契约回归：/bootstrap 下发 capabilities.celExpression=false，
+            //    且提交含 CEL 条件分支的工作流预校验立即返回 400 EXPRESSION_ENGINE_UNAVAILABLE
+            HttpResponse<String> bootstrapResp = send(http, "GET", base + "/bootstrap", null, superAuth);
+            assertThat(bootstrapResp.statusCode()).isEqualTo(200);
+            assertThat(MAPPER.readTree(bootstrapResp.body())
+                    .path("capabilities").path("celExpression").asBoolean()).isFalse();
+            String celValidateBody = """
+                    {
+                      "dag": {
+                        "nodes": [
+                          {
+                            "id": "gate",
+                            "type": "CONDITION",
+                            "branches": [
+                              {"name": "cel", "expressionType": "CEL", "expression": "workflow.input.ok == true", "targetNodeId": "n1"}
+                            ]
+                          },
+                          {"id": "n1", "type": "TASK", "definitionKey": "wf-orders-extract"}
+                        ],
+                        "edges": [{"from": "gate", "to": "n1"}]
+                      }
+                    }
+                    """;
+            HttpResponse<String> celUnavailable = send(http, "POST", base + "/workflows/validate", celValidateBody, superAuth);
+            assertThat(celUnavailable.statusCode()).isEqualTo(400);
+            assertThat(MAPPER.readTree(celUnavailable.body()).path("code").asText())
+                    .isEqualTo("EXPRESSION_ENGINE_UNAVAILABLE");
         }
     }
 

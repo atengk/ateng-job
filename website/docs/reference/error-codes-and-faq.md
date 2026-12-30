@@ -35,8 +35,8 @@
 | `400` | `UNKNOWN_WORKFLOW_NODE_TYPE` | `WorkflowDag` 节点声明了不受支持的类型（仅允许 `TASK` / `CONDITION` / `DELAY`） | 将节点 `type` 收敛至 `TASK`、`CONDITION` 或 `DELAY` |
 | `400` | `WORKFLOW_DEFINITION_REF_NOT_FOUND` | `TASK` 节点引用了同租户下不存在或归属其他租户的 `JobDefinition` | 先在同租户创建目标 `JobDefinition` 后再保存工作流 |
 | `400` | `WORKFLOW_INVALID_EDGE` | 有向边引用不存在节点、重复边，或 `CONDITION` 节点分支目标与声明出边不一致（悬空边） | 核对 `edges` 与 `CONDITION` 节点的 `branches` / `defaultTargetNodeId` 双向一致 |
-| `400` | `WORKFLOW_INVALID_CONDITION` | `CONDITION` 节点分支为空或 `RULE_TREE` 条件树语法/算子非法 | 核对 `all`/`any`/`not` 与支持算子及路径格式 |
-| `400` | `EXPRESSION_ENGINE_UNAVAILABLE` | `CONDITION` 节点使用了 `CEL` 表达式但运行时未装配 `ateng-job-plugin-expr-cel` 插件 | 改用内核自带 `RULE_TREE` 条件树，或启用 `ateng-job-plugin-expr-cel` 插件 |
+| `400` | `WORKFLOW_INVALID_CONDITION` | `CONDITION` 节点分支为空、`RULE_TREE` 语法/算子非法，或 `CEL` 表达式触发语法/类型/未注册函数/反射拦截及运行期成本上限熔断 | 核对 `RULE_TREE` 结构或按 `detail` 修正 `CEL` 布尔表达式与沙箱配额 |
+| `400` | `EXPRESSION_ENGINE_UNAVAILABLE` | `CONDITION` 节点使用了 `CEL` 表达式但运行时未装配或未开启 `ateng-job-plugin-expr-cel` 插件 | 改用内核自带 `RULE_TREE` 条件树，或引入插件并开启 `ateng.job.expr.cel.enabled=true` |
 | `400` | `WORKFLOW_PARAM_TEMPLATE_ERROR` | `TASK` 节点声明式 `${...}` 入参模板存在非法 JSON、未闭合占位符或非法确定性 JSONPath 语法 | 检查 `${...}` 占位符闭合与路径语法（禁止 `..` 深度扫描等非确定性表达式） |
 | `400` | `WORKFLOW_NODE_NOT_FOUND` | 断点续跑 `fromNodeIds` 指定了不存在于原运行实例固化拓扑快照中的节点 ID | 核对原 `WorkflowRun` 的固化 DAG 节点列表并传入合法节点 ID |
 | `400` | `INVALID_TIME_RANGE` | 查询起止时间倒挂或大盘时间窗超过 31 天 | 确保 `from <= to` 且指标查询区间 `<= 31d` |

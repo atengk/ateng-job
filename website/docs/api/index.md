@@ -1806,6 +1806,7 @@ curl -X POST \
 | `apiPrefix` | string | 否 | - |
 | `authMode` | string | 否 | - |
 | `basePath` | string | 否 | - |
+| `capabilities` | object | 否 | - |
 | `embedMode` | boolean | 否 | - |
 | `principal` | object | 否 | - |
 | `roles` | object | 否 | - |
