@@ -26,7 +26,7 @@ flowchart LR
   S2 -->|"M2 插件"| W2["Redis Pub/Sub (Lettuce 无状态唤醒)"]
 
   S3 -->|"M1 默认"| L1["JDBC 裁剪日志表 + Retention"]
-  S3 -->|"M2/M3 插件"| L2["Loki 3.0+ (零 SDK) / S3 / ES"]
+  S3 -->|"M2/M3 插件"| L2["Loki 3.0+ / S3 / ES / ClickHouse (纯 JDK 零 SDK)"]
 
   S4 -->|"M1 默认"| E1["进程内领域事件 SPI"]
   S4 -->|"M2/M3 插件"| E2["Kafka / RocketMQ / RabbitMQ / Webhook"]
@@ -94,11 +94,14 @@ flowchart LR
 
 ### M3：高阶编排与计算跃迁（规划中）
 
-> 目标：在稳固内核与观测底座之上，以集中式数据库状态机可控释放高阶批处理与编排能力。
+> 目标：在稳固内核与观测底座之上，以集中式数据库状态机可控释放高阶批处理与编排能力，并全量交付 M3 企业级日志与表达式扩展插件。
 
-- **动态切片计算（`DynamicSharding`）**：基于父子 `JobExecution` 树模型由父任务拆分 N 条子分片写入统一队列，集群任意节点并发拉取消费；原生支持实时百分比进度条、单分片独立重试、父级协作中止与全子片终态后的可选 Reduce 汇总（彻底摒弃 Worker 内嵌 H2 与 Worker 间 RPC）。
-- **轻量 JSON DAG 编排（`WorkflowDag`）**：聚焦多任务依赖编排（顺序/并行汇聚 + 内核自研零反射结构化 JSON 条件树 + 节点上下文传参 + **失败节点断点续跑**），前端按需懒加载 **`@xyflow/react`** 现代可视化画布隔离首屏包体（不涉足人工审批流或在线动态脚本）。
-- **企业级日志与表达式扩展插件**：交付 `ateng-job-plugin-log-es`（Elasticsearch / OpenSearch 全文检索日志插件），按需提供 `cel-java` 高级表达式独立可选插件及 `ClickHouse` 日志扩展。
+- **动态切片计算（`DynamicSharding`）**：采用固定两级深度的三阶段 Worker Pull 数据库状态机（`SHARD_MAP` → N × `SHARD_TASK` → 可选 `SHARD_REDUCE`）+ `ShardingJobHandler<P, S>` + `ExecutionMode.SHARDING`，兼容同库嵌入式与零业务代码 `ateng-job-server` 远程 Worker；支持受控 64 KB `output_json`、分批幂等拆片、`shardMaxConcurrency` 并发配额、游标流式 Reduce、实时百分比进度条与不可变派生式「续跑失败分片」（彻底摒弃 Worker 内嵌 H2 与 Worker 间 RPC）。
+- **轻量 JSON DAG 编排（`WorkflowDag`）**：独立一等领域聚合 `WorkflowDefinition` + `WorkflowRevision` + `WorkflowRun`（任务节点强制引用同租户 `JobDefinition`，生成标准 `JobExecution` 复跑 Pull 管线）；收口 `TASK` / `CONDITION` / `DELAY` 三类节点、`ALL_SUCCESS` / `ALL_ACTIVE_SUCCESS` / `ALL_DONE` 汇聚防死锁传播、声明式 `${...}` 入参模板、内置零反射 `RULE_TREE` 条件树、不可变派生「断点续跑」与工作流级统一告警聚合；前端按需懒加载 **`@xyflow/react`** 可视化画布（自研零 `lodash` 分层自动布局、首屏主包零增长）。
+- **企业级日志、表达式扩展插件与 `V003` 平滑迁移**：
+  - 全量交付纯 JDK 17 零 SDK 日志插件 **`ateng-job-plugin-log-es`**（原生双兼容 Elasticsearch 8.x/9.x 与 OpenSearch 2.x/3.x）与 **`ateng-job-plugin-log-clickhouse`**（HTTP `JSONEachRow` + gzip + 参数化防注入 + `MergeTree` `TTL`），同步扩展 `SearchableJobLogStore` 支撑控制台跨执行全文日志检索；
+  - 交付沙箱高级表达式插件 **`ateng-job-plugin-expr-cel`**（Apache-2.0 `dev.cel:cel`，开启求值成本上限并经 Enforcer 物理隔离零污染业务宿主）；
+  - 交付 9 方言同步 **`V003`** 平滑增量迁移、`ateng-job-server` 全量内置按需环境变量激活、`samples/sample-m3-orchestration` 综合编排示例与四层测试/三代 JDK 门禁。
 
 ---
 
@@ -133,6 +136,8 @@ flowchart LR
   - [ADR-0009：二维隔离边界（拒绝 `Namespace`）、三层数据库方言扩展、内核动态编排与独立控制台解锁约束](./adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md)
   - [ADR-0010：M2 跨库 HTTP 长轮询传输、插件分层依赖治理与云原生中间件插件架构](./adr/0010-m2-distributed-transport-plugin-governance-and-middleware-architecture.md)
   - [ADR-0011：M2 父子广播执行状态机、`ExclusionCalendar`、变更审计回滚与零代码 `HttpJob` 安全契约](./adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md)
+  - [ADR-0012：M3 动态切片三阶段 Pull 状态机、`WorkflowDag` 一等聚合建模、不可变续跑与 `V003` 存储契约](./adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)
+  - [ADR-0013：M3 企业级日志（ES / ClickHouse）、`cel-java` 表达式沙箱插件与前端 `@xyflow/react` 懒加载治理](./adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)
