@@ -12,7 +12,7 @@
   caption="图：零 DB 业务微服务通过单向出站 HTTP/1.1 长轮询 + HMAC_SHA256 接入双副本 ateng-job-server 调度中心，中心按需装配 Redis 唤醒、Loki/S3 日志与旁路事件插件"
 />
 
-- **零数据库与零 Netty 依赖**：`ateng-job-worker-spring-boot-starter` 基于纯 JDK 17 `java.net.http.HttpClient` 实现 `HttpPullTransport` 与 `HttpJobClient`，通过 Maven Enforcer 硬拦截 `io.netty:*`、`ateng-job-storage-jdbc` 与全部中间件插件，绝不污染业务微服务的依赖树；
+- **零数据库与零 Netty 依赖**：`ateng-job-worker-spring-boot-starter` 基于纯 JDK 17 `java.net.http.HttpClient` 实现 `HttpPullTransport`、`HttpJobClient` 与 `HttpWorkflowClient`，通过 Maven Enforcer 硬拦截 `io.netty:*`、`ateng-job-storage-jdbc` 与全部中间件插件，绝不污染业务微服务的依赖树；
 - **零入站端口穿透防火墙**：所有协议交互（处理器元数据上报、非阻塞长轮询认领、批量心跳续期与协作取消感知、gzip 日志归口、幂等终态结算与 `HttpJobClient` 控制调用）均由 Worker 单向出站发起；
 - **按 `WorkerGroup` 强绑定鉴权防越权**：生产开启 `HMAC_SHA256` 后，每个业务微服务的 `WorkerGroup` 持有独立签名密钥，服务端在路由与存储前双层校验请求头签名与载荷归属，跨组访问或伪造 `executionId` 一律返回 `403 WORKER_GROUP_FORBIDDEN`；
 - **多中心自动轮询与故障短熔断**：支持配置 L7 网关地址或逗号分隔的多台 `ateng-job-server` 地址列表，主中心宕机后自动短熔断并在秒级无缝切流至健康中心节点。
@@ -172,8 +172,80 @@ public class OrderTimeoutService {
 ```
 
 ::: warning 事务边界声明（重要）
-与同库嵌入式 Starter 支持本地 ACID `TransactionalEnqueue` 不同，跨库 `HttpJobClient` 经由 HTTP 请求向独立调度中心写库，**本质属于显式非同事务远程调用**。如遇网络超时或抖动，调度中心可能已落盘；务必为关键业务入队设置稳定 `bizKey`（配合 `IGNORE_EXISTING` 或 `RESCHEDULE_IF_PENDING`）并在本地事务提交后补偿重试，或对强同事务延迟场景切换嵌入式 Starter。
+与同库嵌入式 Starter 支持本地 ACID `TransactionalEnqueue` 不同，跨库 `HttpJobClient` 与 `HttpWorkflowClient` 经由 HTTP 请求向独立调度中心写库，**本质属于显式非同事务远程调用**。如遇网络超时或抖动，调度中心可能已落盘；务必为关键业务入队或工作流触发设置稳定 `bizKey`（配合 `IGNORE_EXISTING` 或 `RESCHEDULE_IF_PENDING`）并在本地事务提交后补偿重试，或对强同事务延迟场景切换嵌入式 Starter。
 :::
+
+### 通过远程 `HttpWorkflowClient` 编排跨微服务 DAG 与断点续跑
+
+> **场景痛点**：订单履约、跨系统对账等链路往往横跨多个零 DB 业务微服务（不同 `WorkerGroup`，如 `orders` 与 `billing`）；下游微服务瞬时故障时，需要从失败节点继续执行而**不重复触发**已成功的上游微服务节点。
+
+`ateng-job-worker-spring-boot-starter` 同步将共享底层连接池与多中心熔断器的 `HttpWorkflowClient` 注册为 Spring `WorkflowClient` Bean（并自动注入 `JobEngine#workflowClient()`）。以下展示零 DB 编排服务创建跨组条件 DAG、触发运行并在故障修复后发起不可变断点续跑的最小代码：
+
+```java
+import io.github.atengk.job.core.client.WorkflowClient;
+import io.github.atengk.job.core.model.ConditionMatchMode;
+import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.ResumeWorkflowRequest;
+import io.github.atengk.job.core.model.TriggerWorkflowRequest;
+import io.github.atengk.job.core.model.WorkflowConditionBranch;
+import io.github.atengk.job.core.model.WorkflowDag;
+import io.github.atengk.job.core.model.WorkflowDagNode;
+import io.github.atengk.job.core.model.WorkflowFailurePolicy;
+import io.github.atengk.job.core.model.WorkflowRun;
+import org.springframework.stereotype.Service;
+
+import java.util.Map;
+
+@Service
+public class CrossGroupOrderFlowService {
+
+    private final WorkflowClient workflowClient;
+
+    public CrossGroupOrderFlowService(WorkflowClient workflowClient) {
+        this.workflowClient = workflowClient;
+    }
+
+    public String createAndTriggerOrderFlow(String orderNo) {
+        String highAmountRule = "{\"all\":[{\"path\":\"$.nodes.prepare.output.amount\",\"op\":\">=\",\"value\":1000}]}";
+        WorkflowDag dag = WorkflowDag.builder()
+                .addNode(WorkflowDagNode.task("prepare", "remote-order-prepare"))
+                .addNode(WorkflowDagNode.conditionBuilder("route")
+                        .matchMode(ConditionMatchMode.FIRST_MATCH)
+                        .addBranch(WorkflowConditionBranch.ruleTree("high-amount", highAmountRule, "charge"))
+                        .defaultTargetNodeId("low_notify")
+                        .build())
+                .addNode(WorkflowDagNode.taskBuilder("charge", "remote-billing-charge")
+                        .paramsTemplate("{\"orderNo\":\"${nodes.prepare.output.orderNo}\",\"amount\":\"${nodes.prepare.output.amount}\"}")
+                        .build())
+                .addNode(WorkflowDagNode.task("low_notify", "remote-low-notify"))
+                .addEdge("prepare", "route")
+                .addEdge("route", "charge")
+                .addEdge("route", "low_notify")
+                .build();
+
+        workflowClient.saveOrUpdateWorkflow(CreateWorkflowDefinitionRequest.builder("wf-order-settlement")
+                .displayName("跨微服务订单结算流")
+                .dag(dag)
+                .failurePolicy(WorkflowFailurePolicy.FAIL_FAST)
+                .build());
+
+        return workflowClient.triggerWorkflow(TriggerWorkflowRequest.builder("wf-order-settlement")
+                .input(Map.of("orderNo", orderNo))
+                .bizKey("wf-settle:" + orderNo)
+                .build());
+    }
+
+    /** 下游账单微服务故障恢复后发起不可变断点续跑，已成功的 orders.prepare 节点零重跑。 */
+    public WorkflowRun resumeFailedRun(String failedRunId) {
+        return workflowClient.resumeWorkflowRun(ResumeWorkflowRequest.builder(failedRunId)
+                .triggeredBy("ops-recovery")
+                .build());
+    }
+}
+```
+
+- **预期续跑结果形态**：`resumeWorkflowRun` 派生全新不可变 `WorkflowRun`（`resumedFromRunId = failedRunId`），其中 `prepare` 节点保持 `SUCCEEDED`、记录 `reusedFromExecutionId` 并原样保留 `outputJson` 供下游消费，不再重复派发 `JobExecution`；原 `failedRunId` 及其全部节点快照保持 `FAILED` 终态不可变。
+- **跨组鉴权边界**：若服务端启用 `HMAC_SHA256` 单组强绑定模式（每次签名请求仅绑定单个 `X-Ateng-Worker-Group`），仅持 `orders` 组密钥的 `HttpWorkflowClient` 只能操作所有 `TASK` 节点均属于 `orders` 组的工作流，访问横跨 `[orders, billing]` 的工作流将被强制拦截返回 `403 WORKER_GROUP_FORBIDDEN`；需要远程编排横跨多个 `WorkerGroup` 工作流的独立服务，应使用 `STATIC_TOKEN` 机器鉴权模式（配合内网 mTLS / 网络隔离），或通过中心控制面 API 统一发起。
 
 ---
 

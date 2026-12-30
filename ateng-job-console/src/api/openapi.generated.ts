@@ -85,7 +85,7 @@ export interface paths {
         /** 乐观锁更新 ExclusionCalendar 并联动重算受影响启用定义 */
         put: operations["updateCalendar"];
         post?: never;
-        /** 删除未被任意 JobDefinition 引用的 ExclusionCalendar */
+        /** 删除未被任意 JobDefinition 或 WorkflowDefinition 引用的 ExclusionCalendar */
         delete: operations["deleteCalendar"];
         options?: never;
         head?: never;
@@ -173,7 +173,7 @@ export interface paths {
         /** 乐观锁更新 JobDefinition */
         put: operations["updateDefinition"];
         post?: never;
-        /** 删除无活跃执行的 JobDefinition */
+        /** 删除无活跃执行且未被工作流引用的 JobDefinition */
         delete: operations["deleteDefinition"];
         options?: never;
         head?: never;
@@ -537,6 +537,247 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workflow-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页倒序查询 WorkflowRun 历史（按 allowedWorkerGroups 全包含过滤） */
+        get: operations["listWorkflowRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow-runs/cancel-by-biz-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按活跃业务幂等键 (workflowKey + bizKey) 原子取消 WorkflowRun */
+        post: operations["cancelWorkflowRunByBizKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单次 WorkflowRun 及全量 WorkflowNodeRun 节点状态详情 */
+        get: operations["getWorkflowRunDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow-runs/{runId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工中止指定 WorkflowRun 并级联取消挂起节点与在途子执行 */
+        post: operations["cancelWorkflowRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflow-runs/{runId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 面向终态 WorkflowRun 执行不可变派生式断点续跑 */
+        post: operations["resumeWorkflowRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页检索 WorkflowDefinition（按 allowedWorkerGroups 全包含过滤） */
+        get: operations["listWorkflows"];
+        put?: never;
+        /** 新建 WorkflowDefinition 并同事务记录 CREATE 修订 */
+        post: operations["createWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 静态预校验工作流 DAG 结构、Kahn 防环、条件引擎与同租户引用 */
+        post: operations["validateWorkflowDag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单个 WorkflowDefinition 详情（含拓扑与涉及工作组） */
+        get: operations["getWorkflow"];
+        /** 基于乐观锁更新 WorkflowDefinition 并追加 UPDATE 修订 */
+        put: operations["updateWorkflow"];
+        post?: never;
+        /** 原子删除无活跃运行实例的 WorkflowDefinition */
+        delete: operations["deleteWorkflow"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停用 WorkflowDefinition 并追加 DISABLE 修订 */
+        post: operations["disableWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用 WorkflowDefinition、重算下次触发时刻并追加 ENABLE 修订 */
+        post: operations["enableWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询 WorkflowDefinition 变更修订历史与字段/DAG 联合 Diff */
+        get: operations["listWorkflowRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}/revisions/{revisionNo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单条 WorkflowRevision 完整受管配置与拓扑快照及联合 Diff */
+        get: operations["getWorkflowRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}/revisions/{revisionNo}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 基于乐观锁一键追加式回滚 WorkflowDefinition 至历史版本 */
+        post: operations["rollbackWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workflows/{key}/trigger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动触发一次 WorkflowRun 并固化瞬时 DAG 快照 */
+        post: operations["triggerWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -621,6 +862,24 @@ export interface components {
             /** @enum {string} */
             result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
         };
+        CancelWorkflowRunByBizKeyRequest: {
+            bizKey?: string;
+            workflowKey?: string;
+        };
+        CancelWorkflowRunByBizKeyResponse: {
+            bizKey?: string;
+            operator?: string;
+            /** @enum {string} */
+            result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
+            tenantId?: string;
+            workflowKey?: string;
+        };
+        CancelWorkflowRunResponse: {
+            operator?: string;
+            /** @enum {string} */
+            result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
+            runId?: string;
+        };
         CreateCalendarRequest: {
             calendarKey?: string;
             description?: string;
@@ -673,6 +932,64 @@ export interface components {
             /** @enum {string} */
             triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
             workerGroup?: string;
+        };
+        CreateWorkflowRequest: {
+            alertCooldownMs?: number;
+            alertFailureThreshold?: number;
+            calendarKey?: string;
+            dag?: {
+                edges?: {
+                    from?: string;
+                    to?: string;
+                }[];
+                nodes?: {
+                    branches?: {
+                        expression?: string;
+                        /** @enum {string} */
+                        expressionType?: "RULE_TREE" | "CEL";
+                        name?: string;
+                        targetNodeId?: string;
+                    }[];
+                    continueOnFailure?: boolean;
+                    defaultTargetNodeId?: string;
+                    definitionKey?: string;
+                    delayMs?: number;
+                    id?: string;
+                    /** @enum {string} */
+                    joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                    /** @enum {string} */
+                    matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                    maxRetries?: number;
+                    name?: string;
+                    paramsTemplate?: string;
+                    position?: {
+                        x?: number;
+                        y?: number;
+                    };
+                    timeoutMs?: number;
+                    /** @enum {string} */
+                    type?: "TASK" | "CONDITION" | "DELAY";
+                }[];
+            };
+            dagJson?: string;
+            defaultInput?: string;
+            description?: string;
+            displayName?: string;
+            enabled?: boolean;
+            /** @enum {string} */
+            failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+            maxConcurrency?: number;
+            maxQueueSize?: number;
+            /** @enum {string} */
+            misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+            misfireThresholdMs?: number;
+            /** @enum {string} */
+            overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+            reason?: string;
+            triggerConfig?: string;
+            /** @enum {string} */
+            triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            workflowKey?: string;
         };
         CronPreviewRequest: {
             calendarKey?: string;
@@ -1238,6 +1555,46 @@ export interface components {
             };
             sourceExecutionId?: string;
         };
+        ResumeWorkflowRunRequest: {
+            bizKey?: string;
+            delayMs?: number;
+            fromNodeIds?: string[];
+            input?: unknown;
+            overrideInput?: boolean;
+            scheduledAt?: number;
+        };
+        ResumeWorkflowRunResponse: {
+            run?: {
+                active?: boolean;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                dagSnapshotJson?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                /** @enum {string} */
+                failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+                finishedAt?: number;
+                id?: string;
+                inputJson?: string;
+                referencedWorkerGroups?: string[];
+                resultSummary?: string;
+                resumedFromRunId?: string;
+                scheduledAt?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                tenantId?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                version?: number;
+                workflowId?: string;
+                workflowKey?: string;
+            };
+            sourceRunId?: string;
+        };
         RollbackDefinitionRequest: {
             reason?: string;
             version?: number;
@@ -1342,12 +1699,151 @@ export interface components {
             };
             rollbackFromRevision?: number;
         };
+        RollbackWorkflowRequest: {
+            reason?: string;
+            version?: number;
+        };
+        RollbackWorkflowResponse: {
+            revision?: {
+                /** @enum {string} */
+                action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+                createdAt?: number;
+                diff?: {
+                    changes?: {
+                        after?: string;
+                        before?: string;
+                        field?: string;
+                    }[];
+                    dagDiff?: {
+                        addedEdges?: string[];
+                        addedNodes?: string[];
+                        modifiedNodes?: string[];
+                        removedEdges?: string[];
+                        removedNodes?: string[];
+                    };
+                };
+                id?: string;
+                operator?: string;
+                reason?: string;
+                revisionNo?: number;
+                rollbackFromRevision?: number;
+                snapshot?: {
+                    alertCooldownMs?: number;
+                    alertFailureThreshold?: number;
+                    calendarKey?: string;
+                    dagJson?: string;
+                    defaultInput?: string;
+                    description?: string;
+                    displayName?: string;
+                    enabled?: boolean;
+                    /** @enum {string} */
+                    failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+                    maxConcurrency?: number;
+                    maxQueueSize?: number;
+                    /** @enum {string} */
+                    misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+                    misfireThresholdMs?: number;
+                    /** @enum {string} */
+                    overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+                    triggerConfig?: string;
+                    /** @enum {string} */
+                    triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+                };
+                tenantId?: string;
+                workflowId?: string;
+                workflowKey?: string;
+            };
+            rollbackFromRevision?: number;
+            workflow?: {
+                alertCooldownMs?: number;
+                alertFailureThreshold?: number;
+                calendarKey?: string;
+                consecutiveFailures?: number;
+                createdAt?: number;
+                dag?: {
+                    edges?: {
+                        from?: string;
+                        to?: string;
+                    }[];
+                    nodes?: {
+                        branches?: {
+                            expression?: string;
+                            /** @enum {string} */
+                            expressionType?: "RULE_TREE" | "CEL";
+                            name?: string;
+                            targetNodeId?: string;
+                        }[];
+                        continueOnFailure?: boolean;
+                        defaultTargetNodeId?: string;
+                        definitionKey?: string;
+                        delayMs?: number;
+                        id?: string;
+                        /** @enum {string} */
+                        joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                        /** @enum {string} */
+                        matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                        maxRetries?: number;
+                        name?: string;
+                        paramsTemplate?: string;
+                        position?: {
+                            x?: number;
+                            y?: number;
+                        };
+                        timeoutMs?: number;
+                        /** @enum {string} */
+                        type?: "TASK" | "CONDITION" | "DELAY";
+                    }[];
+                };
+                dagJson?: string;
+                defaultInput?: string;
+                description?: string;
+                displayName?: string;
+                enabled?: boolean;
+                /** @enum {string} */
+                failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+                id?: string;
+                lastAlertAt?: number;
+                lastFireAt?: number;
+                maxConcurrency?: number;
+                maxQueueSize?: number;
+                /** @enum {string} */
+                misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+                misfireThresholdMs?: number;
+                nextFireAt?: number;
+                /** @enum {string} */
+                overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+                referencedWorkerGroups?: string[];
+                runningCount?: number;
+                /** @enum {string} */
+                source?: "CODE" | "CONSOLE" | "API";
+                suppressedAlertCount?: number;
+                tenantId?: string;
+                triggerConfig?: string;
+                /** @enum {string} */
+                triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+                updatedAt?: number;
+                updatedBy?: string;
+                version?: number;
+                workflowKey?: string;
+            };
+        };
+        ToggleWorkflowRequest: {
+            reason?: string;
+        };
         TriggerDefinitionRequest: {
             bizKey?: string;
             /** @enum {string} */
             conflictPolicy?: "IGNORE_EXISTING" | "RESCHEDULE_IF_PENDING";
             delayMs?: number;
             params?: unknown;
+            scheduledAt?: number;
+        };
+        TriggerWorkflowApiRequest: {
+            bizKey?: string;
+            /** @enum {string} */
+            conflictPolicy?: "IGNORE_EXISTING" | "RESCHEDULE_IF_PENDING";
+            delayMs?: number;
+            input?: unknown;
             scheduledAt?: number;
         };
         UpdateCalendarRequest: {
@@ -1403,6 +1899,142 @@ export interface components {
             version?: number;
             workerGroup?: string;
         };
+        UpdateWorkflowRequest: {
+            alertCooldownMs?: number;
+            alertFailureThreshold?: number;
+            calendarKey?: string;
+            dag?: {
+                edges?: {
+                    from?: string;
+                    to?: string;
+                }[];
+                nodes?: {
+                    branches?: {
+                        expression?: string;
+                        /** @enum {string} */
+                        expressionType?: "RULE_TREE" | "CEL";
+                        name?: string;
+                        targetNodeId?: string;
+                    }[];
+                    continueOnFailure?: boolean;
+                    defaultTargetNodeId?: string;
+                    definitionKey?: string;
+                    delayMs?: number;
+                    id?: string;
+                    /** @enum {string} */
+                    joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                    /** @enum {string} */
+                    matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                    maxRetries?: number;
+                    name?: string;
+                    paramsTemplate?: string;
+                    position?: {
+                        x?: number;
+                        y?: number;
+                    };
+                    timeoutMs?: number;
+                    /** @enum {string} */
+                    type?: "TASK" | "CONDITION" | "DELAY";
+                }[];
+            };
+            dagJson?: string;
+            defaultInput?: string;
+            description?: string;
+            displayName?: string;
+            enabled?: boolean;
+            /** @enum {string} */
+            failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+            maxConcurrency?: number;
+            maxQueueSize?: number;
+            /** @enum {string} */
+            misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+            misfireThresholdMs?: number;
+            /** @enum {string} */
+            overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+            reason?: string;
+            triggerConfig?: string;
+            /** @enum {string} */
+            triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            version?: number;
+        };
+        ValidateWorkflowDagRequest: {
+            dag?: {
+                edges?: {
+                    from?: string;
+                    to?: string;
+                }[];
+                nodes?: {
+                    branches?: {
+                        expression?: string;
+                        /** @enum {string} */
+                        expressionType?: "RULE_TREE" | "CEL";
+                        name?: string;
+                        targetNodeId?: string;
+                    }[];
+                    continueOnFailure?: boolean;
+                    defaultTargetNodeId?: string;
+                    definitionKey?: string;
+                    delayMs?: number;
+                    id?: string;
+                    /** @enum {string} */
+                    joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                    /** @enum {string} */
+                    matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                    maxRetries?: number;
+                    name?: string;
+                    paramsTemplate?: string;
+                    position?: {
+                        x?: number;
+                        y?: number;
+                    };
+                    timeoutMs?: number;
+                    /** @enum {string} */
+                    type?: "TASK" | "CONDITION" | "DELAY";
+                }[];
+            };
+            dagJson?: string;
+        };
+        ValidateWorkflowDagResponse: {
+            dag?: {
+                edges?: {
+                    from?: string;
+                    to?: string;
+                }[];
+                nodes?: {
+                    branches?: {
+                        expression?: string;
+                        /** @enum {string} */
+                        expressionType?: "RULE_TREE" | "CEL";
+                        name?: string;
+                        targetNodeId?: string;
+                    }[];
+                    continueOnFailure?: boolean;
+                    defaultTargetNodeId?: string;
+                    definitionKey?: string;
+                    delayMs?: number;
+                    id?: string;
+                    /** @enum {string} */
+                    joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                    /** @enum {string} */
+                    matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                    maxRetries?: number;
+                    name?: string;
+                    paramsTemplate?: string;
+                    position?: {
+                        x?: number;
+                        y?: number;
+                    };
+                    timeoutMs?: number;
+                    /** @enum {string} */
+                    type?: "TASK" | "CONDITION" | "DELAY";
+                }[];
+            };
+            dagJson?: string;
+            referencedDefinitionKeys?: string[];
+            referencedWorkerGroups?: string[];
+            topologicalOrder?: string[];
+            valid?: boolean;
+        };
         WorkerNodeResponse: {
             activeCount?: number;
             hostName?: string;
@@ -1419,6 +2051,294 @@ export interface components {
             /** @enum {string} */
             transportMode?: "DIRECT_JDBC" | "HTTP_PULL";
             workerGroup?: string;
+        };
+        WorkflowDefinitionResponse: {
+            alertCooldownMs?: number;
+            alertFailureThreshold?: number;
+            calendarKey?: string;
+            consecutiveFailures?: number;
+            createdAt?: number;
+            dag?: {
+                edges?: {
+                    from?: string;
+                    to?: string;
+                }[];
+                nodes?: {
+                    branches?: {
+                        expression?: string;
+                        /** @enum {string} */
+                        expressionType?: "RULE_TREE" | "CEL";
+                        name?: string;
+                        targetNodeId?: string;
+                    }[];
+                    continueOnFailure?: boolean;
+                    defaultTargetNodeId?: string;
+                    definitionKey?: string;
+                    delayMs?: number;
+                    id?: string;
+                    /** @enum {string} */
+                    joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                    /** @enum {string} */
+                    matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                    maxRetries?: number;
+                    name?: string;
+                    paramsTemplate?: string;
+                    position?: {
+                        x?: number;
+                        y?: number;
+                    };
+                    timeoutMs?: number;
+                    /** @enum {string} */
+                    type?: "TASK" | "CONDITION" | "DELAY";
+                }[];
+            };
+            dagJson?: string;
+            defaultInput?: string;
+            description?: string;
+            displayName?: string;
+            enabled?: boolean;
+            /** @enum {string} */
+            failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+            id?: string;
+            lastAlertAt?: number;
+            lastFireAt?: number;
+            maxConcurrency?: number;
+            maxQueueSize?: number;
+            /** @enum {string} */
+            misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+            misfireThresholdMs?: number;
+            nextFireAt?: number;
+            /** @enum {string} */
+            overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+            referencedWorkerGroups?: string[];
+            runningCount?: number;
+            /** @enum {string} */
+            source?: "CODE" | "CONSOLE" | "API";
+            suppressedAlertCount?: number;
+            tenantId?: string;
+            triggerConfig?: string;
+            /** @enum {string} */
+            triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            updatedAt?: number;
+            updatedBy?: string;
+            version?: number;
+            workflowKey?: string;
+        };
+        WorkflowNodeRunResponse: {
+            createdAt?: number;
+            definitionKey?: string;
+            errorCode?: string;
+            errorMessage?: string;
+            executionId?: string;
+            finishedAt?: number;
+            id?: string;
+            nodeId?: string;
+            /** @enum {string} */
+            nodeType?: "TASK" | "CONDITION" | "DELAY";
+            outputJson?: string;
+            resumeAt?: number;
+            reusedFromExecutionId?: string;
+            runId?: string;
+            startedAt?: number;
+            /** @enum {string} */
+            status?: "PENDING" | "RUNNING" | "WAITING_DELAY" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "SKIPPED";
+            tenantId?: string;
+            updatedAt?: number;
+            version?: number;
+            workerGroup?: string;
+        };
+        WorkflowRevisionDetailResponse: {
+            /** @enum {string} */
+            action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+            createdAt?: number;
+            diff?: {
+                changes?: {
+                    after?: string;
+                    before?: string;
+                    field?: string;
+                }[];
+                dagDiff?: {
+                    addedEdges?: string[];
+                    addedNodes?: string[];
+                    modifiedNodes?: string[];
+                    removedEdges?: string[];
+                    removedNodes?: string[];
+                };
+            };
+            id?: string;
+            operator?: string;
+            reason?: string;
+            revisionNo?: number;
+            rollbackFromRevision?: number;
+            snapshot?: {
+                alertCooldownMs?: number;
+                alertFailureThreshold?: number;
+                calendarKey?: string;
+                dagJson?: string;
+                defaultInput?: string;
+                description?: string;
+                displayName?: string;
+                enabled?: boolean;
+                /** @enum {string} */
+                failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+                maxConcurrency?: number;
+                maxQueueSize?: number;
+                /** @enum {string} */
+                misfirePolicy?: "IGNORE" | "FIRE_ONCE";
+                misfireThresholdMs?: number;
+                /** @enum {string} */
+                overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
+                triggerConfig?: string;
+                /** @enum {string} */
+                triggerType?: "CRON" | "FIXED_RATE" | "FIXED_DELAY" | "MANUAL" | "ONE_SHOT";
+            };
+            tenantId?: string;
+            workflowId?: string;
+            workflowKey?: string;
+        };
+        WorkflowRevisionSummaryResponse: {
+            /** @enum {string} */
+            action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+            createdAt?: number;
+            diff?: {
+                changes?: {
+                    after?: string;
+                    before?: string;
+                    field?: string;
+                }[];
+                dagDiff?: {
+                    addedEdges?: string[];
+                    addedNodes?: string[];
+                    modifiedNodes?: string[];
+                    removedEdges?: string[];
+                    removedNodes?: string[];
+                };
+            };
+            id?: string;
+            operator?: string;
+            reason?: string;
+            revisionNo?: number;
+            rollbackFromRevision?: number;
+            tenantId?: string;
+            workflowId?: string;
+            workflowKey?: string;
+        };
+        WorkflowRunDetailResponse: {
+            dag?: {
+                edges?: {
+                    from?: string;
+                    to?: string;
+                }[];
+                nodes?: {
+                    branches?: {
+                        expression?: string;
+                        /** @enum {string} */
+                        expressionType?: "RULE_TREE" | "CEL";
+                        name?: string;
+                        targetNodeId?: string;
+                    }[];
+                    continueOnFailure?: boolean;
+                    defaultTargetNodeId?: string;
+                    definitionKey?: string;
+                    delayMs?: number;
+                    id?: string;
+                    /** @enum {string} */
+                    joinPolicy?: "ALL_SUCCESS" | "ALL_ACTIVE_SUCCESS" | "ALL_DONE";
+                    /** @enum {string} */
+                    matchMode?: "FIRST_MATCH" | "ALL_MATCH";
+                    maxRetries?: number;
+                    name?: string;
+                    paramsTemplate?: string;
+                    position?: {
+                        x?: number;
+                        y?: number;
+                    };
+                    timeoutMs?: number;
+                    /** @enum {string} */
+                    type?: "TASK" | "CONDITION" | "DELAY";
+                }[];
+            };
+            nodes?: {
+                createdAt?: number;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                executionId?: string;
+                finishedAt?: number;
+                id?: string;
+                nodeId?: string;
+                /** @enum {string} */
+                nodeType?: "TASK" | "CONDITION" | "DELAY";
+                outputJson?: string;
+                resumeAt?: number;
+                reusedFromExecutionId?: string;
+                runId?: string;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "WAITING_DELAY" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "SKIPPED";
+                tenantId?: string;
+                updatedAt?: number;
+                version?: number;
+                workerGroup?: string;
+            }[];
+            run?: {
+                active?: boolean;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                dagSnapshotJson?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                /** @enum {string} */
+                failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+                finishedAt?: number;
+                id?: string;
+                inputJson?: string;
+                referencedWorkerGroups?: string[];
+                resultSummary?: string;
+                resumedFromRunId?: string;
+                scheduledAt?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                tenantId?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                version?: number;
+                workflowId?: string;
+                workflowKey?: string;
+            };
+        };
+        WorkflowRunResponse: {
+            active?: boolean;
+            bizKey?: string;
+            cancelRequested?: boolean;
+            createdAt?: number;
+            dagSnapshotJson?: string;
+            errorCode?: string;
+            errorMessage?: string;
+            /** @enum {string} */
+            failurePolicy?: "FAIL_FAST" | "WAIT_ACTIVE";
+            finishedAt?: number;
+            id?: string;
+            inputJson?: string;
+            referencedWorkerGroups?: string[];
+            resultSummary?: string;
+            resumedFromRunId?: string;
+            scheduledAt?: number;
+            startedAt?: number;
+            /** @enum {string} */
+            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+            tenantId?: string;
+            /** @enum {string} */
+            triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+            triggeredBy?: string;
+            updatedAt?: number;
+            version?: number;
+            workflowId?: string;
+            workflowKey?: string;
         };
     };
     responses: never;
@@ -3664,6 +4584,1118 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listWorkflowRuns: {
+        parameters: {
+            query?: {
+                workflowKey?: string;
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                bizKey?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["WorkflowRunResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    cancelWorkflowRunByBizKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelWorkflowRunByBizKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelWorkflowRunByBizKeyResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getWorkflowRunDetail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunDetailResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    cancelWorkflowRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelWorkflowRunResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    resumeWorkflowRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeWorkflowRunRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeWorkflowRunResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listWorkflows: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                triggerType?: "CRON" | "MANUAL";
+                enabled?: boolean;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["WorkflowDefinitionResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    createWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    validateWorkflowDag: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateWorkflowDagRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidateWorkflowDagResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    updateWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    disableWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ToggleWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    enableWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ToggleWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDefinitionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listWorkflowRevisions: {
+        parameters: {
+            query?: {
+                action?: "CREATE" | "UPDATE" | "ENABLE" | "DISABLE" | "ROLLBACK";
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["WorkflowRevisionSummaryResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getWorkflowRevision: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+                revisionNo: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRevisionDetailResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    rollbackWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+                revisionNo: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RollbackWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackWorkflowResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    triggerWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TriggerWorkflowApiRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

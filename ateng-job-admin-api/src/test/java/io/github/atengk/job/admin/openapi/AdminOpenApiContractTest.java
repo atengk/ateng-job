@@ -7,6 +7,7 @@ import io.github.atengk.job.admin.web.AdminCalendarController;
 import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
+import io.github.atengk.job.admin.web.AdminWorkflowController;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +36,8 @@ class AdminOpenApiContractTest {
             AdminSystemController.class,
             AdminDefinitionController.class,
             AdminCalendarController.class,
-            AdminExecutionController.class
+            AdminExecutionController.class,
+            AdminWorkflowController.class
     );
 
     @Test
@@ -66,8 +68,9 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(37);
+        assertThat(controllerOps).hasSize(54);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
+        assertThat(JobPermission.values()).hasSize(6);
 
         JsonNode revList = paths.path("/definitions/{key}/revisions").path("get");
         assertThat(revList.path("x-required-permission").asText()).isEqualTo(JobPermission.READ.code());
@@ -143,6 +146,48 @@ class AdminOpenApiContractTest {
         assertThat(logsStream.path("x-sse-events").has("log")).isTrue();
         assertThat(logsStream.path("x-sse-events").has("heartbeat")).isTrue();
         assertThat(logsStream.path("x-sse-events").has("end")).isTrue();
+
+        assertThat(paths.path("/workflows").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflows").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/workflows/validate").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflows/{key}").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflows/{key}").path("put").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/workflows/{key}").path("delete").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/workflows/{key}/enable").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/workflows/{key}/disable").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/workflows/{key}/revisions").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflows/{key}/revisions/{revisionNo}").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflows/{key}/revisions/{revisionNo}/rollback").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/workflows/{key}/trigger").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.EXECUTION_TRIGGER.code());
+        assertThat(paths.path("/workflow-runs").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflow-runs/cancel-by-biz-key").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.EXECUTION_CANCEL.code());
+        assertThat(paths.path("/workflow-runs/{runId}").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/workflow-runs/{runId}/cancel").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.EXECUTION_CANCEL.code());
+        assertThat(paths.path("/workflow-runs/{runId}/resume").path("post").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.EXECUTION_TRIGGER.code());
+        assertThat(root.path("components").path("schemas").has("WorkflowDefinitionResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("WorkflowRevisionSummaryResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("WorkflowRevisionDetailResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("WorkflowRunResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("WorkflowRunDetailResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("ResumeWorkflowRunRequest")).isTrue();
+        assertThat(root.path("components").path("schemas").has("ResumeWorkflowRunResponse")).isTrue();
 
         Path specPath = resolveSpecPath();
         assertThat(Files.exists(specPath))

@@ -2,6 +2,7 @@ package io.github.atengk.job.worker.spring;
 
 import ch.qos.logback.classic.LoggerContext;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
@@ -17,6 +18,7 @@ import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.transport.http.HttpJobClient;
 import io.github.atengk.job.transport.http.HttpPullTransport;
 import io.github.atengk.job.transport.http.HttpPullTransportConfig;
+import io.github.atengk.job.transport.http.HttpWorkflowClient;
 import io.github.atengk.job.transport.http.WorkerHttpClient;
 import io.github.atengk.job.transport.http.protocol.WorkerAuthMode;
 import io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerAutoConfiguration;
@@ -87,6 +89,7 @@ class AtengJobWorkerAutoConfigurationTest {
                     assertThat(context).hasSingleBean(JobEngine.class);
                     assertThat(context).hasSingleBean(HttpPullTransport.class);
                     assertThat(context).hasSingleBean(HttpJobClient.class);
+                    assertThat(context).hasSingleBean(HttpWorkflowClient.class);
                     assertThat(context).hasSingleBean(JobJsonCodec.class);
                     assertThat(context).hasSingleBean(JobSchemaGenerator.class);
                     assertThat(context).hasSingleBean(AtengJobWorkerLifecycle.class);
@@ -95,6 +98,7 @@ class AtengJobWorkerAutoConfigurationTest {
                     JobEngine engine = context.getBean(JobEngine.class);
                     HttpPullTransport transport = context.getBean(HttpPullTransport.class);
                     HttpJobClient jobClient = context.getBean(HttpJobClient.class);
+                    HttpWorkflowClient workflowClient = context.getBean(HttpWorkflowClient.class);
                     WorkerHttpClient sharedClient = context.getBean(WorkerHttpClient.class);
 
                     assertThat(engine.isPureRemoteWorkerMode()).isTrue();
@@ -103,9 +107,12 @@ class AtengJobWorkerAutoConfigurationTest {
                     assertThat(engine.config().workerEnabled()).isTrue();
                     assertThat(engine.config().claimLongPollWait()).isEqualTo(Duration.ofSeconds(15));
                     assertThat(engine.client()).isSameAs(jobClient);
+                    assertThat(engine.workflowClient()).isSameAs(workflowClient);
                     assertThat(transport.httpClient()).isSameAs(sharedClient);
                     assertThat(jobClient.httpClient()).isSameAs(sharedClient);
                     assertThat(jobClient.router()).isSameAs(transport.router());
+                    assertThat(workflowClient.httpClient()).isSameAs(sharedClient);
+                    assertThat(workflowClient.router()).isSameAs(transport.router());
                     assertThat(transport.config().serverUrls()).hasSize(2);
                     assertThat(output.getOut()).contains("[SECURITY WARNING]");
                 });
@@ -126,6 +133,8 @@ class AtengJobWorkerAutoConfigurationTest {
                     assertThat(context).doesNotHaveBean(JobEngine.class);
                     assertThat(context).hasSingleBean(JobClient.class);
                     assertThat(context.getBean(JobClient.class)).isInstanceOf(HttpJobClient.class);
+                    assertThat(context).hasSingleBean(WorkflowClient.class);
+                    assertThat(context.getBean(WorkflowClient.class)).isInstanceOf(HttpWorkflowClient.class);
                     assertThat(output.getOut())
                             .contains("REMOTE_CLIENT_ONLY")
                             .doesNotContain("YOUR_CLIENT_ONLY_SECRET_TOKEN");
@@ -142,6 +151,7 @@ class AtengJobWorkerAutoConfigurationTest {
                     assertThat(context).hasNotFailed();
                     assertThat(context).doesNotHaveBean(ExecutionTransport.class);
                     assertThat(context).doesNotHaveBean(JobClient.class);
+                    assertThat(context).doesNotHaveBean(WorkflowClient.class);
                     assertThat(context).doesNotHaveBean(JobEngine.class);
                 });
     }
@@ -292,6 +302,7 @@ class AtengJobWorkerAutoConfigurationTest {
                     assertThat(context).hasSingleBean(AtengJobWorkerLifecycle.class);
                     assertThat(context).doesNotHaveBean(HttpPullTransportConfig.class);
                     assertThat(context).doesNotHaveBean(HttpJobClient.class);
+                    assertThat(context).doesNotHaveBean(HttpWorkflowClient.class);
                 });
     }
 

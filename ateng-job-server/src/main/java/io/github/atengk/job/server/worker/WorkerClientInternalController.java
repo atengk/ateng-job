@@ -1,5 +1,6 @@
 package io.github.atengk.job.server.worker;
 
+import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.exception.JobResourceNotFoundException;
 import io.github.atengk.job.core.exception.JobValidationException;
@@ -283,6 +284,15 @@ public final class WorkerClientInternalController {
         return ResponseEntity.status(404)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new WorkerErrorResponse(404, "NOT_FOUND", ex.getMessage(), path));
+    }
+
+    @ExceptionHandler(ExecutionAlreadyRunningException.class)
+    public ResponseEntity<WorkerErrorResponse> handleAlreadyRunning(ExecutionAlreadyRunningException ex,
+                                                                    HttpServletRequest request) {
+        String path = request == null ? "" : request.getRequestURI();
+        return ResponseEntity.status(409)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new WorkerErrorResponse(409, "EXECUTION_ALREADY_RUNNING", ex.getMessage(), path));
     }
 
     @ExceptionHandler(JobConflictException.class)

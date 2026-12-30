@@ -2,12 +2,13 @@ package io.github.atengk.job.worker.spring.autoconfigure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.spi.CompositeJobObservationListener;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.JobJsonCodec;
-import io.github.atengk.job.core.spi.JobObservationListener;
 import io.github.atengk.job.core.spi.JobSchemaGenerator;
+import io.github.atengk.job.core.spi.JobObservationListener;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.store.JobExecutionStore;
@@ -16,6 +17,7 @@ import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.transport.http.HttpJobClient;
 import io.github.atengk.job.transport.http.HttpPullTransport;
 import io.github.atengk.job.transport.http.HttpPullTransportConfig;
+import io.github.atengk.job.transport.http.HttpWorkflowClient;
 import io.github.atengk.job.transport.http.WorkerAuthConfig;
 import io.github.atengk.job.transport.http.WorkerHttpClient;
 import io.github.atengk.job.transport.http.protocol.WorkerAuthMode;
@@ -47,11 +49,13 @@ import java.util.Map;
  * <ol>
  *   <li>当同 JVM 已启用嵌入式/服务端数据库存储（存在 {@link JobExecutionStore} Bean）时自动整体退让，
  *       避免与嵌入式 {@code ateng-job-spring-boot-starter} 或 {@code ateng-job-server} 产生 Bean 冲突；</li>
- *   <li>默认基于纯 JDK 17 {@code HttpClient} 装配 {@link HttpPullTransport} 与共享连接池/熔断器的
- *       {@link HttpJobClient}（实现标准 {@link JobClient} 接口）；若业务宿主自定义了 {@link ExecutionTransport}
- *       Bean，仍保留零 DB {@link JobEngine}、{@code @AtengJob} 扫描与 {@code SmartLifecycle} 完整装配；</li>
+ *   <li>默认基于纯 JDK 17 {@code HttpClient} 装配 {@link HttpPullTransport} 以及共享连接池/熔断器的
+ *       {@link HttpJobClient}（{@link JobClient}）与 {@link HttpWorkflowClient}（{@link WorkflowClient}）；
+ *       若业务宿主自定义了 {@link ExecutionTransport} Bean，仍保留零 DB {@link JobEngine}、{@code @AtengJob}
+ *       扫描与 {@code SmartLifecycle} 完整装配；</li>
  *   <li>当 {@code ateng.job.worker.enabled=true}（默认）时装配零 DB 纯远程 Worker 模式 {@link JobEngine}；
- *       当 {@code ateng.job.worker.enabled=false} 时自动切换为轻量纯远程客户端模式（仅暴露 {@link JobClient}）。</li>
+ *       当 {@code ateng.job.worker.enabled=false} 时自动切换为轻量纯远程客户端模式（仅暴露 {@link JobClient}
+ *       与 {@link WorkflowClient}）。</li>
  * </ol>
  *
  * @author Ateng
@@ -112,7 +116,7 @@ public class AtengJobWorkerAutoConfiguration {
     }
 
     /**
-     * 默认跨库 HTTP 传输与远程 {@link HttpJobClient} 装配区块；
+     * 默认跨库 HTTP 传输与远程 {@link HttpJobClient}/{@link HttpWorkflowClient} 装配区块；
      * 仅在容器尚未提供自定义 {@link ExecutionTransport} 时激活并强制校验 {@code ateng.job.remote.server-urls}。
      */
     @Configuration(proxyBeanMethods = false)
@@ -174,6 +178,13 @@ public class AtengJobWorkerAutoConfiguration {
                                                          TraceContextProvider traceContextProvider) {
             return new HttpJobClient(transportConfig, workerHttpClient, traceContextProvider);
         }
+
+        @Bean
+        @ConditionalOnMissingBean(WorkflowClient.class)
+        public HttpWorkflowClient atengJobWorkerHttpWorkflowClient(HttpPullTransportConfig transportConfig,
+                                                                   WorkerHttpClient workerHttpClient) {
+            return new HttpWorkflowClient(transportConfig, workerHttpClient);
+        }
     }
 
     @Bean
@@ -225,6 +236,7 @@ public class AtengJobWorkerAutoConfiguration {
                                           ExecutionTransport executionTransport,
                                           ScheduleWakeupNotifier wakeupNotifier,
                                           ObjectProvider<JobClient> jobClientProvider,
+                                          ObjectProvider<WorkflowClient> workflowClientProvider,
                                           JobJsonCodec jsonCodec,
                                           JobSchemaGenerator schemaGenerator,
                                           TraceContextProvider traceContextProvider,
@@ -242,6 +254,10 @@ public class AtengJobWorkerAutoConfiguration {
         JobClient client = jobClientProvider.getIfAvailable();
         if (client != null) {
             builder.jobClient(client);
+        }
+        WorkflowClient workflowClient = workflowClientProvider.getIfAvailable();
+        if (workflowClient != null) {
+            builder.workflowClient(workflowClient);
         }
         return builder.build();
     }
