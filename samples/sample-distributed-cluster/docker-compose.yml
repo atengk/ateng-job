@@ -106,7 +106,7 @@ services:
       - "${MINIO_CONSOLE_HOST_PORT:-19001}:9001"
 
   ateng-job-server-1:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.2.0-SNAPSHOT}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.2.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
@@ -127,7 +127,7 @@ services:
     stop_grace_period: 35s
 
   ateng-job-server-2:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.2.0-SNAPSHOT}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.2.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile

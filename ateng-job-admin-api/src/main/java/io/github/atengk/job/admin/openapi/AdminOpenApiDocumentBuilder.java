@@ -76,7 +76,7 @@ public final class AdminOpenApiDocumentBuilder {
                 .withObjectIndenter(lfIndenter)
                 .withArrayIndenter(lfIndenter);
         this.schemaGenerator = new VictoolsJobSchemaGenerator(this.objectMapper);
-        this.version = (version == null || version.isBlank()) ? "0.2.0-SNAPSHOT" : version;
+        this.version = (version == null || version.isBlank()) ? "0.2.0" : version;
     }
 
     /**

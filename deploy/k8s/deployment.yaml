@@ -28,7 +28,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: ateng-job-server
-          image: ghcr.io/atengk/ateng-job-server:0.2.0-SNAPSHOT
+          image: ghcr.io/atengk/ateng-job-server:0.2.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

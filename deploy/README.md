@@ -22,7 +22,7 @@ ATENG_JOB_SERVER_WORKER_AUTH_MODE=HMAC_SHA256 \
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GLOBAL_SECRET=YOUR_WORKER_HMAC_SECRET_MIN_32_CHARS \
 ATENG_JOB_WAKEUP_REDIS_ENABLED=true \
 ATENG_JOB_WAKEUP_REDIS_URI=redis://127.0.0.1:6379/0 \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0-SNAPSHOT.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
 > 如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 或外挂自定义 `SqlDialectProvider` / 三方扩展插件，可将对应 JAR 分别放入当前工作目录的 `./drivers`、`./plugins` 目录并以相对路径 `-Dloader.path=./drivers,./plugins` 启动（默认 ZIP 布局支持 `PropertiesLauncher`，容器镜像默认 `WORKDIR /app` 与 `LOADER_PATH=./drivers,./plugins` 保持完全一致）。
