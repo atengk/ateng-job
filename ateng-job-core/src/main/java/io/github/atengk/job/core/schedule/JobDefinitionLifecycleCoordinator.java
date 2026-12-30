@@ -29,6 +29,7 @@ import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
+import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,6 +64,7 @@ public final class JobDefinitionLifecycleCoordinator {
     private final JobDefinitionStore definitionStore;
     private final ExclusionCalendarStore calendarStore;
     private final DefinitionRevisionStore revisionStore;
+    private final WorkflowDefinitionStore workflowStore;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
 
@@ -72,7 +74,7 @@ public final class JobDefinitionLifecycleCoordinator {
                                              JobJsonCodec jsonCodec,
                                              TriggerScheduleCalculator scheduleCalculator) {
         this(clock, idGenerator, definitionStore, ExclusionCalendarStore.noop(),
-                DefinitionRevisionStore.noop(), jsonCodec, scheduleCalculator);
+                DefinitionRevisionStore.noop(), WorkflowDefinitionStore.noop(), jsonCodec, scheduleCalculator);
     }
 
     public JobDefinitionLifecycleCoordinator(Clock clock,
@@ -82,7 +84,7 @@ public final class JobDefinitionLifecycleCoordinator {
                                              JobJsonCodec jsonCodec,
                                              TriggerScheduleCalculator scheduleCalculator) {
         this(clock, idGenerator, definitionStore, calendarStore,
-                DefinitionRevisionStore.noop(), jsonCodec, scheduleCalculator);
+                DefinitionRevisionStore.noop(), WorkflowDefinitionStore.noop(), jsonCodec, scheduleCalculator);
     }
 
     public JobDefinitionLifecycleCoordinator(Clock clock,
@@ -92,11 +94,24 @@ public final class JobDefinitionLifecycleCoordinator {
                                              DefinitionRevisionStore revisionStore,
                                              JobJsonCodec jsonCodec,
                                              TriggerScheduleCalculator scheduleCalculator) {
+        this(clock, idGenerator, definitionStore, calendarStore,
+                revisionStore, WorkflowDefinitionStore.noop(), jsonCodec, scheduleCalculator);
+    }
+
+    public JobDefinitionLifecycleCoordinator(Clock clock,
+                                             UuidV7Generator idGenerator,
+                                             JobDefinitionStore definitionStore,
+                                             ExclusionCalendarStore calendarStore,
+                                             DefinitionRevisionStore revisionStore,
+                                             WorkflowDefinitionStore workflowStore,
+                                             JobJsonCodec jsonCodec,
+                                             TriggerScheduleCalculator scheduleCalculator) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
         this.calendarStore = calendarStore != null ? calendarStore : ExclusionCalendarStore.noop();
         this.revisionStore = revisionStore != null ? revisionStore : DefinitionRevisionStore.noop();
+        this.workflowStore = workflowStore != null ? workflowStore : WorkflowDefinitionStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = Objects.requireNonNull(scheduleCalculator, "scheduleCalculator 不能为空");
     }
@@ -628,8 +643,9 @@ public final class JobDefinitionLifecycleCoordinator {
     }
 
     /**
-     * 原子删除无活跃执行实例的 {@link JobDefinition}；不存在抛 {@link JobResourceNotFoundException}，
-     * 存在活跃执行抛 {@link JobConflictException}（错误码 {@code ACTIVE_EXECUTIONS_EXIST}）。
+     * 原子删除未被任意 {@code WorkflowDefinition} 引用且无活跃执行实例的 {@link JobDefinition}；
+     * 不存在抛 {@link JobResourceNotFoundException}，被工作流引用抛 {@code DEFINITION_IN_USE_BY_WORKFLOW}，
+     * 存在活跃执行抛 {@code ACTIVE_EXECUTIONS_EXIST}。
      */
     public void deleteDefinition(String tenantId, String definitionKey) {
         String effectiveTenant = JobInputValidator.defaultOrWithinLength(
@@ -637,11 +653,24 @@ public final class JobDefinitionLifecycleCoordinator {
         String effectiveKey = JobInputValidator.requireNonBlankWithinLength(
                 definitionKey, "definitionKey", JobInputValidator.MAX_DEFINITION_KEY_LENGTH);
 
-        if (!definitionStore.deleteByKeyIfNoActive(effectiveTenant, effectiveKey)) {
-            if (definitionStore.findByKey(effectiveTenant, effectiveKey).isEmpty()) {
-                throw new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey);
-            }
+        // 非 JDBC 自定义内存 Store 的补充防线：先检查 workflowStore 是否有引用
+        if (!workflowStore.findByReferencedDefinitionKey(effectiveTenant, effectiveKey).isEmpty()) {
             throw new JobConflictException(
+                    JobConflictException.CODE_DEFINITION_IN_USE_BY_WORKFLOW,
+                    "目标 JobDefinition 仍被同租户下的 WorkflowDefinition 引用，请先解除工作流节点绑定后再删除: " + effectiveKey
+            );
+        }
+        JobDefinitionStore.DeleteResult outcome = definitionStore.deleteByKeyGuarded(effectiveTenant, effectiveKey);
+        switch (outcome) {
+            case DELETED -> {
+                // 已原子删除
+            }
+            case NOT_FOUND -> throw new JobResourceNotFoundException("未找到 JobDefinition: " + effectiveKey);
+            case REFERENCED_BY_WORKFLOW -> throw new JobConflictException(
+                    JobConflictException.CODE_DEFINITION_IN_USE_BY_WORKFLOW,
+                    "目标 JobDefinition 仍被同租户下的 WorkflowDefinition 引用，请先解除工作流节点绑定后再删除: " + effectiveKey
+            );
+            case ACTIVE_EXECUTIONS_EXIST -> throw new JobConflictException(
                     JobConflictException.CODE_ACTIVE_EXECUTIONS_EXIST,
                     "存在活跃执行实例，请先取消后再删除: " + effectiveKey
             );

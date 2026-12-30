@@ -28,9 +28,9 @@ import java.util.Optional;
  *
  * <p>删除保护策略：</p>
  * <ul>
- *   <li>普通租户日历：在事务内校验同租户下无任意 {@code JobDefinition.calendar_key} 引用后原子删除；</li>
+ *   <li>普通租户日历：在事务内校验同租户下无任意 {@code JobDefinition.calendar_key} 与 {@code WorkflowDefinition.calendar_key} 引用后原子删除；</li>
  *   <li>{@code global} 公共日历：先在事务内锁行（支持 {@code FOR UPDATE} 方言）并核验跨租户有效引用计数
- *       （直接属于 {@code global} 或租户无同名覆盖日历的定义）为 0 后删除，规避 MySQL/MariaDB 1093 同表子查询限制。</li>
+ *       （直接属于 {@code global} 或租户无同名覆盖日历的作业与工作流定义）为 0 后删除，规避 MySQL/MariaDB 1093 同表子查询限制。</li>
  * </ul>
  *
  * @author Ateng
@@ -66,6 +66,11 @@ public final class JdbcExclusionCalendarStore implements ExclusionCalendarStore 
             WHERE tenant_id = ? AND calendar_key = ?
             """;
 
+    private static final String COUNT_TENANT_WORKFLOW_REFS_SQL = """
+            SELECT COUNT(*) FROM ateng_job_workflow
+            WHERE tenant_id = ? AND calendar_key = ?
+            """;
+
     private static final String COUNT_GLOBAL_EFFECTIVE_REFS_SQL = """
             SELECT COUNT(*) FROM ateng_job_definition d
             WHERE d.calendar_key = ?
@@ -73,6 +78,16 @@ public final class JdbcExclusionCalendarStore implements ExclusionCalendarStore 
                    OR NOT EXISTS (
                        SELECT 1 FROM ateng_job_calendar tc
                        WHERE tc.tenant_id = d.tenant_id AND tc.calendar_key = d.calendar_key
+                   ))
+            """;
+
+    private static final String COUNT_GLOBAL_EFFECTIVE_WORKFLOW_REFS_SQL = """
+            SELECT COUNT(*) FROM ateng_job_workflow w
+            WHERE w.calendar_key = ?
+              AND (w.tenant_id = 'global'
+                   OR NOT EXISTS (
+                       SELECT 1 FROM ateng_job_calendar tc
+                       WHERE tc.tenant_id = w.tenant_id AND tc.calendar_key = w.calendar_key
                    ))
             """;
 
@@ -87,6 +102,11 @@ public final class JdbcExclusionCalendarStore implements ExclusionCalendarStore 
                   SELECT 1 FROM ateng_job_definition d
                   WHERE d.tenant_id = ateng_job_calendar.tenant_id
                     AND d.calendar_key = ateng_job_calendar.calendar_key
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM ateng_job_workflow w
+                  WHERE w.tenant_id = ateng_job_calendar.tenant_id
+                    AND w.calendar_key = ateng_job_calendar.calendar_key
               )
             """;
 
@@ -309,11 +329,19 @@ public final class JdbcExclusionCalendarStore implements ExclusionCalendarStore 
                 JdbcSupport.appendInClause(sql, "calendar_key", keys, params);
                 sql.append(" GROUP BY calendar_key");
                 Map<String, Long> byKey = queryGroupedCounts(conn, sql.toString(), params);
+                StringBuilder wfSql = new StringBuilder(
+                        "SELECT calendar_key, COUNT(*) FROM ateng_job_workflow WHERE tenant_id = ?");
+                List<Object> wfParams = new ArrayList<>(keys.size() + 1);
+                wfParams.add(tenantId);
+                JdbcSupport.appendInClause(wfSql, "calendar_key", keys, wfParams);
+                wfSql.append(" GROUP BY calendar_key");
+                Map<String, Long> wfByKey = queryGroupedCounts(conn, wfSql.toString(), wfParams);
                 for (ExclusionCalendar cal : group) {
-                    counts.put(cal.id(), byKey.getOrDefault(cal.calendarKey(), 0L));
+                    counts.put(cal.id(),
+                            byKey.getOrDefault(cal.calendarKey(), 0L) + wfByKey.getOrDefault(cal.calendarKey(), 0L));
                 }
             }
-            // 2. 单次 GROUP BY 统计 global 公共日历的跨租户有效引用数
+            // 2. 单次 GROUP BY 统计 global 公共日历的跨租户有效引用数（叠加 JobDefinition 与 WorkflowDefinition）
             if (!globalCalendars.isEmpty()) {
                 List<String> keys = globalCalendars.stream().map(ExclusionCalendar::calendarKey).toList();
                 StringBuilder sql = new StringBuilder(
@@ -325,8 +353,19 @@ public final class JdbcExclusionCalendarStore implements ExclusionCalendarStore 
                         .append("WHERE tc.tenant_id = d.tenant_id AND tc.calendar_key = d.calendar_key)) ")
                         .append("GROUP BY d.calendar_key");
                 Map<String, Long> byKey = queryGroupedCounts(conn, sql.toString(), params);
+
+                StringBuilder wfSql = new StringBuilder(
+                        "SELECT w.calendar_key, COUNT(*) FROM ateng_job_workflow w WHERE 1 = 1");
+                List<Object> wfParams = new ArrayList<>(keys.size());
+                JdbcSupport.appendInClause(wfSql, "w.calendar_key", keys, wfParams);
+                wfSql.append(" AND (w.tenant_id = 'global' OR NOT EXISTS (")
+                        .append("SELECT 1 FROM ateng_job_calendar tc ")
+                        .append("WHERE tc.tenant_id = w.tenant_id AND tc.calendar_key = w.calendar_key)) ")
+                        .append("GROUP BY w.calendar_key");
+                Map<String, Long> wfByKey = queryGroupedCounts(conn, wfSql.toString(), wfParams);
                 for (ExclusionCalendar cal : globalCalendars) {
-                    counts.put(cal.id(), byKey.getOrDefault(cal.calendarKey(), 0L));
+                    counts.put(cal.id(),
+                            byKey.getOrDefault(cal.calendarKey(), 0L) + wfByKey.getOrDefault(cal.calendarKey(), 0L));
                 }
             }
             return counts;
@@ -455,21 +494,45 @@ public final class JdbcExclusionCalendarStore implements ExclusionCalendarStore 
     }
 
     private static long countRefsInConnection(Connection conn, String tenantId, String calendarKey) throws SQLException {
+        long total = 0L;
         if (TenantScope.GLOBAL_ID.equals(tenantId)) {
             try (PreparedStatement ps = conn.prepareStatement(COUNT_GLOBAL_EFFECTIVE_REFS_SQL)) {
                 ps.setString(1, calendarKey);
                 try (ResultSet rs = ps.executeQuery()) {
-                    return rs.next() ? rs.getLong(1) : 0L;
+                    if (rs.next()) {
+                        total += rs.getLong(1);
+                    }
                 }
             }
+            try (PreparedStatement ps = conn.prepareStatement(COUNT_GLOBAL_EFFECTIVE_WORKFLOW_REFS_SQL)) {
+                ps.setString(1, calendarKey);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        total += rs.getLong(1);
+                    }
+                }
+            }
+            return total;
         }
         try (PreparedStatement ps = conn.prepareStatement(COUNT_TENANT_REFS_SQL)) {
             ps.setString(1, tenantId);
             ps.setString(2, calendarKey);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getLong(1) : 0L;
+                if (rs.next()) {
+                    total += rs.getLong(1);
+                }
             }
         }
+        try (PreparedStatement ps = conn.prepareStatement(COUNT_TENANT_WORKFLOW_REFS_SQL)) {
+            ps.setString(1, tenantId);
+            ps.setString(2, calendarKey);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    total += rs.getLong(1);
+                }
+            }
+        }
+        return total;
     }
 
     private static void appendTenantScopeFilter(StringBuilder where,

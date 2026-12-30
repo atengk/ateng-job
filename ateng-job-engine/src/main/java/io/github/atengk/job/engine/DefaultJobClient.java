@@ -58,6 +58,7 @@ import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
+import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -160,6 +161,26 @@ final class DefaultJobClient implements JobClient {
                      TraceContextProvider traceContextProvider,
                      JobObservationListener observationListener,
                      ExecutionEventSink eventSink) {
+        this(clock, idGenerator, definitionStore, executionStore, logStore, wakeupNotifier,
+                transactionHookRegistry, workerNodeStore, calendarStore, revisionStore,
+                WorkflowDefinitionStore.noop(), jsonCodec, traceContextProvider, observationListener, eventSink);
+    }
+
+    DefaultJobClient(Clock clock,
+                     UuidV7Generator idGenerator,
+                     JobDefinitionStore definitionStore,
+                     JobExecutionStore executionStore,
+                     JobLogStore logStore,
+                     ScheduleWakeupNotifier wakeupNotifier,
+                     TransactionHookRegistry transactionHookRegistry,
+                     WorkerNodeStore workerNodeStore,
+                     ExclusionCalendarStore calendarStore,
+                     DefinitionRevisionStore revisionStore,
+                     WorkflowDefinitionStore workflowStore,
+                     JobJsonCodec jsonCodec,
+                     TraceContextProvider traceContextProvider,
+                     JobObservationListener observationListener,
+                     ExecutionEventSink eventSink) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
@@ -171,6 +192,9 @@ final class DefaultJobClient implements JobClient {
         this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
         this.calendarStore = calendarStore != null ? calendarStore : ExclusionCalendarStore.noop();
         this.revisionStore = revisionStore != null ? revisionStore : DefinitionRevisionStore.noop();
+        WorkflowDefinitionStore effectiveWorkflowStore = workflowStore != null
+                ? workflowStore
+                : WorkflowDefinitionStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.traceContextProvider = traceContextProvider != null ? traceContextProvider : TraceContextProvider.noop();
         this.observationListener = observationListener != null ? observationListener : JobObservationListener.noop();
@@ -182,6 +206,7 @@ final class DefaultJobClient implements JobClient {
                 this.definitionStore,
                 this.calendarStore,
                 this.revisionStore,
+                effectiveWorkflowStore,
                 this.jsonCodec,
                 scheduleCalculator
         );
@@ -190,6 +215,7 @@ final class DefaultJobClient implements JobClient {
                 this.idGenerator,
                 this.calendarStore,
                 this.definitionStore,
+                effectiveWorkflowStore,
                 this.jsonCodec,
                 scheduleCalculator
         );

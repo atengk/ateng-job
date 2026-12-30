@@ -3,8 +3,10 @@ package io.github.atengk.job.engine;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import io.github.atengk.job.core.exception.JobConflictException;
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.ShardReduceContext;
 import io.github.atengk.job.core.handler.ShardTaskContext;
@@ -15,6 +17,7 @@ import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.DefinitionRevision;
 import io.github.atengk.job.core.model.DefinitionRevisionAction;
 import io.github.atengk.job.core.model.DefinitionSource;
@@ -38,6 +41,8 @@ import io.github.atengk.job.core.model.RetentionCleanupResult;
 import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.RollbackWorkflowResult;
 import io.github.atengk.job.core.model.ShardExecutionPage;
 import io.github.atengk.job.core.model.ShardExecutionQuery;
 import io.github.atengk.job.core.model.ShardResultItem;
@@ -46,9 +51,18 @@ import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
+import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerTransportMode;
+import io.github.atengk.job.core.model.WorkflowConditionBranch;
+import io.github.atengk.job.core.model.WorkflowDag;
+import io.github.atengk.job.core.model.WorkflowDagNode;
+import io.github.atengk.job.core.model.WorkflowDefinition;
+import io.github.atengk.job.core.model.WorkflowFailurePolicy;
+import io.github.atengk.job.core.model.WorkflowJoinPolicy;
+import io.github.atengk.job.core.model.WorkflowRevision;
+import io.github.atengk.job.core.model.WorkflowRevisionAction;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
@@ -67,6 +81,8 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowDefinitionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRevisionStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -982,6 +998,8 @@ abstract class AbstractMultiDatabaseChaosIT {
                 .retentionStore(new JdbcRetentionStore(provider, dialect))
                 .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
                 .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
+                .workflowDefinitionStore(new JdbcWorkflowDefinitionStore(provider, dialect, jsonCodec))
+                .workflowRevisionStore(new JdbcWorkflowRevisionStore(provider, dialect))
                 .executionTransport(transport)
                 .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
                 .transactionHookRegistry(provider)
@@ -1361,6 +1379,186 @@ abstract class AbstractMultiDatabaseChaosIT {
         }
     }
 
+    @Test
+    void workflowDefinitionLifecycleRevisionRollbackAndReferenceProtectionAcrossDialects() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-31T00:00:00Z"));
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        SimpleJobHandler noopHandler = new SimpleJobHandler() {
+            @Override
+            public String name() {
+                return "wf-chaos-noop";
+            }
+
+            @Override
+            public boolean autoRegisterDefinition() {
+                return false;
+            }
+
+            @Override
+            public JobResult execute(JobContext ctx) {
+                return JobResult.ok("ok");
+            }
+        };
+
+        try (JobEngine engine = buildEngine("wf-chaos-node", clock, wakeup, noopHandler, false, false, 1)) {
+            JobClient jobClient = engine.client();
+            WorkflowClient wfClient = engine.workflowClient();
+
+            jobClient.createDefinition(CreateJobDefinitionRequest.builder("wf-extract", "wf-chaos-noop")
+                    .tenantId("tenant-wf")
+                    .workerGroup("etl")
+                    .manual()
+                    .build());
+            jobClient.createDefinition(CreateJobDefinitionRequest.builder("wf-notify", "wf-chaos-noop")
+                    .tenantId("tenant-wf")
+                    .workerGroup("notify")
+                    .manual()
+                    .build());
+
+            ExclusionCalendar globalCal = jobClient.createCalendar(
+                    CreateExclusionCalendarRequest.builder("wf-global-holiday")
+                            .global()
+                            .displayName("工作流公共节假日")
+                            .zoneId("UTC")
+                            .rules(new ExclusionCalendarRules(List.of("2027-01-01"), List.of(), List.of(), List.of()))
+                            .build());
+
+            // 1. 创建含 TASK + CONDITION + DELAY 的工作流，绑定 global 日历与 Cron
+            WorkflowDag v1Dag = WorkflowDag.builder()
+                    .addNode(WorkflowDagNode.task("extract", "wf-extract"))
+                    .addNode(WorkflowDagNode.conditionBuilder("check")
+                            .addBranch(WorkflowConditionBranch.ruleTree(
+                                    "ok",
+                                    "{\"path\":\"$.nodes.extract.status\",\"op\":\"==\",\"value\":\"SUCCEEDED\"}",
+                                    "wait"))
+                            .build())
+                    .addNode(WorkflowDagNode.delay("wait", 5_000L))
+                    .addEdge("extract", "check")
+                    .addEdge("check", "wait")
+                    .build();
+
+            WorkflowDefinition v1 = wfClient.createWorkflow(
+                    CreateWorkflowDefinitionRequest.builder("chaos-dag")
+                            .tenantId("tenant-wf")
+                            .displayName("跨库工作流 v1")
+                            .dag(v1Dag)
+                            .cron("0 0 2 * * *", ZoneId.of("UTC"))
+                            .calendarKey("wf-global-holiday")
+                            .failurePolicy(WorkflowFailurePolicy.FAIL_FAST)
+                            .updatedBy("alice")
+                            .reason("创建初版")
+                            .build());
+            assertThat(v1.nextFireAt()).isEqualTo(Instant.parse("2026-12-31T02:00:00Z").toEpochMilli());
+
+            // 2. 更新 global 日历排除 2026-12-31：联动重算工作流 next_fire_at 跳过 12-31 与 01-01 -> 01-02 02:00 UTC
+            jobClient.updateCalendar(UpdateExclusionCalendarRequest.builder("wf-global-holiday", globalCal.version())
+                    .global()
+                    .rules(new ExclusionCalendarRules(
+                            List.of("2026-12-31", "2027-01-01"), List.of(), List.of(), List.of()))
+                    .build());
+            WorkflowDefinition afterCal = wfClient.findWorkflow("tenant-wf", "chaos-dag").orElseThrow();
+            assertThat(afterCal.nextFireAt()).isEqualTo(Instant.parse("2027-01-02T02:00:00Z").toEpochMilli());
+
+            // 3. 跨聚合引用保护：删除被工作流引用的 JobDefinition 返 DEFINITION_IN_USE_BY_WORKFLOW；删除 global 日历返 CALENDAR_IN_USE
+            assertThatThrownBy(() -> jobClient.deleteDefinition("tenant-wf", "wf-extract"))
+                    .isInstanceOf(JobConflictException.class)
+                    .satisfies(ex -> assertThat(((JobConflictException) ex).errorCode())
+                            .isEqualTo(JobConflictException.CODE_DEFINITION_IN_USE_BY_WORKFLOW));
+            assertThatThrownBy(() -> jobClient.deleteCalendar(TenantScope.GLOBAL_ID, "wf-global-holiday"))
+                    .isInstanceOf(JobConflictException.class)
+                    .satisfies(ex -> assertThat(((JobConflictException) ex).errorCode())
+                            .isEqualTo(JobConflictException.CODE_CALENDAR_IN_USE));
+
+            // 4. 外部事务内唯一键冲突（Savepoint 局部回滚绝不污染 PG 25P02 事务）
+            try {
+                provider.runInTransaction(() -> {
+                    assertThatThrownBy(() -> wfClient.createWorkflow(
+                            CreateWorkflowDefinitionRequest.builder("chaos-dag")
+                                    .tenantId("tenant-wf")
+                                    .dag(v1Dag)
+                                    .build()))
+                            .isInstanceOf(JobConflictException.class)
+                            .satisfies(ex -> assertThat(((JobConflictException) ex).errorCode())
+                                    .isEqualTo(JobConflictException.CODE_WORKFLOW_ALREADY_EXISTS));
+                    wfClient.updateWorkflow(UpdateWorkflowDefinitionRequest.builder("chaos-dag", afterCal.version())
+                            .tenantId("tenant-wf")
+                            .displayName("外层事务回滚项")
+                            .build());
+                    throw new IllegalStateException("force rollback");
+                });
+            } catch (IllegalStateException expected) {
+                assertThat(expected.getMessage()).isEqualTo("force rollback");
+            }
+            assertThat(wfClient.listWorkflowRevisions("tenant-wf", "chaos-dag")).hasSize(1);
+
+            // 5. 升级拓扑（新增 notify 节点）-> 停用 -> 启用 -> 回滚至 rev 1
+            WorkflowDag v2Dag = WorkflowDag.builder()
+                    .addNode(WorkflowDagNode.task("extract", "wf-extract"))
+                    .addNode(WorkflowDagNode.conditionBuilder("check")
+                            .addBranch(WorkflowConditionBranch.ruleTree(
+                                    "ok",
+                                    "{\"path\":\"$.nodes.extract.status\",\"op\":\"==\",\"value\":\"SUCCEEDED\"}",
+                                    "wait"))
+                            .build())
+                    .addNode(WorkflowDagNode.delay("wait", 5_000L))
+                    .addNode(WorkflowDagNode.taskBuilder("notify", "wf-notify")
+                            .joinPolicy(WorkflowJoinPolicy.ALL_ACTIVE_SUCCESS)
+                            .build())
+                    .addEdge("extract", "check")
+                    .addEdge("check", "wait")
+                    .addEdge("wait", "notify")
+                    .build();
+            WorkflowDefinition v2 = wfClient.updateWorkflow(
+                    UpdateWorkflowDefinitionRequest.builder("chaos-dag", afterCal.version())
+                            .tenantId("tenant-wf")
+                            .displayName("跨库工作流 v2")
+                            .dag(v2Dag)
+                            .failurePolicy(WorkflowFailurePolicy.WAIT_ACTIVE)
+                            .updatedBy("bob")
+                            .reason("增加通知节点")
+                            .build());
+            wfClient.disableWorkflow("tenant-wf", "chaos-dag", "bob", "停用");
+            WorkflowDefinition enabledAgain = wfClient.enableWorkflow("tenant-wf", "chaos-dag", "alice", "恢复");
+
+            RollbackWorkflowResult rolled = wfClient.rollbackWorkflow(
+                    RollbackWorkflowDefinitionRequest.builder("chaos-dag", 1L)
+                            .tenantId("tenant-wf")
+                            .expectedVersion(enabledAgain.version())
+                            .updatedBy("sre")
+                            .reason("多库回滚")
+                            .build());
+            assertThat(rolled.workflow().displayName()).isEqualTo("跨库工作流 v1");
+            assertThat(rolled.workflow().failurePolicy()).isEqualTo(WorkflowFailurePolicy.FAIL_FAST);
+            assertThat(rolled.workflow().dagJson()).isEqualTo(v1.dagJson());
+            assertThat(rolled.workflow().nextFireAt()).isEqualTo(Instant.parse("2027-01-02T02:00:00Z").toEpochMilli());
+            assertThat(rolled.revision().revisionNo()).isEqualTo(5L);
+            assertThat(rolled.revision().action()).isEqualTo(WorkflowRevisionAction.ROLLBACK);
+            assertThat(rolled.revision().rollbackFromRevision()).isEqualTo(1L);
+            assertThat(wfClient.listWorkflowRevisions("tenant-wf", "chaos-dag"))
+                    .extracting(WorkflowRevision::revisionNo)
+                    .containsExactly(1L, 2L, 3L, 4L, 5L);
+
+            // 6. 环路 DAG 拒绝
+            WorkflowDag cyclic = WorkflowDag.builder()
+                    .addNode(WorkflowDagNode.task("a", "wf-extract"))
+                    .addNode(WorkflowDagNode.task("b", "wf-notify"))
+                    .addEdge("a", "b")
+                    .addEdge("b", "a")
+                    .build();
+            assertThatThrownBy(() -> wfClient.validateDag("tenant-wf", jsonCodec.toJson(cyclic)))
+                    .isInstanceOf(JobValidationException.class)
+                    .satisfies(ex -> assertThat(((JobValidationException) ex).errorCode())
+                            .isEqualTo(JobValidationException.CODE_WORKFLOW_DAG_CYCLE));
+
+            // 7. 删除工作流后解除全部引用保护，原定义与 global 日历均可正常删除
+            wfClient.deleteWorkflow("tenant-wf", "chaos-dag");
+            assertThat(wfClient.findWorkflow("tenant-wf", "chaos-dag")).isEmpty();
+            jobClient.deleteDefinition("tenant-wf", "wf-extract");
+            jobClient.deleteDefinition("tenant-wf", "wf-notify");
+            jobClient.deleteCalendar(TenantScope.GLOBAL_ID, "wf-global-holiday");
+        }
+    }
+
     protected JobEngine buildEngine(String nodeId,
                                     Clock clock,
                                     InMemoryScheduleWakeupNotifier wakeup,
@@ -1388,6 +1586,8 @@ abstract class AbstractMultiDatabaseChaosIT {
                 .retentionStore(new JdbcRetentionStore(provider, dialect))
                 .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
                 .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
+                .workflowDefinitionStore(new JdbcWorkflowDefinitionStore(provider, dialect, jsonCodec))
+                .workflowRevisionStore(new JdbcWorkflowRevisionStore(provider, dialect))
                 .executionTransport(transport)
                 .wakeupNotifier(wakeup)
                 .logStore(logStore)
@@ -1398,6 +1598,10 @@ abstract class AbstractMultiDatabaseChaosIT {
 
     private void truncateAllAtengTables() {
         List<String> tables = List.of(
+                "ateng_job_workflow_node_run",
+                "ateng_job_workflow_run",
+                "ateng_job_workflow_revision",
+                "ateng_job_workflow",
                 "ateng_job_execution_log",
                 "ateng_job_execution_active",
                 "ateng_job_execution",
