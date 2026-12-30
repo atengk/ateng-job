@@ -7,13 +7,17 @@ import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.TriggerWorkflowRequest;
 import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.WorkflowDag;
 import io.github.atengk.job.core.model.WorkflowDagNode;
 import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.model.WorkflowFailurePolicy;
+import io.github.atengk.job.core.model.WorkflowRunDetail;
+import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import io.github.atengk.job.core.store.WorkflowRevisionStore;
+import io.github.atengk.job.core.store.WorkflowRunStore;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
@@ -54,6 +58,7 @@ class AtengJobWorkflowAutoConfigurationTest {
         )) {
             assertThat(ctx.getBean(WorkflowDefinitionStore.class)).isNotNull();
             assertThat(ctx.getBean(WorkflowRevisionStore.class)).isNotNull();
+            assertThat(ctx.getBean(WorkflowRunStore.class)).isNotNull();
             JobClient jobClient = ctx.getBean(JobClient.class);
             WorkflowClient workflowClient = ctx.getBean(WorkflowClient.class);
 
@@ -99,6 +104,15 @@ class AtengJobWorkflowAutoConfigurationTest {
                     .isInstanceOf(JobConflictException.class)
                     .satisfies(ex -> assertThat(((JobConflictException) ex).errorCode())
                             .isEqualTo(JobConflictException.CODE_DEFINITION_IN_USE_BY_WORKFLOW));
+
+            // 3. 验证 WorkflowRunStore 自动装配与 triggerWorkflow 固化快照及详情查询
+            String runId = workflowClient.triggerWorkflow(TriggerWorkflowRequest.builder("spring-wf")
+                    .input(java.util.Map.of("env", "test"))
+                    .bizKey("spring-biz-1")
+                    .build());
+            WorkflowRunDetail detail = workflowClient.findWorkflowRunDetail(runId).orElseThrow();
+            assertThat(detail.run().status()).isEqualTo(WorkflowRunStatus.RUNNING);
+            assertThat(detail.nodes()).hasSize(2);
         }
     }
 }

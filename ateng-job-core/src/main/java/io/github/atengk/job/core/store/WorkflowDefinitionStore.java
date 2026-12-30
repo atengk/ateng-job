@@ -3,8 +3,11 @@ package io.github.atengk.job.core.store;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.model.WorkflowDefinitionQuery;
+import io.github.atengk.job.core.model.WorkflowNodeRun;
 import io.github.atengk.job.core.model.WorkflowRevision;
 import io.github.atengk.job.core.model.WorkflowRevisionDraft;
+import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowScheduleAdvanceResult;
 
 import java.util.List;
 import java.util.Optional;
@@ -134,6 +137,27 @@ public interface WorkflowDefinitionStore {
      */
     default List<WorkflowDefinition> findByReferencedDefinitionKey(String tenantId, String definitionKey) {
         return List.of();
+    }
+
+    /**
+     * 扫描所有已启用且计划触发时刻到期（{@code enabled = 1 AND next_fire_at <= nowMs}）的周期工作流定义。
+     */
+    default List<WorkflowDefinition> findDueWorkflows(long nowMs, int batchSize) {
+        return List.of();
+    }
+
+    /**
+     * 按乐观锁版本推进周期 {@link WorkflowDefinition} 的 {@code next_fire_at} / {@code last_fire_at}，
+     * 并在同一数据库事务内严格按 DB-Wins {@code OverlappingPolicy} 裁决是否派发新 {@link WorkflowRun}
+     *（同时固化最新 {@code dag_snapshot_json} 与初始 {@link WorkflowNodeRun} 列表）或丢弃记录。
+     */
+    default WorkflowScheduleAdvanceResult advanceScheduleWithPolicy(WorkflowDefinition workflow,
+                                                                    Long nextFireAt,
+                                                                    Long lastFireAt,
+                                                                    long updatedAt,
+                                                                    WorkflowRun runTemplate,
+                                                                    List<WorkflowNodeRun> initialNodes) {
+        return WorkflowScheduleAdvanceResult.notAdvanced();
     }
 
     /**

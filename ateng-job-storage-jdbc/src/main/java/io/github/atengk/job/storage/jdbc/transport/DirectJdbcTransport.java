@@ -120,10 +120,18 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     private static final String LOAD_CLAIM_DETAILS_SQL = """
             SELECT e.params_snapshot, e.max_retries, e.failover_attempts, e.trace_parent, e.trigger_source,
                    e.execution_kind, e.parent_execution_id, e.root_execution_id, e.shard_index, e.shard_total,
-                   d.timeout_ms, d.retry_backoff_ms
+                   e.workflow_node_id, d.timeout_ms, d.retry_backoff_ms
             FROM ateng_job_execution e
             LEFT JOIN ateng_job_definition d ON d.id = e.definition_id
             WHERE e.id = ?
+            """;
+
+    private static final String SELECT_WORKFLOW_RUN_DAG_SNAPSHOT_SQL = """
+            SELECT dag_snapshot_json FROM ateng_job_workflow_run WHERE id = ?
+            """;
+
+    private static final String SELECT_WORKFLOW_REF_BY_EXEC_ID_SQL = """
+            SELECT root_execution_id, workflow_node_id FROM ateng_job_execution WHERE id = ?
             """;
 
     private static final String HEARTBEAT_RENEW_SQL = """
@@ -824,6 +832,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                 if (!rs.next()) {
                     return null;
                 }
+                String rootExecutionId = rs.getString("root_execution_id");
+                String workflowNodeId = rs.getString("workflow_node_id");
+                long effectiveTimeoutMs = resolveWorkflowNodeTimeoutMs(
+                        conn, rs.getLong("timeout_ms"), rootExecutionId, workflowNodeId);
                 return new ClaimedExecution(
                         candidate.id(),
                         candidate.tenantId(),
@@ -835,7 +847,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         nodeId,
                         leaseUntilMs,
                         rs.getString("params_snapshot"),
-                        rs.getLong("timeout_ms"),
+                        effectiveTimeoutMs,
                         rs.getInt("max_retries"),
                         rs.getLong("retry_backoff_ms"),
                         rs.getInt("failover_attempts"),
@@ -846,7 +858,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         JdbcSupport.parseEnumOrDefault(
                                 rs.getString("execution_kind"), ExecutionKind.class, candidate.executionKind()),
                         rs.getString("parent_execution_id"),
-                        rs.getString("root_execution_id"),
+                        rootExecutionId,
                         JdbcSupport.getNullableInt(rs, "shard_index"),
                         JdbcSupport.getNullableInt(rs, "shard_total")
                 );
@@ -986,6 +998,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                             conn.rollback();
                             return null;
                         }
+                        String rootExecutionId = rs.getString("root_execution_id");
+                        String workflowNodeId = rs.getString("workflow_node_id");
+                        long effectiveTimeoutMs = resolveWorkflowNodeTimeoutMs(
+                                conn, rs.getLong("timeout_ms"), rootExecutionId, workflowNodeId);
                         claimed = new ClaimedExecution(
                                 candidate.id(),
                                 candidate.tenantId(),
@@ -997,7 +1013,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                 nodeId,
                                 leaseUntilMs,
                                 rs.getString("params_snapshot"),
-                                rs.getLong("timeout_ms"),
+                                effectiveTimeoutMs,
                                 rs.getInt("max_retries"),
                                 rs.getLong("retry_backoff_ms"),
                                 rs.getInt("failover_attempts"),
@@ -1008,7 +1024,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                 JdbcSupport.parseEnumOrDefault(
                                         rs.getString("execution_kind"), ExecutionKind.class, candidate.executionKind()),
                                 rs.getString("parent_execution_id"),
-                                rs.getString("root_execution_id"),
+                                rootExecutionId,
                                 JdbcSupport.getNullableInt(rs, "shard_index"),
                                 JdbcSupport.getNullableInt(rs, "shard_total")
                         );
@@ -1168,6 +1184,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         conn, completion.executionId());
                 List<ExecutionEvent> followUpEvents = new ArrayList<>(2);
                 Set<String> wakeupGroups = new LinkedHashSet<>();
+                String affectedWorkflowRunId = null;
                 if (kindRef.isBroadcastChild()) {
                     // 广播子执行不扣减父级槽位且绝不单独触发告警；全部子终态后原子收口父实例、聚合告警并激活排队广播
                     JdbcBroadcastSupport.SettlementOutcome settlement =
@@ -1176,6 +1193,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUpEvents.addAll(settlement.events());
                     wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                    if (settlement.settled()) {
+                        affectedWorkflowRunId = resolveWorkflowRunIdForExecution(conn, kindRef.parentExecutionId());
+                    }
                 } else if (kindRef.isShardingSubExecution()) {
                     // 动态切片三阶段子执行不扣减父级槽位、不发子级告警；由状态机推进 SHARD_REDUCE、快速止损或收口父汇总
                     JdbcShardingSupport.SettlementOutcome settlement =
@@ -1185,6 +1205,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUpEvents.addAll(settlement.events());
                     wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                    if (settlement.settled()) {
+                        affectedWorkflowRunId = resolveWorkflowRunIdForExecution(conn, kindRef.parentExecutionId());
+                    }
                 } else {
                     JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
                     JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
@@ -1216,9 +1239,12 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                             JdbcShardingSupport.activateDuePendingParentsForDefinition(
                                     conn, definitionId, completion.finishedAt(), idGenerator, dialect, jsonCodec, scheduleCalculator);
                     wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
+                    if (kindRef.isWorkflowNode() && kindRef.rootExecutionId() != null) {
+                        affectedWorkflowRunId = kindRef.rootExecutionId();
+                    }
                 }
                 conn.commit();
-                return CompleteResult.accepted(followUpEvents, wakeupGroups);
+                return CompleteResult.accepted(followUpEvents, wakeupGroups, affectedWorkflowRunId);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("结算执行终态失败: " + completion.executionId(), e);
@@ -1500,6 +1526,68 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             ps.setString(9, heartbeat.transportMode().name());
             ps.setString(10, heartbeat.nodeId());
             return ps.executeUpdate();
+        }
+    }
+
+    private long resolveWorkflowNodeTimeoutMs(Connection conn,
+                                              long definitionTimeoutMs,
+                                              String rootExecutionId,
+                                              String workflowNodeId) throws SQLException {
+        if (workflowNodeId == null || workflowNodeId.isBlank()
+                || rootExecutionId == null || rootExecutionId.isBlank()) {
+            return definitionTimeoutMs;
+        }
+        String dagJson = null;
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_WORKFLOW_RUN_DAG_SNAPSHOT_SQL)) {
+            ps.setString(1, rootExecutionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    dagJson = rs.getString(1);
+                }
+            }
+        }
+        if (dagJson == null || dagJson.isBlank()) {
+            return definitionTimeoutMs;
+        }
+        try {
+            Object parsed = jsonCodec.fromJson(dagJson, Object.class);
+            if (!(parsed instanceof Map<?, ?> root) || !(root.get("nodes") instanceof List<?> rawNodes)) {
+                return definitionTimeoutMs;
+            }
+            for (Object item : rawNodes) {
+                if (!(item instanceof Map<?, ?> nodeMap)) {
+                    continue;
+                }
+                if (workflowNodeId.equals(nodeMap.get("id"))) {
+                    Object rawTimeout = nodeMap.get("timeoutMs");
+                    if (rawTimeout instanceof Number num) {
+                        return Math.max(0L, num.longValue());
+                    }
+                    return definitionTimeoutMs;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 快照解析异常时安全回退定义级超时，绝不阻断任务认领
+        }
+        return definitionTimeoutMs;
+    }
+
+    private static String resolveWorkflowRunIdForExecution(Connection conn, String executionId) throws SQLException {
+        if (executionId == null || executionId.isBlank()) {
+            return null;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_WORKFLOW_REF_BY_EXEC_ID_SQL)) {
+            ps.setString(1, executionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                String workflowNodeId = rs.getString("workflow_node_id");
+                if (workflowNodeId == null || workflowNodeId.isBlank()) {
+                    return null;
+                }
+                return rs.getString("root_execution_id");
+            }
         }
     }
 

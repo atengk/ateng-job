@@ -5,12 +5,17 @@ import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowResult;
 import io.github.atengk.job.core.model.TenantScope;
+import io.github.atengk.job.core.model.TriggerWorkflowRequest;
 import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.WorkflowDag;
 import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.model.WorkflowDefinitionQuery;
+import io.github.atengk.job.core.model.WorkflowNodeRun;
 import io.github.atengk.job.core.model.WorkflowRevision;
 import io.github.atengk.job.core.model.WorkflowRevisionAction;
+import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowRunDetail;
+import io.github.atengk.job.core.model.WorkflowRunQuery;
 
 import java.util.List;
 import java.util.Optional;
@@ -210,4 +215,49 @@ public interface WorkflowClient {
      * 联动重算下次触发时刻并追加 1 条标注 {@code rollbackFromRevision} 的 {@code ROLLBACK} 修订记录，历史修订零删改。
      */
     RollbackWorkflowResult rollbackWorkflow(RollbackWorkflowDefinitionRequest request);
+
+    // ===== 3. WorkflowRun 触发与运行态追踪 =====
+
+    /**
+     * 立即触发默认租户下指定 {@link WorkflowDefinition}，固化 {@code dag_snapshot_json} 并返回 {@link WorkflowRun#id()}。
+     */
+    default String triggerWorkflow(String workflowKey) {
+        return triggerWorkflow(TriggerWorkflowRequest.builder(workflowKey).build());
+    }
+
+    /**
+     * 携带自定义全局入参立即触发默认租户下指定 {@link WorkflowDefinition}，返回 {@link WorkflowRun#id()}。
+     */
+    default String triggerWorkflow(String workflowKey, Object input) {
+        return triggerWorkflow(TriggerWorkflowRequest.builder(workflowKey).input(input).build());
+    }
+
+    /**
+     * 触发创建 {@link WorkflowRun}（支持延迟计划、全局入参覆写与活跃 {@code bizKey} 幂等去重），
+     * 创建瞬间固化 {@code dag_snapshot_json} 并在事务提交后立即推进到期根节点。
+     *
+     * @param request 触发请求
+     * @return 新建或幂等命中的 {@link WorkflowRun} ID
+     */
+    String triggerWorkflow(TriggerWorkflowRequest request);
+
+    /**
+     * 按主键 ID 查询单条 {@link WorkflowRun} 快照。
+     */
+    Optional<WorkflowRun> findWorkflowRun(String runId);
+
+    /**
+     * 按主键 ID 查询单条 {@link WorkflowRun} 及其全量 {@link WorkflowNodeRun} 节点运行详情。
+     */
+    Optional<WorkflowRunDetail> findWorkflowRunDetail(String runId);
+
+    /**
+     * 按 {@link WorkflowRun#id()} 查询该次运行的全部 {@link WorkflowNodeRun} 节点快照。
+     */
+    List<WorkflowNodeRun> listWorkflowNodeRuns(String runId);
+
+    /**
+     * 多条件倒序分页查询 {@link WorkflowRun} 历史列表。
+     */
+    PageResult<WorkflowRun> queryWorkflowRuns(WorkflowRunQuery query);
 }
