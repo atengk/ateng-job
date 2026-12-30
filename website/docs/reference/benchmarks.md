@@ -29,6 +29,12 @@
 | **PostgreSQL 16** | `POSTGRES_CTE_SKIP_LOCKED` | 1000 | 16 | 22.46 | **44.5** | 13.6 | 23.4 | 37.1 | 37.1 | 0 |
 | **MySQL 8.0** | `MYSQL_SKIP_LOCKED` | 1000 | 16 | 31.21 | **32.0** | 32.2 | 52.8 | 60.7 | 60.7 | 0 |
 
+<DocShot
+  src="/images/charts/bench-rdbms-baseline.png"
+  alt="纯 RDBMS 嵌入式基线吞吐与触发延迟对比图"
+  caption="图 1：纯 RDBMS（PostgreSQL 16 vs MySQL 8.0）端到端吞吐与稳态触发 P50 / P95 / P99 延迟对比（1,000 任务，0 重复执行）"
+/>
+
 **架构解读**：
 - PostgreSQL 凭借单语句 `CTE ... FOR UPDATE OF a SKIP LOCKED ... RETURNING` 在同库高并发下兼得更高吞吐（高出约 39%）与更低稳态触发 P99（`37.1ms` vs `60.7ms`）；
 - MySQL 8.0 在短事务 `READ COMMITTED + FOR UPDATE SKIP LOCKED` 保护下同样保持 `0` 重复执行与稳定吞吐，零 Redis/ZK 即足以覆盖绝大多数常规企业定时与同事务延迟负载。
@@ -44,6 +50,12 @@
 | **纯 DB 低延迟轮询 (100ms..250ms)** | 15.19 | 46.4 | 120.5 | **181.6** | 181.6 |
 | **纯 DB 默认自适应轮询 (200ms..2000ms)** | 2.13 | 163.8 | 360.7 | **376.8** | 376.8 |
 | **Redis Pub/Sub 唤醒 + 15s 兜底** | 0.27 | 17.7 | 36.1 | **45.8** | 45.8 |
+
+<DocShot
+  src="/images/charts/bench-redis-wakeup.png"
+  alt="Redis 无状态唤醒对比纯 DB 轮询空轮询 QPS 与延迟降幅图"
+  caption="图 2：开启 Redis Pub/Sub 无状态唤醒后，空闲 DB 轮询 QPS 最高下降 98.2%，跨节点 P99 触发延迟下降 87.8%"
+/>
 
 - **数据库空轮询 QPS 降幅（对比纯 DB 低延迟轮询）**：**98.2%**（`15.19 → 0.27 QPS`）；
 - **数据库空轮询 QPS 降幅（对比纯 DB 默认自适应轮询）**：**87.5%**（`2.13 → 0.27 QPS`）；
@@ -62,6 +74,12 @@
 | **2** | 8 | 320 | **28.9** | **1.99x** | 11.7 | 32.0 | 40.6 | 117.3 | 9.2 |
 | **4** | 16 | 320 | **39.4** | **2.72x** | 16.9 | 45.4 | 62.5 | 127.7 | 10.1 |
 
+<DocShot
+  src="/images/charts/bench-http-pull-scaling.png"
+  alt="跨库 HttpPullTransport 长轮询横向扩展吞吐与中心开销图"
+  caption="图 3：跨库零 DB 远程节点（1 → 2 → 4）横向扩展吞吐、稳态延迟与单台中心 JVM 堆/CPU 实测曲线"
+/>
+
 **架构解读**：
 - 远程执行节点从 `1` 扩容至 `2` 时吞吐近乎线性翻倍（`1.99x`），扩容至 `4` 节点后扩展至 `2.72x`（接近单容器 PostgreSQL 强落盘基线天花板）；
 - 远程节点扩大 4 倍期间，中心 `ateng-job-server` JVM 堆占用仅从 `68.9 MB` 增至 `127.7 MB`、CPU 仅从 `8.5%` 增至 `10.1%`，证明 `DeferredResult` 非阻塞长轮询 + 虚拟线程模型对调度中心的资源开销极其克制（接入方式见 [零 DB 跨库执行器与 `HttpJobClient`](../guide/remote-worker.md)）。
@@ -77,6 +95,12 @@
 | **PostgreSQL JDBC 裁剪日志表** | 40000 | 2487.2 | **16082.5** | 16.5 | 40000 | 15208.0 | 0.0 | 全量落关系主库热表（受 Retention 周期清理） |
 | **Grafana Loki 3.7 (纯 JDK Zero-SDK)** | 40000 | 3890.8 | **10280.7** | 531.9 | **0** | **0.0** | 0.0 | Structured Metadata + GZIP，主库零写入 |
 | **MinIO S3 热缓冷归 (纯 JDK SigV4)** | 40000 | 4911.7 | **8143.9** | 176.7 | **0** | **24.0** | **613.8** | 热表写后即归档 `.jsonl.gz` 并清空热行（含冷解压） |
+
+<DocShot
+  src="/images/charts/bench-log-backends.png"
+  alt="JDBC、Grafana Loki 3.7 与 MinIO S3 高频日志存储吞吐与压缩比对比图"
+  caption="图 4：40,000 行结构化日志实测对比——Loki 主库 0 写入，MinIO S3 归档后存储体积压缩 24.8 倍"
+/>
 
 **架构解读**：
 - **JDBC 裁剪日志表**：单执行回查最快（`16.5ms`），但 `40,000` 行结构化日志即占用主库约 `14.9 MB`（`15,208 KB`）表与索引空间，适合中小规模零额外中间件部署；

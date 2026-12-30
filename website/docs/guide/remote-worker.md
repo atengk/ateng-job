@@ -6,21 +6,11 @@
 
 ## 1. 架构原理与依赖洁癖红线
 
-```mermaid
-flowchart LR
-    Svc["零 DB 业务微服务<br/>(ateng-job-worker-spring-boot-starter)"]
-    LB["Nginx / Ingress L7<br/>(可选，或配置逗号分隔多中心地址)"]
-    Hub1["ateng-job-server-1<br/>(/internal/worker/*)"]
-    Hub2["ateng-job-server-2<br/>(/internal/worker/*)"]
-    PG[("调度中心关系数据库<br/>唯一事实源")]
-    Redis[("Redis 7 (可选)<br/>跨中心毫秒唤醒")]
-
-    Svc -->|"单向出站 HTTP/1.1 长轮询 + HMAC_SHA256"| LB
-    LB --> Hub1
-    LB --> Hub2
-    Hub1 & Hub2 --> PG
-    Hub1 & Hub2 <--> Redis
-```
+<DocDiagram
+  src="/images/diagrams/distributed-pull-and-plugins.svg"
+  alt="AtengJob M2 跨库 HTTP 长轮询与云原生插件全链路拓扑图"
+  caption="图：零 DB 业务微服务通过单向出站 HTTP/1.1 长轮询 + HMAC_SHA256 接入双副本 ateng-job-server 调度中心，中心按需装配 Redis 唤醒、Loki/S3 日志与旁路事件插件"
+/>
 
 - **零数据库与零 Netty 依赖**：`ateng-job-worker-spring-boot-starter` 基于纯 JDK 17 `java.net.http.HttpClient` 实现 `HttpPullTransport` 与 `HttpJobClient`，通过 Maven Enforcer 硬拦截 `io.netty:*`、`ateng-job-storage-jdbc` 与全部中间件插件，绝不污染业务微服务的依赖树；
 - **零入站端口穿透防火墙**：所有协议交互（处理器元数据上报、非阻塞长轮询认领、批量心跳续期与协作取消感知、gzip 日志归口、幂等终态结算与 `HttpJobClient` 控制调用）均由 Worker 单向出站发起；
@@ -31,7 +21,7 @@ flowchart LR
 
 ## 2. 复制即用的最小引入与配置
 
-### 步骤 A：引入依赖（零 `spring-boot-starter-jdbc` / 零 `DataSource`）
+### 第一步：引入依赖（零 `spring-boot-starter-jdbc` / 零 `DataSource`）
 
 ::: code-group
 
@@ -65,7 +55,7 @@ dependencies {
 
 :::
 
-### 步骤 B：配置中心地址与 `HMAC_SHA256` 分组密钥（`application.yml`）
+### 第二步：配置中心地址与 `HMAC_SHA256` 分组密钥（`application.yml`）
 
 ```yaml
 ateng:
@@ -108,7 +98,7 @@ ateng:
 ### 业务任务定义（与嵌入式同库模式 100% 一致）
 
 ```java
-import io.github.atengk.job.core.annotation.AtengJob;
+import io.github.atengk.job.spring.annotation.AtengJob;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.model.JobResult;
 import org.slf4j.Logger;
@@ -217,6 +207,20 @@ INFO  AtengJobWorkerStartupDiagnosticReporter : [AtengJob][Worker] 零 DB 跨库
   ]
 }
 ```
+
+### 预期节点观测实景与横向扩展表现
+
+<DocShot
+  src="/images/screenshots/nodes-cluster.png"
+  alt="集群节点页展示 DIRECT_JDBC 与 HTTP_PULL 混合拓扑"
+  caption="图：控制台「集群节点」视图直观区分 DIRECT_JDBC（嵌入式直连）与 HTTP_PULL（跨库长轮询）接入模式、并发槽位负载与已注册处理器"
+/>
+
+<DocShot
+  src="/images/charts/bench-http-pull-scaling.png"
+  alt="跨库 HttpPullTransport 长轮询横向扩展实测曲线"
+  caption="图：1 → 2 → 4 台零 DB 远程节点横向扩展实测：集群吞吐平滑放量至 2.72x，单台中心 JVM 堆占用与 CPU 维持克制（详测见公开性能基准报告）"
+/>
 
 ### 常见跨库安全拦截响应
 

@@ -4,9 +4,9 @@
 
 ## 核心概念与表结构对照
 
-| Quartz `v2.5.2` | AtengJob（M1） | 迁移收益 |
+| Quartz `v2.5.2` | AtengJob | 迁移收益 |
 | :--- | :--- | :--- |
-| 11 张 `QRTZ_*` 表（含 `QRTZ_LOCKS`） | 6 张 `ateng_job_*` 热冷表 | 彻底消除全局悲观锁争用与 BLOB 序列化隐患 |
+| 11 张 `QRTZ_*` 表（含 `QRTZ_LOCKS`） | 8 张 `ateng_job_*` 热冷与治理表 | 彻底消除全局悲观锁争用与 BLOB 序列化隐患，原生内置排除日历与审计表 |
 | `Job` + `JobDetail` + `CronTrigger` | `@AtengJob` + `JobDefinition` | 代码声明即建档，DB-Wins 在线调参不覆写 |
 | `@DisallowConcurrentExecution` | `overlappingPolicy = OverlappingPolicy.SKIP` / `QUEUE` | 支持 4 态裁决与队列上限背压 |
 | `JobDataMap`（弱类型 / 类名强绑定） | 强类型 `record` DTO + JSON 快照 | 自动推导控制台动态参数表单 |

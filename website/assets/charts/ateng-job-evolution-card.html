@@ -1,0 +1,234 @@
+<!doctype html>
+<!--
+  AtengJob 产品演进与核心能力对比信息图卡片（嵌入式极简起步 → 插件化云原生升维）
+  @author Ateng
+  @since 2026-12-30
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AtengJob 演进全景与架构亮点</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        width: 1240px;
+        height: 620px;
+        background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+        font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #0f172a;
+        padding: 26px 32px 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .eyebrow {
+        display: inline-block;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #0369a1;
+        background: #e0f2fe;
+        border: 1px solid #bae6fd;
+        padding: 3px 10px;
+        border-radius: 999px;
+        margin-bottom: 6px;
+      }
+      .title { font-size: 22px; font-weight: 800; color: #0f172a; letter-spacing: -0.3px; }
+      .sub { font-size: 12.5px; color: #475569; margin-top: 4px; }
+      .kpi-strip { display: flex; gap: 12px; }
+      .kpi {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 9px 14px;
+        min-width: 126px;
+        text-align: center;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      }
+      .kpi-val { font-size: 19px; font-weight: 800; color: #0284c7; line-height: 1.2; }
+      .kpi-val.green { color: #059669; }
+      .kpi-val.violet { color: #7c3aed; }
+      .kpi-lbl { font-size: 11px; color: #64748b; margin-top: 3px; }
+
+      .stages {
+        display: grid;
+        grid-template-columns: 1fr 24px 1.12fr 24px 0.88fr;
+        align-items: stretch;
+        gap: 6px;
+        flex: 1;
+        margin: 18px 0 14px;
+      }
+      .arrow {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #94a3b8;
+        font-size: 22px;
+        font-weight: 700;
+      }
+      .stage {
+        background: #ffffff;
+        border-radius: 16px;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        border: 1.5px solid #cbd5e1;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+      }
+      .stage.m1 { border-color: #38bdf8; background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 32%); }
+      .stage.m2 { border-color: #10b981; background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 32%); }
+      .stage.m3 { border-style: dashed; border-color: #a78bfa; background: linear-gradient(180deg, #f5f3ff 0%, #ffffff 34%); }
+
+      .stage-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+      .stage-tag {
+        font-size: 11.5px;
+        font-weight: 800;
+        padding: 3px 9px;
+        border-radius: 6px;
+      }
+      .m1 .stage-tag { background: #0284c7; color: #ffffff; }
+      .m2 .stage-tag { background: #059669; color: #ffffff; }
+      .m3 .stage-tag { background: #7c3aed; color: #ffffff; }
+      .stage-status { font-size: 11px; font-weight: 700; color: #059669; }
+      .m3 .stage-status { color: #7c3aed; }
+      .stage-title { font-size: 16px; font-weight: 800; color: #0f172a; margin-bottom: 10px; }
+      .list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+      .list li {
+        font-size: 12px;
+        color: #334155;
+        line-height: 1.45;
+        padding-left: 16px;
+        position: relative;
+      }
+      .list li::before {
+        content: "▸";
+        position: absolute;
+        left: 0;
+        font-weight: 700;
+      }
+      .m1 .list li::before { color: #0284c7; }
+      .m2 .list li::before { color: #059669; }
+      .m3 .list li::before { color: #7c3aed; }
+      .stage-foot {
+        margin-top: 12px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .m1 .stage-foot { background: #e0f2fe; color: #0c4a6e; }
+      .m2 .stage-foot { background: #d1fae5; color: #065f46; }
+      .m3 .stage-foot { background: #ede9fe; color: #4c1d95; }
+
+      .bottom-bar {
+        background: #0f172a;
+        color: #f8fafc;
+        border-radius: 12px;
+        padding: 12px 20px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+      }
+      .bottom-bar .pill {
+        background: rgba(56, 189, 248, 0.16);
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        color: #7dd3fc;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 11.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <span class="eyebrow">Apache-2.0 全开源单版 · 无付费 Pro 阉割</span>
+        <h1 class="title">AtengJob：嵌入式极简起步，零重构升维云原生分布式中心</h1>
+        <p class="sub">纯 JDK 17 + slf4j-api 零污染调度内核 · 兼容 JDK 21/25 虚拟线程 · 8 套内置数据库方言 + ansi / SPI 扩展</p>
+      </div>
+      <div class="kpi-strip">
+        <div class="kpi">
+          <div class="kpi-val green">-98.2%</div>
+          <div class="kpi-lbl">Redis 唤醒空轮询</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">24.8x</div>
+          <div class="kpi-lbl">S3 冷归档日志压缩</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val violet">0 DB</div>
+          <div class="kpi-lbl">跨库微服务接入依赖</div>
+        </div>
+      </div>
+    </header>
+
+    <section class="stages">
+      <article class="stage m1">
+        <div>
+          <div class="stage-head">
+            <span class="stage-tag">M1 · 极简嵌入式基线</span>
+            <span class="stage-status">● v0.1.0 已交付</span>
+          </div>
+          <h2 class="stage-title">单关系库即可投产</h2>
+          <ul class="list">
+            <li><strong>零独立进程 / 零重中间件</strong>：复用宿主库与事务，支持 <code>TransactionalEnqueue</code> 同事务延迟与 <code>bizKey</code> 幂等改期</li>
+            <li><strong>Active-Active 多活自愈</strong>：PG/MySQL/MariaDB <code>SKIP LOCKED</code> + 信创库 ANSI CAS，心跳租约宕机自动接管</li>
+            <li><strong>现代控制台双模交付</strong>：单 Jar 内置 React 19 SPA + 50,000 行原生 SSE 日志 + <code>@atengk/job-embed</code> 免登嵌入</li>
+            <li><strong>零账号表权限委派</strong>：6 项权限原子桥接 Spring Security / Sa-Token / 企业 SSO 网关</li>
+          </ul>
+        </div>
+        <div class="stage-foot">适合：单体 / 中小微服务 / 需同事务延迟与门户内嵌</div>
+      </article>
+
+      <div class="arrow">➜</div>
+
+      <article class="stage m2">
+        <div>
+          <div class="stage-head">
+            <span class="stage-tag">M2 · 旗舰云原生分布式中心</span>
+            <span class="stage-status">● v0.2.0 已交付</span>
+          </div>
+          <h2 class="stage-title">四大接缝按需乐高拼装</h2>
+          <ul class="list">
+            <li><strong>零 DB 跨库执行器</strong>：<code>ateng-job-worker-spring-boot-starter</code> 纯 JDK 单向出站长轮询 + <code>HMAC_SHA256</code> 按组隔离，原 <code>@AtengJob</code> 一行不改</li>
+            <li><strong>7 大官方独立插件</strong>：<code>Lettuce</code> Redis 唤醒、纯 JDK <code>Loki 3.0+</code> / <code>S3</code> 热缓冷归日志、<code>Webhook / Kafka / RabbitMQ / RocketMQ 5.x</code> 旁路事件</li>
+            <li><strong>四大高频治理闭环</strong>：<code>BROADCAST</code> 父子轻聚合广播、<code>ExclusionCalendar</code> 排除日历、<code>DefinitionRevision</code> Diff 回滚、防 SSRF 零代码 <code>HttpJob</code></li>
+            <li><strong>V001 → V002 无停机平滑升级</strong>：8 张表纯增量扩展，插件默认全关按环境变量开启</li>
+          </ul>
+        </div>
+        <div class="stage-foot">适合：大型独立建库微服务集群 / 海量日志 / 多路事件协同</div>
+      </article>
+
+      <div class="arrow">➜</div>
+
+      <article class="stage m3">
+        <div>
+          <div class="stage-head">
+            <span class="stage-tag">M3 · 高阶计算与编排</span>
+            <span class="stage-status">◌ 规划演进中</span>
+          </div>
+          <h2 class="stage-title">集中式状态机可控跃迁</h2>
+          <ul class="list">
+            <li><strong>DynamicSharding 动态切片</strong>：复用父子 <code>JobExecution</code> 树，实时进度条、单片重试与终态 Reduce（零 Worker 内嵌 H2 / 零 Worker 间 RPC）</li>
+            <li><strong>WorkflowDag 轻量编排</strong>：顺序/并行汇聚 + 零反射 JSON 条件树 + 失败节点断点续跑（前端懒加载 <code>@xyflow/react</code>）</li>
+            <li><strong>企业级扩展插件</strong>：<code>ES / OpenSearch</code> 全文检索日志与可选 <code>cel-java</code> 表达式插件</li>
+          </ul>
+        </div>
+        <div class="stage-foot">严格复用既有预埋列，零表结构推倒返工</div>
+      </article>
+    </section>
+
+    <footer class="bottom-bar">
+      <span><strong>不可妥协底线</strong>：RDBMS 永远是任务与租约唯一事实源 · Redis/MQ 宕机零丢任务 · 拒绝在线动态脚本 (GLUE) 与自建 RBAC 表</span>
+      <span class="pill">ateng-job v0.2.0</span>
+    </footer>
+  </body>
+</html>

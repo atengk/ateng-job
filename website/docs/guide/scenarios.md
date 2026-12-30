@@ -1,8 +1,8 @@
 # 典型业务场景与选型矩阵
 
-> **场景痛点**：任务调度在不同团队与业务线中的诉求差异很大——有的只需要单服务内嵌替代 `@Scheduled`，有的要做电商订单同事务延迟关单，有的要为数百个 SaaS 商户动态建定时任务，还有的要在信创数据库与 DBA 零 DDL 规范下将控制台免登嵌进已有管理门户。本页将 AtengJob M1 全部已落地能力按 **9 大典型真实场景** 拆解，帮你一页找准最佳实践组合。
+> **场景痛点**：任务调度在不同团队与业务线中的诉求差异很大——有的只需要单服务内嵌替代 `@Scheduled`，有的要做电商订单同事务延迟关单，有的要为数百个 SaaS 商户动态建定时任务，还有的要在跨库微服务零 DB 隔离、Redis 毫秒唤醒、Loki/S3 外置日志、全节点缓存广播、节假日排除与信创合规下投产。本页将 AtengJob M1 + M2 全部已落地能力按 **12 大典型真实场景** 拆解，帮你一页找准最佳实践组合。
 
-## 9 大业务场景速配矩阵
+## 12 大业务场景速配矩阵
 
 | 业务场景 | 推荐部署形态与角色开关 | 核心使用能力 | 推荐配置模板与专题 |
 | :--- | :--- | :--- | :--- |
@@ -11,10 +11,13 @@
 | **3. SaaS 多商户 / 动态规则自定义定时报表** | 嵌入式多租户 + `TenantScopeResolver` | `JobClient` 动态 CRUD / `saveOrUpdateDefinition` / 乐观锁 / Cron 预演、`DefinitionSource.API` | [动态管控与同事务延迟](./handlers-and-enqueue.md) · [多租户鉴权](./host-integration.md) |
 | **4. 多数据源宿主（业务库与调度库分离或精准绑定）** | 嵌入式 + 专用 `atengJobDataSource` Bean | `atengJobDataSource` 优先绑定、`auto-migrate=false`、独立 Schema | [场景模板 3](../reference/configuration.md#场景-3-多数据源宿主与独立-schema-隔离) · [多库与 DBA 运维](./databases-and-dba.md) |
 | **5. 多副本业务微服务高可用 + 宕机自动接管** | 嵌入式 P2P 集群（多副本同库 Active-Active） | `SKIP LOCKED` / ANSI CAS、`ExecutionLease` 续期、`failoverMaxRetries`、`WorkerNode` 心跳 | [嵌入式多副本集群](../deploy/embedded-cluster.md) · [并发与自愈](./resilience-and-concurrency.md) |
-| **6. 运维集中控制面 + 微服务纯执行器解耦** | 独立 `ateng-job-server`（`worker=false`）+ 业务服务（`scheduler=false, console=false, worker=true`） | 共享同库分工、独立控制台 401 解锁或 SSO 网关 `TRUSTED_HEADER`、多副本 Helm/Docker | [场景模板 4/5](../reference/configuration.md#场景-4-独立-ateng-job-server-static-token) · [部署总览](../deploy/index.md) |
-| **7. 把调度台免登无缝嵌入现有企业后台门户** | 嵌入式或独立控制面 + `@atengk/job-embed` | 8 消息安全握手、内存态 Token 静默续期、`sidebar: 'hidden'` 隐藏双侧栏、`setToken(..., tenantId)` 原子切租户 | [宿主权限与多租户](./host-integration.md) · [免登 `iframe` 与 SDK](./embed-sdk.md) |
-| **8. 纯 Java 批处理 CLI / 非 Spring 框架（Vert.x / Javalin 等）** | 仅引 `ateng-job-engine` + `ateng-job-storage-jdbc` | `JobEngine.builder()`、`ThreadBoundConnectionProvider`、`DatabaseSyncedClock`、虚拟线程 | [纯 Java 零 Spring 嵌入](./pure-java.md) |
-| **9. 国产信创数据库 + DBA 零 DDL 审批生产规范** | 嵌入式或 `ateng-job-server` + `-Dloader.path=./drivers` | 达梦 DM8 / 人大金仓 / Oracle / `ansi` / `SqlDialectProvider` SPI、`export-ddl.sh`、`verify-xinchuang.sh` | [多库方言、扩展与 DBA 运维](./databases-and-dba.md) |
+| **6. 运维集中控制面 + 同库纯执行器解耦** | 独立 `ateng-job-server`（`worker=false`）+ 业务服务（`scheduler=false, console=false, worker=true`） | 共享同库分工、独立控制台 401 解锁或 SSO 网关 `TRUSTED_HEADER`、多副本 Helm/Docker | [场景模板 4/5](../reference/configuration.md#场景-4-独立-ateng-job-server-static-token) · [部署总览](../deploy/index.md) |
+| **7. 跨库微服务零 DB 集中调度与防火墙穿透** | 双副本 `ateng-job-server` + `ateng-job-worker-spring-boot-starter` | 单向出站 HTTP 长轮询、零 `DataSource`/零入站端口、`HMAC_SHA256` 按组鉴权、远程 `HttpJobClient` | [场景模板 7](../reference/configuration.md#场景-7-跨库云原生分布式集群-云原生插件组合-独立中心-零-db-微服务) · [零 DB 跨库执行器](./remote-worker.md) |
+| **8. 高频亚 20ms 唤醒、海量日志降载与事件广播** | `ateng-job-server` 或嵌入式按需开启官方云原生插件 | Redis 无状态唤醒（空轮询降载 98%）、Loki 3.0+ 零主库写入或 S3 24.8x 冷归档、Webhook/Kafka/RabbitMQ/RocketMQ 5.x | [官方云原生插件](./cloud-native-plugins.md) · [公开性能基准](../reference/benchmarks.md) |
+| **9. 缓存广播、节假日跳过、审计回滚与零代码 HTTP** | 全形态开箱内置（`V002`） | `BROADCAST` 父子广播、`ExclusionCalendar` 4 类规则、`DefinitionRevision` Diff 回滚、`HttpJob` 防 SSRF 与 10 类 JSONPath 断言 | [广播、日历、审计与 `HttpJob`](./m2-governance-features.md) |
+| **10. 把调度台免登无缝嵌入现有企业后台门户** | 嵌入式或独立控制面 + `@atengk/job-embed` | 8 消息安全握手、内存态 Token 静默续期、`sidebar: 'hidden'` 隐藏双侧栏、`setToken(..., tenantId)` 原子切租户 | [宿主权限与多租户](./host-integration.md) · [免登 `iframe` 与 SDK](./embed-sdk.md) |
+| **11. 纯 Java 批处理 CLI / 非 Spring 框架（Vert.x / Javalin 等）** | 仅引 `ateng-job-engine` + `ateng-job-storage-jdbc`（或 `ateng-job-transport-http`） | `JobEngine.builder()`、`ThreadBoundConnectionProvider`、`DatabaseSyncedClock`、虚拟线程 | [纯 Java 零 Spring 嵌入](./pure-java.md) |
+| **12. 国产信创数据库 + DBA 零 DDL 审批生产规范** | 嵌入式或 `ateng-job-server` + `-Dloader.path=./drivers` | 达梦 DM8 / 人大金仓 / Oracle / `ansi` / `SqlDialectProvider` SPI、`export-ddl.sh`、`verify-xinchuang.sh` | [多库方言、扩展与 DBA 运维](./databases-and-dba.md) |
 
 ---
 

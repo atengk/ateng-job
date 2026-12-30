@@ -75,3 +75,39 @@ test('checkFileContent 拦截未走 withBase 的原始 HTML <img src="/images/..
   const issues = checkFileContent(Buffer.from(md, 'utf8'), 'website/docs/demo.md');
   assert.ok(issues.some((i) => i.rule === 'use-withbase-component'));
 });
+
+test('scanPaths 校验 <DocShot> 与 <DocDiagram> 的 src / dark-src 图片资产存在性', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ateng-job-component-assets-'));
+  try {
+    const docsRoot = join(dir, 'website', 'docs');
+    mkdirSync(join(docsRoot, 'guide'), { recursive: true });
+    mkdirSync(join(docsRoot, 'public', 'images', 'screenshots'), { recursive: true });
+    mkdirSync(join(docsRoot, 'public', 'images', 'diagrams'), { recursive: true });
+    writeFileSync(join(docsRoot, 'public', 'images', 'screenshots', 'ok-light.png'), 'png', 'utf8');
+    writeFileSync(join(docsRoot, 'public', 'images', 'diagrams', 'ok.svg'), '<svg/>', 'utf8');
+
+    const mdPath = join(docsRoot, 'guide', 'visuals.md');
+    writeFileSync(
+      mdPath,
+      [
+        '# 图文校验',
+        '<DocShot src="/images/screenshots/ok-light.png" dark-src="/images/screenshots/missing-dark.png" alt="a" />',
+        '<DocDiagram src="/images/diagrams/ok.svg" alt="b" />',
+        '<DocDiagram src="/images/diagrams/missing.svg" alt="c" />',
+        '```vue',
+        '<DocShot src="/images/screenshots/ignored-in-code.png" alt="ignored" />',
+        '```',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const result = scanPaths([mdPath], { repoRoot: dir, websiteDocsRoot: docsRoot });
+    const assetIssues = result.issues.filter((i) => i.rule === 'component-asset-exists');
+    assert.equal(assetIssues.length, 2);
+    assert.ok(assetIssues.some((i) => i.message.includes('/images/screenshots/missing-dark.png')));
+    assert.ok(assetIssues.some((i) => i.message.includes('/images/diagrams/missing.svg')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

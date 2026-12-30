@@ -1,0 +1,218 @@
+<!doctype html>
+<!--
+  AtengJob 公开基准图 B1：纯 RDBMS 基线吞吐与稳态触发延迟对比（PostgreSQL 16 vs MySQL 8.0）
+  数据源：benchmarks/RESULTS.md（2026-12-30 standard 档，JDK 21 虚拟线程开启，强持久化落盘）
+  @author Ateng
+  @since 2026-12-30
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>纯 RDBMS 吞吐与触发延迟基线对比</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        width: 1200px;
+        height: 580px;
+        background: #ffffff;
+        font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #0f172a;
+        padding: 26px 32px 22px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 14px;
+      }
+      .title { font-size: 21px; font-weight: 700; color: #0f172a; letter-spacing: -0.2px; }
+      .subtitle { font-size: 12.5px; color: #475569; margin-top: 5px; }
+      .badges { display: flex; gap: 10px; }
+      .badge {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .badge-sky { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+      .badge-emerald { background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1.32fr;
+        gap: 20px;
+        flex: 1;
+        margin-top: 16px;
+      }
+      .card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 16px 18px 10px;
+        display: flex;
+        flex-direction: column;
+      }
+      .card-title { font-size: 14.5px; font-weight: 700; color: #1e293b; }
+      .card-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; margin-bottom: 6px; }
+      .chart { flex: 1; width: 100%; min-height: 330px; }
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid #f1f5f9;
+        font-size: 11.5px;
+        color: #64748b;
+      }
+      .footer strong { color: #334155; }
+    </style>
+    <script src="/echarts.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'"></script>
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1 class="title">基准 1：纯 RDBMS 吞吐与触发延迟基线（零 Redis · 零 MQ）</h1>
+        <p class="subtitle">DirectJdbcTransport 同库嵌入式模式 · 1,000 任务 × 16 并发槽位 · 强持久化落盘（PG synchronous_commit=on / MySQL InnoDB）</p>
+      </div>
+      <div class="badges">
+        <span class="badge badge-sky">PG 吞吐领先 +39.1%</span>
+        <span class="badge badge-emerald">双库 0 重复执行</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-title">端到端吞吐量对比（jobs/s，越高越好）</div>
+        <div class="card-sub">含完整抢占、执行与终态落冷表全链路</div>
+        <div id="chart-throughput" class="chart"></div>
+      </section>
+      <section class="card">
+        <div class="card-title">非饱和稳态触发延迟分位（ms，越低越好）</div>
+        <div class="card-sub">enqueue → execute 触发延迟（PostgreSQL CTE SKIP LOCKED vs MySQL SKIP LOCKED）</div>
+        <div id="chart-latency" class="chart"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>实测环境：<strong>Java 21.0.11 · 虚拟线程开启 · 12 vCPU · WSL 2 Docker</strong></span>
+      <span>数据来源：<strong>benchmarks/RESULTS.md（2026-12-30 standard 档）</strong></span>
+    </footer>
+
+    <script>
+      window.addEventListener('load', () => {
+        const font = 'Microsoft YaHei, PingFang SC, sans-serif';
+        const c1 = echarts.init(document.getElementById('chart-throughput'));
+        c1.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          grid: { top: 44, right: 24, bottom: 48, left: 54 },
+          xAxis: {
+            type: 'category',
+            data: ['PostgreSQL 16\n(CTE SKIP LOCKED)', 'MySQL 8.0\n(SKIP LOCKED)'],
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 12, lineHeight: 17, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            name: 'jobs/s',
+            max: 55,
+            nameTextStyle: { color: '#64748b', fontSize: 11.5 },
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 11.5 },
+          },
+          series: [
+            {
+              type: 'bar',
+              barWidth: 74,
+              data: [
+                { value: 44.5, itemStyle: { color: '#0284c7', borderRadius: [8, 8, 0, 0] } },
+                { value: 32.0, itemStyle: { color: '#64748b', borderRadius: [8, 8, 0, 0] } },
+              ],
+              label: {
+                show: true,
+                position: 'top',
+                distance: 8,
+                formatter: (p) => `${p.value.toFixed(1)} jobs/s`,
+                color: '#0f172a',
+                fontSize: 14,
+                fontWeight: 700,
+              },
+            },
+          ],
+        });
+
+        const c2 = echarts.init(document.getElementById('chart-latency'));
+        c2.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          legend: {
+            top: 2,
+            right: 8,
+            itemWidth: 14,
+            itemHeight: 10,
+            textStyle: { color: '#334155', fontSize: 12, fontWeight: 600 },
+          },
+          grid: { top: 44, right: 20, bottom: 38, left: 54 },
+          xAxis: {
+            type: 'category',
+            data: ['P50 中位延迟', 'P95 延迟', 'P99 尾延迟'],
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 12.5, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            name: 'ms',
+            max: 72,
+            nameTextStyle: { color: '#64748b', fontSize: 11.5 },
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 11.5 },
+          },
+          series: [
+            {
+              name: 'PostgreSQL 16',
+              type: 'bar',
+              barWidth: 36,
+              barGap: '24%',
+              itemStyle: { color: '#0284c7', borderRadius: [6, 6, 0, 0] },
+              data: [13.6, 23.4, 37.1],
+              label: {
+                show: true,
+                position: 'top',
+                formatter: '{c}ms',
+                color: '#0369a1',
+                fontSize: 12,
+                fontWeight: 700,
+              },
+            },
+            {
+              name: 'MySQL 8.0',
+              type: 'bar',
+              barWidth: 36,
+              itemStyle: { color: '#94a3b8', borderRadius: [6, 6, 0, 0] },
+              data: [32.2, 52.8, 60.7],
+              label: {
+                show: true,
+                position: 'top',
+                formatter: '{c}ms',
+                color: '#475569',
+                fontSize: 12,
+                fontWeight: 700,
+              },
+            },
+          ],
+        });
+        window.__CHART_READY__ = true;
+      });
+    </script>
+  </body>
+</html>

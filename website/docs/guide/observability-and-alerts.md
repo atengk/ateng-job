@@ -1,10 +1,10 @@
 # 可观测性、双通道日志与告警 SPI
 
-> **场景痛点**：任务跑到生产后，仅靠“能跑起来”远远不够——业务 Service 里原本就写满 `log.info(...)`，能否不改一行业务代码就在控制台实时看到？如何在 Prometheus + Grafana 中监控任务积压、失败率与耗时 P99？上游 HTTP 请求的 Trace ID 怎么穿过延迟队列传递到异机 Worker？连续失败如何避免半夜连发 500 条告警轰炸？本页完整覆盖 AtengJob M1 的五层可观测性与告警体系。
+> **场景痛点**：任务跑到生产后，仅靠“能跑起来”远远不够——业务 Service 里原本就写满 `log.info(...)`，能否不改一行业务代码就在控制台实时看到？高并发日志如何零主库压力外置至 Loki 3.0+ 或 S3/MinIO？如何在 Prometheus + Grafana 中监控任务积压、失败率与耗时 P99？上游 HTTP 请求的 Trace ID 怎么穿过延迟队列传递到异机 Worker？连续失败如何避免半夜连发 500 条告警轰炸？本页完整覆盖 AtengJob 的五层可观测性与告警体系。
 
-## 1. 双通道结构化日志与 Logback MDC 桥接
+## 1. 双通道结构化日志、Logback MDC 桥接与云原生外置存储
 
-AtengJob 执行日志严格脱离执行器本地磁盘，通过 `JobLogStore` 接缝攒批落库（默认 `100` 行或 `250ms` 刷盘）并提供原生鉴权 SSE 实时日志流，同时内置两条互补通道与防回环护栏：
+AtengJob 执行日志严格脱离执行器本地磁盘，默认通过 `JobLogStore` 接缝攒批落库（默认 `100` 行或 `250ms` 刷盘，跨库远程 Worker 自动 gzip 压缩归口上报），按需可零业务改动切换为 **Grafana Loki 3.0+**（主库零写入 + 纯 JDK WebSocket 尾看）或 **S3 / MinIO 热缓冷归**（`.jsonl.gz` 24.8 倍压缩，详见 [官方云原生中间件插件指南](./cloud-native-plugins.md)），同时内置两条互补日志采集通道与防回环护栏：
 
 ### 通道一：`ctx.log()` 默认镜像到宿主 SLF4J（`mirror-to-slf4j: true`）
 

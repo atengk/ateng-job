@@ -6,19 +6,11 @@
 
 ## 1. 集群拓扑与职责分工
 
-```mermaid
-flowchart LR
-    Console["React 19 控制台 / CLI"] --> Nginx["Nginx L7 负载均衡 (:18080)"]
-    Orders["worker-orders 零 DB 微服务<br/>WorkerGroup: orders (:18201)"] -->|出站 HTTP 长轮询 + HMAC| Nginx
-    Billing["worker-billing 零 DB 微服务<br/>WorkerGroup: billing (:18202)"] -->|出站 HTTP 长轮询 + HMAC| Nginx
-    Nginx --> S1["ateng-job-server-1<br/>(Scheduler + Console + http-egress)"]
-    Nginx --> S2["ateng-job-server-2<br/>(Scheduler + Console + http-egress)"]
-    S1 & S2 --> PG[("PostgreSQL 16<br/>唯一事实源")]
-    S1 & S2 <-->|Pub/Sub 毫秒唤醒| Redis[("Redis 7<br/>Lettuce 无状态唤醒")]
-    S1 & S2 -->|默认日志后端| Loki[("Grafana Loki 3.7<br/>Structured Metadata")]
-    S1 & S2 -.->|一变量切换冷归档| MinIO[("MinIO S3 (:19000/:19001)<br/>热缓冷归 .jsonl.gz")]
-    S1 & S2 -.->|HttpJob ateng.http 回调| Orders
-```
+<DocDiagram
+  src="/images/diagrams/distributed-pull-and-plugins.svg"
+  alt="跨库云原生分布式集群拓扑与插件协同图"
+  caption="图：9 容器跨库分布式集群拓扑——零 DB 微服务单向出站 HTTP 长轮询 + HMAC_SHA256 接入双副本 ateng-job-server，中心组合 PG 16、Redis 7 与 Loki / MinIO 日志后端"
+/>
 
 - **双副本 `ateng-job-server`**：原位内置全部 M2 官方插件，编排默认按需激活 Redis 唤醒、Grafana Loki 3.7 日志、`/internal/worker/*` 按 `WorkerGroup` 隔离的 `HMAC_SHA256` 机器鉴权以及独立 `http-egress` 出口工作组的 `HttpJob (ateng.http)`；
 - **零 DB 依赖业务微服务（`worker-orders` / `worker-billing`）**：仅引入 `ateng-job-worker-spring-boot-starter`（零 `DataSource`、零 `spring-jdbc`、零 Netty），分别持有独立工作组密钥并演示跨组安全隔离；
@@ -41,6 +33,12 @@ docker compose -f samples/sample-distributed-cluster/docker-compose.yml up -d --
 - **可视化控制台**：`http://127.0.0.1:18080/ateng-job/`（默认示例静态令牌见 `.env.example` 中的 `ATENG_JOB_SERVER_STATIC_TOKEN`）
 - **MinIO 对象存储控制台**：`http://127.0.0.1:19001/`
 - **Grafana Loki 就绪探针**：`http://127.0.0.1:13100/ready`
+
+<DocShot
+  src="/images/screenshots/nodes-cluster.png"
+  alt="控制台集群节点页观测混合接入模式"
+  caption="图：启动完成后可在控制台「集群节点」视图实时核验 DIRECT_JDBC 中心节点与 HTTP_PULL 零 DB 远程微服务的在线心跳与并发槽位"
+/>
 
 ## 3. 六大端到端演练与一键冒烟脚本
 

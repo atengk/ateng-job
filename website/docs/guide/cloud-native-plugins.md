@@ -20,6 +20,12 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 
 > **核心不变量红线**：Redis 与全部 MQ 插件均**严格不介入任务持久化与派发主链路**。RDBMS 永远是任务定义、状态机与活跃租约的唯一事实源；即使 Redis 或 MQ 集群完全不可用，任务也不会丢失或重复执行。
 
+<DocDiagram
+  src="/images/diagrams/distributed-pull-and-plugins.svg"
+  alt="AtengJob 四大插件接缝与 7 个官方云原生中间件插件协作架构图"
+  caption="图：四大插件接缝（传输 / 无状态唤醒 / 云原生日志 / 旁路事件）在 ateng-job-server 调度中心的装配边界与降级路径"
+/>
+
 ---
 
 ## 2. 按场景选型与适用边界
@@ -29,6 +35,12 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 - **纯 DB 自适应轮询**：单库 1~3 节点、接受百毫秒~秒级触发延迟时，无需引入 Redis；PostgreSQL 专有部署可优先尝试零外部依赖的 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 - **开启 Redis 无状态唤醒**：当存在 **跨库多中心 `ateng-job-server` 副本**、**4+ 个高频工作节点** 或期望 **亚 20ms 跨节点延迟并削减 85%+ 数据库空轮询 QPS** 时启用（实测数据见 [公开性能基准报告](../reference/benchmarks.md)）。支持单机/主从（`STANDALONE`）、哨兵（`SENTINEL`）、集群（`CLUSTER`）与 Redis 7+ 分片广播（`sharded-pub-sub: true`）。
 
+<DocShot
+  src="/images/charts/bench-redis-wakeup.png"
+  alt="Redis 无状态唤醒对比纯 DB 轮询实测收益图"
+  caption="图：开启 Redis 无状态 Pub/Sub 唤醒后，空闲期数据库空轮询 QPS 最高削减 98.2%，跨节点触发 P99 延迟从 376.8ms 降至 45.8ms"
+/>
+
 ### 2.2 云原生日志：`JDBC` vs `Grafana Loki 3.0+` vs `S3 / MinIO` 选型
 
 | 对比维度 | JDBC 裁剪日志表（默认） | Grafana Loki 3.0+ (`log-loki`) | S3 / MinIO 热缓冷归 (`log-s3`) |
@@ -37,6 +49,12 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 | **实时尾看能力** | 原生 SSE 毫秒级轮询 | 纯 JDK WebSocket `/loki/api/v1/tail`（反代受阻自动降级短轮询） | 运行期直读 JDBC 热表实时 SSE，终态透明流式解压 `.jsonl.gz` |
 | **适用生态** | 零额外中间件极简起步 | 已有 Grafana/Loki 3.0+ 可观测体系（要求开启 `allow_structured_metadata: true`） | 已有 AWS S3 / 阿里云 OSS / 腾讯云 COS / 华为云 OBS / MinIO，追求极低长期归档存储成本 |
 | **互斥约束** | 默认兜底 | **严禁与 `log-s3` 同时启用**（嵌入式宿主与 `ateng-job-server` 均在启动期快速失败拦截） | **严禁与 `log-loki` 同时启用**（嵌入式宿主与 `ateng-job-server` 均在启动期快速失败拦截） |
+
+<DocShot
+  src="/images/charts/bench-log-backends.png"
+  alt="JDBC、Grafana Loki 3.7 与 MinIO S3 高频日志存储实测对比图"
+  caption="图：40,000 行结构化日志压测对比——Loki 实现主库零写入，MinIO S3 归档后较主库压缩 24.8 倍（15,208 KB → 613.8 KB）"
+/>
 
 ### 2.3 旁路事件总线：4 类插件可任意多路叠加
 
@@ -50,7 +68,7 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 
 ## 3. 复制即用组合配置模板
 
-### 方式 A：独立 `ateng-job-server` 环境变量一键组合（零代码、零重打包）
+### 独立 `ateng-job-server` 环境变量一键组合（零代码、零重打包）
 
 ```bash
 ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED=true \
@@ -70,7 +88,7 @@ ATENG_JOB_EVENT_ROCKETMQ_ENDPOINTS="127.0.0.1:8081" \
 java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
-### 方式 B：嵌入式 Spring Boot 按需引入单个或多个插件
+### 嵌入式 Spring Boot 按需引入单个或多个插件
 
 ```xml
 <dependencies>

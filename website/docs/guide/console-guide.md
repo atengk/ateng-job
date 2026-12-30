@@ -30,7 +30,7 @@
   src="/images/screenshots/definitions-light.png"
   dark-src="/images/screenshots/definitions-dark.png"
   alt="任务定义列表与批量操作"
-  caption="图 2：任务定义页——多选批量启停、筛选器、触发计划与孤儿定义告警徽标"
+  caption="图 2：任务定义页——BROADCAST 与 HttpJob 标识、排除日历徽章、筛选器、触发计划与孤儿定义告警徽标（亮/暗双主题）"
 />
 
 <DocShot
@@ -39,11 +39,35 @@
   caption="图 3：多选勾选后自动展开批量操作栏，支持一键批量启用/停用并返回逐项结果"
 />
 
+<DocShot
+  src="/images/screenshots/definition-http-job-form.png"
+  alt="HttpJob 结构化请求与确定性 JSONPath 断言编辑抽屉"
+  caption="图 4：选择 ateng.http 后自动切换结构化 HTTP 表单——内置 ${ENV_VAR} 安全提示、Header/Query 编排与 JSONPath 断言"
+/>
+
+<DocShot
+  src="/images/screenshots/definition-revisions-diff.png"
+  alt="任务定义变更历史、字段 Diff 与一键回滚抽屉"
+  caption="图 5：任务定义「变更历史」抽屉——展示 Append-Only 修订时间轴、红/绿字段级 Diff 高亮与一键追加式回滚"
+/>
+
 ### 1.3 排除日历（`/#/calendars`）
 
 - **4 类结构化排除规则可视化编排**：支持固定日期（`excludedDates`，如法定节假日）、每周星期（`excludedDaysOfWeek`，快捷勾选周末）、每日排除时段（`excludedDailyWindows`，支持跨午夜维护窗如 `22:00:00~06:00:00`）与精确日期时间区间（`excludedRanges`），配合 IANA `zoneId` 零脚本精确生效；
 - **`global` 公共域只读隔离与引用保护**：平台公共 `global` 日历对普通租户清晰标记「只读」并仅允许 `ateng-job:tenant:admin` 维护；删除仍被任务定义引用的日历时直接展示服务端 `409 CALENDAR_IN_USE` 引用保护提示；
 - **年度节假日批量 JSON 导入导出**：一键导出当前租户或指定日历为标准 JSON 封套文件，并支持本地文件选择或粘贴 JSON 预校验后批量导入（可选覆盖策略）。
+
+<DocShot
+  src="/images/screenshots/calendars-list.png"
+  alt="排除日历管理列表视图"
+  caption="图 6：排除日历页——同屏展示租户私有日历与 global 平台公共只读日历、4 类规则概览、引用计数与导入导出入口"
+/>
+
+<DocShot
+  src="/images/screenshots/calendar-form-drawer.png"
+  alt="排除日历四类规则可视化编辑抽屉"
+  caption="图 7：排除日历编辑抽屉——零脚本可视化编排固定日期、每周星期、跨午夜每日维护时段与精确时间区间"
+/>
 
 ### 1.4 执行历史与实时 SSE 日志终端（`/#/executions`）
 
@@ -59,13 +83,19 @@
 <DocShot
   src="/images/screenshots/executions-history.png"
   alt="执行历史与精确到秒时间窗选择器"
-  caption="图 4：执行历史页——精确到秒 DateTimeRangePicker、状态徽标与触发来源追踪"
+  caption="图 8：执行历史页——广播父实例完成进度条、精确到秒 DateTimeRangePicker、6 态状态徽标与触发来源追踪"
+/>
+
+<DocShot
+  src="/images/screenshots/execution-broadcast-children.png"
+  alt="广播父执行详情抽屉与目标节点子执行明细"
+  caption="图 9：广播父执行详情抽屉——逐节点展示子执行终态、TARGET_NODE_OFFLINE 告警与单节点「子日志」「定向重跑」入口"
 />
 
 <DocShot
   src="/images/screenshots/execution-sse-logs.png"
   alt="执行详情抽屉与原生 SSE 实时日志终端"
-  caption="图 5：执行详情抽屉——原生 SSE 分级着色虚拟滚动日志终端与一键导出 .log 按钮"
+  caption="图 10：执行详情抽屉——跨 Attempt #1/#2 原生 SSE 分级着色虚拟滚动日志终端与一键导出 .log 按钮"
 />
 
 ### 1.5 集群节点观测（`/#/nodes`）
@@ -77,7 +107,7 @@
 <DocShot
   src="/images/screenshots/nodes-cluster.png"
   alt="集群节点监控视图"
-  caption="图 6：集群节点页——多副本 ONLINE 心跳、角色掩码、槽位水位进度条与处理器清单"
+  caption="图 11：集群节点页——同屏观测 DIRECT_JDBC 嵌入式直连与 HTTP_PULL 跨库长轮询节点、ONLINE/OFFLINE 心跳、槽位负载与处理器清单"
 />
 
 ## 2. 侧栏三态、外观主题与权限裁剪
@@ -100,5 +130,5 @@
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
   alt="独立部署 401 访问令牌解锁页"
-  caption="图 7：独立服务端 STATIC_TOKEN 模式下的 401 访问令牌解锁页——默认仅存内存闭包，绝不写入 localStorage"
+  caption="图 12：独立服务端 STATIC_TOKEN 模式下的 401 访问令牌解锁页——默认仅存内存闭包，绝不写入 localStorage"
 />
