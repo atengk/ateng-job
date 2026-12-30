@@ -1,5 +1,6 @@
 package io.github.atengk.job.server.worker;
 
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
@@ -17,6 +18,7 @@ import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
@@ -89,12 +91,14 @@ public final class WorkerTransportService {
     private final WorkerNodeStore workerNodeStore;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
+    private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
     private final JobDefinitionLifecycleCoordinator definitionCoordinator;
     private final WorkerLongPollClaimService longPollClaimService;
     private final long defaultLeaseDurationMs;
     private final long minLeaseDurationMs;
     private final long maxLeaseDurationMs;
+    private final int maxOutputBytes;
 
     private final BoundedTtlCache<String, CompleteFingerprint> completeIdempotencyCache =
             new BoundedTtlCache<>(MAX_IDEMPOTENCY_ENTRIES);
@@ -131,6 +135,25 @@ public final class WorkerTransportService {
                                   long defaultLeaseDurationMs,
                                   long minLeaseDurationMs,
                                   long maxLeaseDurationMs) {
+        this(clock, localTransport, definitionStore, executionStore, workerNodeStore,
+                definitionRevisionStore, wakeupNotifier, eventSink, jsonCodec, longPollClaimService,
+                defaultLeaseDurationMs, minLeaseDurationMs, maxLeaseDurationMs, JobResult.DEFAULT_MAX_OUTPUT_BYTES);
+    }
+
+    public WorkerTransportService(Clock clock,
+                                  ExecutionTransport localTransport,
+                                  JobDefinitionStore definitionStore,
+                                  JobExecutionStore executionStore,
+                                  WorkerNodeStore workerNodeStore,
+                                  DefinitionRevisionStore definitionRevisionStore,
+                                  ScheduleWakeupNotifier wakeupNotifier,
+                                  ExecutionEventSink eventSink,
+                                  JobJsonCodec jsonCodec,
+                                  WorkerLongPollClaimService longPollClaimService,
+                                  long defaultLeaseDurationMs,
+                                  long minLeaseDurationMs,
+                                  long maxLeaseDurationMs,
+                                  int maxOutputBytes) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = new UuidV7Generator(clock);
         this.localTransport = Objects.requireNonNull(localTransport, "localTransport 不能为空");
@@ -139,21 +162,22 @@ public final class WorkerTransportService {
         this.workerNodeStore = Objects.requireNonNull(workerNodeStore, "workerNodeStore 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(wakeupNotifier, "wakeupNotifier 不能为空");
         this.eventSink = eventSink != null ? eventSink : ExecutionEventSink.noop();
-        JobJsonCodec effectiveCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
-        this.scheduleCalculator = new TriggerScheduleCalculator(effectiveCodec);
+        this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
+        this.scheduleCalculator = new TriggerScheduleCalculator(this.jsonCodec);
         this.definitionCoordinator = new JobDefinitionLifecycleCoordinator(
                 this.clock,
                 this.idGenerator,
                 this.definitionStore,
                 ExclusionCalendarStore.noop(),
                 definitionRevisionStore != null ? definitionRevisionStore : DefinitionRevisionStore.noop(),
-                effectiveCodec,
+                this.jsonCodec,
                 this.scheduleCalculator
         );
         this.longPollClaimService = Objects.requireNonNull(longPollClaimService, "longPollClaimService 不能为空");
         this.minLeaseDurationMs = Math.max(1_000L, minLeaseDurationMs);
         this.maxLeaseDurationMs = Math.max(this.minLeaseDurationMs, maxLeaseDurationMs);
         this.defaultLeaseDurationMs = clampLeaseDuration(defaultLeaseDurationMs);
+        this.maxOutputBytes = maxOutputBytes > 0 ? maxOutputBytes : JobResult.DEFAULT_MAX_OUTPUT_BYTES;
     }
 
     /**
@@ -367,6 +391,12 @@ public final class WorkerTransportService {
         if (payload.terminalStatus() == null || !payload.terminalStatus().isTerminal()) {
             throw WorkerRequestException.badRequest("INVALID_ARGUMENT", "terminalStatus 必须为终态");
         }
+        String normalizedOutput;
+        try {
+            normalizedOutput = JobInputValidator.validateOutputJson(jsonCodec, payload.outputJson(), maxOutputBytes);
+        } catch (JobValidationException ex) {
+            throw WorkerRequestException.badRequest(ex.errorCode(), ex.getMessage());
+        }
 
         Optional<JobExecution> beforeSnapshot = executionStore.findById(executionId);
         if (beforeSnapshot.isPresent()) {
@@ -383,7 +413,8 @@ public final class WorkerTransportService {
                 payload.resultSummary(),
                 payload.errorCode(),
                 payload.errorMessage(),
-                payload.errorStack()
+                payload.errorStack(),
+                normalizedOutput
         );
         CompleteResult result = localTransport.completeWithEvents(serverCompletion);
         String normalizedKey = trimToNull(idempotencyKey);
@@ -391,7 +422,8 @@ public final class WorkerTransportService {
             if (normalizedKey != null) {
                 completeIdempotencyCache.put(
                         normalizedKey,
-                        new CompleteFingerprint(executionId, leaseOwner, payload.attempt(), payload.terminalStatus()),
+                        new CompleteFingerprint(
+                                executionId, leaseOwner, payload.attempt(), payload.terminalStatus(), normalizedOutput),
                         serverNowMs,
                         serverNowMs + IDEMPOTENCY_TTL_MS);
             }
@@ -405,7 +437,7 @@ public final class WorkerTransportService {
         // 1) 同节点命中同 Idempotency-Key 精确指纹直接放行；
         // 2) 跨副本切流时核查冷表：热表已删且冷表由同一 (leaseOwner, attempt, terminalStatus) 落定，
         //    且排除调度器超时回收写下的 LEASE_EXPIRED 撞车僵尸节点迟报
-        if (isCompleteIdempotentReplay(normalizedKey, payload, serverNowMs)) {
+        if (isCompleteIdempotentReplay(normalizedKey, payload, normalizedOutput, serverNowMs)) {
             log.debug("远程终态上报命中幂等重放: executionId={}, leaseOwner={}, attempt={}, status={}, idempotencyKey={}",
                     executionId, leaseOwner, payload.attempt(), payload.terminalStatus(), normalizedKey);
             return new CompleteExecutionResponse(true, true, List.of(), serverNowMs);
@@ -572,14 +604,18 @@ public final class WorkerTransportService {
         }
     }
 
-    private boolean isCompleteIdempotentReplay(String key, CompleteExecutionPayload payload, long nowMs) {
+    private boolean isCompleteIdempotentReplay(String key,
+                                               CompleteExecutionPayload payload,
+                                               String normalizedOutput,
+                                               long nowMs) {
         if (key != null) {
             CompleteFingerprint cached = completeIdempotencyCache.getIfValid(key, nowMs);
             if (cached != null
                     && cached.executionId.equals(payload.executionId())
                     && cached.leaseOwner.equals(payload.leaseOwner())
                     && cached.attempt == payload.attempt()
-                    && cached.terminalStatus == payload.terminalStatus()) {
+                    && cached.terminalStatus == payload.terminalStatus()
+                    && Objects.equals(cached.outputJson, normalizedOutput)) {
                 return true;
             }
         }
@@ -596,10 +632,11 @@ public final class WorkerTransportService {
                 || settled.attempt() != payload.attempt()) {
             return false;
         }
-        // 比对终态错误码与结果摘要，防止调度器租约超时落盘 FAILED(LEASE_EXPIRED) 后被僵尸节点迟报 FAILED 误判为幂等成功
+        // 比对终态错误码、结果摘要与结构化输出，防止调度器租约超时落盘 FAILED(LEASE_EXPIRED) 后被僵尸节点迟报误判为幂等成功
         return Objects.equals(settled.errorCode(), payload.errorCode())
                 && Objects.equals(settled.errorMessage(), payload.errorMessage())
-                && Objects.equals(settled.resultSummary(), payload.resultSummary());
+                && Objects.equals(settled.resultSummary(), payload.resultSummary())
+                && Objects.equals(settled.outputJson(), normalizedOutput);
     }
 
     private void recordRetryIdempotency(String key,
@@ -689,7 +726,7 @@ public final class WorkerTransportService {
     }
 
     private record CompleteFingerprint(
-            String executionId, String leaseOwner, int attempt, JobExecutionStatus terminalStatus) {
+            String executionId, String leaseOwner, int attempt, JobExecutionStatus terminalStatus, String outputJson) {
     }
 
     private record RetryFingerprint(String executionId, String leaseOwner, int attempt) {

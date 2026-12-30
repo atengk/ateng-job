@@ -33,6 +33,7 @@ public record JobExecutionResponse(
         String bizKey,
         String paramsSnapshot,
         String resultSummary,
+        String outputJson,
         String errorCode,
         String errorMessage,
         String errorStack,
@@ -52,6 +53,7 @@ public record JobExecutionResponse(
                 exec.status(), active, exec.scheduledAt(), exec.startedAt(), exec.finishedAt(),
                 exec.attempt(), exec.maxRetries(), exec.failoverAttempts(), exec.leaseOwner(),
                 exec.cancelRequested(), exec.bizKey(), exec.paramsSnapshot(), exec.resultSummary(),
+                exec.outputJson(),
                 exec.errorCode(), exec.errorMessage(), exec.errorStack(), exec.traceParent(),
                 exec.targetNodeId(), exec.parentExecutionId(), exec.rootExecutionId(),
                 exec.executionKind(), exec.createdAt(), exec.updatedAt()

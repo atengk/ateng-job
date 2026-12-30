@@ -14,6 +14,7 @@ package io.github.atengk.job.core.model;
  * @param errorCode      失败错误码，可为空
  * @param errorMessage   失败简短信息，可为空
  * @param errorStack     失败异常堆栈，可为空
+ * @param outputJson     成功时的受控结构化 JSON 输出（默认上限 64 KiB），可为空
  * @author Ateng
  * @since 2026-12-27
  */
@@ -26,12 +27,31 @@ public record ExecutionCompletion(
         String resultSummary,
         String errorCode,
         String errorMessage,
-        String errorStack
+        String errorStack,
+        String outputJson
 ) {
 
     public ExecutionCompletion {
         if (terminalStatus == null || !terminalStatus.isTerminal()) {
             throw new IllegalArgumentException("ExecutionCompletion.terminalStatus 必须为终态: " + terminalStatus);
         }
+    }
+
+    /**
+     * 向后兼容 9 参构造器（缺省 {@code outputJson = null}）。
+     */
+    public ExecutionCompletion(
+            String executionId,
+            String leaseOwner,
+            int attempt,
+            JobExecutionStatus terminalStatus,
+            long finishedAt,
+            String resultSummary,
+            String errorCode,
+            String errorMessage,
+            String errorStack
+    ) {
+        this(executionId, leaseOwner, attempt, terminalStatus, finishedAt,
+                resultSummary, errorCode, errorMessage, errorStack, null);
     }
 }

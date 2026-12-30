@@ -40,7 +40,43 @@ class AllDialectsAndDdlTest {
             "ateng_job_execution_log",
             "ateng_job_worker_node",
             "ateng_job_calendar",
-            "ateng_job_definition_revision"
+            "ateng_job_definition_revision",
+            "ateng_job_workflow",
+            "ateng_job_workflow_revision",
+            "ateng_job_workflow_run",
+            "ateng_job_workflow_node_run"
+    );
+
+    private static final List<String> REQUIRED_M3_TOKENS = List.of(
+            "shard_max_concurrency",
+            "shard_fail_fast",
+            "shard_reduce_on_partial_failure",
+            "output_json",
+            "shard_index",
+            "shard_total",
+            "shard_dedup_key",
+            "resumed_from_execution_id",
+            "workflow_node_id",
+            "idx_ateng_job_exec_parent_shard",
+            "uk_ateng_job_exec_shard_dedup",
+            "idx_ateng_job_exec_root",
+            "idx_ateng_job_active_parent",
+            "ateng_job_workflow",
+            "uk_ateng_job_wf_tenant_key",
+            "idx_ateng_job_wf_scan",
+            "idx_ateng_job_wf_calendar",
+            "ateng_job_workflow_revision",
+            "uk_ateng_job_wf_rev_no",
+            "idx_ateng_job_wf_rev_key",
+            "ateng_job_workflow_run",
+            "uk_ateng_job_wf_run_active_biz",
+            "idx_ateng_job_wf_run_tenant_ct",
+            "idx_ateng_job_wf_run_wf_status",
+            "idx_ateng_job_wf_run_retention",
+            "ateng_job_workflow_node_run",
+            "uk_ateng_job_wf_node_run",
+            "idx_ateng_job_wf_node_delay",
+            "idx_ateng_job_wf_node_exec"
     );
 
     private static final List<String> REQUIRED_M2_TOKENS = List.of(
@@ -175,26 +211,33 @@ class AllDialectsAndDdlTest {
         assertThat(exportedBuiltIn).hasSize(8);
 
         Path fullDir = tempDir.resolve("full");
-        Path incDir = tempDir.resolve("incremental");
+        Path incV2Dir = tempDir.resolve("incremental-v2");
+        Path incV3Dir = tempDir.resolve("incremental-v3");
         Path baseDir = tempDir.resolve("baseline");
         List<Path> fullFiles = SchemaDdlExporter.exportAllAvailable(fullDir);
-        List<Path> incFiles = SchemaDdlExporter.exportAllAvailableVersion("V002", incDir);
+        List<Path> incV2Files = SchemaDdlExporter.exportAllAvailableVersion("V002", incV2Dir);
+        List<Path> incV3Files = SchemaDdlExporter.exportAllAvailableVersion("V003", incV3Dir);
         assertThat(fullFiles).hasSizeGreaterThanOrEqualTo(9);
-        assertThat(incFiles).hasSizeGreaterThanOrEqualTo(9);
+        assertThat(incV2Files).hasSizeGreaterThanOrEqualTo(9);
+        assertThat(incV3Files).hasSizeGreaterThanOrEqualTo(9);
 
         for (SqlDialect dialect : DialectDetector.availableDialects()) {
-            Path fullFile = fullDir.resolve("ateng-job-" + dialect.name() + "-V002.sql");
-            Path incFile = incDir.resolve("ateng-job-" + dialect.name() + "-V002-incremental.sql");
+            Path fullFile = fullDir.resolve("ateng-job-" + dialect.name() + "-V003.sql");
+            Path incFile = incV2Dir.resolve("ateng-job-" + dialect.name() + "-V002-incremental.sql");
+            Path incV3File = incV3Dir.resolve("ateng-job-" + dialect.name() + "-V003-incremental.sql");
             Path v1File = SchemaDdlExporter.exportVersionToFile(dialect, "V001", baseDir);
             assertThat(fullFile).exists();
             assertThat(incFile).exists();
+            assertThat(incV3File).exists();
             assertThat(v1File).exists().hasFileName("ateng-job-" + dialect.name() + "-V001.sql");
 
             String fullSql = Files.readString(fullFile, StandardCharsets.UTF_8);
             String incSql = Files.readString(incFile, StandardCharsets.UTF_8);
+            String incV3Sql = Files.readString(incV3File, StandardCharsets.UTF_8);
             String v1Sql = Files.readString(v1File, StandardCharsets.UTF_8);
             assertThat(fullSql).doesNotContain("\r\n");
             assertThat(incSql).doesNotContain("\r\n");
+            assertThat(incV3Sql).doesNotContain("\r\n");
             assertThat(v1Sql).doesNotContain("\r\n");
 
             for (String table : REQUIRED_TABLES) {
@@ -207,15 +250,24 @@ class AllDialectsAndDdlTest {
                 assertThat(fullSql).as("%s 全量 DDL 必须包含 M2 契约 %s", dialect.name(), token).contains(token);
                 assertThat(incSql).as("%s 增量 V002 DDL 必须包含 M2 契约 %s", dialect.name(), token).contains(token);
             }
+            for (String token : REQUIRED_M3_TOKENS) {
+                assertThat(fullSql).as("%s 全量 DDL 必须包含 M3 契约 %s", dialect.name(), token).contains(token);
+                assertThat(incV3Sql).as("%s 增量 V003 DDL 必须包含 M3 契约 %s", dialect.name(), token).contains(token);
+            }
 
             String v1Checksum = JdbcSchemaMigrator.computeChecksum(dialect, "V001");
             String v2Checksum = JdbcSchemaMigrator.computeChecksum(dialect, "V002");
+            String v3Checksum = JdbcSchemaMigrator.computeChecksum(dialect, "V003");
             assertThat(v1Checksum).isNotEqualTo(v2Checksum);
-            assertThat(fullSql).contains(v1Checksum).contains(v2Checksum);
-            assertThat(incSql).contains(v2Checksum).doesNotContain(v1Checksum)
+            assertThat(v2Checksum).isNotEqualTo(v3Checksum);
+            assertThat(fullSql).contains(v1Checksum).contains(v2Checksum).contains(v3Checksum);
+            assertThat(incSql).contains(v2Checksum).doesNotContain(v1Checksum).doesNotContain(v3Checksum)
                     .doesNotContain("CREATE TABLE IF NOT EXISTS ateng_job_definition (")
                     .doesNotContain("CREATE TABLE ateng_job_definition (");
-            assertThat(v1Sql).contains(v1Checksum).doesNotContain(v2Checksum);
+            assertThat(incV3Sql).contains(v3Checksum).doesNotContain(v1Checksum).doesNotContain(v2Checksum)
+                    .doesNotContain("CREATE TABLE IF NOT EXISTS ateng_job_definition (")
+                    .doesNotContain("CREATE TABLE ateng_job_definition (");
+            assertThat(v1Sql).contains(v1Checksum).doesNotContain(v2Checksum).doesNotContain(v3Checksum);
             assertThat(fullSql).contains("uk_ateng_job_exec_active_biz");
 
             if ("oracle".equals(dialect.name())) {
@@ -224,6 +276,8 @@ class AllDialectsAndDdlTest {
                         .contains("IF SQLCODE NOT IN (-955, -1408, -1430) THEN")
                         .contains("MERGE INTO ateng_job_schema_version");
                 assertThat(incSql).contains("VARCHAR2(32) DEFAULT ''CLUSTER'' NOT NULL")
+                        .contains("IF SQLCODE NOT IN (-955, -1408, -1430) THEN");
+                assertThat(incV3Sql).contains("NUMBER(10) DEFAULT 0 NOT NULL")
                         .contains("IF SQLCODE NOT IN (-955, -1408, -1430) THEN");
             } else {
                 assertThat(fullSql).contains("VARCHAR(36)").contains("BIGINT").contains("SMALLINT");
@@ -234,17 +288,25 @@ class AllDialectsAndDdlTest {
                         .contains("INSERT IGNORE INTO ateng_job_schema_version");
                 assertThat(incSql).doesNotContain("CREATE INDEX IF NOT EXISTS")
                         .contains("INSERT IGNORE INTO ateng_job_schema_version");
+                assertThat(incV3Sql).doesNotContain("CREATE INDEX IF NOT EXISTS")
+                        .contains("INSERT IGNORE INTO ateng_job_schema_version");
             }
             if ("postgresql".equals(dialect.name()) || "sqlite".equals(dialect.name())) {
                 assertThat(fullSql).contains("ON CONFLICT (version) DO NOTHING");
                 assertThat(incSql).contains("ON CONFLICT (version) DO NOTHING");
+                assertThat(incV3Sql).contains("ON CONFLICT (version) DO NOTHING");
             }
             if ("dm8".equals(dialect.name())) {
                 String nonCommentIncSql = incSql.lines()
                         .filter(line -> !line.trim().startsWith("--"))
                         .reduce("", (a, b) -> a + "\n" + b);
+                String nonCommentIncV3Sql = incV3Sql.lines()
+                        .filter(line -> !line.trim().startsWith("--"))
+                        .reduce("", (a, b) -> a + "\n" + b);
                 assertThat(fullSql).contains("MERGE INTO ateng_job_schema_version");
                 assertThat(nonCommentIncSql).doesNotContain("ADD COLUMN IF NOT EXISTS")
+                        .contains("MERGE INTO ateng_job_schema_version");
+                assertThat(nonCommentIncV3Sql).doesNotContain("ADD COLUMN IF NOT EXISTS")
                         .contains("MERGE INTO ateng_job_schema_version");
             }
         }

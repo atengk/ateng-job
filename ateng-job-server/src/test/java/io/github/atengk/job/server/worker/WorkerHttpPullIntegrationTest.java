@@ -631,6 +631,41 @@ class WorkerHttpPullIntegrationTest {
                         CompleteExecutionResponse.class);
                 assertThat(lateResp.settled()).isFalse();
 
+                // 1b. 校验带 outputJson 的完成记录同 Idempotency-Key 重放：同输出幂等成功，篡改输出拒绝重放（settled = false）
+                String execIdOut = serverClient.enqueue(EnqueueRequest.immediate("idem-job", null));
+                List<ClaimedExecution> claimedOut = transport.claimBatch(
+                        "worker-idem", "orders", List.of("idem-job"), 1_000L, 61_000L, 1, 0L);
+                assertThat(claimedOut).extracting(ClaimedExecution::id).containsExactly(execIdOut);
+
+                String outIdemKey = "complete-output-replay-key-1";
+                CompleteExecutionPayload okOutPayload = new CompleteExecutionPayload(
+                        execIdOut, "orders", "worker-idem", 1, JobExecutionStatus.SUCCEEDED,
+                        "ok", null, null, null, "{\"step\":1}");
+                CompleteExecutionResponse outFirst = JSON.fromJson(
+                        postRaw(port, WorkerProtocolPaths.COMPLETE, JSON.toJson(okOutPayload),
+                                WorkerAuthHeaders.IDEMPOTENCY_KEY, outIdemKey).body(),
+                        CompleteExecutionResponse.class);
+                assertThat(outFirst.settled()).isTrue();
+                assertThat(outFirst.idempotentReplay()).isFalse();
+
+                CompleteExecutionResponse outSameReplay = JSON.fromJson(
+                        postRaw(port, WorkerProtocolPaths.COMPLETE, JSON.toJson(okOutPayload),
+                                WorkerAuthHeaders.IDEMPOTENCY_KEY, outIdemKey).body(),
+                        CompleteExecutionResponse.class);
+                assertThat(outSameReplay.settled()).isTrue();
+                assertThat(outSameReplay.idempotentReplay()).isTrue();
+
+                CompleteExecutionPayload tamperedOutPayload = new CompleteExecutionPayload(
+                        execIdOut, "orders", "worker-idem", 1, JobExecutionStatus.SUCCEEDED,
+                        "ok", null, null, null, "{\"step\":2}");
+                CompleteExecutionResponse outTamperedReplay = JSON.fromJson(
+                        postRaw(port, WorkerProtocolPaths.COMPLETE, JSON.toJson(tamperedOutPayload),
+                                WorkerAuthHeaders.IDEMPOTENCY_KEY, outIdemKey).body(),
+                        CompleteExecutionResponse.class);
+                assertThat(outTamperedReplay.settled()).isFalse();
+                assertThat(serverClient.findExecution(execIdOut).orElseThrow().outputJson())
+                        .isEqualTo("{\"step\":1}");
+
                 // 2. 模拟 retry 首次回拨后带相同 Idempotency-Key 断网重放 -> 幂等成功且 attempt 不重复递增
                 String execId2 = serverClient.enqueue(EnqueueRequest.immediate("idem-job", null));
                 List<ClaimedExecution> claimed2 = transport.claimBatch(
@@ -959,6 +994,184 @@ class WorkerHttpPullIntegrationTest {
                         .allMatch(c -> c.status() == JobExecutionStatus.SUCCEEDED);
                 assertThat(definitionStore.findByKey(TenantScope.DEFAULT_ID, "remote-cache-broadcast")
                         .orElseThrow().runningCount()).isZero();
+            }
+        }
+    }
+
+    @Test
+    void persistsRemoteStructuredOutputAndEnforcesServerSideOutputLimitOverHttpPull() throws Exception {
+        String dbUrl = "jdbc:h2:mem:worker_output_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        String secret = "YOUR_OUTPUT_HMAC_SECRET_1234567890";
+
+        try (ConfigurableApplicationContext serverCtx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.scheduler.enabled=false",
+                "--ateng.job.worker.enabled=false",
+                "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
+                "--ateng.job.server.worker-transport.max-output-bytes=128",
+                "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
+                "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + secret
+        )) {
+            int port = localPort(serverCtx);
+            JobClient serverClient = serverCtx.getBean(JobClient.class);
+
+            HttpPullTransportConfig transportConfig = HttpPullTransportConfig.builder("http://127.0.0.1:" + port)
+                    .defaultWorkerGroup("orders")
+                    .authConfig(WorkerAuthConfig.hmacSha256(secret))
+                    .build();
+
+            try (HttpPullTransport remoteTransport = new HttpPullTransport(transportConfig);
+                 JobEngine remoteWorker = JobEngine.builder()
+                         .clock(Clock.systemUTC())
+                         .config(JobEngineConfig.builder()
+                                 .nodeId("remote-output-worker-1")
+                                 .workerGroup("orders")
+                                 .schedulerEnabled(false)
+                                 .workerEnabled(true)
+                                 .consoleEnabled(false)
+                                 .retentionEnabled(false)
+                                 // 故意在 Worker 端放宽至 1024 字节，验证中心 /internal/worker/complete 仍硬性拦截超限输出
+                                 .maxOutputBytes(1024)
+                                 .claimLongPollWait(Duration.ofSeconds(1))
+                                 .pollMinBackoff(Duration.ofMillis(20))
+                                 .pollMaxBackoff(Duration.ofMillis(60))
+                                 .build())
+                         .executionTransport(remoteTransport)
+                         .jsonCodec(JSON)
+                         .build()) {
+                remoteWorker.registerHandler(new SimpleJobHandler() {
+                    @Override
+                    public String name() {
+                        return "remote-output-ok";
+                    }
+
+                    @Override
+                    public String workerGroup() {
+                        return "orders";
+                    }
+
+                    @Override
+                    public JobResult execute(JobContext context) {
+                        return JobResult.ok("远程导出完成", "{\"rows\":128,\"cursor\":\"p-3\"}");
+                    }
+                });
+                remoteWorker.registerHandler(new SimpleJobHandler() {
+                    @Override
+                    public String name() {
+                        return "remote-output-oversize";
+                    }
+
+                    @Override
+                    public String workerGroup() {
+                        return "orders";
+                    }
+
+                    @Override
+                    public JobResult execute(JobContext context) {
+                        return JobResult.ok("超限输出", "{\"blob\":\"" + "k".repeat(200) + "\"}");
+                    }
+                });
+
+                remoteWorker.start();
+                assertEventually(() -> serverClient.findDefinition("remote-output-ok").isPresent()
+                        && serverClient.findDefinition("remote-output-oversize").isPresent(), 5_000L);
+
+                // 1. 合法结构化输出经 /internal/worker/complete 完整落盘并可读回
+                String okExecId = serverClient.triggerDefinition("remote-output-ok").id();
+                assertEventually(() -> serverClient.findExecution(okExecId)
+                        .map(e -> e.status() == JobExecutionStatus.SUCCEEDED)
+                        .orElse(false), 8_000L);
+                JobExecution okExec = serverClient.findExecution(okExecId).orElseThrow();
+                assertThat(okExec.resultSummary()).isEqualTo("远程导出完成");
+                assertThat(okExec.outputJson()).isEqualTo("{\"rows\":128,\"cursor\":\"p-3\"}");
+
+                // 2. 超过中心 maxOutputBytes 上限时，/internal/worker/complete 返回 400 OUTPUT_LIMIT_EXCEEDED，
+                //    远程 Worker 将该执行直接收口为 FAILED(OUTPUT_LIMIT_EXCEEDED) 且不写入截断残缺 JSON
+                String overExecId = serverClient.triggerDefinition("remote-output-oversize").id();
+                assertEventually(() -> serverClient.findExecution(overExecId)
+                        .map(e -> e.status() == JobExecutionStatus.FAILED)
+                        .orElse(false), 8_000L);
+                JobExecution overExec = serverClient.findExecution(overExecId).orElseThrow();
+                assertThat(overExec.errorCode()).isEqualTo(JobResult.ERROR_CODE_OUTPUT_LIMIT_EXCEEDED);
+                assertThat(overExec.outputJson()).isNull();
+                assertThat(serverClient.isExecutionActive(overExecId)).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void honorsRelaxedServerWorkerTransportMaxOutputBytesAboveDefaultSixtyFourKiB() throws Exception {
+        String dbUrl = "jdbc:h2:mem:worker_output_relaxed_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        String secret = "YOUR_RELAXED_OUTPUT_HMAC_SECRET_1234";
+        // 仅放宽中心 worker-transport.max-output-bytes 至 70000（> 默认 64 KiB），保持 ateng.job.worker.max-output-bytes 默认值
+        String largeValidOutput = "{\"payload\":\"" + "a".repeat(66_000) + "\"}";
+
+        try (ConfigurableApplicationContext serverCtx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.scheduler.enabled=false",
+                "--ateng.job.worker.enabled=false",
+                "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
+                "--ateng.job.server.worker-transport.max-output-bytes=70000",
+                "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
+                "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + secret
+        )) {
+            int port = localPort(serverCtx);
+            JobClient serverClient = serverCtx.getBean(JobClient.class);
+
+            HttpPullTransportConfig transportConfig = HttpPullTransportConfig.builder("http://127.0.0.1:" + port)
+                    .defaultWorkerGroup("orders")
+                    .authConfig(WorkerAuthConfig.hmacSha256(secret))
+                    .build();
+
+            try (HttpPullTransport remoteTransport = new HttpPullTransport(transportConfig);
+                 JobEngine remoteWorker = JobEngine.builder()
+                         .clock(Clock.systemUTC())
+                         .config(JobEngineConfig.builder()
+                                 .nodeId("remote-output-relaxed-worker")
+                                 .workerGroup("orders")
+                                 .schedulerEnabled(false)
+                                 .workerEnabled(true)
+                                 .consoleEnabled(false)
+                                 .retentionEnabled(false)
+                                 .maxOutputBytes(70_000)
+                                 .claimLongPollWait(Duration.ofSeconds(1))
+                                 .pollMinBackoff(Duration.ofMillis(20))
+                                 .pollMaxBackoff(Duration.ofMillis(60))
+                                 .build())
+                         .executionTransport(remoteTransport)
+                         .jsonCodec(JSON)
+                         .build()) {
+                remoteWorker.registerHandler(new SimpleJobHandler() {
+                    @Override
+                    public String name() {
+                        return "remote-output-66k";
+                    }
+
+                    @Override
+                    public String workerGroup() {
+                        return "orders";
+                    }
+
+                    @Override
+                    public JobResult execute(JobContext context) {
+                        return JobResult.ok("66KB 结构化输出完成", largeValidOutput);
+                    }
+                });
+
+                remoteWorker.start();
+                assertEventually(() -> serverClient.findDefinition("remote-output-66k").isPresent(), 5_000L);
+
+                String execId = serverClient.triggerDefinition("remote-output-66k").id();
+                assertEventually(() -> serverClient.findExecution(execId)
+                        .map(e -> e.status() == JobExecutionStatus.SUCCEEDED)
+                        .orElse(false), 8_000L);
+
+                JobExecution finished = serverClient.findExecution(execId).orElseThrow();
+                assertThat(finished.outputJson()).isEqualTo(largeValidOutput);
             }
         }
     }

@@ -18,6 +18,8 @@ public class JobValidationException extends IllegalArgumentException {
     public static final String CODE_INVALID_JSON = "INVALID_JSON";
     public static final String CODE_INVALID_PARAMS_JSON = "INVALID_PARAMS_JSON";
     public static final String CODE_INVALID_CALENDAR_RULES = "INVALID_CALENDAR_RULES";
+    public static final String CODE_OUTPUT_LIMIT_EXCEEDED = "OUTPUT_LIMIT_EXCEEDED";
+    public static final String CODE_INVALID_OUTPUT_JSON = "INVALID_OUTPUT_JSON";
 
     private final String errorCode;
 

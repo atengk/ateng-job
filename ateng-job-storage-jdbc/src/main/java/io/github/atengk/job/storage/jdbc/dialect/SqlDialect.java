@@ -227,6 +227,7 @@ public interface SqlDialect {
         String suffix = switch (version) {
             case "V001" -> "__init_ateng_job_schema.sql";
             case "V002" -> "__m2_governance_and_broadcast.sql";
+            case "V003" -> "__m3_sharding_and_workflow.sql";
             default -> "__migration.sql";
         };
         return "io/github/atengk/job/storage/jdbc/migration/" + name() + "/" + version + suffix;

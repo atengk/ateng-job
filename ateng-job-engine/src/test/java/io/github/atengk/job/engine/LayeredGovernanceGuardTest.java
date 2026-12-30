@@ -35,9 +35,15 @@ class LayeredGovernanceGuardTest {
         assertThat(rootPom)
                 .contains("<module>ateng-job-plugins</module>")
                 .contains("<ateng.job.enforcer.allow-netty>false</ateng.job.enforcer.allow-netty>")
+                .contains("<ateng.job.enforcer.allow-cel-deps>false</ateng.job.enforcer.allow-cel-deps>")
                 .contains("<ateng.job.enforcer.allow-plugins>false</ateng.job.enforcer.allow-plugins>")
                 .contains("<ateng.job.enforcer.allow-remote-transport>false</ateng.job.enforcer.allow-remote-transport>")
                 .contains("<id>enforce-no-netty</id>")
+                .contains("<id>enforce-no-cel-deps</id>")
+                .contains("<exclude>dev.cel:*</exclude>")
+                .contains("<exclude>com.google.guava:*</exclude>")
+                .contains("<exclude>com.google.protobuf:*</exclude>")
+                .contains("<exclude>org.antlr:*</exclude>")
                 .contains("<id>enforce-no-plugin-leak</id>")
                 .contains("<id>enforce-no-remote-transport-leak</id>")
                 .contains("<exclude>io.github.atengk:ateng-job-plugin-*:*:*:compile</exclude>")
@@ -95,10 +101,50 @@ class LayeredGovernanceGuardTest {
                 "ateng-job-plugin-event-webhook",
                 "ateng-job-plugin-event-kafka",
                 "ateng-job-plugin-event-rabbitmq",
-                "ateng-job-plugin-event-rocketmq"
+                "ateng-job-plugin-event-rocketmq",
+                "ateng-job-plugin-log-es",
+                "ateng-job-plugin-log-clickhouse",
+                "ateng-job-plugin-expr-cel"
         }) {
             assertThat(bomPom).contains("<artifactId>" + artifactId + "</artifactId>");
             assertThat(rootPom).contains("<artifactId>" + artifactId + "</artifactId>");
+        }
+
+        // 校验核心、适配器、业务 Starter 及所有 M2 插件绝未开启 allow-cel-deps 放行开关
+        for (String protectedCelPom : List.of(
+                "ateng-job-core/pom.xml",
+                "ateng-job-storage-jdbc/pom.xml",
+                "ateng-job-engine/pom.xml",
+                "ateng-job-admin-api/pom.xml",
+                "ateng-job-spring-boot-starter/pom.xml",
+                "ateng-job-plugins/ateng-job-transport-http/pom.xml",
+                "ateng-job-plugins/ateng-job-worker-spring-boot-starter/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-wakeup-redis/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-log-loki/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-log-s3/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-webhook/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-kafka/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-rabbitmq/pom.xml",
+                "ateng-job-plugins/ateng-job-plugin-event-rocketmq/pom.xml")) {
+            String content = Files.readString(repoRoot.resolve(protectedCelPom), StandardCharsets.UTF_8);
+            assertThat(content)
+                    .as("%s 严禁放行 CEL 传递依赖门禁", protectedCelPom)
+                    .doesNotContain("<ateng.job.enforcer.allow-cel-deps>true</ateng.job.enforcer.allow-cel-deps>");
+        }
+
+        // 校验核心、适配器与业务 Starter 绝未开启 allow-netty 放行开关
+        for (String protectedNettyPom : List.of(
+                "ateng-job-core/pom.xml",
+                "ateng-job-storage-jdbc/pom.xml",
+                "ateng-job-engine/pom.xml",
+                "ateng-job-admin-api/pom.xml",
+                "ateng-job-spring-boot-starter/pom.xml",
+                "ateng-job-plugins/ateng-job-transport-http/pom.xml",
+                "ateng-job-plugins/ateng-job-worker-spring-boot-starter/pom.xml")) {
+            String content = Files.readString(repoRoot.resolve(protectedNettyPom), StandardCharsets.UTF_8);
+            assertThat(content)
+                    .as("%s 严禁放行 Netty 门禁", protectedNettyPom)
+                    .doesNotContain("<ateng.job.enforcer.allow-netty>true</ateng.job.enforcer.allow-netty>");
         }
     }
 

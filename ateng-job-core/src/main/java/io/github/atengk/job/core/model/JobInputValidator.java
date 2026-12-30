@@ -3,6 +3,8 @@ package io.github.atengk.job.core.model;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * 与核心物理表列宽严格对齐的前置输入校验器。
  *
@@ -56,6 +58,9 @@ public final class JobInputValidator {
 
     /** JSON 文本字段（{@code trigger_config}/{@code default_params}/{@code params_schema}/{@code params_snapshot}）保护上限（1 MiB 字符）。 */
     public static final int MAX_JSON_PAYLOAD_LENGTH = 1_048_576;
+
+    /** 单次 {@code JobExecution} 结构化输出 {@code output_json} 默认最大 UTF-8 字节数上限（64 KiB，见 ADR-0012）。 */
+    public static final int DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;
 
     private JobInputValidator() {
     }
@@ -205,6 +210,42 @@ public final class JobInputValidator {
             codec.fromJson(trimmed, Object.class);
         } catch (RuntimeException ex) {
             throw new JobValidationException(errorCode, fieldName + " 不是合法 JSON: " + ex.getMessage(), ex);
+        }
+        return trimmed;
+    }
+
+    /**
+     * 校验单次 {@code JobExecution} 的结构化输出 {@code output_json}：
+     * 空白归一化为 {@code null}；非空时严格校验 UTF-8 字节上限与 JSON 语法合法性，绝不截断落盘。
+     *
+     * @param codec    JSON 编解码器
+     * @param raw      原始输出 JSON 文本，可为空
+     * @param maxBytes 允许的最大 UTF-8 字节数上限（必须大于 0）
+     * @return 校验通过且去除首尾空白的 JSON 文本，或 {@code null}
+     */
+    public static String validateOutputJson(JobJsonCodec codec, String raw, int maxBytes) {
+        if (maxBytes <= 0) {
+            throw new JobValidationException(JobValidationException.CODE_INVALID_ARGUMENT, "maxOutputBytes 必须大于 0");
+        }
+        String trimmed = trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        int byteLength = trimmed.getBytes(StandardCharsets.UTF_8).length;
+        if (byteLength > maxBytes) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_OUTPUT_LIMIT_EXCEEDED,
+                    "output_json 大小超出上限: actualBytes=" + byteLength + ", maxBytes=" + maxBytes
+            );
+        }
+        try {
+            codec.fromJson(trimmed, Object.class);
+        } catch (RuntimeException ex) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_OUTPUT_JSON,
+                    "output_json 不是合法 JSON: " + ex.getMessage(),
+                    ex
+            );
         }
         return trimmed;
     }

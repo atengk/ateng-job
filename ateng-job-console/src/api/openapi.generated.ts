@@ -617,7 +617,7 @@ export interface components {
             displayName?: string;
             enabled?: boolean;
             /** @enum {string} */
-            executionMode?: "CLUSTER" | "BROADCAST";
+            executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
             failoverMaxRetries?: number;
             handlerName?: string;
             maxConcurrency?: number;
@@ -679,7 +679,7 @@ export interface components {
                 displayName?: string;
                 enabled?: boolean;
                 /** @enum {string} */
-                executionMode?: "CLUSTER" | "BROADCAST";
+                executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
                 failoverMaxRetries?: number;
                 handlerName?: string;
                 maxConcurrency?: number;
@@ -767,13 +767,14 @@ export interface components {
                 errorMessage?: string;
                 errorStack?: string;
                 /** @enum {string} */
-                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
                 failoverAttempts?: number;
                 finishedAt?: number;
                 handlerName?: string;
                 id?: string;
                 leaseOwner?: string;
                 maxRetries?: number;
+                outputJson?: string;
                 paramsSnapshot?: string;
                 parentExecutionId?: string;
                 resultSummary?: string;
@@ -793,7 +794,7 @@ export interface components {
             }[];
             parentExecutionId?: string;
             /** @enum {string} */
-            parentExecutionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
+            parentExecutionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
             /** @enum {string} */
             parentStatus?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
             pending?: number;
@@ -916,7 +917,7 @@ export interface components {
             displayName?: string;
             enabled?: boolean;
             /** @enum {string} */
-            executionMode?: "CLUSTER" | "BROADCAST";
+            executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
             failoverMaxRetries?: number;
             handlerName?: string;
             handlerRegistered?: boolean;
@@ -961,13 +962,14 @@ export interface components {
             errorMessage?: string;
             errorStack?: string;
             /** @enum {string} */
-            executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
+            executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
             failoverAttempts?: number;
             finishedAt?: number;
             handlerName?: string;
             id?: string;
             leaseOwner?: string;
             maxRetries?: number;
+            outputJson?: string;
             paramsSnapshot?: string;
             parentExecutionId?: string;
             resultSummary?: string;
@@ -1044,13 +1046,14 @@ export interface components {
                 errorMessage?: string;
                 errorStack?: string;
                 /** @enum {string} */
-                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD";
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
                 failoverAttempts?: number;
                 finishedAt?: number;
                 handlerName?: string;
                 id?: string;
                 leaseOwner?: string;
                 maxRetries?: number;
+                outputJson?: string;
                 paramsSnapshot?: string;
                 parentExecutionId?: string;
                 resultSummary?: string;
@@ -1087,7 +1090,7 @@ export interface components {
                 displayName?: string;
                 enabled?: boolean;
                 /** @enum {string} */
-                executionMode?: "CLUSTER" | "BROADCAST";
+                executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
                 failoverMaxRetries?: number;
                 handlerName?: string;
                 handlerRegistered?: boolean;
@@ -1145,7 +1148,7 @@ export interface components {
                     displayName?: string;
                     enabled?: boolean;
                     /** @enum {string} */
-                    executionMode?: "CLUSTER" | "BROADCAST";
+                    executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
                     failoverMaxRetries?: number;
                     handlerName?: string;
                     maxConcurrency?: number;
@@ -1205,7 +1208,7 @@ export interface components {
             displayName?: string;
             enabled?: boolean;
             /** @enum {string} */
-            executionMode?: "CLUSTER" | "BROADCAST";
+            executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
             failoverMaxRetries?: number;
             handlerName?: string;
             maxConcurrency?: number;

@@ -65,7 +65,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             id, tenant_id, definition_id, definition_key, worker_group, handler_name,
             trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
             attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
-            biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+            biz_key, params_snapshot, result_summary, output_json, error_code, error_message, error_stack,
             trace_parent, target_node_id, parent_execution_id, root_execution_id,
             created_at, updated_at, execution_kind
             """;
@@ -1828,7 +1828,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 rs.getString("root_execution_id"),
                 rs.getLong("created_at"),
                 rs.getLong("updated_at"),
-                JdbcSupport.parseEnumOrDefault(rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD)
+                JdbcSupport.parseEnumOrDefault(rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD),
+                rs.getString("output_json")
         );
     }
 

@@ -38,12 +38,19 @@ import org.sqlite.SQLiteDataSource;
 
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -161,7 +168,7 @@ class SqliteDialectIntegrationTest {
     }
 
     @Test
-    void upgradesRealSqliteFromV001ToV002AndPersistsM2Fields(@TempDir Path tempDir) throws Exception {
+    void upgradesRealSqliteFromV001ThroughV002ToV003AndMatchesFreshSchema(@TempDir Path tempDir) throws Exception {
         SQLiteDataSource ds = new SQLiteDataSource();
         ds.setUrl("jdbc:sqlite:" + tempDir.resolve("ateng-job-upgrade.db"));
         ThreadBoundConnectionProvider provider = new ThreadBoundConnectionProvider(ds);
@@ -194,8 +201,51 @@ class SqliteDialectIntegrationTest {
                     """);
         }
 
+        // 先升级至 V002 并写入在途广播子任务热/冷表行，验证 V003 自动回填
+        migrator.migrateUpTo("V002");
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_execution (
+                        id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                        trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+                        attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+                        biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                        trace_parent, target_node_id, parent_execution_id, root_execution_id, execution_kind,
+                        created_at, updated_at
+                    ) VALUES (
+                        'sq-v2-inflight-child', 'default', 'sq-legacy-def', 'sq-legacy', 'default', 'sq-legacy',
+                        'MANUAL', NULL, 'PENDING', 1500, NULL, NULL,
+                        1, 0, 0, NULL, 0,
+                        NULL, NULL, NULL, NULL, NULL, NULL,
+                        NULL, 'sq-http-node', 'sq-v2-parent', 'sq-v2-parent', 'BROADCAST_CHILD',
+                        1500, 1500
+                    )
+                    """);
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_execution_active (
+                        id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                        status, scheduled_at, attempt, cancel_requested, target_node_id, version, created_at
+                    ) VALUES (
+                        'sq-v2-inflight-child', 'default', 'sq-legacy-def', 'sq-legacy', 'default', 'sq-legacy',
+                        'PENDING', 1500, 1, 0, 'sq-http-node', 0, 1500
+                    )
+                    """);
+        }
+
+        // 平滑升级至 V003 并重复执行确认幂等
         migrator.migrate();
         migrator.migrate();
+
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT parent_execution_id, execution_kind FROM ateng_job_execution_active WHERE id = ?")) {
+            ps.setString(1, "sq-v2-inflight-child");
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("parent_execution_id")).isEqualTo("sq-v2-parent");
+                assertThat(rs.getString("execution_kind")).isEqualTo("BROADCAST_CHILD");
+            }
+        }
 
         JdbcJobDefinitionStore defStore = new JdbcJobDefinitionStore(provider, dialect, codec);
         JdbcJobExecutionStore execStore = new JdbcJobExecutionStore(provider, dialect, codec);
@@ -227,12 +277,52 @@ class SqliteDialectIntegrationTest {
         assertThat(execStore.findById("sq-bc-child").orElseThrow().executionKind())
                 .isEqualTo(ExecutionKind.BROADCAST_CHILD);
 
+        // 验证 SQLite V003 受控 output_json 完整落盘与读回
+        List<ClaimedExecution> claimed = transport.claimBatch(
+                "sq-http-node", "default", List.of("sq-bc"), 2500L, 62_500L, 2);
+        assertThat(claimed).extracting(ClaimedExecution::id).contains("sq-bc-child");
+        assertThat(transport.complete(new ExecutionCompletion(
+                "sq-bc-child", "sq-http-node", 1, JobExecutionStatus.SUCCEEDED, 2600L,
+                "done", null, null, null, "{\"sqlite\":true,\"count\":7}"))).isTrue();
+        assertThat(execStore.findById("sq-bc-child").orElseThrow().outputJson())
+                .isEqualTo("{\"sqlite\":true,\"count\":7}");
+
         transport.registerNodeHeartbeat(new WorkerNodeHeartbeat(
                 "sq-http-node", "default", "host-sq", "127.0.0.1", 2,
                 List.of("sq-bc"), 4, 0, 2000L, 2100L, WorkerTransportMode.HTTP_PULL
         ));
         assertThat(nodeStore.findByNodeId("sq-http-node").orElseThrow().transportMode())
                 .isEqualTo(WorkerTransportMode.HTTP_PULL);
+
+        // 验证 V001 -> V002 -> V003 升级后表结构与全新空库完全一致
+        SQLiteDataSource freshDs = new SQLiteDataSource();
+        freshDs.setUrl("jdbc:sqlite:" + tempDir.resolve("ateng-job-fresh.db"));
+        ThreadBoundConnectionProvider freshProvider = new ThreadBoundConnectionProvider(freshDs);
+        new JdbcSchemaMigrator(freshProvider, dialect, FIXED_CLOCK).migrate();
+        try (Connection upgradedConn = ds.getConnection();
+             Connection freshConn = freshDs.getConnection()) {
+            assertThat(snapshotSchema(upgradedConn)).isEqualTo(snapshotSchema(freshConn));
+        }
+    }
+
+    private static Map<String, Set<String>> snapshotSchema(Connection conn) throws SQLException {
+        Map<String, Set<String>> schema = new TreeMap<>();
+        DatabaseMetaData meta = conn.getMetaData();
+        try (ResultSet rs = meta.getTables(null, null, null, new String[]{"TABLE"})) {
+            while (rs.next()) {
+                String table = rs.getString("TABLE_NAME");
+                if (table != null && table.toLowerCase().startsWith("ateng_job_")) {
+                    Set<String> cols = new HashSet<>();
+                    try (ResultSet colRs = meta.getColumns(null, null, table, null)) {
+                        while (colRs.next()) {
+                            cols.add(colRs.getString("COLUMN_NAME").toLowerCase());
+                        }
+                    }
+                    schema.put(table.toLowerCase(), cols);
+                }
+            }
+        }
+        return schema;
     }
 
     private static JobExecution buildExec(String id, String bizKey, long scheduledAt) {

@@ -235,9 +235,51 @@ abstract class AbstractMultiDatabaseChaosIT {
                     """);
         }
 
-        // 平滑升级 V001 -> V002 并重复调用确认幂等
+        // 先升级至 V002 并写入在途广播子任务热/冷表记录，验证 V003 自动回填热表 parent_execution_id / execution_kind
+        migrator.migrateUpTo("V002");
+        try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_execution (
+                        id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                        trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+                        attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+                        biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                        trace_parent, target_node_id, parent_execution_id, root_execution_id, execution_kind,
+                        created_at, updated_at
+                    ) VALUES (
+                        'tc-v2-inflight-child', 'default', 'tc-legacy-def', 'tc-legacy-job', 'default', 'tc-legacy-handler',
+                        'MANUAL', 'dba-m2', 'PENDING', 1500, NULL, NULL,
+                        1, 0, 0, NULL, 0,
+                        NULL, NULL, NULL, NULL, NULL, NULL,
+                        NULL, 'tc-legacy-node', 'tc-v2-parent', 'tc-v2-parent', 'BROADCAST_CHILD',
+                        1500, 1500
+                    )
+                    """);
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_execution_active (
+                        id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                        status, scheduled_at, attempt, cancel_requested, target_node_id, version, created_at
+                    ) VALUES (
+                        'tc-v2-inflight-child', 'default', 'tc-legacy-def', 'tc-legacy-job', 'default', 'tc-legacy-handler',
+                        'PENDING', 1500, 1, 0, 'tc-legacy-node', 0, 1500
+                    )
+                    """);
+        }
+
+        // 平滑升级 V002 -> V003 并重复调用确认幂等
         migrator.migrate();
         migrator.migrate();
+
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT parent_execution_id, execution_kind FROM ateng_job_execution_active WHERE id = ?")) {
+            ps.setString(1, "tc-v2-inflight-child");
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString("parent_execution_id")).isEqualTo("tc-v2-parent");
+                assertThat(rs.getString("execution_kind")).isEqualTo("BROADCAST_CHILD");
+            }
+        }
 
         // 核验版本账本双版本校验和完全一致
         Map<String, String> recordedVersions = new LinkedHashMap<>();
@@ -252,7 +294,8 @@ abstract class AbstractMultiDatabaseChaosIT {
         }
         assertThat(recordedVersions).containsExactly(
                 Map.entry("V001", JdbcSchemaMigrator.computeChecksum(dialect, "V001")),
-                Map.entry("V002", JdbcSchemaMigrator.computeChecksum(dialect, "V002"))
+                Map.entry("V002", JdbcSchemaMigrator.computeChecksum(dialect, "V002")),
+                Map.entry("V003", JdbcSchemaMigrator.computeChecksum(dialect, "V003"))
         );
 
         JdbcJobDefinitionStore defStore = new JdbcJobDefinitionStore(provider, dialect, jsonCodec);
@@ -379,20 +422,37 @@ abstract class AbstractMultiDatabaseChaosIT {
         Map<String, Set<String>> upgradedSchema = snapshotAtengSchema();
         Set<String> upgradedExecIndexes = snapshotIndexes("ateng_job_execution");
         Set<String> upgradedRevIndexes = snapshotIndexes("ateng_job_definition_revision");
-        assertThat(upgradedExecIndexes).contains("idx_ateng_job_exec_parent");
+        assertThat(upgradedExecIndexes).contains(
+                "idx_ateng_job_exec_parent",
+                "idx_ateng_job_exec_parent_shard",
+                "uk_ateng_job_exec_shard_dedup",
+                "idx_ateng_job_exec_root"
+        );
         assertThat(upgradedRevIndexes).contains("idx_ateng_job_def_rev_key");
+        assertThat(snapshotIndexes("ateng_job_execution_active")).contains("idx_ateng_job_active_parent");
+        assertThat(snapshotIndexes("ateng_job_workflow")).contains("idx_ateng_job_wf_scan", "idx_ateng_job_wf_calendar");
+        assertThat(snapshotIndexes("ateng_job_workflow_node_run"))
+                .contains("idx_ateng_job_wf_node_delay", "idx_ateng_job_wf_node_exec");
 
-        // 4. 校验独立导出的 V002 增量脚本在真实库上连续重复执行两次 100% 幂等
+        // 4. 校验独立导出的 V002 与 V003 增量脚本在真实库上连续重复执行两次 100% 幂等
         String v2IncrementalDdl = SchemaDdlExporter.exportVersionDdl(dialect, "V002");
         executeSqlScript(provider, v2IncrementalDdl);
         executeSqlScript(provider, v2IncrementalDdl);
+        String v3IncrementalDdl = SchemaDdlExporter.exportVersionDdl(dialect, "V003");
+        executeSqlScript(provider, v3IncrementalDdl);
+        executeSqlScript(provider, v3IncrementalDdl);
 
-        // 路径 2：全新空库连续从 V001 迁移至 V002，与升级路径表列结构及关键索引必须完全一致
+        // 路径 2：全新空库连续从 V001 迁移至 V003，与升级路径表列结构及关键索引必须完全一致
         dropAllAtengTables();
         migrator.migrate();
         Map<String, Set<String>> freshSchema = snapshotAtengSchema();
         assertThat(upgradedSchema).isEqualTo(freshSchema);
-        assertThat(snapshotIndexes("ateng_job_execution")).contains("idx_ateng_job_exec_parent");
+        assertThat(snapshotIndexes("ateng_job_execution")).contains(
+                "idx_ateng_job_exec_parent",
+                "idx_ateng_job_exec_parent_shard",
+                "uk_ateng_job_exec_shard_dedup",
+                "idx_ateng_job_exec_root"
+        );
         assertThat(snapshotIndexes("ateng_job_definition_revision")).contains("idx_ateng_job_def_rev_key");
         assertThat(freshSchema.keySet()).containsExactly(
                 "ateng_job_calendar",
@@ -402,7 +462,11 @@ abstract class AbstractMultiDatabaseChaosIT {
                 "ateng_job_execution_active",
                 "ateng_job_execution_log",
                 "ateng_job_schema_version",
-                "ateng_job_worker_node"
+                "ateng_job_worker_node",
+                "ateng_job_workflow",
+                "ateng_job_workflow_node_run",
+                "ateng_job_workflow_revision",
+                "ateng_job_workflow_run"
         );
     }
 
@@ -1058,6 +1122,10 @@ abstract class AbstractMultiDatabaseChaosIT {
 
     private void dropAllAtengTables() {
         List<String> tables = List.of(
+                "ateng_job_workflow_node_run",
+                "ateng_job_workflow_run",
+                "ateng_job_workflow_revision",
+                "ateng_job_workflow",
                 "ateng_job_definition_revision",
                 "ateng_job_calendar",
                 "ateng_job_execution_log",

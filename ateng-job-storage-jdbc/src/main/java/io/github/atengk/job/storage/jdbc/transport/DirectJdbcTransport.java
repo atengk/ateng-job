@@ -11,6 +11,8 @@ import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
@@ -120,7 +122,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
 
     private static final String COMPLETE_UPDATE_COLD_SQL = """
             UPDATE ateng_job_execution
-            SET status = ?, finished_at = ?, result_summary = ?, error_code = ?,
+            SET status = ?, finished_at = ?, result_summary = ?, output_json = ?, error_code = ?,
                 error_message = ?, error_stack = ?, updated_at = ?
             WHERE id = ?
             """;
@@ -167,12 +169,13 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
     private final UuidV7Generator idGenerator;
+    private final int maxOutputBytes;
 
     public DirectJdbcTransport(ConnectionProvider connectionProvider,
                                SqlDialect dialect,
                                JobLogStore logStore,
                                JobJsonCodec jsonCodec) {
-        this(connectionProvider, dialect, logStore, jsonCodec, Clock.systemUTC());
+        this(connectionProvider, dialect, logStore, jsonCodec, Clock.systemUTC(), JobResult.DEFAULT_MAX_OUTPUT_BYTES);
     }
 
     public DirectJdbcTransport(ConnectionProvider connectionProvider,
@@ -180,12 +183,25 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                                JobLogStore logStore,
                                JobJsonCodec jsonCodec,
                                Clock clock) {
+        this(connectionProvider, dialect, logStore, jsonCodec, clock, JobResult.DEFAULT_MAX_OUTPUT_BYTES);
+    }
+
+    public DirectJdbcTransport(ConnectionProvider connectionProvider,
+                               SqlDialect dialect,
+                               JobLogStore logStore,
+                               JobJsonCodec jsonCodec,
+                               Clock clock,
+                               int maxOutputBytes) {
+        if (maxOutputBytes <= 0) {
+            throw new IllegalArgumentException("maxOutputBytes 必须大于 0");
+        }
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
         this.logStore = Objects.requireNonNull(logStore, "logStore 不能为空");
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = new TriggerScheduleCalculator(jsonCodec);
         this.idGenerator = new UuidV7Generator(clock != null ? clock : Clock.systemUTC());
+        this.maxOutputBytes = maxOutputBytes;
     }
 
     @Override
@@ -784,6 +800,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
     }
 
     private CompleteResult doCompleteWithEvents(ExecutionCompletion completion) {
+        // 落盘前校验受控结构化输出上限与 JSON 合法性（零锁前快失败，绝不写入超限或截断残缺 JSON）
+        String normalizedOutput = JobInputValidator.validateOutputJson(
+                jsonCodec, completion.outputJson(), maxOutputBytes);
         String definitionId = findActiveDefinitionId(completion.executionId());
         if (definitionId == null) {
             return CompleteResult.notSettled();
@@ -823,11 +842,12 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     coldPs.setString(1, completion.terminalStatus().name());
                     coldPs.setLong(2, completion.finishedAt());
                     JdbcSupport.setNullableString(coldPs, 3, completion.resultSummary());
-                    JdbcSupport.setNullableString(coldPs, 4, completion.errorCode());
-                    JdbcSupport.setNullableString(coldPs, 5, completion.errorMessage());
-                    JdbcSupport.setNullableClob(coldPs, 6, completion.errorStack(), dialect.clobSqlType());
-                    coldPs.setLong(7, completion.finishedAt());
-                    coldPs.setString(8, completion.executionId());
+                    JdbcSupport.setNullableClob(coldPs, 4, normalizedOutput, dialect.clobSqlType());
+                    JdbcSupport.setNullableString(coldPs, 5, completion.errorCode());
+                    JdbcSupport.setNullableString(coldPs, 6, completion.errorMessage());
+                    JdbcSupport.setNullableClob(coldPs, 7, completion.errorStack(), dialect.clobSqlType());
+                    coldPs.setLong(8, completion.finishedAt());
+                    coldPs.setString(9, completion.executionId());
                     coldPs.executeUpdate();
                 }
 

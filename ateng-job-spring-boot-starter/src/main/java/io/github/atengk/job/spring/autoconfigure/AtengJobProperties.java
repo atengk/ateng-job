@@ -1,6 +1,7 @@
 package io.github.atengk.job.spring.autoconfigure;
 
 import io.github.atengk.job.core.http.HttpJobConfig;
+import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
@@ -252,6 +253,7 @@ public class AtengJobProperties {
         private Duration pollMinBackoff = Duration.ofMillis(200);
         private Duration pollMaxBackoff = Duration.ofSeconds(2);
         private Duration shutdownTimeout = Duration.ofSeconds(10);
+        private int maxOutputBytes = JobResult.DEFAULT_MAX_OUTPUT_BYTES;
         private List<Class<? extends Throwable>> fatalExceptions = new ArrayList<>();
 
         public boolean isEnabled() {
@@ -324,6 +326,14 @@ public class AtengJobProperties {
 
         public void setShutdownTimeout(Duration shutdownTimeout) {
             this.shutdownTimeout = shutdownTimeout;
+        }
+
+        public int getMaxOutputBytes() {
+            return maxOutputBytes;
+        }
+
+        public void setMaxOutputBytes(int maxOutputBytes) {
+            this.maxOutputBytes = maxOutputBytes <= 0 ? JobResult.DEFAULT_MAX_OUTPUT_BYTES : maxOutputBytes;
         }
 
         public List<Class<? extends Throwable>> getFatalExceptions() {

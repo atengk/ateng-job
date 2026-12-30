@@ -87,7 +87,11 @@ class JdbcSchemaMigratorTest {
                     "ateng_job_execution_log",
                     "ateng_job_worker_node",
                     "ateng_job_calendar",
-                    "ateng_job_definition_revision"
+                    "ateng_job_definition_revision",
+                    "ateng_job_workflow",
+                    "ateng_job_workflow_revision",
+                    "ateng_job_workflow_run",
+                    "ateng_job_workflow_node_run"
             );
 
             assertThat(listColumns(conn, "ateng_job_definition")).contains(
@@ -95,21 +99,23 @@ class JdbcSchemaMigratorTest {
                     "trigger_type", "trigger_config", "running_count", "max_concurrency", "max_queue_size",
                     "max_retries", "failover_max_retries", "timeout_ms", "consecutive_failures",
                     "last_alert_at", "suppressed_alert_count", "calendar_key", "source", "version",
-                    "created_at", "updated_at", "execution_mode"
+                    "created_at", "updated_at", "execution_mode",
+                    "shard_max_concurrency", "shard_fail_fast", "shard_reduce_on_partial_failure"
             );
             assertThat(listColumns(conn, "ateng_job_execution_active")).contains(
                     "id", "tenant_id", "definition_id", "definition_key", "worker_group",
                     "handler_name", "status", "scheduled_at", "attempt", "lease_owner",
                     "lease_until", "cancel_requested", "biz_key", "active_biz_key_hash",
-                    "target_node_id", "version", "created_at"
+                    "target_node_id", "parent_execution_id", "execution_kind", "version", "created_at"
             );
             assertThat(listColumns(conn, "ateng_job_execution")).contains(
                     "id", "tenant_id", "definition_id", "definition_key", "worker_group",
                     "handler_name", "trigger_source", "status", "scheduled_at", "started_at",
                     "finished_at", "attempt", "failover_attempts", "biz_key", "params_snapshot",
-                    "result_summary", "error_code", "error_message", "error_stack", "trace_parent",
+                    "result_summary", "output_json", "error_code", "error_message", "error_stack", "trace_parent",
                     "target_node_id", "parent_execution_id", "root_execution_id", "created_at", "updated_at",
-                    "execution_kind"
+                    "execution_kind", "shard_index", "shard_total", "shard_dedup_key",
+                    "resumed_from_execution_id", "workflow_node_id"
             );
             assertThat(listColumns(conn, "ateng_job_worker_node")).contains(
                     "node_id", "worker_group", "roles_mask", "registered_handlers",
@@ -123,6 +129,35 @@ class JdbcSchemaMigratorTest {
                     "id", "tenant_id", "definition_id", "definition_key", "revision_no",
                     "action", "rollback_from_revision", "reason", "operator",
                     "snapshot_json", "diff_summary", "created_at"
+            );
+            assertThat(listColumns(conn, "ateng_job_workflow")).containsExactlyInAnyOrder(
+                    "id", "tenant_id", "workflow_key", "display_name", "description",
+                    "dag_json", "trigger_type", "trigger_config", "default_input",
+                    "overlapping_policy", "misfire_policy", "misfire_threshold_ms", "failure_policy",
+                    "max_concurrency", "max_queue_size", "running_count",
+                    "enabled", "next_fire_at", "last_fire_at",
+                    "consecutive_failures", "alert_failure_threshold", "alert_cooldown_ms",
+                    "last_alert_at", "suppressed_alert_count",
+                    "calendar_key", "source", "updated_by", "version", "created_at", "updated_at"
+            );
+            assertThat(listColumns(conn, "ateng_job_workflow_revision")).containsExactlyInAnyOrder(
+                    "id", "tenant_id", "workflow_id", "workflow_key", "revision_no",
+                    "action", "rollback_from_revision", "reason", "operator",
+                    "snapshot_json", "diff_summary", "created_at"
+            );
+            assertThat(listColumns(conn, "ateng_job_workflow_run")).containsExactlyInAnyOrder(
+                    "id", "tenant_id", "workflow_id", "workflow_key", "trigger_source", "triggered_by",
+                    "status", "failure_policy", "scheduled_at", "started_at", "finished_at",
+                    "cancel_requested", "biz_key", "active_biz_key_hash",
+                    "input_json", "dag_snapshot_json", "resumed_from_run_id",
+                    "result_summary", "error_code", "error_message",
+                    "version", "created_at", "updated_at"
+            );
+            assertThat(listColumns(conn, "ateng_job_workflow_node_run")).containsExactlyInAnyOrder(
+                    "id", "run_id", "tenant_id", "node_id", "node_type", "status",
+                    "definition_key", "execution_id", "reused_from_execution_id", "resume_at",
+                    "output_json", "error_code", "error_message",
+                    "started_at", "finished_at", "version", "created_at", "updated_at"
             );
 
             Map<String, String> versions = new LinkedHashMap<>();
@@ -138,7 +173,8 @@ class JdbcSchemaMigratorTest {
             H2Dialect h2 = new H2Dialect();
             assertThat(versions).containsExactly(
                     Map.entry("V001", JdbcSchemaMigrator.computeChecksum(h2, "V001")),
-                    Map.entry("V002", JdbcSchemaMigrator.computeChecksum(h2, "V002"))
+                    Map.entry("V002", JdbcSchemaMigrator.computeChecksum(h2, "V002")),
+                    Map.entry("V003", JdbcSchemaMigrator.computeChecksum(h2, "V003"))
             );
         }
     }
@@ -410,8 +446,272 @@ class JdbcSchemaMigratorTest {
              PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM ateng_job_schema_version");
              ResultSet rs = ps.executeQuery()) {
             assertThat(rs.next()).isTrue();
-            assertThat(rs.getInt(1)).isEqualTo(2);
+            assertThat(rs.getInt(1)).isEqualTo(3);
         }
+    }
+
+    @Test
+    void upgradesFromV002ToV003PreservingLegacyRowsAndEnforcingWorkflowAndShardConstraints() throws SQLException {
+        JdbcDataSource ds = newH2DataSource();
+        ConnectionProvider provider = new DataSourceConnectionProvider(ds);
+        H2Dialect h2 = new H2Dialect();
+        JdbcSchemaMigrator migrator = new JdbcSchemaMigrator(provider, h2, FIXED_CLOCK);
+
+        // 先停留至 V002，写入在途广播子任务与普通任务热/冷表记录后平滑升级至 V003
+        migrator.migrateUpTo("V002");
+        try (Connection conn = ds.getConnection()) {
+            assertThat(listTables(conn)).doesNotContain(
+                    "ateng_job_workflow",
+                    "ateng_job_workflow_revision",
+                    "ateng_job_workflow_run",
+                    "ateng_job_workflow_node_run"
+            );
+            assertThat(listColumns(conn, "ateng_job_execution")).doesNotContain("output_json", "shard_dedup_key");
+            assertThat(listColumns(conn, "ateng_job_execution_active")).doesNotContain("parent_execution_id", "execution_kind");
+
+            try (Statement st = conn.createStatement()) {
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_execution (
+                            id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                            trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+                            attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+                            biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                            trace_parent, target_node_id, parent_execution_id, root_execution_id, execution_kind,
+                            created_at, updated_at
+                        ) VALUES (
+                            'v2-inflight-bc-child', 'default', 'def-bc', 'bc-job', 'default', 'bc-job',
+                            'MANUAL', 'ops', 'PENDING', 2000, NULL, NULL,
+                            1, 0, 0, NULL, 0,
+                            NULL, NULL, NULL, NULL, NULL, NULL,
+                            NULL, 'node-1', 'v2-bc-parent', 'v2-bc-parent', 'BROADCAST_CHILD',
+                            2000, 2000
+                        )
+                        """);
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_execution_active (
+                            id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                            status, scheduled_at, attempt, cancel_requested, target_node_id, version, created_at
+                        ) VALUES (
+                            'v2-inflight-bc-child', 'default', 'def-bc', 'bc-job', 'default', 'bc-job',
+                            'PENDING', 2000, 1, 0, 'node-1', 0, 2000
+                        )
+                        """);
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_execution (
+                            id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                            trigger_source, triggered_by, status, scheduled_at, started_at, finished_at,
+                            attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
+                            biz_key, params_snapshot, result_summary, error_code, error_message, error_stack,
+                            trace_parent, target_node_id, parent_execution_id, root_execution_id, execution_kind,
+                            created_at, updated_at
+                        ) VALUES (
+                            'v2-inflight-std', 'default', 'def-std', 'std-job', 'default', 'std-job',
+                            'MANUAL', 'ops', 'PENDING', 2001, NULL, NULL,
+                            1, 0, 0, NULL, 0,
+                            NULL, NULL, NULL, NULL, NULL, NULL,
+                            NULL, NULL, NULL, NULL, 'STANDARD',
+                            2001, 2001
+                        )
+                        """);
+                st.executeUpdate("""
+                        INSERT INTO ateng_job_execution_active (
+                            id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                            status, scheduled_at, attempt, cancel_requested, target_node_id, version, created_at
+                        ) VALUES (
+                            'v2-inflight-std', 'default', 'def-std', 'std-job', 'default', 'std-job',
+                            'PENDING', 2001, 1, 0, NULL, 0, 2001
+                        )
+                        """);
+            }
+        }
+
+        migrator.migrate();
+        migrator.migrate();
+
+        try (Connection conn = ds.getConnection(); Statement st = conn.createStatement()) {
+            // 验证 V003 自动从冷表回填在途活跃行的 parent_execution_id 与 execution_kind
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT parent_execution_id, execution_kind FROM ateng_job_execution_active WHERE id = ?")) {
+                ps.setString(1, "v2-inflight-bc-child");
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getString("parent_execution_id")).isEqualTo("v2-bc-parent");
+                    assertThat(rs.getString("execution_kind")).isEqualTo("BROADCAST_CHILD");
+                }
+                ps.setString(1, "v2-inflight-std");
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getString("parent_execution_id")).isNull();
+                    assertThat(rs.getString("execution_kind")).isEqualTo("STANDARD");
+                }
+            }
+            // 验证单列可空 active_biz_key_hash 在工作流运行表中允许多行 NULL 并拒绝重复非空值
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow (
+                        id, tenant_id, workflow_key, display_name, description,
+                        dag_json, trigger_type, trigger_config, default_input,
+                        overlapping_policy, misfire_policy, misfire_threshold_ms, failure_policy,
+                        max_concurrency, max_queue_size, running_count,
+                        enabled, next_fire_at, last_fire_at,
+                        consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                        calendar_key, source, updated_by, version, created_at, updated_at
+                    ) VALUES (
+                        'wf-1', 'default', 'order-flow', 'Order Flow', NULL,
+                        '{"nodes":[],"edges":[]}', 'MANUAL', '{}', NULL,
+                        'SKIP', 'IGNORE', 60000, 'FAIL_FAST',
+                        0, 0, 0,
+                        1, NULL, NULL,
+                        0, 1, 300000, NULL, 0,
+                        NULL, 'API', 'admin', 0, 1000, 1000
+                    )
+                    """);
+            assertThatThrownBy(() -> st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow (
+                        id, tenant_id, workflow_key, display_name, description,
+                        dag_json, trigger_type, trigger_config, default_input,
+                        overlapping_policy, misfire_policy, misfire_threshold_ms, failure_policy,
+                        max_concurrency, max_queue_size, running_count,
+                        enabled, next_fire_at, last_fire_at,
+                        consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
+                        calendar_key, source, updated_by, version, created_at, updated_at
+                    ) VALUES (
+                        'wf-2', 'default', 'order-flow', 'Dup Flow', NULL,
+                        '{"nodes":[],"edges":[]}', 'MANUAL', '{}', NULL,
+                        'SKIP', 'IGNORE', 60000, 'FAIL_FAST',
+                        0, 0, 0,
+                        1, NULL, NULL,
+                        0, 1, 300000, NULL, 0,
+                        NULL, 'API', 'admin', 0, 1001, 1001
+                    )
+                    """)).isInstanceOf(SQLException.class);
+
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow_run (
+                        id, tenant_id, workflow_id, workflow_key, trigger_source, triggered_by,
+                        status, failure_policy, scheduled_at, started_at, finished_at,
+                        cancel_requested, biz_key, active_biz_key_hash,
+                        input_json, dag_snapshot_json, resumed_from_run_id,
+                        result_summary, error_code, error_message,
+                        version, created_at, updated_at
+                    ) VALUES (
+                        'wfr-null-1', 'default', 'wf-1', 'order-flow', 'MANUAL', 'admin',
+                        'RUNNING', 'FAIL_FAST', 1000, 1000, NULL,
+                        0, NULL, NULL,
+                        NULL, '{"nodes":[],"edges":[]}', NULL,
+                        NULL, NULL, NULL,
+                        0, 1000, 1000
+                    )
+                    """);
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow_run (
+                        id, tenant_id, workflow_id, workflow_key, trigger_source, triggered_by,
+                        status, failure_policy, scheduled_at, started_at, finished_at,
+                        cancel_requested, biz_key, active_biz_key_hash,
+                        input_json, dag_snapshot_json, resumed_from_run_id,
+                        result_summary, error_code, error_message,
+                        version, created_at, updated_at
+                    ) VALUES (
+                        'wfr-null-2', 'default', 'wf-1', 'order-flow', 'MANUAL', 'admin',
+                        'RUNNING', 'FAIL_FAST', 1001, 1001, NULL,
+                        0, NULL, NULL,
+                        NULL, '{"nodes":[],"edges":[]}', NULL,
+                        NULL, NULL, NULL,
+                        0, 1001, 1001
+                    )
+                    """);
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow_run (
+                        id, tenant_id, workflow_id, workflow_key, trigger_source, triggered_by,
+                        status, failure_policy, scheduled_at, started_at, finished_at,
+                        cancel_requested, biz_key, active_biz_key_hash,
+                        input_json, dag_snapshot_json, resumed_from_run_id,
+                        result_summary, error_code, error_message,
+                        version, created_at, updated_at
+                    ) VALUES (
+                        'wfr-biz-1', 'default', 'wf-1', 'order-flow', 'API', 'admin',
+                        'RUNNING', 'FAIL_FAST', 1002, 1002, NULL,
+                        0, 'biz-1', 'b' || REPEAT('0', 63),
+                        NULL, '{"nodes":[],"edges":[]}', NULL,
+                        NULL, NULL, NULL,
+                        0, 1002, 1002
+                    )
+                    """);
+            assertThatThrownBy(() -> st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow_run (
+                        id, tenant_id, workflow_id, workflow_key, trigger_source, triggered_by,
+                        status, failure_policy, scheduled_at, started_at, finished_at,
+                        cancel_requested, biz_key, active_biz_key_hash,
+                        input_json, dag_snapshot_json, resumed_from_run_id,
+                        result_summary, error_code, error_message,
+                        version, created_at, updated_at
+                    ) VALUES (
+                        'wfr-biz-2', 'default', 'wf-1', 'order-flow', 'API', 'admin',
+                        'RUNNING', 'FAIL_FAST', 1003, 1003, NULL,
+                        0, 'biz-1', 'b' || REPEAT('0', 63),
+                        NULL, '{"nodes":[],"edges":[]}', NULL,
+                        NULL, NULL, NULL,
+                        0, 1003, 1003
+                    )
+                    """)).isInstanceOf(SQLException.class);
+
+            // 验证 ateng_job_workflow_node_run 联合唯一约束 (run_id, node_id)
+            st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow_node_run (
+                        id, run_id, tenant_id, node_id, node_type, status,
+                        definition_key, execution_id, reused_from_execution_id, resume_at,
+                        output_json, error_code, error_message,
+                        started_at, finished_at, version, created_at, updated_at
+                    ) VALUES (
+                        'nr-1', 'wfr-null-1', 'default', 'node-a', 'TASK', 'PENDING',
+                        'job-a', NULL, NULL, NULL,
+                        NULL, NULL, NULL,
+                        NULL, NULL, 0, 1000, 1000
+                    )
+                    """);
+            assertThatThrownBy(() -> st.executeUpdate("""
+                    INSERT INTO ateng_job_workflow_node_run (
+                        id, run_id, tenant_id, node_id, node_type, status,
+                        definition_key, execution_id, reused_from_execution_id, resume_at,
+                        output_json, error_code, error_message,
+                        started_at, finished_at, version, created_at, updated_at
+                    ) VALUES (
+                        'nr-2', 'wfr-null-1', 'default', 'node-a', 'TASK', 'PENDING',
+                        'job-a', NULL, NULL, NULL,
+                        NULL, NULL, NULL,
+                        NULL, NULL, 0, 1001, 1001
+                    )
+                    """)).isInstanceOf(SQLException.class);
+
+            // 验证关键索引存在
+            assertThat(listIndexes(conn, "ateng_job_execution"))
+                    .contains("idx_ateng_job_exec_parent_shard", "uk_ateng_job_exec_shard_dedup", "idx_ateng_job_exec_root");
+            assertThat(listIndexes(conn, "ateng_job_execution_active"))
+                    .contains("idx_ateng_job_active_parent");
+            assertThat(listIndexes(conn, "ateng_job_workflow"))
+                    .contains("idx_ateng_job_wf_scan", "idx_ateng_job_wf_calendar");
+            assertThat(listIndexes(conn, "ateng_job_workflow_node_run"))
+                    .contains("idx_ateng_job_wf_node_delay", "idx_ateng_job_wf_node_exec");
+        }
+    }
+
+    @Test
+    void failsFastWhenV003StoredChecksumDoesNotMatchScript() throws SQLException {
+        JdbcDataSource ds = newH2DataSource();
+        ConnectionProvider provider = new DataSourceConnectionProvider(ds);
+        JdbcSchemaMigrator migrator = new JdbcSchemaMigrator(provider, FIXED_CLOCK);
+        migrator.migrate();
+
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE ateng_job_schema_version SET checksum = ? WHERE version = 'V003'")) {
+            ps.setString(1, "c".repeat(64));
+            ps.executeUpdate();
+        }
+
+        assertThatThrownBy(migrator::migrate)
+                .isInstanceOf(SchemaMigrationException.class)
+                .hasMessageContaining("V003")
+                .hasMessageContaining("校验和不匹配");
     }
 
     @Test

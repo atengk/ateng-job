@@ -2,6 +2,7 @@ package io.github.atengk.job.engine;
 
 import io.github.atengk.job.core.calendar.ExclusionCalendarEvaluator;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.JobHandler;
@@ -1503,7 +1504,15 @@ public final class JobEngine implements AutoCloseable {
                 return;
             }
             if (result.success()) {
-                completeAsSucceeded(execution, finishedAt, result.summary());
+                String normalizedOutput;
+                try {
+                    normalizedOutput = JobInputValidator.validateOutputJson(
+                            jsonCodec, result.output(), config.maxOutputBytes());
+                    completeAsSucceeded(execution, finishedAt, result.summary(), normalizedOutput);
+                } catch (JobValidationException outputEx) {
+                    // 无论 Worker 侧还是中心/存储侧判定输出超限或非法 JSON，均直接结算为不可重试终态失败，绝不写入残缺 JSON
+                    completeAsFailed(execution, finishedAt, outputEx.errorCode(), outputEx.getMessage(), null);
+                }
                 return;
             }
 
@@ -1539,7 +1548,10 @@ public final class JobEngine implements AutoCloseable {
         }
     }
 
-    private void completeAsSucceeded(ClaimedExecution execution, long finishedAt, String summary) {
+    private void completeAsSucceeded(ClaimedExecution execution,
+                                     long finishedAt,
+                                     String summary,
+                                     String outputJson) {
         CompleteResult result = executionTransport.completeWithEvents(new ExecutionCompletion(
                 execution.id(),
                 execution.leaseOwner(),
@@ -1549,7 +1561,8 @@ public final class JobEngine implements AutoCloseable {
                 summary,
                 null,
                 null,
-                null
+                null,
+                outputJson
         ));
         if (result.settled()) {
             logExecutionSucceeded(execution, finishedAt, summary);

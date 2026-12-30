@@ -1243,7 +1243,7 @@ curl -X GET \
 | `description` | string | 否 | - |
 | `displayName` | string | 否 | - |
 | `enabled` | boolean | 否 | - |
-| `executionMode` | string（`CLUSTER` / `BROADCAST`） | 否 | - |
+| `executionMode` | string（`CLUSTER` / `BROADCAST` / `SHARDING`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `maxConcurrency` | integer | 否 | - |
@@ -1350,7 +1350,7 @@ curl -X GET \
 | `failed` | integer | 否 | - |
 | `items` | array&lt;object&gt; | 否 | - |
 | `parentExecutionId` | string | 否 | - |
-| `parentExecutionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD`） | 否 | - |
+| `parentExecutionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | 否 | - |
 | `parentStatus` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
 | `pending` | integer | 否 | - |
 | `running` | integer | 否 | - |
@@ -1442,7 +1442,7 @@ curl -X GET \
 | `description` | string | 否 | - |
 | `displayName` | string | 否 | - |
 | `enabled` | boolean | 否 | - |
-| `executionMode` | string（`CLUSTER` / `BROADCAST`） | 否 | - |
+| `executionMode` | string（`CLUSTER` / `BROADCAST` / `SHARDING`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `handlerRegistered` | boolean | 否 | - |
@@ -1485,13 +1485,14 @@ curl -X GET \
 | `errorCode` | string | 否 | - |
 | `errorMessage` | string | 否 | - |
 | `errorStack` | string | 否 | - |
-| `executionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD`） | 否 | - |
+| `executionKind` | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | 否 | - |
 | `failoverAttempts` | integer | 否 | - |
 | `finishedAt` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `id` | string | 否 | - |
 | `leaseOwner` | string | 否 | - |
 | `maxRetries` | integer | 否 | - |
+| `outputJson` | string | 否 | - |
 | `paramsSnapshot` | string | 否 | - |
 | `parentExecutionId` | string | 否 | - |
 | `resultSummary` | string | 否 | - |
@@ -1609,7 +1610,7 @@ curl -X GET \
 | `description` | string | 否 | - |
 | `displayName` | string | 否 | - |
 | `enabled` | boolean | 否 | - |
-| `executionMode` | string（`CLUSTER` / `BROADCAST`） | 否 | - |
+| `executionMode` | string（`CLUSTER` / `BROADCAST` / `SHARDING`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `maxConcurrency` | integer | 否 | - |

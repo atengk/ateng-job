@@ -107,7 +107,8 @@ public class WorkerTransportConfiguration {
                 longPollClaimService,
                 engineConfig.leaseDuration().toMillis(),
                 transportProperties.getMinLeaseDuration().toMillis(),
-                transportProperties.getMaxLeaseDuration().toMillis()
+                transportProperties.getMaxLeaseDuration().toMillis(),
+                transportProperties.getMaxOutputBytes()
         );
     }
 

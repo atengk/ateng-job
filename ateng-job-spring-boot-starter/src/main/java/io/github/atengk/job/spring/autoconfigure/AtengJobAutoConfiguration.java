@@ -55,6 +55,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
@@ -212,8 +213,25 @@ public class AtengJobAutoConfiguration {
                                                          SqlDialect sqlDialect,
                                                          JobLogStore logStore,
                                                          JobJsonCodec jsonCodec,
-                                                         Clock clock) {
-        return new DirectJdbcTransport(connectionProvider, sqlDialect, logStore, jsonCodec, clock);
+                                                         Clock clock,
+                                                         AtengJobProperties properties,
+                                                         Environment environment) {
+        // 中心侧通过 ateng.job.server.worker-transport.max-output-bytes 放宽上限时，同步抬高本地 DirectJdbcTransport 护栏，避免误拒合法远程输出
+        int effectiveMaxOutputBytes = Math.max(
+                properties.getWorker().getMaxOutputBytes(),
+                resolveServerTransportMaxOutputBytes(environment));
+        return new DirectJdbcTransport(
+                connectionProvider, sqlDialect, logStore, jsonCodec, clock, effectiveMaxOutputBytes);
+    }
+
+    private static int resolveServerTransportMaxOutputBytes(Environment environment) {
+        if (environment == null) {
+            return 0;
+        }
+        Integer configured = Binder.get(environment)
+                .bind("ateng.job.server.worker-transport.max-output-bytes", Integer.class)
+                .orElse(null);
+        return configured != null && configured > 0 ? configured : 0;
     }
 
     @Bean
@@ -337,6 +355,7 @@ public class AtengJobAutoConfiguration {
                 .pollMinBackoff(worker.getPollMinBackoff())
                 .pollMaxBackoff(worker.getPollMaxBackoff())
                 .shutdownTimeout(worker.getShutdownTimeout())
+                .maxOutputBytes(worker.getMaxOutputBytes())
                 .virtualThreads(properties.isVirtualThreads())
                 .retentionEnabled(ret.isEnabled())
                 .retentionInterval(ret.getInterval())

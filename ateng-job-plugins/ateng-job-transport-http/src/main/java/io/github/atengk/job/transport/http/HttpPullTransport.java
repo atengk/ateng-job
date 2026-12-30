@@ -1,5 +1,6 @@
 package io.github.atengk.job.transport.http;
 
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
@@ -274,7 +275,8 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
                 completion.resultSummary(),
                 completion.errorCode(),
                 completion.errorMessage(),
-                completion.errorStack()
+                completion.errorStack(),
+                completion.outputJson()
         );
         try {
             CompleteExecutionResponse response = httpClient.postJson(
@@ -291,6 +293,13 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
                 return CompleteResult.notSettled();
             }
             return CompleteResult.accepted(response.followUpEvents());
+        } catch (HttpTransportException ex) {
+            if (ex.httpStatus() == 400
+                    && (JobValidationException.CODE_OUTPUT_LIMIT_EXCEEDED.equals(ex.errorCode())
+                    || JobValidationException.CODE_INVALID_OUTPUT_JSON.equals(ex.errorCode()))) {
+                throw new JobValidationException(ex.errorCode(), ex.getMessage(), ex);
+            }
+            throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new HttpTransportException(0, "INTERRUPTED", "上报执行终态被中断", ex);

@@ -369,7 +369,8 @@
           "executionMode" : {
             "enum" : [
               "CLUSTER",
-              "BROADCAST"
+              "BROADCAST",
+              "SHARDING"
             ],
             "type" : "string"
           },
@@ -571,7 +572,8 @@
               "executionMode" : {
                 "enum" : [
                   "CLUSTER",
-                  "BROADCAST"
+                  "BROADCAST",
+                  "SHARDING"
                 ],
                 "type" : "string"
               },
@@ -860,7 +862,12 @@
                   "enum" : [
                     "STANDARD",
                     "BROADCAST_PARENT",
-                    "BROADCAST_CHILD"
+                    "BROADCAST_CHILD",
+                    "SHARD_PARENT",
+                    "SHARD_MAP",
+                    "SHARD_TASK",
+                    "SHARD_REDUCE",
+                    "WORKFLOW_NODE"
                   ],
                   "type" : "string"
                 },
@@ -881,6 +888,9 @@
                 },
                 "maxRetries" : {
                   "type" : "integer"
+                },
+                "outputJson" : {
+                  "type" : "string"
                 },
                 "paramsSnapshot" : {
                   "type" : "string"
@@ -950,7 +960,12 @@
             "enum" : [
               "STANDARD",
               "BROADCAST_PARENT",
-              "BROADCAST_CHILD"
+              "BROADCAST_CHILD",
+              "SHARD_PARENT",
+              "SHARD_MAP",
+              "SHARD_TASK",
+              "SHARD_REDUCE",
+              "WORKFLOW_NODE"
             ],
             "type" : "string"
           },
@@ -1368,7 +1383,8 @@
           "executionMode" : {
             "enum" : [
               "CLUSTER",
-              "BROADCAST"
+              "BROADCAST",
+              "SHARDING"
             ],
             "type" : "string"
           },
@@ -1515,7 +1531,12 @@
             "enum" : [
               "STANDARD",
               "BROADCAST_PARENT",
-              "BROADCAST_CHILD"
+              "BROADCAST_CHILD",
+              "SHARD_PARENT",
+              "SHARD_MAP",
+              "SHARD_TASK",
+              "SHARD_REDUCE",
+              "WORKFLOW_NODE"
             ],
             "type" : "string"
           },
@@ -1536,6 +1557,9 @@
           },
           "maxRetries" : {
             "type" : "integer"
+          },
+          "outputJson" : {
+            "type" : "string"
           },
           "paramsSnapshot" : {
             "type" : "string"
@@ -1772,7 +1796,12 @@
                 "enum" : [
                   "STANDARD",
                   "BROADCAST_PARENT",
-                  "BROADCAST_CHILD"
+                  "BROADCAST_CHILD",
+                  "SHARD_PARENT",
+                  "SHARD_MAP",
+                  "SHARD_TASK",
+                  "SHARD_REDUCE",
+                  "WORKFLOW_NODE"
                 ],
                 "type" : "string"
               },
@@ -1793,6 +1822,9 @@
               },
               "maxRetries" : {
                 "type" : "integer"
+              },
+              "outputJson" : {
+                "type" : "string"
               },
               "paramsSnapshot" : {
                 "type" : "string"
@@ -1909,7 +1941,8 @@
               "executionMode" : {
                 "enum" : [
                   "CLUSTER",
-                  "BROADCAST"
+                  "BROADCAST",
+                  "SHARDING"
                 ],
                 "type" : "string"
               },
@@ -2098,7 +2131,8 @@
                   "executionMode" : {
                     "enum" : [
                       "CLUSTER",
-                      "BROADCAST"
+                      "BROADCAST",
+                      "SHARDING"
                     ],
                     "type" : "string"
                   },
@@ -2295,7 +2329,8 @@
           "executionMode" : {
             "enum" : [
               "CLUSTER",
-              "BROADCAST"
+              "BROADCAST",
+              "SHARDING"
             ],
             "type" : "string"
           },

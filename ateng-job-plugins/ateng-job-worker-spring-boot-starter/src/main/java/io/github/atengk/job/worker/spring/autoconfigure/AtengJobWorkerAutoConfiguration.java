@@ -199,6 +199,7 @@ public class AtengJobWorkerAutoConfiguration {
                 .pollMinBackoff(worker.getPollMinBackoff())
                 .pollMaxBackoff(worker.getPollMaxBackoff())
                 .shutdownTimeout(worker.getShutdownTimeout())
+                .maxOutputBytes(worker.getMaxOutputBytes())
                 .virtualThreads(properties.isVirtualThreads())
                 .logBatchSize(logProps.getBatchSize())
                 .logFlushInterval(logProps.getFlushInterval())

@@ -33,6 +33,7 @@ package io.github.atengk.job.core.model;
  * @param createdAt         创建 UTC 毫秒时间戳
  * @param updatedAt         最后更新 UTC 毫秒时间戳
  * @param executionKind     执行实例结构分类（默认 {@link ExecutionKind#STANDARD}）
+ * @param outputJson        受控结构化 JSON 输出（默认上限 64 KiB），可为空
  * @author Ateng
  * @since 2026-12-27
  */
@@ -66,7 +67,8 @@ public record JobExecution(
         String rootExecutionId,
         long createdAt,
         long updatedAt,
-        ExecutionKind executionKind
+        ExecutionKind executionKind,
+        String outputJson
 ) {
 
     public JobExecution {
@@ -74,7 +76,52 @@ public record JobExecution(
     }
 
     /**
-     * 向后兼容构造器（默认 {@link ExecutionKind#STANDARD}）。
+     * 向后兼容 30 参构造器（缺省 {@code outputJson = null}）。
+     */
+    public JobExecution(
+            String id,
+            String tenantId,
+            String definitionId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            TriggerSource triggerSource,
+            String triggeredBy,
+            JobExecutionStatus status,
+            long scheduledAt,
+            Long startedAt,
+            Long finishedAt,
+            int attempt,
+            int maxRetries,
+            int failoverAttempts,
+            String leaseOwner,
+            boolean cancelRequested,
+            String bizKey,
+            String paramsSnapshot,
+            String resultSummary,
+            String errorCode,
+            String errorMessage,
+            String errorStack,
+            String traceParent,
+            String targetNodeId,
+            String parentExecutionId,
+            String rootExecutionId,
+            long createdAt,
+            long updatedAt,
+            ExecutionKind executionKind
+    ) {
+        this(
+                id, tenantId, definitionId, definitionKey, workerGroup, handlerName,
+                triggerSource, triggeredBy, status, scheduledAt, startedAt, finishedAt,
+                attempt, maxRetries, failoverAttempts, leaseOwner, cancelRequested,
+                bizKey, paramsSnapshot, resultSummary, errorCode, errorMessage, errorStack,
+                traceParent, targetNodeId, parentExecutionId, rootExecutionId,
+                createdAt, updatedAt, executionKind, null
+        );
+    }
+
+    /**
+     * 向后兼容 29 参构造器（默认 {@link ExecutionKind#STANDARD} 与 {@code outputJson = null}）。
      */
     public JobExecution(
             String id,
@@ -114,7 +161,8 @@ public record JobExecution(
                 bizKey, paramsSnapshot, resultSummary, errorCode, errorMessage, errorStack,
                 traceParent, targetNodeId, parentExecutionId, rootExecutionId,
                 createdAt, updatedAt,
-                ExecutionKind.STANDARD
+                ExecutionKind.STANDARD,
+                null
         );
     }
 }
