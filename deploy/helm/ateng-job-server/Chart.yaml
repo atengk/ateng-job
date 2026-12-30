@@ -3,7 +3,7 @@ name: ateng-job-server
 description: AtengJob 现代 Java 任务调度平台 ateng-job-server Helm Chart（Active-Active 多副本）
 type: application
 version: 0.2.0
-appVersion: "0.2.0-SNAPSHOT"
+appVersion: "0.2.0"
 home: https://github.com/atengk/ateng-job
 sources:
   - https://github.com/atengk/ateng-job

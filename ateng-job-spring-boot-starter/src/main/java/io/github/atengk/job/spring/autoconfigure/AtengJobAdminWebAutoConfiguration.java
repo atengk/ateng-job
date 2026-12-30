@@ -51,7 +51,7 @@ import org.springframework.core.Ordered;
 @EnableConfigurationProperties(AtengJobProperties.class)
 public class AtengJobAdminWebAutoConfiguration {
 
-    private static final String DEFAULT_VERSION = "0.2.0-SNAPSHOT";
+    private static final String DEFAULT_VERSION = "0.2.0";
 
     @Bean
     @ConditionalOnMissingBean(AtengJobAuthProvider.class)
