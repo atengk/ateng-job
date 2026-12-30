@@ -108,7 +108,10 @@ public class WorkerTransportConfiguration {
                 engineConfig.leaseDuration().toMillis(),
                 transportProperties.getMinLeaseDuration().toMillis(),
                 transportProperties.getMaxLeaseDuration().toMillis(),
-                transportProperties.getMaxOutputBytes()
+                transportProperties.getMaxOutputBytes(),
+                engineConfig.shardingMaxShards(),
+                engineConfig.shardingMaxShardPayloadBytes(),
+                engineConfig.shardingDispatchBatchSize()
         );
     }
 

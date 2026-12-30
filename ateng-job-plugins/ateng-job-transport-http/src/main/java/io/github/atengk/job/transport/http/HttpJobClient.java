@@ -19,8 +19,11 @@ import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
@@ -467,6 +470,59 @@ public final class HttpJobClient implements JobClient {
         } catch (HttpTransportException ex) {
             throw wrapNonTransactionalGuidanceIfNeeded(ex, "rerunExecution");
         }
+    }
+
+    @Override
+    public JobExecution resumeShardingExecution(ResumeShardingRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        Long delayMs = toDelayMillis(request.delay());
+        String traceParent = resolveTraceParent(request.traceParent());
+        ClientExecutionProtocol.ResumeShardingPayload payload =
+                new ClientExecutionProtocol.ResumeShardingPayload(
+                        request.parentExecutionId(),
+                        request.scheduledAt(),
+                        delayMs,
+                        request.bizKey(),
+                        request.triggeredBy(),
+                        traceParent
+                );
+        try {
+            return requireNonNullResponse(invoke(
+                    WorkerProtocolPaths.CLIENT_EXECUTION_SHARDS_RESUME,
+                    config.defaultWorkerGroup(),
+                    payload,
+                    JobExecution.class,
+                    false), "resumeShardingExecution");
+        } catch (HttpTransportException ex) {
+            throw wrapNonTransactionalGuidanceIfNeeded(ex, "resumeShardingExecution");
+        }
+    }
+
+    @Override
+    public ShardExecutionPage findShardExecutions(ShardExecutionQuery query) {
+        Objects.requireNonNull(query, "query 不能为空");
+        ClientExecutionProtocol.QueryShardsResponse response = requireNonNullResponse(invoke(
+                WorkerProtocolPaths.CLIENT_EXECUTION_SHARDS_QUERY,
+                config.defaultWorkerGroup(),
+                new ClientExecutionProtocol.QueryShardsPayload(
+                        query.parentExecutionId(),
+                        query.status(),
+                        query.page(),
+                        query.size()
+                ),
+                ClientExecutionProtocol.QueryShardsResponse.class,
+                true), "findShardExecutions");
+        return new ShardExecutionPage(
+                response.parentExecutionId(),
+                response.parentStatus(),
+                response.resumedFromExecutionId(),
+                response.summary(),
+                response.progressPercent(),
+                response.page(),
+                response.size(),
+                response.total(),
+                response.items()
+        );
     }
 
     @Override

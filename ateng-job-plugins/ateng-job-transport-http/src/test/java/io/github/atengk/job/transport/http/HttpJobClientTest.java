@@ -22,6 +22,10 @@ import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.RawJson;
 import io.github.atengk.job.core.model.RerunJobRequest;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
@@ -114,8 +118,14 @@ class HttpJobClientTest {
                     exchange.sendResponseHeaders(204, -1);
                     exchange.close();
                 } else if (WorkerProtocolPaths.CLIENT_DEFINITION_TRIGGER.equals(path)
-                        || WorkerProtocolPaths.CLIENT_EXECUTION_RERUN.equals(path)) {
+                        || WorkerProtocolPaths.CLIENT_EXECUTION_RERUN.equals(path)
+                        || WorkerProtocolPaths.CLIENT_EXECUTION_SHARDS_RESUME.equals(path)) {
                     writeJson(exchange, 200, sampleExecution("exec-101"));
+                } else if (WorkerProtocolPaths.CLIENT_EXECUTION_SHARDS_QUERY.equals(path)) {
+                    writeJson(exchange, 200, new ClientExecutionProtocol.QueryShardsResponse(
+                            "exec-100", JobExecutionStatus.FAILED, null,
+                            new ShardSummaryStats(4, 0, 0, 3, 1, 0, 0), 100.0, 1, 20, 1L,
+                            List.of(sampleExecution("shard-1"))));
                 } else if (WorkerProtocolPaths.CLIENT_CRON_PREVIEW.equals(path)) {
                     writeJson(exchange, 200, new CronPreviewResult(
                             "0 */5 * * * *", "Asia/Shanghai",
@@ -173,6 +183,13 @@ class HttpJobClientTest {
                 assertThat(client.triggerDefinition(TriggerJobRequest.builder("order-sync").build()).id())
                         .isEqualTo("exec-101");
                 assertThat(client.rerunExecution(RerunJobRequest.builder("exec-100").build()).id())
+                        .isEqualTo("exec-101");
+                ShardExecutionPage shardPage = client.findShardExecutions(
+                        ShardExecutionQuery.of("exec-100", JobExecutionStatus.FAILED, 1, 20));
+                assertThat(shardPage.summary().total()).isEqualTo(4);
+                assertThat(shardPage.summary().failed()).isEqualTo(1);
+                assertThat(shardPage.items()).hasSize(1);
+                assertThat(client.resumeShardingExecution(ResumeShardingRequest.builder("exec-100").build()).id())
                         .isEqualTo("exec-101");
                 assertThat(client.previewCron("0 */5 * * * *", ZoneId.of("Asia/Shanghai"), 1, null).nextTimes())
                         .hasSize(1);

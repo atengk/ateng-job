@@ -1214,7 +1214,7 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     wakeupGroups.addAll(activated.wakeupWorkerGroups());
                     JdbcShardingSupport.ActivationBatch shardingActivated =
                             JdbcShardingSupport.activateDuePendingParentsForDefinition(
-                                    conn, definitionId, completion.finishedAt(), idGenerator, dialect);
+                                    conn, definitionId, completion.finishedAt(), idGenerator, dialect, jsonCodec, scheduleCalculator);
                     wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
                 }
                 conn.commit();

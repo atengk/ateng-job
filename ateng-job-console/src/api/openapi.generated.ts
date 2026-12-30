@@ -435,6 +435,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/executions/{id}/resume-failed-shards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 面向终态动态切片父实例派生全新不可变实例续跑失败/取消分片 */
+        post: operations["resumeFailedShards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/executions/{id}/shards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页筛选查询动态切片父执行实例的实时进度、聚合统计与子分片明细 */
+        get: operations["listExecutionShards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/handlers": {
         parameters: {
             query?: never;
@@ -631,6 +665,9 @@ export interface components {
             paramsSchema?: string;
             reason?: string;
             retryBackoffMs?: number;
+            shardFailFast?: boolean;
+            shardMaxConcurrency?: number;
+            shardReduceOnPartialFailure?: boolean;
             timeoutMs?: number;
             triggerConfig?: string;
             /** @enum {string} */
@@ -781,8 +818,11 @@ export interface components {
                 paramsSnapshot?: string;
                 parentExecutionId?: string;
                 resultSummary?: string;
+                resumedFromExecutionId?: string;
                 rootExecutionId?: string;
                 scheduledAt?: number;
+                shardIndex?: number;
+                shardTotal?: number;
                 startedAt?: number;
                 /** @enum {string} */
                 status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
@@ -794,6 +834,7 @@ export interface components {
                 triggeredBy?: string;
                 updatedAt?: number;
                 workerGroup?: string;
+                workflowNodeId?: string;
             }[];
             parentExecutionId?: string;
             /** @enum {string} */
@@ -842,6 +883,67 @@ export interface components {
             limit?: number;
             nextAfterSeq?: number;
             truncated?: boolean;
+        };
+        ExecutionShardsResponse: {
+            cancelled?: number;
+            completed?: number;
+            discarded?: number;
+            failed?: number;
+            items?: {
+                active?: boolean;
+                attempt?: number;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                errorStack?: string;
+                /** @enum {string} */
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+                failoverAttempts?: number;
+                finishedAt?: number;
+                handlerName?: string;
+                id?: string;
+                leaseOwner?: string;
+                maxRetries?: number;
+                outputJson?: string;
+                paramsSnapshot?: string;
+                parentExecutionId?: string;
+                resultSummary?: string;
+                resumedFromExecutionId?: string;
+                rootExecutionId?: string;
+                scheduledAt?: number;
+                shardIndex?: number;
+                shardTotal?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                targetNodeId?: string;
+                tenantId?: string;
+                traceParent?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                workerGroup?: string;
+                workflowNodeId?: string;
+            }[];
+            page?: number;
+            parentExecutionId?: string;
+            /** @enum {string} */
+            parentExecutionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+            /** @enum {string} */
+            parentStatus?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+            pending?: number;
+            progressPercent?: number;
+            resumedFromExecutionId?: string;
+            running?: number;
+            size?: number;
+            succeeded?: number;
+            total?: number;
+            totalShards?: number;
         };
         HandlerSummaryResponse: {
             description?: string;
@@ -940,6 +1042,9 @@ export interface components {
             paramsSchema?: string;
             retryBackoffMs?: number;
             runningCount?: number;
+            shardFailFast?: boolean;
+            shardMaxConcurrency?: number;
+            shardReduceOnPartialFailure?: boolean;
             /** @enum {string} */
             source?: "CODE" | "CONSOLE" | "API";
             suppressedAlertCount?: number;
@@ -976,8 +1081,11 @@ export interface components {
             paramsSnapshot?: string;
             parentExecutionId?: string;
             resultSummary?: string;
+            resumedFromExecutionId?: string;
             rootExecutionId?: string;
             scheduledAt?: number;
+            shardIndex?: number;
+            shardTotal?: number;
             startedAt?: number;
             /** @enum {string} */
             status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
@@ -989,6 +1097,7 @@ export interface components {
             triggeredBy?: string;
             updatedAt?: number;
             workerGroup?: string;
+            workflowNodeId?: string;
         };
         OverviewMetricsResponse: {
             avgDurationMs?: number;
@@ -1060,8 +1169,11 @@ export interface components {
                 paramsSnapshot?: string;
                 parentExecutionId?: string;
                 resultSummary?: string;
+                resumedFromExecutionId?: string;
                 rootExecutionId?: string;
                 scheduledAt?: number;
+                shardIndex?: number;
+                shardTotal?: number;
                 startedAt?: number;
                 /** @enum {string} */
                 status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
@@ -1073,6 +1185,56 @@ export interface components {
                 triggeredBy?: string;
                 updatedAt?: number;
                 workerGroup?: string;
+                workflowNodeId?: string;
+            };
+            sourceExecutionId?: string;
+        };
+        ResumeShardingExecutionRequest: {
+            bizKey?: string;
+            delayMs?: number;
+            scheduledAt?: number;
+        };
+        ResumeShardingExecutionResponse: {
+            execution?: {
+                active?: boolean;
+                attempt?: number;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                errorStack?: string;
+                /** @enum {string} */
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+                failoverAttempts?: number;
+                finishedAt?: number;
+                handlerName?: string;
+                id?: string;
+                leaseOwner?: string;
+                maxRetries?: number;
+                outputJson?: string;
+                paramsSnapshot?: string;
+                parentExecutionId?: string;
+                resultSummary?: string;
+                resumedFromExecutionId?: string;
+                rootExecutionId?: string;
+                scheduledAt?: number;
+                shardIndex?: number;
+                shardTotal?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                targetNodeId?: string;
+                tenantId?: string;
+                traceParent?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                workerGroup?: string;
+                workflowNodeId?: string;
             };
             sourceExecutionId?: string;
         };
@@ -1113,6 +1275,9 @@ export interface components {
                 paramsSchema?: string;
                 retryBackoffMs?: number;
                 runningCount?: number;
+                shardFailFast?: boolean;
+                shardMaxConcurrency?: number;
+                shardReduceOnPartialFailure?: boolean;
                 /** @enum {string} */
                 source?: "CODE" | "CONSOLE" | "API";
                 suppressedAlertCount?: number;
@@ -1228,6 +1393,9 @@ export interface components {
             paramsSchema?: string;
             reason?: string;
             retryBackoffMs?: number;
+            shardFailFast?: boolean;
+            shardMaxConcurrency?: number;
+            shardReduceOnPartialFailure?: boolean;
             timeoutMs?: number;
             triggerConfig?: string;
             /** @enum {string} */
@@ -3155,6 +3323,145 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    resumeFailedShards: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeShardingExecutionRequest"];
+            };
+        };
+        responses: {
+            /** @description 操作成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResumeShardingExecutionResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listExecutionShards: {
+        parameters: {
+            query?: {
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionShardsResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

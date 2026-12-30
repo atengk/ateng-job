@@ -2,6 +2,7 @@ package io.github.atengk.job.transport.http;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ExecutionCompletion;
@@ -9,11 +10,22 @@ import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.LogLevel;
+import io.github.atengk.job.core.model.ShardDispatchItem;
+import io.github.atengk.job.core.model.ShardDispatchRequest;
+import io.github.atengk.job.core.model.ShardDispatchResult;
+import io.github.atengk.job.core.model.ShardResultItem;
+import io.github.atengk.job.core.model.ShardResultPage;
+import io.github.atengk.job.core.model.ShardSummaryStats;
+import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.transport.http.protocol.AppendLogsPayload;
 import io.github.atengk.job.transport.http.protocol.AppendLogsResponse;
 import io.github.atengk.job.transport.http.protocol.ClaimBatchResponse;
 import io.github.atengk.job.transport.http.protocol.CompleteExecutionResponse;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsPayload;
+import io.github.atengk.job.transport.http.protocol.DispatchShardsResponse;
+import io.github.atengk.job.transport.http.protocol.GetShardSummaryResponse;
+import io.github.atengk.job.transport.http.protocol.QueryShardResultsResponse;
 import io.github.atengk.job.transport.http.protocol.RetryExecutionResponse;
 import io.github.atengk.job.transport.http.protocol.WorkerAuthHeaders;
 import io.github.atengk.job.transport.http.protocol.WorkerHmacSigner;
@@ -143,6 +155,92 @@ class HttpPullTransportTest {
     }
 
     @Test
+    void dispatchesShardsWithGzipHmacAndIdempotencyAndStreamsResultsAndSummary() throws Exception {
+        String secret = "YOUR_SHARDING_HTTP_SECRET_123456";
+        AtomicInteger dispatchAttempts = new AtomicInteger(0);
+        CopyOnWriteArrayList<String> dispatchIdemKeys = new CopyOnWriteArrayList<>();
+        AtomicReference<String> dispatchEncoding = new AtomicReference<>();
+        AtomicReference<DispatchShardsPayload> decodedDispatch = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(WorkerProtocolPaths.SHARDS_DISPATCH, exchange -> {
+            byte[] rawBody = exchange.getRequestBody().readAllBytes();
+            assertValidHmac(exchange, WorkerProtocolPaths.SHARDS_DISPATCH, rawBody, secret);
+            dispatchIdemKeys.add(exchange.getRequestHeaders().getFirst(WorkerAuthHeaders.IDEMPOTENCY_KEY));
+            String encoding = exchange.getRequestHeaders().getFirst(WorkerAuthHeaders.CONTENT_ENCODING);
+            dispatchEncoding.set(encoding);
+            byte[] jsonBytes;
+            if (WorkerAuthHeaders.GZIP_ENCODING.equalsIgnoreCase(encoding)) {
+                try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(rawBody))) {
+                    jsonBytes = gzip.readAllBytes();
+                }
+            } else {
+                jsonBytes = rawBody;
+            }
+            decodedDispatch.set(codec.fromJson(new String(jsonBytes, StandardCharsets.UTF_8), DispatchShardsPayload.class));
+            if (dispatchAttempts.incrementAndGet() == 1) {
+                writeJson(exchange, 503, "{\"status\":503,\"code\":\"TEMP\",\"message\":\"busy\"}");
+                return;
+            }
+            writeJson(exchange, 200, codec.toJson(new DispatchShardsResponse(true, 2, 0, 1_767_000_010_000L)));
+        });
+        server.createContext(WorkerProtocolPaths.SHARDS_RESULTS, exchange -> {
+            byte[] rawBody = exchange.getRequestBody().readAllBytes();
+            assertValidHmac(exchange, WorkerProtocolPaths.SHARDS_RESULTS, rawBody, secret);
+            writeJson(exchange, 200, codec.toJson(new QueryShardResultsResponse(
+                    List.of(
+                            new ShardResultItem("s-0", 0, JobExecutionStatus.SUCCEEDED, "ok0", "{\"v\":1}", null, null),
+                            new ShardResultItem("s-1", 1, JobExecutionStatus.SUCCEEDED, "ok1", "{\"v\":2}", null, null)
+                    ),
+                    1, false, 1_767_000_011_000L)));
+        });
+        server.createContext(WorkerProtocolPaths.SHARDS_SUMMARY, exchange -> {
+            byte[] rawBody = exchange.getRequestBody().readAllBytes();
+            assertValidHmac(exchange, WorkerProtocolPaths.SHARDS_SUMMARY, rawBody, secret);
+            writeJson(exchange, 200, codec.toJson(new GetShardSummaryResponse(
+                    new ShardSummaryStats(2, 0, 0, 2, 0, 0, 0), 1_767_000_012_000L)));
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            HttpPullTransportConfig config = HttpPullTransportConfig.builder(url)
+                    .defaultWorkerGroup("etl")
+                    .authConfig(WorkerAuthConfig.hmacSha256(secret))
+                    .maxRetries(2)
+                    .retryInitialBackoff(Duration.ofMillis(10))
+                    .gzipLogsEnabled(true)
+                    .gzipMinBytes(64)
+                    .build();
+            try (HttpPullTransport transport = new HttpPullTransport(config)) {
+                ShardDispatchResult dispatchResult = transport.dispatchShards(new ShardDispatchRequest(
+                        "parent-1", "map-1", "worker-1", 1, 2,
+                        List.of(
+                                new ShardDispatchItem(0, "{\"payload\":\"" + "x".repeat(80) + "\"}"),
+                                new ShardDispatchItem(1, "{\"payload\":\"" + "y".repeat(80) + "\"}")
+                        ),
+                        1_000L));
+                assertThat(dispatchResult.accepted()).isTrue();
+                assertThat(dispatchResult.insertedCount()).isEqualTo(2);
+                assertThat(dispatchAttempts.get()).isEqualTo(2);
+                assertThat(dispatchIdemKeys).hasSize(2).allMatch(k -> k.equals(dispatchIdemKeys.get(0)));
+                assertThat(dispatchEncoding.get()).isEqualTo("gzip");
+                assertThat(decodedDispatch.get().items()).hasSize(2);
+
+                ShardResultPage page = transport.queryShardResults("parent-1", -1, 200);
+                assertThat(page.items()).hasSize(2);
+                assertThat(page.nextAfterShardIndex()).isEqualTo(1);
+                assertThat(page.hasMore()).isFalse();
+
+                ShardSummaryStats summary = transport.getShardSummary("parent-1");
+                assertThat(summary.total()).isEqualTo(2);
+                assertThat(summary.succeeded()).isEqualTo(2);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void failsOverAcrossHubsAndDoesNotRetry4xxAndStopsPromptlyOnInterrupt() throws Exception {
         HttpServer downServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int closedPort = downServer.getAddress().getPort();
@@ -229,6 +327,33 @@ class HttpPullTransportTest {
         } finally {
             releaseLongPoll.countDown();
             healthyServer.stop(0);
+        }
+    }
+
+    @Test
+    void dispatchShardsTranslatesServerShardLimitExceededIntoNonRetryableJobException() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(WorkerProtocolPaths.SHARDS_DISPATCH, exchange -> writeJson(
+                exchange, 400,
+                "{\"code\":\"SHARD_LIMIT_EXCEEDED\",\"message\":\"分片总数超出服务端护栏上限\"}"));
+        server.start();
+        try {
+            HttpPullTransportConfig config = HttpPullTransportConfig.builder(
+                            "http://127.0.0.1:" + server.getAddress().getPort())
+                    .defaultWorkerGroup("etl")
+                    .authConfig(WorkerAuthConfig.none())
+                    .requestTimeout(Duration.ofSeconds(3))
+                    .build();
+            try (HttpPullTransport transport = new HttpPullTransport(config)) {
+                assertThatThrownBy(() -> transport.dispatchShards(new ShardDispatchRequest(
+                        "parent-limit", "map-limit", "worker-1", 1, 20_000,
+                        List.of(new ShardDispatchItem(0, "{\"id\":0}")), 1_000L)))
+                        .isInstanceOf(NonRetryableJobException.class)
+                        .satisfies(ex -> assertThat(((NonRetryableJobException) ex).getErrorCode())
+                                .isEqualTo(ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED));
+            }
+        } finally {
+            server.stop(0);
         }
     }
 

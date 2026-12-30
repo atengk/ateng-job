@@ -26,6 +26,7 @@ import io.github.atengk.job.admin.dto.ExecutionLogEndEvent;
 import io.github.atengk.job.admin.dto.ExecutionLogHeartbeatEvent;
 import io.github.atengk.job.admin.dto.ExecutionLogItemResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
+import io.github.atengk.job.admin.dto.ExecutionShardsResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
 import io.github.atengk.job.admin.dto.ImportCalendarsRequest;
 import io.github.atengk.job.admin.dto.ImportCalendarsResponse;
@@ -34,6 +35,8 @@ import io.github.atengk.job.admin.dto.JobExecutionResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
+import io.github.atengk.job.admin.dto.ResumeShardingExecutionRequest;
+import io.github.atengk.job.admin.dto.ResumeShardingExecutionResponse;
 import io.github.atengk.job.admin.dto.RollbackDefinitionRequest;
 import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
@@ -331,6 +334,24 @@ public final class AdminOpenApiDocumentBuilder {
                         withTenantHeader(List.of(pathParam("id"))),
                         List.of("401", "403", "404"))
         ));
+        paths.put("/executions/{id}/shards", Map.of(
+                "get", op("listExecutionShards", "分页筛选查询动态切片父执行实例的实时进度、聚合统计与子分片明细",
+                        JobPermission.READ.code(),
+                        null, false, ref("ExecutionShardsResponse"), "200",
+                        withTenantHeader(List.of(
+                                pathParam("id"),
+                                queryEnumParam("status", false, List.of("PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "DISCARDED")),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/executions/{id}/resume-failed-shards", Map.of(
+                "post", op("resumeFailedShards", "面向终态动态切片父实例派生全新不可变实例续跑失败/取消分片",
+                        JobPermission.EXECUTION_TRIGGER.code(),
+                        ref("ResumeShardingExecutionRequest"), false, ref("ResumeShardingExecutionResponse"), "201",
+                        withTenantHeader(List.of(pathParam("id"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
         paths.put("/executions/cancel-by-biz-key", Map.of(
                 "post", op("cancelExecutionByBizKey", "按业务幂等键 (definitionKey + bizKey) 原子取消活跃 JobExecution",
                         JobPermission.EXECUTION_CANCEL.code(),
@@ -385,9 +406,12 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("BatchToggleDefinitionsResponse", schemaOf(BatchToggleDefinitionsResponse.class));
         schemas.put("JobExecutionResponse", schemaOf(JobExecutionResponse.class));
         schemas.put("ExecutionChildrenResponse", schemaOf(ExecutionChildrenResponse.class));
+        schemas.put("ExecutionShardsResponse", schemaOf(ExecutionShardsResponse.class));
         schemas.put("TriggerDefinitionRequest", schemaOf(TriggerDefinitionRequest.class));
         schemas.put("RerunExecutionRequest", schemaOf(RerunExecutionRequest.class));
         schemas.put("RerunExecutionResponse", schemaOf(RerunExecutionResponse.class));
+        schemas.put("ResumeShardingExecutionRequest", schemaOf(ResumeShardingExecutionRequest.class));
+        schemas.put("ResumeShardingExecutionResponse", schemaOf(ResumeShardingExecutionResponse.class));
         schemas.put("CancelExecutionResponse", schemaOf(CancelExecutionResponse.class));
         schemas.put("CancelByBizKeyRequest", schemaOf(CancelByBizKeyRequest.class));
         schemas.put("CancelByBizKeyResponse", schemaOf(CancelByBizKeyResponse.class));

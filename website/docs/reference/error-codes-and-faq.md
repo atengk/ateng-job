@@ -49,6 +49,7 @@
 | `409` | `TARGET_NODE_OFFLINE` | 对广播子执行或定向执行发起单子重跑时，原 `targetNodeId` 节点已离线或不再持有目标处理器 | 确认目标节点重新上线并上报心跳后重试，或改对广播父实例发起重跑以按最新在线节点集重新扇出 |
 | `409` | `CALENDAR_ALREADY_EXISTS` | 新建的 `(tenantId, calendarKey)` 排除日历已存在 | 改用 `PUT /calendars/{key}` 携带乐观锁 `version` 更新，或使用 `POST /calendars/import`（`overwrite=true`） |
 | `409` | `CALENDAR_IN_USE` | 尝试删除仍被任意 `JobDefinition.calendarKey`（含跨租户引用 `global`）绑定的排除日历 | 先解绑全部引用该日历的任务定义后再执行删除 |
+| `409` | `SHARDING_NOT_RESUMABLE` | 对非终态、已 `SUCCEEDED`、`SHARD_MAP` 未成功或所属定义已切换非 `SHARDING` 模式的动态切片父实例调用「续跑失败分片」 | 仅面向已进入 `FAILED`/`CANCELLED` 终态且拆片成功的 `SHARD_PARENT` 调用续跑；拆片未成功时请改用整批重跑（`rerun`） |
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |
 | `500` | `INTERNAL_ERROR` | 服务器发生未预期内部异常 | 查看服务端日志堆栈并核对数据库连接与配置 |
@@ -56,7 +57,7 @@
 | `503` | `SSE_CAPACITY_EXCEEDED` | 单节点活跃 SSE 实时日志流数达到 `sse-max-active-streams` 上限 | 关闭多余日志标签页，或按容量评估调高 `ateng.job.console.sse-max-active-streams` |
 | `503` | `STREAM_TIMEOUT` | SSE 异步日志流在响应提交前发生超时 | 检查网关/服务端 `sse-stream-timeout` 配置 |
 
-> **执行态常见终态错误码（落盘于 `JobExecution.errorCode`）**：除上述 HTTP 接口错误码外，调度与执行运行态还使用 `TIMEOUT`（硬超时耗尽宽限期）、`SSRF_BLOCKED`（`HttpJob` 命中高危网段或云元数据拦截，短路不重试）、`NO_ONLINE_WORKERS`（`BROADCAST` 触发瞬间无在线可执行节点）与 `TARGET_NODE_OFFLINE`（广播子执行目标节点下线，禁止跨节点漂移）。
+> **执行态常见终态错误码（落盘于 `JobExecution.errorCode`）**：除上述 HTTP 接口错误码外，调度与执行运行态还使用 `TIMEOUT`（硬超时耗尽宽限期）、`SSRF_BLOCKED`（`HttpJob` 命中高危网段或云元数据拦截，短路不重试）、`NO_ONLINE_WORKERS`（`BROADCAST` 触发瞬间无在线可执行节点）、`TARGET_NODE_OFFLINE`（广播子执行目标节点下线，禁止跨节点漂移）、`OUTPUT_LIMIT_EXCEEDED`（`output_json` 超出受控字节上限）、`SHARD_LIMIT_EXCEEDED`（动态切片分片数或单片载荷超护栏上限）、`SHARD_TASK_FAILED`（动态切片部分子分片失败）与 `SHARD_FAIL_FAST`（动态切片触发快速止损取消剩余活跃分片）。
 
 ## 高频踩坑 FAQ
 

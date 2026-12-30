@@ -35,8 +35,11 @@ import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.RetentionCleanupResult;
+import io.github.atengk.job.core.model.ResumeShardingRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardExecutionPage;
+import io.github.atengk.job.core.model.ShardExecutionQuery;
 import io.github.atengk.job.core.model.ShardResultItem;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -1242,6 +1245,119 @@ abstract class AbstractMultiDatabaseChaosIT {
         } finally {
             releaseSlowShards.countDown();
             closeQuietly(workers);
+        }
+    }
+
+    @Test
+    void dynamicShardingResumeFailedShardsAndPaginationAcrossDialects() throws Exception {
+        Clock clock = Clock.systemUTC();
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        AtomicInteger mapCalls = new AtomicInteger();
+        ConcurrentHashMap<Integer, AtomicInteger> shardRuns = new ConcurrentHashMap<>();
+        java.util.concurrent.atomic.AtomicBoolean failShards = new java.util.concurrent.atomic.AtomicBoolean(true);
+
+        SimpleShardingJobHandler<Integer> resumableHandler = new SimpleShardingJobHandler<>() {
+            @Override
+            public String name() {
+                return "chaos-sharding-resume";
+            }
+
+            @Override
+            public String workerGroup() {
+                return "chaos-resume";
+            }
+
+            @Override
+            public Class<Integer> shardType() {
+                return Integer.class;
+            }
+
+            @Override
+            public boolean reduceEnabled() {
+                return true;
+            }
+
+            @Override
+            public List<Integer> map(JobContext context) {
+                mapCalls.incrementAndGet();
+                return List.of(10, 20, 30, 40, 50);
+            }
+
+            @Override
+            public JobResult process(ShardTaskContext<Integer> context) {
+                shardRuns.computeIfAbsent(context.shardIndex(), ignored -> new AtomicInteger()).incrementAndGet();
+                if (failShards.get() && (context.shardIndex() == 1 || context.shardIndex() == 3)) {
+                    return JobResult.failed("DB_SHARD_FAIL", "fail idx=" + context.shardIndex());
+                }
+                return JobResult.ok("v=" + context.shard(), "{\"v\":" + context.shard() + "}");
+            }
+
+            @Override
+            public JobResult reduce(ShardReduceContext context) {
+                long sum = 0L;
+                for (ShardResultItem item : context.collectAll()) {
+                    sum += ((Number) context.parseOutput(item, Map.class).get("v")).longValue();
+                }
+                return JobResult.ok("sum=" + sum, "{\"sum\":" + sum + "}");
+            }
+        };
+
+        JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
+        DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec, clock);
+        JobEngineConfig cfg = JobEngineConfig.builder()
+                .nodeId("shard-resume-node")
+                .workerGroup("chaos-resume")
+                .schedulerEnabled(false)
+                .workerEnabled(true)
+                .maxConcurrency(4)
+                .pollMinBackoff(Duration.ofMillis(20))
+                .pollMaxBackoff(Duration.ofMillis(80))
+                .leaseDuration(Duration.ofSeconds(15))
+                .retentionEnabled(false)
+                .build();
+        try (JobEngine worker = JobEngine.builder()
+                .clock(clock)
+                .config(cfg)
+                .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
+                .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
+                .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                .retentionStore(new JdbcRetentionStore(provider, dialect))
+                .logStore(logStore)
+                .executionTransport(transport)
+                .wakeupNotifier(wakeup)
+                .transactionHookRegistry(provider)
+                .jsonCodec(jsonCodec)
+                .registerHandler(resumableHandler)
+                .build()) {
+            worker.start();
+            JobClient client = worker.client();
+
+            JobExecution p1 = client.triggerDefinition("chaos-sharding-resume");
+            JobExecution failedParent = awaitTerminal(client, p1.id(), Duration.ofSeconds(15));
+            assertThat(failedParent.status()).isEqualTo(JobExecutionStatus.FAILED);
+
+            ShardExecutionPage failedPage = client.findShardExecutions(
+                    ShardExecutionQuery.of(p1.id(), JobExecutionStatus.FAILED, 1, 10));
+            assertThat(failedPage.summary().total()).isEqualTo(5);
+            assertThat(failedPage.summary().succeeded()).isEqualTo(3);
+            assertThat(failedPage.summary().failed()).isEqualTo(2);
+            assertThat(failedPage.items()).extracting(JobExecution::shardIndex).containsExactly(1, 3);
+
+            failShards.set(false);
+            JobExecution p2 = client.resumeShardingExecution(ResumeShardingRequest.builder(p1.id()).build());
+            assertThat(p2.resumedFromExecutionId()).isEqualTo(p1.id());
+            JobExecution settledP2 = awaitTerminal(client, p2.id(), Duration.ofSeconds(15));
+            assertThat(settledP2.status()).isEqualTo(JobExecutionStatus.SUCCEEDED);
+            assertThat(settledP2.outputJson()).isEqualTo("{\"sum\":150}");
+
+            assertThat(mapCalls.get()).isEqualTo(1);
+            assertThat(shardRuns.get(0).get()).isEqualTo(1);
+            assertThat(shardRuns.get(2).get()).isEqualTo(1);
+            assertThat(shardRuns.get(4).get()).isEqualTo(1);
+            assertThat(shardRuns.get(1).get()).isEqualTo(2);
+            assertThat(shardRuns.get(3).get()).isEqualTo(2);
+            assertThat(client.findExecution(p1.id()).orElseThrow().status()).isEqualTo(JobExecutionStatus.FAILED);
+            assertThat(queryRunningCount("chaos-sharding-resume")).isZero();
         }
     }
 

@@ -42,6 +42,10 @@ public record JobExecutionResponse(
         String parentExecutionId,
         String rootExecutionId,
         ExecutionKind executionKind,
+        Integer shardIndex,
+        Integer shardTotal,
+        String resumedFromExecutionId,
+        String workflowNodeId,
         long createdAt,
         long updatedAt
 ) {
@@ -56,7 +60,9 @@ public record JobExecutionResponse(
                 exec.outputJson(),
                 exec.errorCode(), exec.errorMessage(), exec.errorStack(), exec.traceParent(),
                 exec.targetNodeId(), exec.parentExecutionId(), exec.rootExecutionId(),
-                exec.executionKind(), exec.createdAt(), exec.updatedAt()
+                exec.executionKind(), exec.shardIndex(), exec.shardTotal(),
+                exec.resumedFromExecutionId(), exec.workflowNodeId(),
+                exec.createdAt(), exec.updatedAt()
         );
     }
 }
