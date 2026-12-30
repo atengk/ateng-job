@@ -6,21 +6,22 @@
 
 全部概念严格对齐 AtengJob 领域术语（详见 [核心概念与架构原理](../guide/concepts.md)）：
 
-| 维度 | XXL-JOB `3.5.0` | Quartz `v2.5.2` | Spring `@Scheduled`（+ ShedLock） | AtengJob（M1） |
+| 维度 | XXL-JOB `3.5.0` | Quartz `v2.5.2` | Spring `@Scheduled`（+ ShedLock） | AtengJob（M1 + M2） |
 | :--- | :--- | :--- | :--- | :--- |
-| **可执行逻辑单元** | `@XxlJob` 方法 | `Job` 实现类 | `@Scheduled` 方法 | **`JobHandler`**（`@AtengJob`） |
-| **受管调度配置** | `xxl_job_info` | `JobDetail` + `Trigger` | 代码硬编码注解 | **`JobDefinition`**（DB-Wins） |
-| **单次执行实例** | `xxl_job_log` | 无内置历史（仅内存事件） | 无内置历史 | **`JobExecution`**（6 态不可变） |
-| **在线节点注册** | `xxl_job_registry` | `QRTZ_SCHEDULER_STATE` | 无 | **`WorkerNode`**（`ateng_job_worker_node`） |
+| **可执行逻辑单元** | `@XxlJob` 方法 | `Job` 实现类 | `@Scheduled` 方法 | **`JobHandler`**（`@AtengJob` + 内置 `HttpJob`） |
+| **受管调度配置** | `xxl_job_info` | `JobDetail` + `Trigger` | 代码硬编码注解 | **`JobDefinition`**（DB-Wins + `DefinitionRevision` 审计回滚） |
+| **单次执行实例** | `xxl_job_log` | 无内置历史（仅内存事件） | 无内置历史 | **`JobExecution`**（6 态不可变 + `BROADCAST` 父子聚合） |
+| **在线节点注册** | `xxl_job_registry` | `QRTZ_SCHEDULER_STATE` | 无 | **`WorkerNode`**（`DIRECT_JDBC` / 跨库 `HTTP_PULL`） |
 | **逻辑隔离分组** | `xxl_job_group` | `jobGroup` | 无 | **`WorkerGroup`** + **`TenantScope`**（环境隔离走物理库/Schema） |
-| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **6 张**（8 套内置方言 + `ansi` / SPI 扩展） |
-| **并发防重叠** | 阻塞策略 | `@DisallowConcurrentExecution` | 仅单 JVM / 锁表 | **`OverlappingPolicy`**（默认 `SKIP`，支持 4 态） |
-| **执行日志** | 执行器本地磁盘文件 | 仅应用日志 | 仅应用日志 | **`JobLogStore`**（DB + 50k 裁剪 + SSE） |
-| **独立进程依赖** | 必需独立 Admin + 账号表 | 无 | 无 | **可选**（默认零额外进程嵌入） |
+| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **8 张（`V002`）**（8 套内置方言 + `ansi` / SPI 扩展） |
+| **并发防重叠** | 阻塞策略 | `@DisallowConcurrentExecution` | 仅单 JVM / 锁表 | **`OverlappingPolicy`**（默认 `SKIP`，支持 4 态 + `ExclusionCalendar`） |
+| **执行日志** | 执行器本地磁盘文件 | 仅应用日志 | 仅应用日志 | **`JobLogStore`**（DB + 50k 裁剪 / Loki 3.0+ / S3 热缓冷归 + SSE） |
+| **独立进程依赖** | 必需独立 Admin + 账号表 | 无 | 无 | **可选**（支持同库嵌入与零 DB 跨库分布式中心双模） |
 | **开源协议** | GPL-3.0 | Apache-2.0 | Apache-2.0 | Apache-2.0 |
 
-## 分框架直达指南
+## 分框架与版本升级直达指南
 
+- [从 M1（`V001`）平滑升级至 M2（`V002`） →](./v001-to-v002.md)（零停机增量 DDL、9 套方言脚本导出、默认全关安全升维与回滚预案）
 - [从 XXL-JOB 2.4 / 3.x 迁移 →](./from-xxl-job.md)（重点说明 `@XxlJob`、`XxlJobHelper`、日志与静态/动态分片边界）
 - [从 Quartz 迁移 →](./from-quartz.md)（11 张 `QRTZ_*` 表退场、`JobDataMap` 改造为强类型 `record` DTO）
 - [从 Spring `@Scheduled` 迁移 →](./from-scheduled.md)（告别多副本重复跑与外挂 ShedLock 表）

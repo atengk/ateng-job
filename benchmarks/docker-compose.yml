@@ -1,0 +1,79 @@
+# ateng-job 公开可复现性能基准套件基础设施编排：
+#   PostgreSQL 16 + MySQL 8.0 + Redis 7 + Grafana Loki 3.7 + MinIO (S3)
+# 全部映射至独立 2xxxx 宿主机端口，避免干扰本地开发库或示例集群。
+name: ateng-job-benchmarks
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - synchronous_commit=on
+    environment:
+      POSTGRES_DB: ${BENCH_PG_DB:-ateng_job_bench}
+      POSTGRES_USER: ${BENCH_PG_USER:-ateng_bench}
+      POSTGRES_PASSWORD: ${BENCH_PG_PASSWORD:-YOUR_BENCH_PG_PASSWORD}
+    ports:
+      - "${BENCH_PG_PORT:-25432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-ateng_bench} -d $${POSTGRES_DB:-ateng_job_bench}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  mysql:
+    image: mysql:8.0.40
+    restart: unless-stopped
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --max-connections=200
+      - --innodb-buffer-pool-size=256M
+    environment:
+      MYSQL_DATABASE: ${BENCH_MYSQL_DB:-ateng_job_bench}
+      MYSQL_USER: ${BENCH_MYSQL_USER:-ateng_bench}
+      MYSQL_PASSWORD: ${BENCH_MYSQL_PASSWORD:-YOUR_BENCH_MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${BENCH_MYSQL_ROOT_PASSWORD:-YOUR_BENCH_MYSQL_ROOT_PASSWORD}
+    ports:
+      - "${BENCH_MYSQL_PORT:-23306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$${MYSQL_USER:-ateng_bench} -p$${MYSQL_PASSWORD:-YOUR_BENCH_MYSQL_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${BENCH_REDIS_PORT:-26379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+    ports:
+      - "${BENCH_LOKI_PORT:-23100}:3100"
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${BENCH_MINIO_USER:-YOUR_BENCH_MINIO_USER}
+      MINIO_ROOT_PASSWORD: ${BENCH_MINIO_PASSWORD:-YOUR_BENCH_MINIO_PASSWORD}
+    ports:
+      - "${BENCH_MINIO_PORT:-29000}:9000"
+      - "${BENCH_MINIO_CONSOLE_PORT:-29001}:9001"

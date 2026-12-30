@@ -86,6 +86,9 @@ jobs:
             website:
               - 'website/**'
               - 'docs/openapi/**'
+              - 'benchmarks/*.md'
+              - 'deploy/README.md'
+              - 'samples/sample-distributed-cluster/README.md'
               - '.github/workflows/pages.yml'
               - 'README.md'
             workflows:
@@ -118,6 +121,10 @@ jobs:
           if [ -f samples/sample-distributed-cluster/smoke-cluster.sh ]; then
             bash -n samples/sample-distributed-cluster/smoke-cluster.sh
             shellcheck --severity=warning samples/sample-distributed-cluster/smoke-cluster.sh
+          fi
+          if [ -f benchmarks/run-benchmarks.sh ]; then
+            bash -n benchmarks/run-benchmarks.sh
+            shellcheck --severity=warning benchmarks/run-benchmarks.sh
           fi
           if [ -d .githooks ]; then
             # 过滤仅对包含 Shell Shebang 的实际钩子脚本执行静态校验（自动跳过文档与占位文件）
@@ -457,6 +464,11 @@ jobs:
           "
           bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
           bash samples/sample-distributed-cluster/smoke-cluster.sh --dry-run
+          bash scripts/verify-release-manifest.sh
+          docker compose -f benchmarks/docker-compose.yml config -q
+          bash benchmarks/run-benchmarks.sh --dry-run
+          ./mvnw -B -pl ateng-job-bom,ateng-job-plugins/ateng-job-transport-http,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3 -am install -DskipTests
+          ./mvnw -B -f benchmarks/pom.xml test
 
   # ----------------------------------------------------------------------------
   # Job 5e: 官方文档站轻量门禁 (OpenAPI 零漂移 / 规范与内链校验 / VitePress 生产构建)

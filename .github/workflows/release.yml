@@ -113,6 +113,10 @@ jobs:
           fi
           bash -n samples/sample-embedded-cluster/run-cluster.sh
           shellcheck --severity=warning samples/sample-embedded-cluster/run-cluster.sh
+          bash -n samples/sample-distributed-cluster/smoke-cluster.sh
+          shellcheck --severity=warning samples/sample-distributed-cluster/smoke-cluster.sh
+          bash -n benchmarks/run-benchmarks.sh
+          shellcheck --severity=warning benchmarks/run-benchmarks.sh
           if [ -d .githooks ]; then
             HOOK_FILES=$(grep -l '^#!' .githooks/* 2>/dev/null || true)
             if [ -n "$HOOK_FILES" ]; then
@@ -159,8 +163,10 @@ jobs:
         env:
           RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
         run: |
-          chmod +x mvnw
+          chmod +x mvnw scripts/verify-release-manifest.sh
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DprocessAllModules=true -DgenerateBackupPoms=false
+          ./mvnw -B -f ateng-job-bom/pom.xml org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
+          bash scripts/verify-release-manifest.sh --skip-benchmarks-version
           ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true verify
 
       - name: 校验 SHA-256 checksums.txt 并对 Fat Jar 执行探针/鉴权/优雅停机冒烟
@@ -221,6 +227,22 @@ jobs:
         run: |
           helm lint deploy/helm/ateng-job-server
           helm template ateng-job deploy/helm/ateng-job-server --set image.tag="$RAW_VERSION" >/dev/null
+          helm template ateng-job deploy/helm/ateng-job-server --set image.tag="$RAW_VERSION" \
+            --set config.workerTransportEnabled=true \
+            --set config.workerAuthMode=HMAC_SHA256 \
+            --set config.plugins.redisWakeup.enabled=true \
+            --set config.plugins.redisWakeup.uri=redis://redis:6379/0 \
+            --set config.plugins.lokiLog.enabled=true \
+            --set config.plugins.webhookEvent.enabled=true \
+            --set config.plugins.kafkaEvent.enabled=true \
+            --set config.plugins.rabbitMqEvent.enabled=true \
+            --set config.plugins.rocketMqEvent.enabled=true >/dev/null
+          if helm template ateng-job deploy/helm/ateng-job-server \
+            --set config.plugins.lokiLog.enabled=true \
+            --set config.plugins.s3Log.enabled=true >/dev/null 2>&1; then
+            echo "::error::Helm Chart 应拦截同时开启 lokiLog 与 s3Log 的冲突配置！"
+            exit 1
+          fi
 
       - name: 上传 Fat Jar 与 SHA-256 校验清单供下游发布复用
         uses: actions/upload-artifact@v4
@@ -550,6 +572,8 @@ jobs:
           PY
           pnpm --dir ateng-job-console install --frozen-lockfile
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DprocessAllModules=true -DgenerateBackupPoms=false
+          ./mvnw -B -f ateng-job-bom/pom.xml org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
+          bash scripts/verify-release-manifest.sh --skip-benchmarks-version
           ./mvnw -B -Prelease -Pbuild-ui -Dateng.job.ui.skip-install=true deploy -DskipTests -Dgpg.passphraseServerId=gpg.passphrase
 
   # ----------------------------------------------------------------------------
