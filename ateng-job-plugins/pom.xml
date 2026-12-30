@@ -18,12 +18,13 @@
   <description>独立可选插件层聚合父模块（ADR-0006 / ADR-0010）：物理隔离跨库传输与云原生中间件插件，严禁经默认 Starter 隐式传递</description>
 
   <modules>
-    <!-- M2 独立插件子模块按垂直切片逐批接入：
+    <!-- M2/M3 独立插件子模块按垂直切片逐批接入：
          - 接缝一：ateng-job-transport-http、ateng-job-worker-spring-boot-starter
          - 接缝二：ateng-job-plugin-wakeup-redis
          - 接缝三：ateng-job-plugin-log-loki、ateng-job-plugin-log-s3
          - 接缝四：ateng-job-plugin-event-webhook、ateng-job-plugin-event-kafka、
-                  ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq -->
+                  ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq
+         - M3 表达式沙箱：ateng-job-plugin-expr-cel -->
     <module>ateng-job-transport-http</module>
     <module>ateng-job-worker-spring-boot-starter</module>
     <module>ateng-job-plugin-wakeup-redis</module>
@@ -33,6 +34,7 @@
     <module>ateng-job-plugin-event-kafka</module>
     <module>ateng-job-plugin-event-rabbitmq</module>
     <module>ateng-job-plugin-event-rocketmq</module>
+    <module>ateng-job-plugin-expr-cel</module>
   </modules>
 
   <build>

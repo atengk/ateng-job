@@ -1,12 +1,12 @@
 # 官方云原生中间件插件指南
 
-> **场景痛点**：纯关系数据库嵌入式架构足以覆盖大多数中小规模调度场景；当业务迈向数十个微服务节点、高频毫秒级延迟触发、单日千万行结构化日志或需要接入企业级监控/事件总线时，如何不重写业务任务代码、不污染核心引擎依赖树，像拼装乐高一样按需叠加 Redis、Grafana Loki、S3/MinIO 与 MQ 能力？本页给出全部 7 个官方独立插件的定位、依赖红线、适用边界与一键组合模板。
+> **场景痛点**：纯关系数据库嵌入式架构足以覆盖大多数中小规模调度场景；当业务迈向数十个微服务节点、高频毫秒级延迟触发、单日千万行结构化日志、需要接入企业级监控/事件总线或复杂工作流条件表达式时，如何不重写业务任务代码、不污染核心引擎依赖树，像拼装乐高一样按需叠加 Redis、Grafana Loki、S3/MinIO、MQ 与 CEL 沙箱能力？本页给出全部官方独立插件的定位、依赖红线、适用边界与一键组合模板。
 
 ---
 
-## 1. 四大接缝 × 7 个官方云原生插件全景
+## 1. 四大接缝与工作流扩展官方插件全景
 
-AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 17 + `slf4j-api`**。以下全部中间件插件均物理隔离在 `ateng-job-plugins/` 独立模块中（绝不经默认嵌入式 Starter 或 Worker Starter 隐式传递），且已全部预置内置于 `ateng-job-server`（默认全关，凭环境变量零重打包按需激活）：
+AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 17 + `slf4j-api`**。以下全部独立插件均物理隔离在 `ateng-job-plugins/` 独立模块中（绝不经默认嵌入式 Starter 或 Worker Starter 隐式传递）；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关，凭环境变量零重打包按需激活），M3 的 `ateng-job-plugin-expr-cel` 支持按需独立声明引入并由开关显式激活：
 
 | 插件接缝 | Maven 坐标 (`io.github.atengk:*`) | 底层依赖与协议 | 故障降级 / 架构边界 | `ateng-job-server` 内置开关 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -17,6 +17,7 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 | **接缝四：Kafka 事件** | `ateng-job-plugin-event-kafka` | `kafka-clients` (Apache-2.0) | 只读单向终态/告警广播，支持 `DEFINITION_KEY`/`EXECUTION_ID`/`TENANT_ID` 分区键 | `ATENG_JOB_EVENT_KAFKA_ENABLED` |
 | **接缝四：RabbitMQ 事件** | `ateng-job-plugin-event-rabbitmq` | `amqp-client` (Apache-2.0) | 模板化 Routing Key 与 Publisher Confirms，仅单向广播不介入派发 | `ATENG_JOB_EVENT_RABBITMQ_ENABLED` |
 | **接缝四：RocketMQ 事件** | `ateng-job-plugin-event-rocketmq` | `rocketmq-client-java` 5.x Shaded (Apache-2.0) | **仅适用 Apache RocketMQ 5.x Proxy（gRPC）**，不兼容 4.x NameServer；零黑名单泄漏 | `ATENG_JOB_EVENT_ROCKETMQ_ENABLED` |
+| **工作流条件扩展：CEL 沙箱** | `ateng-job-plugin-expr-cel` | `dev.cel:cel` (Apache-2.0，Enforcer 定点隔离) | `WorkflowConditionEvaluator` SPI 的 `CEL` 表达式模式；强制 AST 深度/推导迭代/步数上限，零反射 RCE | 按需引入 + `ateng.job.expr.cel.enabled` |
 
 > **核心不变量红线**：Redis 与全部 MQ 插件均**严格不介入任务持久化与派发主链路**。RDBMS 永远是任务定义、状态机与活跃租约的唯一事实源；即使 Redis 或 MQ 集群完全不可用，任务也不会丢失或重复执行。
 
@@ -63,6 +64,12 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 ::: tip Apache RocketMQ 5.x 适用范围边界
 `ateng-job-plugin-event-rocketmq` 采用 Apache 官方 5.x Shaded 客户端 `org.apache.rocketmq:rocketmq-client-java`（Apache-2.0，不暴露 Guava/Netty/gRPC 冲突类）。它**仅对接 Apache RocketMQ 5.x Proxy 节点（默认端口 `8081`）**，不支持传统 RocketMQ 4.x NameServer（`9876`）Remoting 协议。如存量环境仍为 RocketMQ 4.x，可通过自定义 `ExecutionEventSink` Bean 桥接或改用 Webhook / Kafka 旁路通道。
 :::
+
+### 2.4 工作流条件表达式双引擎：何时启用 `ateng-job-plugin-expr-cel`？
+
+- **内置零反射 `RULE_TREE`（默认，零额外依赖）**：内核原生支持结构化布尔树（`all`/`any`/`not` 与常见比较、集合算子），可直接覆盖绝大多数条件分支路由场景，且保持核心层与默认 Starter 100% 零 Guava/Protobuf/ANTLR4 污染。
+- **按需叠加 `ateng-job-plugin-expr-cel`（`CEL` 沙箱模式）**：当工作流 `CONDITION` 节点需要跨字段算术、集合推导（`all`/`exists`/`filter`/`map`）、字符串/RE2 线性正则组合判断时，引入 `ateng-job-plugin-expr-cel` 并开启 `ateng.job.expr.cel.enabled=true` 即可启用 `CEL` 引擎（同一条件节点内可与 `RULE_TREE` 分支混排协作）。
+- **纵深沙箱护栏与快速失败契约**：插件仅向表达式暴露只读 `workflow` 与 `nodes` 数据上下文，不注册任何文件/网络/系统环境/反射扩展函数，并在保存期与运行期强制拦截非法语法、非布尔返回、超深嵌套与超成本预算表达式；未装配或关闭插件时，`/bootstrap` 下发 `capabilities.celExpression = false`，保存或调度含 `CEL` 分支的工作流均立即返回 `EXPRESSION_ENGINE_UNAVAILABLE`。
 
 ---
 

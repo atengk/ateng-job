@@ -1,6 +1,6 @@
 # 下载、安装与官方制品仓库
 
-> **场景痛点**：AtengJob 同时面向 Spring Boot 业务后端、零 DB 跨库微服务、纯 Java 批处理、现代前端门户与云原生运维团队，对外分发 Maven Central 18 个 Java 模块（含 BOM、父 POM、6 个核心库与 9 个 M2 独立可选插件/跨库模块）、npm 前端嵌入 SDK、可执行 Fat Jar、多架构容器镜像以及 Helm OCI Chart 共 5 类官方制品。本页集中给出全部坐标、官方仓库地址、正式版与预发版切换方法以及完整性校验命令。
+> **场景痛点**：AtengJob 同时面向 Spring Boot 业务后端、零 DB 跨库微服务、纯 Java 批处理、现代前端门户与云原生运维团队，对外分发 Maven Central 19 个 Java 模块（含 BOM、父 POM、6 个核心库与 10 个独立可选跨库/中间件/表达式插件模块）、npm 前端嵌入 SDK、可执行 Fat Jar、多架构容器镜像以及 Helm OCI Chart 共 5 类官方制品。本页集中给出全部坐标、官方仓库地址、正式版与预发版切换方法以及完整性校验命令。
 
 ## 一、5 大官方制品仓库全景总览
 
@@ -8,7 +8,7 @@
 
 | 制品类别 | 坐标 / 镜像名 | 官方仓库地址 | 适用角色与场景 |
 | :--- | :--- | :--- | :--- |
-| **Java 后端包（18 模块）** | `io.github.atengk:ateng-job-*` | [Maven Central (`io.github.atengk`)](https://central.sonatype.com/namespace/io.github.atengk) | Spring Boot 嵌入式业务、零 DB 跨库微服务 Worker、纯 Java 17 内核与 7 大云原生中间件插件 |
+| **Java 后端包（19 模块）** | `io.github.atengk:ateng-job-*` | [Maven Central (`io.github.atengk`)](https://central.sonatype.com/namespace/io.github.atengk) | Spring Boot 嵌入式业务、零 DB 跨库微服务 Worker、纯 Java 17 内核与独立可选中间件/表达式插件 |
 | **前端免登嵌入 SDK** | `@atengk/job-embed` | [npm (`@atengk/job-embed`)](https://www.npmjs.com/package/@atengk/job-embed) | Vue 3 / React / Angular / TypeScript 宿主门户免登嵌入调度控制台 |
 | **独立服务端 Fat Jar** | `ateng-job-server-<version>.jar` + `checksums.txt` | [GitHub Releases](https://github.com/atengk/ateng-job/releases) | 物理机 / 虚拟机一条命令拉起内置全量 M2 插件的独立调度与控制台服务（支持 `-Dloader.path=./drivers,./plugins`） |
 | **多架构容器镜像** | `ghcr.io/atengk/ateng-job-server:<version>`<br>`registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:<version>` | [GHCR Packages](https://github.com/atengk/ateng-job/pkgs/container/ateng-job-server) / 阿里云 ACR（国内加速） | `linux/amd64` + `linux/arm64` 双架构 Docker、Compose 与 Kubernetes 部署 |
@@ -28,15 +28,15 @@
 
 ---
 
-## 二、后端 Java 包（Maven Central 全 18 模块）
+## 二、后端 Java 包（Maven Central 全 19 模块）
 
 ### 1. 核心库与 BOM（8 模块）
 
-AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-bom` 统一版本锁定（15 个业务 JAR + 3 个 POM 模块共 18 个发布制品）：
+AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-bom` 统一版本锁定（16 个业务 JAR + 3 个 POM 模块共 19 个发布制品）：
 
 | ArtifactId | 打包类型 | 定位与传递依赖 | 何时需要显式引入 |
 | :--- | :---: | :--- | :--- |
-| **`ateng-job-bom`** | `pom` | 统一锁定全部 15 个核心库与独立插件 JAR 版本（零版本漂移） | **所有 Maven / Gradle 工程强烈推荐首先导入** |
+| **`ateng-job-bom`** | `pom` | 统一锁定全部核心库与独立插件 JAR 版本（零版本漂移） | **所有 Maven / Gradle 工程强烈推荐首先导入** |
 | **`ateng-job-spring-boot-starter`** | `jar` | Spring Boot 3.5 同库嵌入式自动装配入口，传递聚合 `core`/`storage-jdbc`/`engine`/`admin-api`/`ui` | **同库嵌入式 Spring Boot 业务服务只需引入此模块** |
 | **`ateng-job-engine`** | `jar` | 纯 Java 17 调度与执行引擎（仅 JDK 17 + `slf4j-api`） | 非 Spring / 纯 Java 17 嵌入式工程 |
 | **`ateng-job-storage-jdbc`** | `jar` | 零 ORM 纯 JDBC 存储、8 表幂等迁移器（`V001`+`V002`）、8 套内置方言与 `SqlDialectProvider` SPI | 纯 Java 工程搭配 `engine` 使用；或开发自定义方言 SPI 插件时声明为 `provided`/`compileOnly` |
@@ -45,9 +45,9 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 | **`ateng-job-ui`** | `jar` | 单 Jar 静态控制台壳（`META-INF/resources/ateng-job/` 内嵌 SPA 与 `embed-sdk.js`） | 已由 Starter 自动引入；纯接口服务如需剔除前端可在 Starter 中 `<exclusion>` |
 | **`ateng-job-parent`** | `pom` | 内部构建父 POM（Enforcer 依赖治理、许可证白名单与发版配置） | 由框架子模块继承，业务工程无需显式声明 |
 
-### 2. M2 独立可选跨库与云原生中间件插件（10 模块，物理隔离零隐式传递）
+### 2. 独立可选跨库、云原生中间件与表达式插件（物理隔离零隐式传递）
 
-以下模块全部托管于 `ateng-job-bom` 与聚合父模块 `ateng-job-plugins`（`pom`），绝不经默认嵌入式 Starter 隐式传递；同时除跨库客户端模块外均已内置于 `ateng-job-server`（默认全关按环境变量开启）：
+以下模块全部托管于 `ateng-job-bom` 与聚合父模块 `ateng-job-plugins`（`pom`），绝不经默认嵌入式 Starter 隐式传递；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关按环境变量开启），M3 `ateng-job-plugin-expr-cel` 支持嵌入式按需显式声明引入：
 
 | ArtifactId | 接缝 | 核心能力与依赖红线 | 适用场景 |
 | :--- | :---: | :--- | :--- |
@@ -60,6 +60,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 | **`ateng-job-plugin-event-kafka`** | 接缝四 | `kafka-clients` 只读单向终态/告警广播，支持多种分区键策略 | 调度事件接入 Kafka 数仓、流计算或统一审计总线 |
 | **`ateng-job-plugin-event-rabbitmq`** | 接缝四 | `amqp-client` 模板化 Routing Key 与 Publisher Confirms 只读旁路事件广播 | 既有 RabbitMQ 基础设施的事件驱动协同 |
 | **`ateng-job-plugin-event-rocketmq`** | 接缝四 | `rocketmq-client-java` 5.x Shaded（Apache-2.0，零黑名单泄漏）；**仅适用 RocketMQ 5.x Proxy** | 既有 Apache RocketMQ 5.x Proxy 生态的事件广播 |
+| **`ateng-job-plugin-expr-cel`** | 条件引擎 | Apache-2.0 `dev.cel:cel`（Enforcer 定点隔离，绝不污染核心层/默认 Starter），强制 AST/迭代/步数上限 | 工作流 `CONDITION` 节点需要复杂算术、集合推导或正则组合路由 |
 
 > **未发布至 Maven Central 的仓库模块**：可执行独立服务端 **`ateng-job-server`**（通过 GitHub Releases Fat Jar、GHCR/阿里云 ACR 镜像与 Helm Chart 分发）、`samples/*` 示例工程以及 `benchmarks/` 压测套件均跳过 Maven Central 发布，且已通过 CI 门禁 `scripts/verify-release-manifest.sh` 确保永不混入 `ateng-job-bom`。
 

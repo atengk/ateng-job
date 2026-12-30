@@ -1336,3 +1336,82 @@ INFO  AtengJobRocketMqEventAutoConfiguration -- 已启用 ateng-job RocketMQ 5.x
   - `properties`：携带 `ateng-job-event-type`、`ateng-job-tenant-id`、`ateng-job-worker-group`、`ateng-job-definition-key`、`ateng-job-execution-id` 五项标准用户属性；
   - `body`：包含 13 个规范字段的 UTF-8 JSON，可直接反序列化为 `ExecutionEvent`；
 - **Proxy 停服零阻塞降级**：Producer 延迟至后台派发线程首次发送时按 `maxStartupAttempts=1` 懒建连，RocketMQ 5.x 停服或网络分区时绝不阻断宿主启动与核心调度状态机，退避失败与队列满丢弃统一通过 6 项 `ateng.job.event.*` Micrometer 指标（`channel="rocketmq"`）暴露可观测信号。
+
+### 18. `cel-java` 沙箱高级表达式插件（`ateng-job-plugin-expr-cel`）
+
+> **场景痛点**：当工作流 `WorkflowDag` 的 `CONDITION` 节点需要跨节点产出执行复杂算术、集合推导（`all`/`exists`/`filter`/`map`）或线性时间正则组合判定，但又严禁引入存在 RCE 反射风险的脚本引擎或向核心层/默认 Starter 泄漏 Guava/Protobuf/ANTLR4 依赖时，按需引入物理隔离的 **`ateng-job-plugin-expr-cel`** 插件（Apache-2.0 `dev.cel:cel`）即可启用纯确定性沙箱 `CEL` 表达式引擎，并经由 `/bootstrap` 动态暴露 `capabilities.celExpression` 能力标志。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-expr-cel</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置与 `CONDITION` 分支示例
+
+```yaml
+ateng:
+  job:
+    expr:
+      cel:
+        enabled: true
+        max-expression-length: 4096
+        max-ast-depth: 32
+        max-comprehension-nesting: 2
+        max-comprehension-iterations: 1000
+        max-evaluation-steps: 2000
+        max-compile-cache-size: 1024
+```
+
+```json
+{
+  "id": "route",
+  "type": "CONDITION",
+  "matchMode": "FIRST_MATCH",
+  "defaultTargetNodeId": "fallback",
+  "branches": [
+    {
+      "name": "vip-cel-branch",
+      "expressionType": "CEL",
+      "expression": "workflow.input.region.startsWith('cn-') && double(workflow.input.amount) * 0.85 >= 1000.0 && nodes.score.status == 'SUCCEEDED' && nodes.score.output.items.exists(it, it.price > 500.0)",
+      "targetNodeId": "vip"
+    }
+  ]
+}
+```
+
+> **CEL 数值运算提示**：比较运算符原生支持整数与浮点异构比较（如 `nodes.score.output.riskScore < 20`）；涉及跨类型算术运算（如 `int64 * double`）须遵循 CEL 强类型规范显式转换（如 `double(workflow.input.amount) * 0.85`）。
+
+#### 全量属性表（`ateng.job.expr.cel.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.expr.cel.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true`（或环境变量 `ATENG_JOB_EXPR_CEL_ENABLED=true`）才激活（受全局 `ateng.job.enabled` 约束） |
+| `ateng.job.expr.cel.max-expression-length` | `4096` | 单条 CEL 表达式最大字符数（Unicode 码点上限，范围 `16..65536`） |
+| `ateng.job.expr.cel.max-parse-recursion-depth` | `32` | 语法解析阶段允许的最大递归深度（范围 `4..128`） |
+| `ateng.job.expr.cel.max-ast-depth` | `32` | 编译后 AST 允许的最大树深（范围 `4..128`） |
+| `ateng.job.expr.cel.max-ast-node-count` | `256` | 单条表达式允许的最大解析 AST 节点数（范围 `16..4096`） |
+| `ateng.job.expr.cel.max-comprehension-nesting` | `2` | 推导宏（`all`/`exists`/`filter`/`map`）最大嵌套层数（范围 `0..4`），保存期静态阻断高次笛卡尔积爆炸 |
+| `ateng.job.expr.cel.max-comprehension-iterations` | `1000` | 单次求值允许的推导宏累计最大迭代次数（范围 `1..100000`），超限运行期即时中止 |
+| `ateng.job.expr.cel.max-evaluation-steps` | `2000` | 单次求值允许的最大子表达式求值步数预算（范围 `10..500000`），超限运行期毫秒级熔断 |
+| `ateng.job.expr.cel.max-regex-program-size` | `1000` | RE2/J 线性正则引擎编译程序规模上限（范围 `64..10000`） |
+| `ateng.job.expr.cel.max-compile-cache-size` | `1024` | 已编译 CEL 程序的有界 LRU 缓存容量（范围 `16..65536`，由 `ReentrantLock` 保护，JDK 21/25 虚拟线程零 Pinning） |
+
+#### 预期控制面回执与沙箱拦截形态
+
+- **启动诊断日志与 `/bootstrap` 能力发现**：启用后输出 `已启用 ateng-job cel-java 沙箱表达式插件 [...]`，控制面 `GET /ateng-job/api/v1/bootstrap` 返回：
+
+```json
+{
+  "capabilities": {
+    "celExpression": true
+  }
+}
+```
+
+- **未装配或关闭插件的快速失败契约**：`GET /bootstrap` 返回 `capabilities.celExpression = false`；保存或预校验含 `CEL` 分支的工作流立即返回 HTTP `400` 且 `code = "EXPRESSION_ENGINE_UNAVAILABLE"`；若调度节点在关闭插件状态下推进既有含 `CEL` 条件的工作流运行实例，该 `CONDITION` 节点与 `WorkflowRun` 同样立即失败并记录 `errorCode = "EXPRESSION_ENGINE_UNAVAILABLE"`。
+- **纵深沙箱安全拦截**：仅声明只读 `workflow`（`runId`/`key`/`tenantId`/`input`）与 `nodes`（`<nodeId>: { status, output, errorCode }`），任何非法语法、非布尔静态返回、非法正则、未注册外部函数（如 `exec()`/`readFile()`）或 Java 反射路径（如 `workflow.getClass()`）均在保存期返回 `400 WORKFLOW_INVALID_CONDITION`；运行期超出推导迭代或步数上限时即时中止求值并将节点失败收敛为 `WORKFLOW_INVALID_CONDITION`。

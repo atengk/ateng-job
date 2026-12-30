@@ -801,6 +801,9 @@ export interface components {
             apiPrefix?: string;
             authMode?: string;
             basePath?: string;
+            capabilities?: {
+                celExpression?: boolean;
+            };
             embedMode?: boolean;
             principal?: {
                 allowedWorkerGroups?: string[];
