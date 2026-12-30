@@ -449,7 +449,7 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_AUTH_MODE` | `ateng.job.server.worker-auth.mode` | `NONE` | `/internal/worker/*` 独立机器鉴权模式：`NONE`（启动告警）、`STATIC_TOKEN`、`HMAC_SHA256`（生产推荐） |
 | `ATENG_JOB_SERVER_WORKER_AUTH_STATIC_TOKEN` | `ateng.job.server.worker-auth.static-token` | `""` | 机器 `STATIC_TOKEN` 模式下必填，与人机控制台令牌完全隔离 |
 | `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GLOBAL_SECRET` | `ateng.job.server.worker-auth.hmac.global-secret` | `""` | `HMAC_SHA256` 全局回退密钥（已配置组专属密钥的 `WorkerGroup` 严禁回退） |
-| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>` | `ateng.job.server.worker-auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 独立配置 HMAC 密钥（服务端自动将环境变量 `<GROUP>` 后缀转小写映射，强校验防跨组越权；含连字符的工作组名建议使用 YAML 或 `SPRING_APPLICATION_JSON` 配置） |
+| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>` | `ateng.job.server.worker-auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 独立配置 HMAC 密钥（推荐工作组使用小写短横线 kebab-case；服务端自动将 `<GROUP>` 后缀转小写，若含 `_` 则在未被精确配置占用时同步注册 `-` 别名，例如 `..._COMBO_WORKERS` 可匹配 `combo-workers` 与 `combo_workers`；详见下方映射与冲突说明） |
 | `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CLOCK_SKEW` | `ateng.job.server.worker-auth.hmac.max-clock-skew` | `5m` | `X-Ateng-Worker-Timestamp` 允许的最大时间偏移防重放窗口 |
 | `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CACHED_NONCES` | `ateng.job.server.worker-auth.hmac.max-cached-nonces` | `100000` | 时间窗内有界 Nonce 防重放缓存容量上限 |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED` | `ateng.job.server.worker-transport.enabled` | `false` | 是否挂载 `/internal/worker/*` 跨库长轮询机器传输端点（默认关闭，开启时强烈建议配套 `HMAC_SHA256`） |
@@ -457,6 +457,14 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT` | `ateng.job.server.worker-transport.max-long-poll-wait` | `30s` | `/internal/worker/claim` 单次长轮询挂起时长硬上限 |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
+
+> **按 `WorkerGroup` 环境变量 HMAC 密钥映射与优先级规则**：
+> - **命名建议与双键兼容**：`WorkerGroup` 推荐统一使用小写短横线（kebab-case，如 `combo-workers`）。使用 `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_COMBO_WORKERS` 时，服务端按两阶段规则先注册原小写键 `combo_workers`，再补充连字符别名 `combo-workers`，无需改用特殊转义语法即可开箱命中。
+> - **三级确定性优先级**：`规范属性精确键（YAML / CLI / SPRING_APPLICATION_JSON）` > `环境变量原键` > `环境变量连字符别名（_ → -）`。请勿在同一工作组上同时在 `application.yml` 与环境变量重复配置；当原键已被规范属性显式覆盖时，该环境变量的连字符别名会联动跳过，避免密钥轮换后旧环境变量残留生效。
+> - **同集群防冲突与复杂字符兜底**：请避免在同一集群内混用仅 `_` 与 `-` 不同的两个工作组名；若确需并存，或工作组名包含大写字母、点号、同时混含 `_` 与 `-`（如 `team-a_v2`），请使用 YAML 或 `SPRING_APPLICATION_JSON` 精确声明：
+>   ```bash
+>   SPRING_APPLICATION_JSON='{"ateng":{"job":{"server":{"worker-auth":{"hmac":{"group-secrets":{"combo-workers":"YOUR_COMBO_WORKERS_HMAC_SECRET_32","combo_workers":"YOUR_LEGACY_UNDERSCORE_SECRET_32"}}}}}}}'
+>   ```
 
 > **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~17 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 

@@ -206,6 +206,8 @@ class ServerBuiltInPluginsIntegrationTest {
         String dbUrl = "jdbc:h2:mem:server_plugins_hmac_env_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
         String ordersSecret = "YOUR_ENV_ORDERS_HMAC_SECRET_32_CHARS";
         String billingSecret = "YOUR_ENV_BILLING_HMAC_SECRET_32_CHARS";
+        String comboWorkersSecret = "YOUR_ENV_COMBO_WORKERS_SECRET_32_CH";
+        String exactOverrideSecret = "YOUR_EXACT_OVERRIDE_HMAC_SECRET_32C";
         try (ConfigurableApplicationContext ctx = new SpringApplication(AtengJobServerApplication.class).run(
                 "--server.port=0",
                 "--spring.datasource.url=" + dbUrl,
@@ -213,7 +215,10 @@ class ServerBuiltInPluginsIntegrationTest {
                 "--ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED=true",
                 "--ATENG_JOB_SERVER_WORKER_AUTH_MODE=HMAC_SHA256",
                 "--ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS=" + ordersSecret,
-                "--ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING=" + billingSecret
+                "--ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING=" + billingSecret,
+                "--ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_COMBO_WORKERS=" + comboWorkersSecret,
+                "--ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_EXACT_GROUP=" + comboWorkersSecret,
+                "--ateng.job.server.worker-auth.hmac.group-secrets.exact-group=" + exactOverrideSecret
         )) {
             WorkerMachineAuthenticator authenticator = ctx.getBean(WorkerMachineAuthenticator.class);
             long nowMs = System.currentTimeMillis();
@@ -233,6 +238,32 @@ class ServerBuiltInPluginsIntegrationTest {
                     "POST", WorkerProtocolPaths.CLAIM, null, String.valueOf(nowMs),
                     "nonce-billing-1", "billing", billingSig, body);
             assertThat(billingAuth.boundWorkerGroup()).isEqualTo("billing");
+
+            // 验证含连字符工作组（combo-workers）及其原下划线键（combo_workers）均可命中环境变量密钥
+            String comboHyphenSig = WorkerHmacSigner.sign(
+                    comboWorkersSecret, "POST", WorkerProtocolPaths.CLAIM, nowMs,
+                    "nonce-combo-hyphen-1", "combo-workers", body);
+            AuthenticatedWorker comboHyphenAuth = authenticator.authenticate(
+                    "POST", WorkerProtocolPaths.CLAIM, null, String.valueOf(nowMs),
+                    "nonce-combo-hyphen-1", "combo-workers", comboHyphenSig, body);
+            assertThat(comboHyphenAuth.boundWorkerGroup()).isEqualTo("combo-workers");
+
+            String comboUnderscoreSig = WorkerHmacSigner.sign(
+                    comboWorkersSecret, "POST", WorkerProtocolPaths.CLAIM, nowMs,
+                    "nonce-combo-underscore-1", "combo_workers", body);
+            AuthenticatedWorker comboUnderscoreAuth = authenticator.authenticate(
+                    "POST", WorkerProtocolPaths.CLAIM, null, String.valueOf(nowMs),
+                    "nonce-combo-underscore-1", "combo_workers", comboUnderscoreSig, body);
+            assertThat(comboUnderscoreAuth.boundWorkerGroup()).isEqualTo("combo_workers");
+
+            // 验证显式规范属性 exact-group 优先于环境变量连字符别名，不被覆盖
+            String exactGroupSig = WorkerHmacSigner.sign(
+                    exactOverrideSecret, "POST", WorkerProtocolPaths.CLAIM, nowMs,
+                    "nonce-exact-group-1", "exact-group", body);
+            AuthenticatedWorker exactGroupAuth = authenticator.authenticate(
+                    "POST", WorkerProtocolPaths.CLAIM, null, String.valueOf(nowMs),
+                    "nonce-exact-group-1", "exact-group", exactGroupSig, body);
+            assertThat(exactGroupAuth.boundWorkerGroup()).isEqualTo("exact-group");
 
             // 未配置密钥的分组依然拒绝（403 WORKER_GROUP_FORBIDDEN）
             String unknownSig = WorkerHmacSigner.sign(
