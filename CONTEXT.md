@@ -61,5 +61,17 @@ _Avoid_: WebhookTask, RestJob, CurlJob, UrlTrigger
 _Avoid_: MapReduceEngine, StaticShard, PartitionTask, SubJobBatch
 
 **WorkflowDag**:
-面向多任务依赖编排的轻量无环有向图定义，由任务节点、并行汇聚与结构化条件分支组成，支持节点间上下文传递与失败节点断点续跑。
+面向多任务依赖编排的轻量无环有向图拓扑模型，由任务节点、并行汇聚与条件分支组成，支持节点间上下文传递与失败节点断点续跑。
 _Avoid_: ApprovalFlow, BpmnProcess, PipelineScript, OrchestrationEngine
+
+**WorkflowDefinition**:
+承载 `WorkflowDag` 及其触发计划、排除日历、并发防重叠策略与租户归属的一等受管工作流配置，可跨多个 `WorkerGroup` 编排已注册的 `JobDefinition`。
+_Avoid_: DagConfig, FlowTemplate, PipelineSpec, WorkflowJob
+
+**WorkflowRevision**:
+`WorkflowDefinition` 受管配置与拓扑每次人工或 API 变更产生的不可变顺序快照记录，承载配置与 DAG 全量快照、变更摘要与操作归因，支持按历史版本追加式回滚。
+_Avoid_: WorkflowAuditLog, DagHistory, FlowVersion, WorkflowSnapshot
+
+**WorkflowRun**:
+某条 `WorkflowDefinition` 单次触发或断点续跑产生的不可变运行实例，独立记录全局入参、节点状态快照、流转上下文与聚合终态，任务节点关联标准 `JobExecution`。
+_Avoid_: DagInstance, FlowExecution, PipelineRun, WorkflowInstance

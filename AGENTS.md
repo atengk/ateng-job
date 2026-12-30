@@ -22,6 +22,8 @@
 | 权衡二维隔离（拒绝 `Namespace`）、自定义方言 SPI、动态 `JobClient` 或独立态解锁边界 | [ADR-0009](./docs/adr/0009-dynamic-job-client-dialect-spi-and-isolation-boundaries.md) |
 | 实现 M2 跨库 HTTP 长轮询、远程 Worker 鉴权、插件 Enforcer 分层、相对 `loader.path` 或 Redis/Loki/S3/MQ 插件 | [ADR-0010](./docs/adr/0010-m2-distributed-transport-plugin-governance-and-middleware-architecture.md) |
 | 实现 M2 `BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚、`HttpJob` 或 `V002` 迁移 | [ADR-0011](./docs/adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md) |
+| 实现 M3 `DynamicSharding`、`WorkflowDefinition`/`WorkflowRun`/`WorkflowRevision`、断点续跑、`output_json` 或 `V003` 迁移 | [ADR-0012](./docs/adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md) |
+| 实现 M3 ES/ClickHouse 纯 JDK 日志与全局检索、`cel-java` 表达式沙箱插件或前端 `@xyflow/react` 懒加载治理 | [ADR-0013](./docs/adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md) |
 | 复核选型背后的业界竞品、许可证与源码实证 | [docs/research/](./docs/research/) |
 
 ---
@@ -32,7 +34,7 @@
 - **三层物理依赖隔离**：
   1. **内核层（`core` / `storage-jdbc` / `engine`）**：仅使用 **JDK 17 标准库（含 `record`）+ `slf4j-api`**，零 Spring、零 ORM、零 Lombok、零第三方工具包；内置纯 Java 6 位 Cron 解析器与轻量幂等 JDBC 迁移器；
   2. **框架适配层（`admin-api` / `spring-boot-starter`）**：通过 `ConnectionProvider`、`JobJsonCodec`、`JobSchemaGenerator` 等 SPI 桥接宿主事务、Jackson 2/3（M1 首发 Spring Boot 3.5 WebMVC，预留 Spring Boot 4 适配位）、`victools/jsonschema-generator` 与可选 `Micrometer`；
-  3. **独立插件层（`ateng-job-plugins/`）**：经批准的 M2/M3 可选插件（`HttpPullTransport`、`Lettuce` Redis 无状态唤醒、纯 JDK `HttpClient`/WS `Loki 3.0+`、`S3/MinIO`、`ES`、旁路事件总线）物理独立，绝不通过默认 Starter 隐式传递。
+  3. **独立插件层（`ateng-job-plugins/`）**：经批准的 M2/M3 可选插件（`HttpPullTransport`、`Lettuce` Redis 无状态唤醒、纯 JDK `HttpClient`/WS `Loki 3.0+`、`S3/MinIO`、`ES/OpenSearch`、`ClickHouse`、`cel-java` 表达式沙箱、旁路事件总线）物理独立，绝不通过默认 Starter 隐式传递。
 - **零杂牌与零传染红线**：全局禁止引入零散工具包（Hutool、Guava、Apache Commons-*）、重量级 ORM（MyBatis/JPA/Hibernate）、Lombok、Resilience4j、Flyway/Liquibase 5、Aviator、LiteFlow、Redisson 及任何 GPL/LGPL/FSL 非 OSI 传染性依赖。
 - **JDK 21 / JDK 25 虚拟线程一等兼容**：保持 JDK 17 最低编译兼容；凡含阻塞 I/O 的临界区统一使用 `ReentrantLock`（规避 `synchronized` 导致 Carrier Pinning），并发槽位采用 `Semaphore` 背压，`ThreadLocal` 仅存轻量上下文、严禁缓存大对象。
 
@@ -77,4 +79,4 @@
 
 ### Domain docs
 
-采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0011`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
+采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0013`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
