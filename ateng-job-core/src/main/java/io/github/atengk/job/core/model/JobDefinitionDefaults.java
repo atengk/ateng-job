@@ -44,6 +44,15 @@ public final class JobDefinitionDefaults {
     /** 缺省告警冷却窗口时长（毫秒）。 */
     public static final long DEFAULT_ALERT_COOLDOWN_MS = 300_000L;
 
+    /** 缺省动态切片单父作业集群最大并行分片数（0 表示不限）。 */
+    public static final int DEFAULT_SHARD_MAX_CONCURRENCY = 0;
+
+    /** 缺省动态切片分片失败快速止损开关（默认关闭，允许其余分片自然跑完）。 */
+    public static final boolean DEFAULT_SHARD_FAIL_FAST = false;
+
+    /** 缺省动态切片部分失败后仍触发 Reduce 开关（默认关闭，仅全部分片成功时汇总）。 */
+    public static final boolean DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE = false;
+
     private JobDefinitionDefaults() {
     }
 }

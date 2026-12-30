@@ -30,7 +30,7 @@
 | `alertFailureThreshold` | `int` | `1` | 否 | 连续失败达到该次数才触发 `ALERT_TRIGGERED` |
 | `alertCooldownMs` | `long` | `300000L`（5m） | 否 | 告警冷却静默窗口（毫秒），期间精准累加抑制次数 |
 | `enabled` | `boolean` | `true` | 否 | 首次建档初始启停状态（灰度迁入建议先置 `false`） |
-| `executionMode` | `ExecutionMode` | `CLUSTER` | 否 | 首次建档执行分发模式：`CLUSTER`（单节点竞争认领）或 `BROADCAST`（全在线节点父子广播） |
+| `executionMode` | `ExecutionMode` | `CLUSTER` | 否 | 首次建档执行分发模式：方法注解支持 `CLUSTER`（单节点竞争认领）与 `BROADCAST`（全在线节点父子广播）；动态切片（`SHARDING`）请直接实现 `ShardingJobHandler<P, S>` / `SimpleShardingJobHandler<S>` Bean（在 `@AtengJob` 上填 `SHARDING` 将在启动期快速失败） |
 
 ::: warning 占位符解析与方法扫描护栏
 1. **8 个字符串属性强制走必填占位符解析**（`resolveRequiredPlaceholders`）：`name`、`displayName`、`description`、`tenantId`、`workerGroup`、`cron`、`zoneId`、`defaultParams` 若写了 `${jobs.report.cron}` 却缺失配置，启动期会直接快速失败，绝不把字面量 `${...}` 污染写入数据库；

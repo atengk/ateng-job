@@ -183,6 +183,7 @@ public class AtengJobWorkerAutoConfiguration {
         validateNodeAndGroup(properties);
         AtengJobWorkerProperties.Worker worker = properties.getWorker();
         AtengJobWorkerProperties.Log logProps = properties.getLog();
+        AtengJobWorkerProperties.Sharding sharding = properties.getSharding();
         Duration longPollWait = validateLongPollWait(properties.getRemote().getLongPollWait());
 
         JobEngineConfig.Builder builder = JobEngineConfig.builder()
@@ -200,6 +201,10 @@ public class AtengJobWorkerAutoConfiguration {
                 .pollMaxBackoff(worker.getPollMaxBackoff())
                 .shutdownTimeout(worker.getShutdownTimeout())
                 .maxOutputBytes(worker.getMaxOutputBytes())
+                .shardingMaxShards(sharding.getMaxShards())
+                .shardingMaxShardPayloadBytes(sharding.getMaxShardPayloadBytes())
+                .shardingDispatchBatchSize(sharding.getDispatchBatchSize())
+                .shardingReducePageSize(sharding.getReducePageSize())
                 .virtualThreads(properties.isVirtualThreads())
                 .logBatchSize(logProps.getBatchSize())
                 .logFlushInterval(logProps.getFlushInterval())

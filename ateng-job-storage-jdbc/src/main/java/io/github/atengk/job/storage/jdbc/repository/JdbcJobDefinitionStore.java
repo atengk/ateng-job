@@ -60,7 +60,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
                 enabled, next_fire_at, last_fire_at,
                 consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-                calendar_key, source, updated_by, version, created_at, updated_at, execution_mode
+                calendar_key, source, updated_by, version, created_at, updated_at, execution_mode,
+                shard_max_concurrency, shard_fail_fast, shard_reduce_on_partial_failure
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
@@ -69,7 +70,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 ?, ?, ?, ?,
                 ?, ?, ?,
                 ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?
             )
             """;
 
@@ -81,7 +83,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             max_retries, retry_backoff_ms, failover_max_retries, timeout_ms,
             enabled, next_fire_at, last_fire_at,
             consecutive_failures, alert_failure_threshold, alert_cooldown_ms, last_alert_at, suppressed_alert_count,
-            calendar_key, source, updated_by, version, created_at, updated_at, execution_mode
+            calendar_key, source, updated_by, version, created_at, updated_at, execution_mode,
+            shard_max_concurrency, shard_fail_fast, shard_reduce_on_partial_failure
             """;
 
     private static final String SELECT_BY_KEY_SQL = "SELECT " + SELECT_COLUMNS
@@ -106,6 +109,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 max_retries = ?, retry_backoff_ms = ?, failover_max_retries = ?, timeout_ms = ?,
                 enabled = ?, next_fire_at = ?,
                 alert_failure_threshold = ?, alert_cooldown_ms = ?, calendar_key = ?, execution_mode = ?,
+                shard_max_concurrency = ?, shard_fail_fast = ?, shard_reduce_on_partial_failure = ?,
                 updated_by = ?, version = version + 1, updated_at = ?
             WHERE tenant_id = ? AND definition_key = ? AND version = ?
             """;
@@ -154,7 +158,8 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             + "d.max_retries, d.retry_backoff_ms, d.failover_max_retries, d.timeout_ms, "
             + "d.enabled, d.next_fire_at, d.last_fire_at, "
             + "d.consecutive_failures, d.alert_failure_threshold, d.alert_cooldown_ms, d.last_alert_at, d.suppressed_alert_count, "
-            + "d.calendar_key, d.source, d.updated_by, d.version, d.created_at, d.updated_at, d.execution_mode "
+            + "d.calendar_key, d.source, d.updated_by, d.version, d.created_at, d.updated_at, d.execution_mode, "
+            + "d.shard_max_concurrency, d.shard_fail_fast, d.shard_reduce_on_partial_failure "
             + "FROM ateng_job_definition d "
             + "WHERE d.enabled = 1 AND d.calendar_key = ? "
             + "AND (d.tenant_id = 'global' OR NOT EXISTS ("
@@ -201,17 +206,53 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             SELECT COUNT(*)
             FROM ateng_job_execution_active a
             INNER JOIN ateng_job_execution e ON e.id = a.id
-            WHERE a.definition_id = ? AND a.status = 'PENDING' AND e.execution_kind <> 'BROADCAST_CHILD'
+            WHERE a.definition_id = ? AND a.status = 'PENDING'
+              AND e.execution_kind NOT IN ('BROADCAST_CHILD', 'SHARD_MAP', 'SHARD_TASK', 'SHARD_REDUCE')
             """;
 
     private static final String COUNT_PENDING_BY_DEF_SQL = """
             SELECT COUNT(*) FROM ateng_job_execution_active WHERE definition_id = ? AND status = 'PENDING'
             """;
 
-    private static final String SELECT_ACTIVE_BY_DEF_AND_STATUS_SQL = """
+    private static final String SELECT_PENDING_NON_CHILD_BY_DEF_SQL = """
             SELECT id, tenant_id, definition_key, worker_group, handler_name, attempt
             FROM ateng_job_execution_active
-            WHERE definition_id = ? AND status = ?
+            WHERE definition_id = ? AND status = 'PENDING'
+              AND execution_kind NOT IN ('BROADCAST_CHILD', 'SHARD_MAP', 'SHARD_TASK', 'SHARD_REDUCE')
+            """;
+
+    private static final String DELETE_PENDING_CHILDREN_BY_DEF_ACTIVE_SQL = """
+            DELETE FROM ateng_job_execution_active
+            WHERE definition_id = ? AND status = 'PENDING'
+              AND execution_kind IN ('BROADCAST_CHILD', 'SHARD_MAP', 'SHARD_TASK', 'SHARD_REDUCE')
+            """;
+
+    private static final String CANCEL_PENDING_CHILDREN_BY_DEF_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'CANCELLED', cancel_requested = 1, finished_at = ?,
+                error_code = 'CANCEL_PREVIOUS', error_message = '被新一轮触发按 CANCEL_PREVIOUS 策略取消',
+                updated_at = ?
+            WHERE definition_id = ? AND status = 'PENDING'
+              AND execution_kind IN ('BROADCAST_CHILD', 'SHARD_MAP', 'SHARD_TASK', 'SHARD_REDUCE')
+              AND NOT EXISTS (
+                  SELECT 1 FROM ateng_job_execution_active a WHERE a.id = ateng_job_execution.id
+              )
+            """;
+
+    private static final String REQUEST_CANCEL_RUNNING_BY_DEF_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET cancel_requested = 1, version = version + 1
+            WHERE definition_id = ? AND status = 'RUNNING' AND cancel_requested = 0
+            """;
+
+    private static final String REQUEST_CANCEL_RUNNING_BY_DEF_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET cancel_requested = 1, updated_at = ?
+            WHERE definition_id = ? AND status = 'RUNNING' AND cancel_requested = 0
+              AND EXISTS (
+                  SELECT 1 FROM ateng_job_execution_active a
+                  WHERE a.id = ateng_job_execution.id AND a.cancel_requested = 1
+              )
             """;
 
     private static final String DELETE_PENDING_ACTIVE_SQL = """
@@ -222,18 +263,6 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             UPDATE ateng_job_execution
             SET status = 'CANCELLED', cancel_requested = 1, finished_at = ?, updated_at = ?
             WHERE id = ? AND status = 'PENDING'
-            """;
-
-    private static final String REQUEST_CANCEL_RUNNING_ACTIVE_SQL = """
-            UPDATE ateng_job_execution_active
-            SET cancel_requested = 1, version = version + 1
-            WHERE id = ? AND status = 'RUNNING'
-            """;
-
-    private static final String REQUEST_CANCEL_RUNNING_COLD_SQL = """
-            UPDATE ateng_job_execution
-            SET cancel_requested = 1, updated_at = ?
-            WHERE id = ? AND status = 'RUNNING'
             """;
 
     private final ConnectionProvider connectionProvider;
@@ -277,8 +306,17 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     public boolean insertIfAbsentWithRevision(JobDefinition definition, DefinitionRevisionDraft revision) {
         Objects.requireNonNull(definition, "definition 不能为空");
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                // MySQL/MariaDB 推进与 CANCEL_PREVIOUS 切至 READ COMMITTED，防旧 Read View 漏看活跃子分片
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             if (connectionProvider.isTransactionActive() && prevAutoCommit) {
                 throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
@@ -436,8 +474,17 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                                                            JobExecution executionToDispatch) {
         Objects.requireNonNull(definition, "definition 不能为空");
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                // MySQL/MariaDB 推进与 CANCEL_PREVIOUS 切至 READ COMMITTED，防旧 Read View 漏看活跃子分片
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -496,7 +543,10 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
                 // 3. 按 OverlappingPolicy 裁决：丢弃仅写冷表且绝不告警
                 boolean broadcast = executionMode == ExecutionMode.BROADCAST;
-                ExecutionKind discardedKind = broadcast ? ExecutionKind.BROADCAST_PARENT : ExecutionKind.STANDARD;
+                boolean sharding = executionMode == ExecutionMode.SHARDING;
+                ExecutionKind discardedKind = broadcast
+                        ? ExecutionKind.BROADCAST_PARENT
+                        : (sharding ? ExecutionKind.SHARD_PARENT : ExecutionKind.STANDARD);
                 List<ExecutionEvent> events = new ArrayList<>();
 
                 if (policy == OverlappingPolicy.SKIP) {
@@ -512,7 +562,7 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                         return AdvanceScheduleResult.discarded(discardedEvent(discarded));
                     }
                 } else if (policy == OverlappingPolicy.QUEUE) {
-                    long queued = broadcast
+                    long queued = (broadcast || sharding)
                             ? countRows(conn, COUNT_PENDING_NON_CHILD_BY_DEF_SQL, definition.id())
                             : countRows(conn, COUNT_PENDING_BY_DEF_SQL, definition.id());
                     if (maxQueueSize > 0 && queued >= maxQueueSize) {
@@ -528,14 +578,32 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     }
                 } else if (policy == OverlappingPolicy.CANCEL_PREVIOUS) {
                     events.addAll(cancelPreviousExecutions(conn, definition.id(), updatedAt));
-                    // 前序若为 BROADCAST 且全部子执行均在 PENDING 态被取消，需立即收口前序父实例并释放槽位
+                    // 前序若为 BROADCAST / SHARDING 且全部子执行均在 PENDING 态被取消，需立即收口前序父实例并释放槽位
                     events.addAll(JdbcBroadcastSupport.settleCompletedParentsForDefinition(
                             conn, definition.id(), updatedAt, dialect));
+                    events.addAll(JdbcShardingSupport.settleCompletedParentsForDefinition(
+                            conn, definition.id(), updatedAt, dialect, jsonCodec));
                 }
 
-                // 4. 分发执行：CLUSTER 写单实例；BROADCAST 严格经 tryAcquireSlot 裁决（有槽位即刻扇出，满槽位/未到期转 PENDING 排队零重叠）
-                if (!broadcast) {
+                // 4. 分发执行：CLUSTER 写单实例；SHARDING 经 tryAcquireSlot 裁决（有槽位即派发 SHARD_MAP，满槽位/未到期转 PENDING 排队）；
+                //    BROADCAST 同样严格经 tryAcquireSlot 裁决并按在线节点快照扇出
+                if (!broadcast && !sharding) {
                     JdbcExecutionWriter.insertActiveAndCold(conn, executionToDispatch, dialect);
+                    conn.commit();
+                    return AdvanceScheduleResult.dispatched(events);
+                }
+
+                if (sharding) {
+                    if (executionToDispatch.scheduledAt() > updatedAt
+                            || !JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, definition.id())) {
+                        JobExecution pendingParent = JdbcShardingSupport.asPendingShardingParent(executionToDispatch);
+                        JdbcExecutionWriter.insertActiveAndCold(conn, pendingParent, dialect);
+                        conn.commit();
+                        return new AdvanceScheduleResult(true, false, events);
+                    }
+                    JobExecution activeParent = JdbcShardingSupport.asActiveShardingParent(executionToDispatch, updatedAt);
+                    JdbcExecutionWriter.insertActiveAndCold(conn, activeParent, dialect);
+                    JdbcShardingSupport.insertShardMapChild(conn, activeParent, updatedAt, idGenerator, dialect);
                     conn.commit();
                     return AdvanceScheduleResult.dispatched(events);
                 }
@@ -571,12 +639,22 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("按重叠策略推进 JobDefinition 失败: " + definition.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                try {
+                    conn.setTransactionIsolation(prevIsolation);
+                } catch (SQLException ignored) {
+                    // 连接可能已断开，忽略隔离级别还原异常交由连接池驱逐
+                }
+            }
             connectionProvider.releaseConnection(conn);
         }
     }
@@ -763,11 +841,14 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                     ps.setLong(21, updated.alertCooldownMs());
                     JdbcSupport.setNullableString(ps, 22, updated.calendarKey());
                     ps.setString(23, updated.executionMode().name());
-                    JdbcSupport.setNullableString(ps, 24, updated.updatedBy());
-                    ps.setLong(25, updated.updatedAt());
-                    ps.setString(26, updated.tenantId());
-                    ps.setString(27, updated.definitionKey());
-                    ps.setLong(28, expectedVersion);
+                    ps.setInt(24, updated.shardMaxConcurrency());
+                    ps.setInt(25, updated.shardFailFast() ? 1 : 0);
+                    ps.setInt(26, updated.shardReduceOnPartialFailure() ? 1 : 0);
+                    JdbcSupport.setNullableString(ps, 27, updated.updatedBy());
+                    ps.setLong(28, updated.updatedAt());
+                    ps.setString(29, updated.tenantId());
+                    ps.setString(30, updated.definitionKey());
+                    ps.setLong(31, expectedVersion);
                     rows = ps.executeUpdate();
                 }
                 if (rows != 1) {
@@ -1128,9 +1209,9 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
     private List<ExecutionEvent> cancelPreviousExecutions(Connection conn, String definitionId, long nowMs)
             throws SQLException {
         List<ExecutionEvent> events = new ArrayList<>();
-        // 1. 立即取消全部活跃 PENDING 实例（删热表 + 冷表置 CANCELLED）
-        List<ActiveBrief> pendingRows = queryActiveByStatus(conn, definitionId, JobExecutionStatus.PENDING);
-        for (ActiveBrief row : pendingRows) {
+        // 1. 立即取消全部非子级（STANDARD / BROADCAST_PARENT / SHARD_PARENT）活跃 PENDING 实例并记录父/独立级取消事件
+        List<ActiveBrief> pendingParentsOrStandard = queryPendingNonChildByDef(conn, definitionId);
+        for (ActiveBrief row : pendingParentsOrStandard) {
             int deleted;
             try (PreparedStatement ps = conn.prepareStatement(DELETE_PENDING_ACTIVE_SQL)) {
                 ps.setString(1, row.id());
@@ -1159,31 +1240,42 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
             }
         }
 
-        // 2. 向全部活跃 RUNNING 实例双表置位 cancel_requested=1（新实例须等前序退出槽位后方可认领）
-        List<ActiveBrief> runningRows = queryActiveByStatus(conn, definitionId, JobExecutionStatus.RUNNING);
-        for (ActiveBrief row : runningRows) {
-            int updated;
-            try (PreparedStatement ps = conn.prepareStatement(REQUEST_CANCEL_RUNNING_ACTIVE_SQL)) {
-                ps.setString(1, row.id());
-                updated = ps.executeUpdate();
+        // 2. 集合级 O(1) 批量取消全部活跃 PENDING 子执行（防万片级 SHARD_TASK 逐行删改与万条事件风暴）
+        int deletedChildren;
+        try (PreparedStatement ps = conn.prepareStatement(DELETE_PENDING_CHILDREN_BY_DEF_ACTIVE_SQL)) {
+            ps.setString(1, definitionId);
+            deletedChildren = ps.executeUpdate();
+        }
+        if (deletedChildren > 0) {
+            try (PreparedStatement ps = conn.prepareStatement(CANCEL_PENDING_CHILDREN_BY_DEF_COLD_SQL)) {
+                ps.setLong(1, nowMs);
+                ps.setLong(2, nowMs);
+                ps.setString(3, definitionId);
+                ps.executeUpdate();
             }
-            if (updated == 1) {
-                try (PreparedStatement ps = conn.prepareStatement(REQUEST_CANCEL_RUNNING_COLD_SQL)) {
-                    ps.setLong(1, nowMs);
-                    ps.setString(2, row.id());
-                    ps.executeUpdate();
-                }
+        }
+
+        // 3. 集合级 O(1) 向全部活跃 RUNNING 实例双表置位 cancel_requested=1（新实例须等前序退出槽位后方可认领）
+        int markedRunning;
+        try (PreparedStatement ps = conn.prepareStatement(REQUEST_CANCEL_RUNNING_BY_DEF_ACTIVE_SQL)) {
+            ps.setString(1, definitionId);
+            markedRunning = ps.executeUpdate();
+        }
+        if (markedRunning > 0) {
+            try (PreparedStatement ps = conn.prepareStatement(REQUEST_CANCEL_RUNNING_BY_DEF_COLD_SQL)) {
+                ps.setLong(1, nowMs);
+                ps.setString(2, definitionId);
+                ps.executeUpdate();
             }
         }
         return events;
     }
 
-    private List<ActiveBrief> queryActiveByStatus(Connection conn, String definitionId, JobExecutionStatus status)
+    private List<ActiveBrief> queryPendingNonChildByDef(Connection conn, String definitionId)
             throws SQLException {
         List<ActiveBrief> rows = new ArrayList<>();
-        try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_BY_DEF_AND_STATUS_SQL)) {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_PENDING_NON_CHILD_BY_DEF_SQL)) {
             ps.setString(1, definitionId);
-            ps.setString(2, status.name());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     rows.add(new ActiveBrief(
@@ -1323,7 +1415,10 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
         ps.setLong(i++, def.version());
         ps.setLong(i++, def.createdAt());
         ps.setLong(i++, def.updatedAt());
-        ps.setString(i, def.executionMode().name());
+        ps.setString(i++, def.executionMode().name());
+        ps.setInt(i++, def.shardMaxConcurrency());
+        ps.setInt(i++, def.shardFailFast() ? 1 : 0);
+        ps.setInt(i, def.shardReduceOnPartialFailure() ? 1 : 0);
     }
 
     private static JobDefinition mapDefinition(ResultSet rs) throws SQLException {
@@ -1363,7 +1458,10 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
                 rs.getLong("version"),
                 rs.getLong("created_at"),
                 rs.getLong("updated_at"),
-                JdbcSupport.parseEnumOrDefault(rs.getString("execution_mode"), ExecutionMode.class, ExecutionMode.CLUSTER)
+                JdbcSupport.parseEnumOrDefault(rs.getString("execution_mode"), ExecutionMode.class, ExecutionMode.CLUSTER),
+                rs.getInt("shard_max_concurrency"),
+                rs.getInt("shard_fail_fast") == 1,
+                rs.getInt("shard_reduce_on_partial_failure") == 1
         );
     }
 }

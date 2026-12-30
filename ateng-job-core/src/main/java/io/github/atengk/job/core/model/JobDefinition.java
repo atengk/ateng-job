@@ -36,9 +36,12 @@ package io.github.atengk.job.core.model;
  * @param source               建档来源（{@code CODE} / {@code CONSOLE} / {@code API}）
  * @param updatedBy            最后更新操作人，可为空
  * @param version              乐观锁版本号
- * @param createdAt            创建 UTC 毫秒时间戳
- * @param updatedAt            更新 UTC 毫秒时间戳
- * @param executionMode        执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
+ * @param createdAt                   创建 UTC 毫秒时间戳
+ * @param updatedAt                   更新 UTC 毫秒时间戳
+ * @param executionMode               执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
+ * @param shardMaxConcurrency         动态切片单父作业集群最大并行分片数，{@code 0} 表示不限
+ * @param shardFailFast               动态切片分片失败快速止损开关，默认 {@code false}
+ * @param shardReduceOnPartialFailure 动态切片部分分片失败后仍触发 Reduce 开关，默认 {@code false}
  * @author Ateng
  * @since 2026-12-27
  */
@@ -78,15 +81,76 @@ public record JobDefinition(
         long version,
         long createdAt,
         long updatedAt,
-        ExecutionMode executionMode
+        ExecutionMode executionMode,
+        int shardMaxConcurrency,
+        boolean shardFailFast,
+        boolean shardReduceOnPartialFailure
 ) {
 
     public JobDefinition {
         executionMode = executionMode != null ? executionMode : ExecutionMode.CLUSTER;
+        shardMaxConcurrency = Math.max(0, shardMaxConcurrency);
     }
 
     /**
-     * 向后兼容构造器（默认 {@link ExecutionMode#CLUSTER}）。
+     * 向后兼容 36 参构造器（缺省动态切片配置为默认值）。
+     */
+    public JobDefinition(
+            String id,
+            String tenantId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            long misfireThresholdMs,
+            int maxConcurrency,
+            int maxQueueSize,
+            int runningCount,
+            int maxRetries,
+            long retryBackoffMs,
+            int failoverMaxRetries,
+            long timeoutMs,
+            boolean enabled,
+            Long nextFireAt,
+            Long lastFireAt,
+            int consecutiveFailures,
+            int alertFailureThreshold,
+            long alertCooldownMs,
+            Long lastAlertAt,
+            int suppressedAlertCount,
+            String calendarKey,
+            DefinitionSource source,
+            String updatedBy,
+            long version,
+            long createdAt,
+            long updatedAt,
+            ExecutionMode executionMode
+    ) {
+        this(
+                id, tenantId, definitionKey, workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, runningCount,
+                maxRetries, retryBackoffMs, failoverMaxRetries, timeoutMs,
+                enabled, nextFireAt, lastFireAt,
+                consecutiveFailures, alertFailureThreshold, alertCooldownMs, lastAlertAt, suppressedAlertCount,
+                calendarKey, source, updatedBy, version, createdAt, updatedAt,
+                executionMode,
+                JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY,
+                JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST,
+                JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE
+        );
+    }
+
+    /**
+     * 向后兼容 35 参构造器（默认 {@link ExecutionMode#CLUSTER} 与缺省动态切片配置）。
      */
     public JobDefinition(
             String id,
@@ -134,7 +198,10 @@ public record JobDefinition(
                 enabled, nextFireAt, lastFireAt,
                 consecutiveFailures, alertFailureThreshold, alertCooldownMs, lastAlertAt, suppressedAlertCount,
                 calendarKey, source, updatedBy, version, createdAt, updatedAt,
-                ExecutionMode.CLUSTER
+                ExecutionMode.CLUSTER,
+                JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY,
+                JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST,
+                JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE
         );
     }
 }

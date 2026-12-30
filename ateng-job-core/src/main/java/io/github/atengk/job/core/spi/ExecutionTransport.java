@@ -8,6 +8,10 @@ import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HandlerRegistration;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
+import io.github.atengk.job.core.model.ShardDispatchRequest;
+import io.github.atengk.job.core.model.ShardDispatchResult;
+import io.github.atengk.job.core.model.ShardResultPage;
+import io.github.atengk.job.core.model.ShardSummaryStats;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 
 import java.util.Collection;
@@ -141,5 +145,39 @@ public interface ExecutionTransport {
      * @param offlineAtMs 节点下线 UTC 毫秒时间戳（同时用于防乱序 Fencing 与离线清理基准）
      */
     default void deregisterNode(String nodeId, long offlineAtMs) {
+    }
+
+    /**
+     * 动态切片 {@code SHARD_MAP} 阶段批量幂等下发子分片（按 {@code (parentExecutionId, shardIndex)} 去重）。
+     *
+     * <p>调用端应分批下发（默认每批 500 条），且必须在全部批次写入成功后再将 {@code SHARD_MAP} 结算为 {@code SUCCEEDED}。</p>
+     *
+     * @param request 批量下发请求（携带 {@code SHARD_MAP} 租约 Fencing 令牌）
+     * @return 落盘结果（含新建数、幂等跳过数及租约失权/取消拒写标志）
+     */
+    default ShardDispatchResult dispatchShards(ShardDispatchRequest request) {
+        throw new UnsupportedOperationException("当前 ExecutionTransport 未实现 dispatchShards");
+    }
+
+    /**
+     * 动态切片 {@code SHARD_REDUCE} 阶段按 {@code shard_index} 游标分页读取全部子分片结果与受控 {@code output_json}。
+     *
+     * @param parentExecutionId 父汇总执行实例 ID
+     * @param afterShardIndex   起始游标（返回 {@code shardIndex > afterShardIndex} 的分片；首页传 {@code -1}）
+     * @param limit             单页返回条数上限（默认 200，建议 <= 1000）
+     * @return 按 {@code shardIndex ASC} 排序的分片结果页
+     */
+    default ShardResultPage queryShardResults(String parentExecutionId, int afterShardIndex, int limit) {
+        throw new UnsupportedOperationException("当前 ExecutionTransport 未实现 queryShardResults");
+    }
+
+    /**
+     * 读取指定动态切片父汇总实例的各状态分片聚合计数，供 {@code SHARD_REDUCE} 阶段初始化 {@code ShardSummaryStats}。
+     *
+     * @param parentExecutionId 父汇总执行实例 ID
+     * @return 分片各终态统计摘要
+     */
+    default ShardSummaryStats getShardSummary(String parentExecutionId) {
+        throw new UnsupportedOperationException("当前 ExecutionTransport 未实现 getShardSummary");
     }
 }

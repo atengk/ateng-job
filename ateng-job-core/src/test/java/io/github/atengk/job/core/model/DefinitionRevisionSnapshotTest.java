@@ -56,7 +56,10 @@ class DefinitionRevisionSnapshotTest {
                 7L,
                 1_600_000_000_000L,
                 1_699_999_500_000L,
-                ExecutionMode.BROADCAST
+                ExecutionMode.SHARDING,
+                8,
+                true,
+                true
         );
 
         DefinitionRevisionSnapshot snapshot = DefinitionRevisionSnapshot.from(definition);
@@ -64,7 +67,10 @@ class DefinitionRevisionSnapshotTest {
         DefinitionRevisionSnapshot restored = jsonCodec.fromJson(json, DefinitionRevisionSnapshot.class);
 
         assertThat(restored).isEqualTo(snapshot);
-        assertThat(restored.executionMode()).isEqualTo(ExecutionMode.BROADCAST);
+        assertThat(restored.executionMode()).isEqualTo(ExecutionMode.SHARDING);
+        assertThat(restored.shardMaxConcurrency()).isEqualTo(8);
+        assertThat(restored.shardFailFast()).isTrue();
+        assertThat(restored.shardReduceOnPartialFailure()).isTrue();
         assertThat(restored.calendarKey()).isEqualTo("cn-holidays-2026");
         assertThat(json)
                 .doesNotContain("nextFireAt")
@@ -133,7 +139,10 @@ class DefinitionRevisionSnapshotTest {
                 1,
                 300_000L,
                 "cn-holidays-2026",
-                ExecutionMode.BROADCAST
+                ExecutionMode.SHARDING,
+                16,
+                true,
+                true
         );
 
         DefinitionRevisionDiff updateDiff = DefinitionRevisionSnapshot.diff(v1, v2);
@@ -145,7 +154,10 @@ class DefinitionRevisionSnapshotTest {
                         "{\"cron\":\"0 30 9 * * *\",\"zoneId\":\"UTC\"}"),
                 new DefinitionRevisionDiffItem("maxRetries", "0", "3"),
                 new DefinitionRevisionDiffItem("calendarKey", null, "cn-holidays-2026"),
-                new DefinitionRevisionDiffItem("executionMode", "CLUSTER", "BROADCAST")
+                new DefinitionRevisionDiffItem("executionMode", "CLUSTER", "SHARDING"),
+                new DefinitionRevisionDiffItem("shardMaxConcurrency", "0", "16"),
+                new DefinitionRevisionDiffItem("shardFailFast", "false", "true"),
+                new DefinitionRevisionDiffItem("shardReduceOnPartialFailure", "false", "true")
         );
 
         // Diff JSON 经 DefaultJobJsonCodec 双向往返无损

@@ -27,6 +27,11 @@ public final class JdbcSupport {
         return rs.wasNull() ? null : value;
     }
 
+    public static Integer getNullableInt(ResultSet rs, String column) throws SQLException {
+        int value = rs.getInt(column);
+        return rs.wasNull() ? null : value;
+    }
+
     /**
      * 安全解析数据库枚举列文本；为空或全空白时回落至指定默认值。
      *
@@ -74,6 +79,14 @@ public final class JdbcSupport {
             ps.setNull(index, Types.BIGINT);
         } else {
             ps.setLong(index, value);
+        }
+    }
+
+    public static void setNullableInt(PreparedStatement ps, int index, Integer value) throws SQLException {
+        if (value == null) {
+            ps.setNull(index, Types.INTEGER);
+        } else {
+            ps.setInt(index, value);
         }
     }
 

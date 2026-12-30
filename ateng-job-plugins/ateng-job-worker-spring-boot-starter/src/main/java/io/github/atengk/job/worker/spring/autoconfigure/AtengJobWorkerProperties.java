@@ -1,6 +1,7 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.transport.http.protocol.WorkerAuthMode;
@@ -40,6 +41,7 @@ public class AtengJobWorkerProperties {
     private final Worker worker = new Worker();
     private final Log log = new Log();
     private final Metrics metrics = new Metrics();
+    private final Sharding sharding = new Sharding();
 
     public boolean isEnabled() {
         return enabled;
@@ -87,6 +89,10 @@ public class AtengJobWorkerProperties {
 
     public Metrics getMetrics() {
         return metrics;
+    }
+
+    public Sharding getSharding() {
+        return sharding;
     }
 
     /**
@@ -492,6 +498,55 @@ public class AtengJobWorkerProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /**
+     * {@code DynamicSharding} 动态切片护栏与游标分页配置（{@code ateng.job.sharding.*}）。
+     */
+    public static class Sharding {
+
+        private int maxShards = ShardingDefaults.DEFAULT_MAX_SHARDS;
+        private int maxShardPayloadBytes = ShardingDefaults.DEFAULT_MAX_SHARD_PAYLOAD_BYTES;
+        private int dispatchBatchSize = ShardingDefaults.DEFAULT_DISPATCH_BATCH_SIZE;
+        private int reducePageSize = ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+
+        public int getMaxShards() {
+            return maxShards;
+        }
+
+        public void setMaxShards(int maxShards) {
+            this.maxShards = maxShards <= 0 ? ShardingDefaults.DEFAULT_MAX_SHARDS : maxShards;
+        }
+
+        public int getMaxShardPayloadBytes() {
+            return maxShardPayloadBytes;
+        }
+
+        public void setMaxShardPayloadBytes(int maxShardPayloadBytes) {
+            this.maxShardPayloadBytes = maxShardPayloadBytes <= 0
+                    ? ShardingDefaults.DEFAULT_MAX_SHARD_PAYLOAD_BYTES : maxShardPayloadBytes;
+        }
+
+        public int getDispatchBatchSize() {
+            return dispatchBatchSize;
+        }
+
+        public void setDispatchBatchSize(int dispatchBatchSize) {
+            this.dispatchBatchSize = dispatchBatchSize <= 0
+                    ? ShardingDefaults.DEFAULT_DISPATCH_BATCH_SIZE : dispatchBatchSize;
+        }
+
+        public int getReducePageSize() {
+            return reducePageSize;
+        }
+
+        public void setReducePageSize(int reducePageSize) {
+            if (reducePageSize <= 0) {
+                this.reducePageSize = ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+            } else {
+                this.reducePageSize = Math.min(reducePageSize, ShardingDefaults.MAX_REDUCE_PAGE_SIZE);
+            }
         }
     }
 }

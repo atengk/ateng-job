@@ -189,9 +189,36 @@ public interface JobHandler<P> {
     /**
      * 声明首次自动建档时的执行分发模式，默认 {@link ExecutionMode#CLUSTER}。
      *
-     * @return 执行分发模式（{@code CLUSTER} 或 {@code BROADCAST}）
+     * @return 执行分发模式（{@code CLUSTER}、{@code BROADCAST} 或 {@code SHARDING}）
      */
     default ExecutionMode executionMode() {
         return ExecutionMode.CLUSTER;
+    }
+
+    /**
+     * 声明首次自动建档时的动态切片单父作业集群最大并行分片数（{@code 0} 表示不限）。
+     *
+     * @return 单父作业最大并行分片数
+     */
+    default int shardMaxConcurrency() {
+        return JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY;
+    }
+
+    /**
+     * 声明首次自动建档时的动态切片快速止损开关（任一分片终态失败即级联取消其余活跃分片），默认 {@code false}。
+     *
+     * @return 是否启用快速止损
+     */
+    default boolean shardFailFast() {
+        return JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST;
+    }
+
+    /**
+     * 声明首次自动建档时的动态切片部分失败容错汇总开关（允许在部分分片失败后仍执行 {@code SHARD_REDUCE}），默认 {@code false}。
+     *
+     * @return 是否允许部分失败后执行汇总
+     */
+    default boolean shardReduceOnPartialFailure() {
+        return JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE;
     }
 }

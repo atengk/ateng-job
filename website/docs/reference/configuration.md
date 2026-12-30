@@ -327,6 +327,10 @@ ateng:
 | `ateng.job.worker.shutdown-timeout` | `10s` | 优雅停机等待在途任务排空超时 |
 | `ateng.job.worker.max-output-bytes` | `65536`（64 KiB） | 单次执行结构化输出 `output_json` 的 UTF-8 字节硬上限；超限或非法 JSON 拒绝写入并收口为 `FAILED` |
 | `ateng.job.worker.fatal-exceptions` | `[]` | 命中列表的异常类直接短路进入终态 `FAILED`，跳过重试 |
+| `ateng.job.sharding.max-shards` | `10000` | 单次 `DynamicSharding` `SHARD_MAP` 阶段允许拆出的最大分片总数硬上限；超限拒绝落盘任何分片并以 `SHARD_LIMIT_EXCEEDED` 不可重试失败 |
+| `ateng.job.sharding.max-shard-payload-bytes` | `16384`（16 KiB） | 单个 `SHARD_TASK` 分片入参 JSON 的 UTF-8 字节硬上限；任一片超限即全批拦截，0 脏片落盘 |
+| `ateng.job.sharding.dispatch-batch-size` | `500` | `SHARD_MAP` 向存储层分批幂等提交子分片时的单批条数（按 `(parent_execution_id, shard_index)` 唯一去重） |
+| `ateng.job.sharding.reduce-page-size` | `200` | `SHARD_REDUCE` 阶段游标流式拉取子分片结果时的默认每页条数（上限 `1000`） |
 
 ### 3. 控制台、SSE 容量与权限软桥接（`console.*`）
 
@@ -394,6 +398,9 @@ ateng:
 | `maxRetries` / `retryBackoffMs` | `0` / `5000`（5s） | 默认保护非幂等任务；开启重试时采用 5s 基准指数退避（±20% 抖动，上限 1h） |
 | `failoverMaxRetries` | `1` | 节点宕机租约过期允许自动回收重派 1 次（严格至多一次可置 `0`） |
 | `alertFailureThreshold` / `alertCooldownMs` | `1` / `300000`（5m） | 连续失败达阈值触发告警，冷却期内精准抑制并累计抑制次数 |
+| `shardMaxConcurrency` | `0`（不限） | `ExecutionMode.SHARDING` 下单个 `JobDefinition` 允许集群并发运行的 `SHARD_TASK` 硬上限（`0` 表示不限；同时内置同工作组普通 `CLUSTER` 任务零饥饿保护） |
+| `shardFailFast` | `false` | `SHARDING` 分片失败策略：`false` 默认跑完其余分片再统一收口并仅发 1 次父级告警；`true` 任一片最终失败时批量取消剩余 `PENDING` 分片（`SHARD_FAIL_FAST`）并向运行中分片下发协作取消 |
+| `shardReduceOnPartialFailure` | `false` | `SHARDING` 部分分片失败时是否仍进入 `SHARD_REDUCE`：`false` 仅在 100% 分片 `SUCCEEDED` 时运行 Reduce；`true` 在部分失败后仍触发 Reduce（聚合结果输出保留于父执行 `output_json`，父终态仍为 `FAILED`） |
 | 标识符物理列宽上限 | `id ≤ 36`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`definitionKey ≤ 128`、`handlerName ≤ 128`、`calendarKey ≤ 128`、`updatedBy/triggeredBy/traceParent ≤ 128`、`reason ≤ 512` | 写库前统一拦截，避免不同数据库截断行为不一致 |
 | 文本与 JSON 载荷上限 | `displayName ≤ 255`、`bizKey ≤ 255`、`description ≤ 1024`、入参 JSON 载荷 `≤ 1048576`（1 MiB 字符）、受控输出 `output_json ≤ 65536`（默认 64 KiB UTF-8 字节，可通过 `max-output-bytes` 调整） | 入参超限抛出 `JobValidationException`（HTTP `400 INVALID_ARGUMENT`）；输出超限或非法 JSON 在 Worker 侧与中心/存储侧双向拒绝写入，直接收口为不可重试 `FAILED`（`OUTPUT_LIMIT_EXCEEDED` / `INVALID_OUTPUT_JSON`） |
 
@@ -419,6 +426,78 @@ public JobResult execute(JobContext ctx) {
 
 - **正常落库与接口形态**：`ateng_job_execution.output_json` 原样保存规范化后的 JSON 字符串，控制面 `GET /api/v1/executions/{id}` 返回同值 `outputJson` 字段；未显式输出时保持 `null`，零额外存储开销。
 - **超限或非法 JSON 拦截**：当 UTF-8 字节数超过 `max-output-bytes` 或内容无法解析为合法 JSON 时，不写入任何残缺内容（`output_json` 保持 `null`），执行直接进入终态 `FAILED` 且不触发重试，错误码明确记录为 `OUTPUT_LIMIT_EXCEEDED` 或 `INVALID_OUTPUT_JSON`（跨库 `/internal/worker/complete` 同步返回 HTTP `400` 同名错误码）。
+
+#### 动态切片（`DynamicSharding` / `ShardingJobHandler`）最小用法与预期形态
+
+> **场景痛点**：账单批处理、全量对账或数据迁移常需按当日数据量动态拆分为数百乃至数千分片并行执行，并在收尾汇总结果；传统静态取模难以应对数据倾斜，而引入分布式计算框架或在执行器内嵌 H2 又过于沉重。实现 **`ShardingJobHandler<P, S>`**（或无入参简化版 **`SimpleShardingJobHandler<S>`**）即可在纯关系库三阶段 Pull 引擎（`SHARD_MAP` → N × `SHARD_TASK` → 可选 `SHARD_REDUCE`）上零额外中间件完成动态拆片、并发限流与游标流式汇总。
+
+```yaml
+ateng:
+  job:
+    sharding:
+      max-shards: 10000             # 单次 MAP 最大分片数硬护栏
+      max-shard-payload-bytes: 16384 # 单片入参 UTF-8 字节硬上限（16 KiB）
+      dispatch-batch-size: 500      # 分批幂等落盘批大小
+      reduce-page-size: 200         # REDUCE 游标流式翻页大小（上限 1000）
+```
+
+```java
+@Component
+public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBillShardingHandler.BillRange> {
+
+    public record BillRange(long fromId, long toId) {}
+
+    @Override
+    public String name() {
+        return "daily-bill-sharding";
+    }
+
+    @Override
+    public Class<BillRange> shardType() {
+        return BillRange.class;
+    }
+
+    @Override
+    public int shardMaxConcurrency() {
+        return 16; // 限制该定义集群并发 SHARD_TASK 上限，防止挤占同工作组普通 CLUSTER 任务
+    }
+
+    @Override
+    public boolean reduceEnabled() {
+        return true;
+    }
+
+    @Override
+    protected List<BillRange> map(JobContext ctx) {
+        // 动态拆片：0 片也是合法空作业（开启 reduce 时仍执行 1 次空流 Reduce，否则父实例直接 SUCCEEDED）
+        return List.of(new BillRange(1, 1000), new BillRange(1001, 2000));
+    }
+
+    @Override
+    public JobResult process(ShardTaskContext<BillRange> ctx) {
+        BillRange range = ctx.shard();
+        long count = range.toId() - range.fromId() + 1;
+        return JobResult.ok("range=" + range.fromId() + ".." + range.toId(), "{\"processed\":" + count + "}");
+    }
+
+    @Override
+    public JobResult reduce(ShardReduceContext ctx) {
+        long[] total = {0L};
+        // 游标分页流式读取全部子分片结果，恒定内存占用；中小作业亦可直接调用 ctx.collectAll()
+        ctx.forEachShard(item -> {
+            if (item.status() == JobExecutionStatus.SUCCEEDED && item.outputJson() != null) {
+                total[0] += parseProcessed(item.outputJson());
+            }
+        });
+        return JobResult.ok("total=" + total[0], "{\"totalProcessed\":" + total[0] + "}");
+    }
+}
+```
+
+- **预期运行态与落库形态**：
+  - 触发后在热表与冷表生成 1 条 `execution_kind = 'SHARD_PARENT'` 父汇总实例（独占 `OverlappingPolicy`、活跃 `bizKey` 与 1 份定义级 `running_count` 槽位，Worker 永不认领父行）及 1 条 `SHARD_MAP` 子实例；
+  - 任一目标工作组 Worker 拉取 `SHARD_MAP` 完成分片拆分后，先全量校验片数与单片字节上限（超限立即不可重试失败 `SHARD_LIMIT_EXCEEDED` 且 0 分片落盘），再分批按 `(parent_execution_id, shard_index)` 幂等写入 `N` 条 `SHARD_TASK` 后才结算 `SHARD_MAP = SUCCEEDED`；
+  - 集群多 Worker 在 `shardMaxConcurrency` 公平配额与防饥饿两趟认领下并行消费 `SHARD_TASK`；全片终态后按失败策略自动触发或跳过 `SHARD_REDUCE`（其 `output_json` 同步回填至父执行 `output_json`），父执行最终原子收口并释放 `running_count` 且至多发出 1 次父级防风暴告警（绝不产生分片级告警风暴）。
 
 ### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
@@ -452,6 +531,10 @@ public JobResult execute(JobContext ctx) {
 | `ATENG_JOB_WORKER_MAX_CONCURRENCY` | `ateng.job.worker.max-concurrency` | `8` | 启用本地执行时的并发槽位上限 |
 | `ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT` | `ateng.job.worker.shutdown-timeout` | `20s` | 停机等待在途任务排空超时 |
 | `ATENG_JOB_WORKER_MAX_OUTPUT_BYTES` | `ateng.job.worker.max-output-bytes` | `65536` | 本地执行与存储层默认单次结构化输出 `output_json` UTF-8 字节上限 |
+| `ATENG_JOB_SHARDING_MAX_SHARDS` | `ateng.job.sharding.max-shards` | `10000` | `DynamicSharding` 单次 `SHARD_MAP` 最大允许分片数硬上限 |
+| `ATENG_JOB_SHARDING_MAX_SHARD_PAYLOAD_BYTES` | `ateng.job.sharding.max-shard-payload-bytes` | `16384` | `DynamicSharding` 单个分片入参 JSON 最大 UTF-8 字节上限 |
+| `ATENG_JOB_SHARDING_DISPATCH_BATCH_SIZE` | `ateng.job.sharding.dispatch-batch-size` | `500` | `SHARD_MAP` 分批幂等落盘单批条数 |
+| `ATENG_JOB_SHARDING_REDUCE_PAGE_SIZE` | `ateng.job.sharding.reduce-page-size` | `200` | `SHARD_REDUCE` 游标分页流式读取默认每页条数（上限 `1000`） |
 | `ATENG_JOB_CONSOLE_ENABLED` | `ateng.job.console.enabled` | `true` | 控制台 REST/SSE 与 SPA 开关 |
 | `ATENG_JOB_CONSOLE_BASE_PATH` | `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径 |
 | `ATENG_JOB_CONSOLE_OPENAPI_ENABLED` | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
@@ -494,15 +577,16 @@ public JobResult execute(JobContext ctx) {
 
 > **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~17 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
-### 7. 纯 Java `JobEngineConfig` 参数对照（34 项）
+### 7. 纯 Java `JobEngineConfig` 参数对照（38 项）
 
-脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 34 个强类型构造参数与上方 Spring 属性一一对应：
+脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 38 个强类型构造参数与上方 Spring 属性一一对应：
 
 | 分组 | `JobEngineConfig.Builder` 参数及默认值 |
 | :--- | :--- |
 | **节点与角色（5 项）** | `nodeId`（随机 `node-<uuid>`）、`workerGroup`（`default`）、`schedulerEnabled`（`true`）、`workerEnabled`（`true`）、`consoleEnabled`（`false`，纯 Java 默认无控制台） |
 | **调度与巡检（5 项）** | `schedulerScanInterval`（`500ms`）、`schedulerBatchSize`（`100`）、`leaseSweepInterval`（`15s`）、`leaseSweepBatchSize`（`100`）、`workerOfflineThreshold`（`45s`） |
 | **执行器、长轮询与自愈（12 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`claimLongPollWait`（`Duration.ZERO`，跨库长轮询单次挂起上限）、`shutdownTimeout`（`10s`）、`maxOutputBytes`（`65536`，结构化输出 `output_json` UTF-8 字节上限）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
+| **动态切片护栏（4 项）** | `shardingMaxShards`（`10000`，单次 `SHARD_MAP` 最大允许分片数）、`shardingMaxShardPayloadBytes`（`16384`，单片入参 UTF-8 字节上限）、`shardingDispatchBatchSize`（`500`，分批幂等落盘批大小）、`shardingReducePageSize`（`200`，`SHARD_REDUCE` 流式游标分页大小） |
 | **历史 Retention（8 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`definitionRevisionRetentionCount`（`100`，单定义保留的最新审计修订数上限）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
 | **结构化日志（4 项）** | `logBatchSize`（`100`）、`logFlushInterval`（`250ms`）、`logMaxLinesPerExecution`（`50000`）、`mirrorLogToSlf4j`（`true`） |
 

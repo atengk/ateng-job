@@ -32,8 +32,13 @@ package io.github.atengk.job.core.model;
  * @param rootExecutionId   根执行实例 ID，可为空
  * @param createdAt         创建 UTC 毫秒时间戳
  * @param updatedAt         最后更新 UTC 毫秒时间戳
- * @param executionKind     执行实例结构分类（默认 {@link ExecutionKind#STANDARD}）
- * @param outputJson        受控结构化 JSON 输出（默认上限 64 KiB），可为空
+ * @param executionKind          执行实例结构分类（默认 {@link ExecutionKind#STANDARD}）
+ * @param outputJson             受控结构化 JSON 输出（默认上限 64 KiB），可为空
+ * @param shardIndex             动态切片分片序号（0-based，仅 {@code SHARD_TASK} 非空）
+ * @param shardTotal             动态切片总分片数（{@code SHARD_PARENT} 与 {@code SHARD_TASK} 非空）
+ * @param shardDedupKey          动态切片幂等去重键（受唯一索引保护），可为空
+ * @param resumedFromExecutionId 不可变续跑来源父执行 ID，可为空
+ * @param workflowNodeId         工作流 DAG 节点逻辑 ID（仅 {@code WORKFLOW_NODE} 非空）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -68,7 +73,12 @@ public record JobExecution(
         long createdAt,
         long updatedAt,
         ExecutionKind executionKind,
-        String outputJson
+        String outputJson,
+        Integer shardIndex,
+        Integer shardTotal,
+        String shardDedupKey,
+        String resumedFromExecutionId,
+        String workflowNodeId
 ) {
 
     public JobExecution {
@@ -76,7 +86,54 @@ public record JobExecution(
     }
 
     /**
-     * 向后兼容 30 参构造器（缺省 {@code outputJson = null}）。
+     * 向后兼容 31 参构造器（缺省 V003 动态切片与工作流扩展列均为 {@code null}）。
+     */
+    public JobExecution(
+            String id,
+            String tenantId,
+            String definitionId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            TriggerSource triggerSource,
+            String triggeredBy,
+            JobExecutionStatus status,
+            long scheduledAt,
+            Long startedAt,
+            Long finishedAt,
+            int attempt,
+            int maxRetries,
+            int failoverAttempts,
+            String leaseOwner,
+            boolean cancelRequested,
+            String bizKey,
+            String paramsSnapshot,
+            String resultSummary,
+            String errorCode,
+            String errorMessage,
+            String errorStack,
+            String traceParent,
+            String targetNodeId,
+            String parentExecutionId,
+            String rootExecutionId,
+            long createdAt,
+            long updatedAt,
+            ExecutionKind executionKind,
+            String outputJson
+    ) {
+        this(
+                id, tenantId, definitionId, definitionKey, workerGroup, handlerName,
+                triggerSource, triggeredBy, status, scheduledAt, startedAt, finishedAt,
+                attempt, maxRetries, failoverAttempts, leaseOwner, cancelRequested,
+                bizKey, paramsSnapshot, resultSummary, errorCode, errorMessage, errorStack,
+                traceParent, targetNodeId, parentExecutionId, rootExecutionId,
+                createdAt, updatedAt, executionKind, outputJson,
+                null, null, null, null, null
+        );
+    }
+
+    /**
+     * 向后兼容 30 参构造器（缺省 {@code outputJson = null} 及 V003 扩展列）。
      */
     public JobExecution(
             String id,
@@ -116,7 +173,8 @@ public record JobExecution(
                 attempt, maxRetries, failoverAttempts, leaseOwner, cancelRequested,
                 bizKey, paramsSnapshot, resultSummary, errorCode, errorMessage, errorStack,
                 traceParent, targetNodeId, parentExecutionId, rootExecutionId,
-                createdAt, updatedAt, executionKind, null
+                createdAt, updatedAt, executionKind, null,
+                null, null, null, null, null
         );
     }
 
@@ -162,7 +220,8 @@ public record JobExecution(
                 traceParent, targetNodeId, parentExecutionId, rootExecutionId,
                 createdAt, updatedAt,
                 ExecutionKind.STANDARD,
-                null
+                null,
+                null, null, null, null, null
         );
     }
 }

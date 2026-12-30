@@ -336,6 +336,7 @@ public class AtengJobAutoConfiguration {
         AtengJobProperties.Worker worker = properties.getWorker();
         AtengJobProperties.Retention ret = properties.getRetention();
         AtengJobProperties.Log logProps = properties.getLog();
+        AtengJobProperties.Sharding sharding = properties.getSharding();
         JobEngineConfig.Builder builder = JobEngineConfig.builder()
                 .nodeId(properties.getNodeId())
                 .workerGroup(properties.getWorkerGroup())
@@ -356,6 +357,10 @@ public class AtengJobAutoConfiguration {
                 .pollMaxBackoff(worker.getPollMaxBackoff())
                 .shutdownTimeout(worker.getShutdownTimeout())
                 .maxOutputBytes(worker.getMaxOutputBytes())
+                .shardingMaxShards(sharding.getMaxShards())
+                .shardingMaxShardPayloadBytes(sharding.getMaxShardPayloadBytes())
+                .shardingDispatchBatchSize(sharding.getDispatchBatchSize())
+                .shardingReducePageSize(sharding.getReducePageSize())
                 .virtualThreads(properties.isVirtualThreads())
                 .retentionEnabled(ret.isEnabled())
                 .retentionInterval(ret.getInterval())

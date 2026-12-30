@@ -692,6 +692,9 @@ export interface components {
                 overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
                 paramsSchema?: string;
                 retryBackoffMs?: number;
+                shardFailFast?: boolean;
+                shardMaxConcurrency?: number;
+                shardReduceOnPartialFailure?: boolean;
                 timeoutMs?: number;
                 triggerConfig?: string;
                 /** @enum {string} */
@@ -1161,6 +1164,9 @@ export interface components {
                     overlappingPolicy?: "SKIP" | "QUEUE" | "CONCURRENT" | "CANCEL_PREVIOUS";
                     paramsSchema?: string;
                     retryBackoffMs?: number;
+                    shardFailFast?: boolean;
+                    shardMaxConcurrency?: number;
+                    shardReduceOnPartialFailure?: boolean;
                     timeoutMs?: number;
                     triggerConfig?: string;
                     /** @enum {string} */

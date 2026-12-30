@@ -230,6 +230,11 @@ final class DefaultJobClient implements JobClient {
         String plannedExecutionId = idGenerator.generate();
         boolean broadcastFanOut = explicitTargetNodeId == null
                 && definition.executionMode() == ExecutionMode.BROADCAST;
+        boolean shardingDispatch = explicitTargetNodeId == null
+                && definition.executionMode() == ExecutionMode.SHARDING;
+        ExecutionKind initialKind = broadcastFanOut
+                ? ExecutionKind.BROADCAST_PARENT
+                : (shardingDispatch ? ExecutionKind.SHARD_PARENT : ExecutionKind.STANDARD);
         JobExecution execution = new JobExecution(
                 plannedExecutionId,
                 definition.tenantId(),
@@ -260,12 +265,17 @@ final class DefaultJobClient implements JobClient {
                 explicitRootExecutionId,
                 nowMs,
                 nowMs,
-                broadcastFanOut ? ExecutionKind.BROADCAST_PARENT : ExecutionKind.STANDARD
+                initialKind
         );
 
-        EnqueueOutcome outcome = broadcastFanOut
-                ? executionStore.enqueueBroadcast(execution, request.conflictPolicy(), nowMs)
-                : executionStore.enqueue(execution, request.conflictPolicy());
+        EnqueueOutcome outcome;
+        if (broadcastFanOut) {
+            outcome = executionStore.enqueueBroadcast(execution, request.conflictPolicy(), nowMs);
+        } else if (shardingDispatch) {
+            outcome = executionStore.enqueueSharding(execution, request.conflictPolicy(), nowMs);
+        } else {
+            outcome = executionStore.enqueue(execution, request.conflictPolicy());
+        }
         String workerGroup = definition.workerGroup();
         String tenantId = definition.tenantId();
         String definitionKey = definition.definitionKey();
@@ -491,6 +501,13 @@ final class DefaultJobClient implements JobClient {
         Objects.requireNonNull(request, "request 不能为空");
         JobExecution source = executionStore.findById(request.executionId())
                 .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobExecution: " + request.executionId()));
+        if (source.executionKind() != null && source.executionKind().isShardingSubExecution()) {
+            throw new JobValidationException(
+                    JobValidationException.CODE_INVALID_ARGUMENT,
+                    "不支持直接对动态切片子执行（" + source.executionKind()
+                            + "）调用 rerunExecution；请对所属父汇总执行（SHARD_PARENT）发起重跑: executionId=" + source.id()
+            );
+        }
         JobDefinition definition = definitionStore.findByKey(source.tenantId(), source.definitionKey())
                 .orElseThrow(() -> new JobResourceNotFoundException("未找到 JobDefinition: " + source.definitionKey()));
 

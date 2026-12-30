@@ -142,6 +142,10 @@ public @interface AtengJob {
 
     /**
      * 首次建档执行分发模式（重启后以数据库为准），默认 {@link ExecutionMode#CLUSTER}。
+     *
+     * <p>方法级 {@code @AtengJob} 仅支持 {@link ExecutionMode#CLUSTER} 与 {@link ExecutionMode#BROADCAST}；
+     * 动态切片（{@link ExecutionMode#SHARDING}）请直接实现 {@code ShardingJobHandler<P, S>} 或
+     * {@code SimpleShardingJobHandler<S>} Bean。</p>
      */
     ExecutionMode executionMode() default ExecutionMode.CLUSTER;
 }
