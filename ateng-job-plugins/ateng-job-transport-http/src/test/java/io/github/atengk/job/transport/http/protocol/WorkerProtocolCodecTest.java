@@ -32,10 +32,27 @@ import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.WorkerNodeInfo;
 import io.github.atengk.job.core.model.WorkerNodeStatus;
 import io.github.atengk.job.core.model.WorkerTransportMode;
+import io.github.atengk.job.core.model.WorkflowDag;
+import io.github.atengk.job.core.model.WorkflowDagNode;
+import io.github.atengk.job.core.model.WorkflowDefinition;
+import io.github.atengk.job.core.model.WorkflowFailurePolicy;
+import io.github.atengk.job.core.model.WorkflowNodeRun;
+import io.github.atengk.job.core.model.WorkflowNodeRunStatus;
+import io.github.atengk.job.core.model.WorkflowNodeType;
+import io.github.atengk.job.core.model.WorkflowRevision;
+import io.github.atengk.job.core.model.WorkflowRevisionAction;
+import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowRunDetail;
+import io.github.atengk.job.core.model.WorkflowRunStatus;
+import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.RollbackWorkflowResult;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.transport.http.protocol.client.ClientDefinitionProtocol;
 import io.github.atengk.job.transport.http.protocol.client.ClientExecutionProtocol;
 import io.github.atengk.job.transport.http.protocol.client.ClientNodeProtocol;
+import io.github.atengk.job.transport.http.protocol.client.ClientWorkflowProtocol;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -254,5 +271,64 @@ class WorkerProtocolCodecTest {
                 new ClientExecutionProtocol.ResumeShardingPayload("parent-1", null, 5_000L, "biz-r", "ops", null);
         assertThat(codec.fromJson(codec.toJson(resumeShardingReq), ClientExecutionProtocol.ResumeShardingPayload.class))
                 .isEqualTo(resumeShardingReq);
+
+        WorkflowDag wfDag = WorkflowDag.builder()
+                .addNode(WorkflowDagNode.task("step-1", "order-sync"))
+                .build();
+        WorkflowDefinition wfDef = new WorkflowDefinition(
+                "wf-1", "tenant-a", "wf-order-flow", "订单流", "desc", codec.toJson(wfDag),
+                TriggerType.MANUAL, "{}", "{\"k\":1}", OverlappingPolicy.SKIP, MisfirePolicy.IGNORE, 60_000L,
+                WorkflowFailurePolicy.FAIL_FAST, 1, 0, 0, true, null, null,
+                0, 1, 300_000L, null, 0, null, DefinitionSource.API, "ops",
+                1L, 1_767_000_000_000L, 1_767_000_000_000L);
+        WorkflowRevision wfRev = new WorkflowRevision(
+                "wrev-1", "tenant-a", "wf-1", "wf-order-flow", 1L, WorkflowRevisionAction.CREATE,
+                null, "init", "ops", "{}", null, 1_767_000_000_000L);
+        WorkflowRun wfRun = new WorkflowRun(
+                "wrun-1", "tenant-a", "wf-1", "wf-order-flow", TriggerSource.MANUAL, "ops",
+                WorkflowRunStatus.RUNNING, WorkflowFailurePolicy.FAIL_FAST, 1_767_000_000_000L,
+                1_767_000_000_100L, null, false, "biz-wf-1", "{\"k\":1}", wfDef.dagJson(),
+                null, null, null, null, 1L, 1_767_000_000_000L, 1_767_000_000_100L);
+        WorkflowNodeRun wfNodeRun = new WorkflowNodeRun(
+                "wnode-1", "wrun-1", "tenant-a", "step-1", WorkflowNodeType.TASK,
+                WorkflowNodeRunStatus.SUCCEEDED, "order-sync", "exec-1", null, null,
+                "{\"ok\":true}", null, null, 1_767_000_000_100L, 1_767_000_000_200L,
+                1L, 1_767_000_000_000L, 1_767_000_000_200L);
+
+        CreateWorkflowDefinitionRequest createWfReq = CreateWorkflowDefinitionRequest.builder("wf-order-flow")
+                .tenantId("tenant-a").dag(wfDag).reason("init").build();
+        assertThat(codec.fromJson(codec.toJson(createWfReq), CreateWorkflowDefinitionRequest.class))
+                .isEqualTo(createWfReq);
+        UpdateWorkflowDefinitionRequest updateWfReq = UpdateWorkflowDefinitionRequest.builder("wf-order-flow", 1L)
+                .tenantId("tenant-a").displayName("订单流V2").build();
+        assertThat(codec.fromJson(codec.toJson(updateWfReq), UpdateWorkflowDefinitionRequest.class))
+                .isEqualTo(updateWfReq);
+        RollbackWorkflowDefinitionRequest rollbackWfReq = RollbackWorkflowDefinitionRequest
+                .builder("wf-order-flow", 1L).tenantId("tenant-a").expectedVersion(2L).build();
+        assertThat(codec.fromJson(codec.toJson(rollbackWfReq), RollbackWorkflowDefinitionRequest.class))
+                .isEqualTo(rollbackWfReq);
+        RollbackWorkflowResult rollbackWfRes = new RollbackWorkflowResult(wfDef, wfRev);
+        assertThat(codec.fromJson(codec.toJson(rollbackWfRes), RollbackWorkflowResult.class))
+                .isEqualTo(rollbackWfRes);
+
+        ClientWorkflowProtocol.WorkflowLookupResponse wfLookup =
+                new ClientWorkflowProtocol.WorkflowLookupResponse(true, wfDef);
+        assertThat(codec.fromJson(codec.toJson(wfLookup), ClientWorkflowProtocol.WorkflowLookupResponse.class))
+                .isEqualTo(wfLookup);
+        ClientWorkflowProtocol.TriggerWorkflowPayload wfTrigger = new ClientWorkflowProtocol.TriggerWorkflowPayload(
+                "tenant-a", "wf-order-flow", "{\"k\":1}", true, null, 3_000L, "biz-wf-1",
+                BizKeyConflictPolicy.IGNORE_EXISTING, TriggerSource.MANUAL, "ops");
+        assertThat(codec.fromJson(codec.toJson(wfTrigger), ClientWorkflowProtocol.TriggerWorkflowPayload.class))
+                .isEqualTo(wfTrigger);
+        ClientWorkflowProtocol.WorkflowRunDetailLookupResponse wfDetailLookup =
+                new ClientWorkflowProtocol.WorkflowRunDetailLookupResponse(
+                        true, new WorkflowRunDetail(wfRun, List.of(wfNodeRun)));
+        assertThat(codec.fromJson(codec.toJson(wfDetailLookup),
+                ClientWorkflowProtocol.WorkflowRunDetailLookupResponse.class))
+                .isEqualTo(wfDetailLookup);
+        ClientWorkflowProtocol.ResumeWorkflowPayload wfResume = new ClientWorkflowProtocol.ResumeWorkflowPayload(
+                "wrun-1", List.of("step-1"), "{\"k\":2}", true, null, 1_000L, "biz-res-1", "ops");
+        assertThat(codec.fromJson(codec.toJson(wfResume), ClientWorkflowProtocol.ResumeWorkflowPayload.class))
+                .isEqualTo(wfResume);
     }
 }

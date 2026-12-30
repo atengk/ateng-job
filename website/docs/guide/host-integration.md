@@ -26,7 +26,7 @@ flowchart LR
     S5 --> Core
     E3 --> Core
     E4 --> Core
-    Core --> API["控制面 REST / SSE (35 端点)<br/>越权返回 RFC 9457 401 / 403"]
+    Core --> API["控制面 REST / SSE (54 端点)<br/>越权返回 RFC 9457 401 / 403"]
 ```
 
 ### 两种部署形态的认证与权限对照
@@ -47,14 +47,14 @@ flowchart LR
 
 | 权限原子 | 授权范围 |
 | :--- | :--- |
-| `ateng-job:read` | 查看任务定义、执行历史、处理器、节点与运行大盘 |
+| `ateng-job:read` | 查看任务与工作流定义、执行/运行历史、修订审计、处理器、节点、DAG 预校验与运行大盘 |
 | `ateng-job:log:read` | 查询执行结构化日志与订阅 SSE 实时日志流 |
-| `ateng-job:definition:write` | 新建、乐观锁编辑、启停、批量启停与删除 `JobDefinition` |
-| `ateng-job:execution:trigger` | 手动触发与人工重跑派生新 `JobExecution` |
-| `ateng-job:execution:cancel` | 取消 `PENDING` / `RUNNING` 活跃执行实例（含按 `bizKey` 取消） |
+| `ateng-job:definition:write` | 新建、乐观锁编辑、启停、批量启停、删除与回滚 `JobDefinition` / `WorkflowDefinition` / `ExclusionCalendar` |
+| `ateng-job:execution:trigger` | 手动触发任务或工作流、人工重跑、分片续跑与工作流不可变断点续跑 |
+| `ateng-job:execution:cancel` | 取消 `PENDING` / `RUNNING` 活跃任务执行或工作流运行实例（含按 `bizKey` 取消） |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 `global` 定义域 |
 
-叠加 `JobPrincipal.allowedWorkerGroups` 即可实现**零额外表结构的多部门/业务线数据域隔离**（空集合表示不限；非空时越权访问非授权工作组的任务或执行直接返回 `403 WORKER_GROUP_FORBIDDEN`）。
+叠加 `JobPrincipal.allowedWorkerGroups` 即可实现**零额外表结构的多部门/业务线数据域隔离**（空集合表示不限；非空时越权访问非授权工作组的任务或执行直接返回 `403 WORKER_GROUP_FORBIDDEN`）。针对可能横跨多个 `WorkerGroup` 的工作流（`WorkflowDefinition` / `WorkflowRevision` / `WorkflowRun`），控制面强制实施**全包含数据域校验**：仅当工作流涉及的全部 `TASK` 节点归属工作组均位于主体的 `allowedWorkerGroups` 白名单内才允许读写、编辑、回滚、触发、取消或断点续跑（分页列表自动按全包含过滤），任何包含白名单外节点的跨组工作流均返回 `403 WORKER_GROUP_FORBIDDEN`。
 
 ## 3. 嵌入式接入：Spring Security 零代码软桥接
 
@@ -95,7 +95,7 @@ http.headers(headers -> headers.frameOptions(frame -> frame.disable()));
 
 ## 4. 嵌入式接入：Sa-Token / Shiro / 自定义 RBAC SPI
 
-非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 35 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
+非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 54 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
 
 ```java
 import io.github.atengk.job.admin.security.AtengJobAuthProvider;

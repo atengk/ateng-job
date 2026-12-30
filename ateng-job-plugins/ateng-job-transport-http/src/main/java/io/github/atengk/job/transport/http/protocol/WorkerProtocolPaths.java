@@ -52,6 +52,32 @@ public final class WorkerProtocolPaths {
     public static final String CLIENT_WORKER_NODE_GET = CLIENT_BASE_PATH + "/worker-nodes/get";
     public static final String CLIENT_WORKER_NODE_LIST = CLIENT_BASE_PATH + "/worker-nodes/list";
 
+    /**
+     * 远程工作流编程管控客户端（{@code HttpWorkflowClient}）机器端点路径。
+     */
+    public static final String CLIENT_WORKFLOW_CREATE = CLIENT_BASE_PATH + "/workflows/create";
+    public static final String CLIENT_WORKFLOW_UPDATE = CLIENT_BASE_PATH + "/workflows/update";
+    public static final String CLIENT_WORKFLOW_SAVE_OR_UPDATE = CLIENT_BASE_PATH + "/workflows/save-or-update";
+    public static final String CLIENT_WORKFLOW_SET_ENABLED = CLIENT_BASE_PATH + "/workflows/set-enabled";
+    public static final String CLIENT_WORKFLOW_DELETE = CLIENT_BASE_PATH + "/workflows/delete";
+    public static final String CLIENT_WORKFLOW_GET = CLIENT_BASE_PATH + "/workflows/get";
+    public static final String CLIENT_WORKFLOW_GET_BY_ID = CLIENT_BASE_PATH + "/workflows/get-by-id";
+    public static final String CLIENT_WORKFLOW_LIST = CLIENT_BASE_PATH + "/workflows/list";
+    public static final String CLIENT_WORKFLOW_QUERY = CLIENT_BASE_PATH + "/workflows/query";
+    public static final String CLIENT_WORKFLOW_VALIDATE_DAG = CLIENT_BASE_PATH + "/workflows/validate-dag";
+    public static final String CLIENT_WORKFLOW_REVISIONS_QUERY = CLIENT_BASE_PATH + "/workflows/revisions/query";
+    public static final String CLIENT_WORKFLOW_REVISIONS_GET = CLIENT_BASE_PATH + "/workflows/revisions/get";
+    public static final String CLIENT_WORKFLOW_REVISIONS_LIST = CLIENT_BASE_PATH + "/workflows/revisions/list";
+    public static final String CLIENT_WORKFLOW_ROLLBACK = CLIENT_BASE_PATH + "/workflows/rollback";
+    public static final String CLIENT_WORKFLOW_TRIGGER = CLIENT_BASE_PATH + "/workflows/trigger";
+    public static final String CLIENT_WORKFLOW_RUN_GET = CLIENT_BASE_PATH + "/workflow-runs/get";
+    public static final String CLIENT_WORKFLOW_RUN_DETAIL = CLIENT_BASE_PATH + "/workflow-runs/detail";
+    public static final String CLIENT_WORKFLOW_RUN_NODES = CLIENT_BASE_PATH + "/workflow-runs/nodes";
+    public static final String CLIENT_WORKFLOW_RUN_QUERY = CLIENT_BASE_PATH + "/workflow-runs/query";
+    public static final String CLIENT_WORKFLOW_RUN_CANCEL = CLIENT_BASE_PATH + "/workflow-runs/cancel";
+    public static final String CLIENT_WORKFLOW_RUN_CANCEL_BY_BIZ_KEY = CLIENT_BASE_PATH + "/workflow-runs/cancel-by-biz-key";
+    public static final String CLIENT_WORKFLOW_RUN_RESUME = CLIENT_BASE_PATH + "/workflow-runs/resume";
+
     private WorkerProtocolPaths() {
     }
 }

@@ -8,6 +8,7 @@ import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
+import io.github.atengk.job.admin.service.AdminWorkflowService;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
 import io.github.atengk.job.admin.web.AdminCalendarController;
 import io.github.atengk.job.admin.web.AdminConsoleResourceWebMvcConfigurer;
@@ -16,6 +17,7 @@ import io.github.atengk.job.admin.web.AdminDefinitionController;
 import io.github.atengk.job.admin.web.AdminExceptionHandler;
 import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
+import io.github.atengk.job.admin.web.AdminWorkflowController;
 import io.github.atengk.job.engine.JobEngine;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -94,6 +96,22 @@ public class AtengJobAdminWebAutoConfiguration {
                 roleMarker.basePath(),
                 version == null || version.isBlank() ? DEFAULT_VERSION : version
         );
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminWorkflowService atengJobAdminWorkflowService(
+            JobEngine jobEngine,
+            AdminContextResolver contextResolver) {
+        return new AdminWorkflowService(jobEngine, contextResolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminWorkflowController atengJobAdminWorkflowController(
+            AdminWorkflowService workflowService,
+            AdminContextResolver contextResolver) {
+        return new AdminWorkflowController(workflowService, contextResolver);
     }
 
     @Bean

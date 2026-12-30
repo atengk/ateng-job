@@ -1,6 +1,7 @@
 package io.github.atengk.job.server.worker;
 
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.spi.CompositeExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.ExecutionTransport;
@@ -10,6 +11,9 @@ import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
+import io.github.atengk.job.core.store.WorkflowDefinitionStore;
+import io.github.atengk.job.core.store.WorkflowRevisionStore;
+import io.github.atengk.job.core.store.WorkflowRunStore;
 import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.transport.http.protocol.WorkerAuthMode;
 import org.slf4j.Logger;
@@ -123,6 +127,26 @@ public class WorkerTransportConfiguration {
                                                    WorkerNodeStore workerNodeStore,
                                                    JobJsonCodec jsonCodec) {
         return new WorkerClientService(jobClient, definitionStore, executionStore, workerNodeStore, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public WorkerWorkflowClientService workerWorkflowClientService(WorkflowClient workflowClient,
+                                                                   WorkflowDefinitionStore workflowDefinitionStore,
+                                                                   WorkflowRevisionStore workflowRevisionStore,
+                                                                   WorkflowRunStore workflowRunStore,
+                                                                   JobDefinitionStore definitionStore,
+                                                                   JobExecutionStore executionStore,
+                                                                   JobJsonCodec jsonCodec) {
+        return new WorkerWorkflowClientService(
+                workflowClient,
+                workflowDefinitionStore,
+                workflowRevisionStore,
+                workflowRunStore,
+                definitionStore,
+                executionStore,
+                jsonCodec
+        );
     }
 
     @Bean

@@ -13,8 +13,12 @@ import io.github.atengk.job.admin.dto.CalendarExportResponse;
 import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.CancelWorkflowRunByBizKeyRequest;
+import io.github.atengk.job.admin.dto.CancelWorkflowRunByBizKeyResponse;
+import io.github.atengk.job.admin.dto.CancelWorkflowRunResponse;
 import io.github.atengk.job.admin.dto.CreateCalendarRequest;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
+import io.github.atengk.job.admin.dto.CreateWorkflowRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
 import io.github.atengk.job.admin.dto.CronPreviewResponse;
 import io.github.atengk.job.admin.dto.DefinitionRevisionDetailResponse;
@@ -37,12 +41,27 @@ import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
 import io.github.atengk.job.admin.dto.ResumeShardingExecutionRequest;
 import io.github.atengk.job.admin.dto.ResumeShardingExecutionResponse;
+import io.github.atengk.job.admin.dto.ResumeWorkflowRunRequest;
+import io.github.atengk.job.admin.dto.ResumeWorkflowRunResponse;
 import io.github.atengk.job.admin.dto.RollbackDefinitionRequest;
 import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
+import io.github.atengk.job.admin.dto.RollbackWorkflowRequest;
+import io.github.atengk.job.admin.dto.RollbackWorkflowResponse;
+import io.github.atengk.job.admin.dto.ToggleWorkflowRequest;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
+import io.github.atengk.job.admin.dto.TriggerWorkflowApiRequest;
 import io.github.atengk.job.admin.dto.UpdateCalendarRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
+import io.github.atengk.job.admin.dto.UpdateWorkflowRequest;
+import io.github.atengk.job.admin.dto.ValidateWorkflowDagRequest;
+import io.github.atengk.job.admin.dto.ValidateWorkflowDagResponse;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
+import io.github.atengk.job.admin.dto.WorkflowDefinitionResponse;
+import io.github.atengk.job.admin.dto.WorkflowNodeRunResponse;
+import io.github.atengk.job.admin.dto.WorkflowRevisionDetailResponse;
+import io.github.atengk.job.admin.dto.WorkflowRevisionSummaryResponse;
+import io.github.atengk.job.admin.dto.WorkflowRunDetailResponse;
+import io.github.atengk.job.admin.dto.WorkflowRunResponse;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.admin.security.JobPermission;
 
@@ -109,11 +128,11 @@ public final class AdminOpenApiDocumentBuilder {
 
     private static Map<String, String> buildPermissionDictionary() {
         Map<String, String> perms = new LinkedHashMap<>();
-        perms.put(JobPermission.READ.code(), "只读查看定义、执行历史、处理器、节点与大盘指标");
+        perms.put(JobPermission.READ.code(), "只读查看任务与工作流定义、执行/运行历史、修订审计、处理器、节点与大盘指标");
         perms.put(JobPermission.LOG_READ.code(), "读取任务执行结构化日志与实时 SSE 日志流");
-        perms.put(JobPermission.DEFINITION_WRITE.code(), "创建、修改、启停与删除 JobDefinition");
-        perms.put(JobPermission.EXECUTION_TRIGGER.code(), "手动触发任务或人工重跑派生新 JobExecution");
-        perms.put(JobPermission.EXECUTION_CANCEL.code(), "取消活跃 PENDING/RUNNING 状态执行实例");
+        perms.put(JobPermission.DEFINITION_WRITE.code(), "创建、修改、启停、删除与回滚 JobDefinition / WorkflowDefinition / ExclusionCalendar");
+        perms.put(JobPermission.EXECUTION_TRIGGER.code(), "手动触发任务或工作流、人工重跑、分片续跑或工作流断点续跑");
+        perms.put(JobPermission.EXECUTION_CANCEL.code(), "取消活跃 PENDING/RUNNING 状态的任务执行或工作流运行实例");
         perms.put(JobPermission.TENANT_ADMIN.code(), "跨租户切换与管理平台级 global 定义域");
         return perms;
     }
@@ -181,7 +200,7 @@ public final class AdminOpenApiDocumentBuilder {
                 ref("UpdateDefinitionRequest"), true, ref("JobDefinitionResponse"), "200",
                 withTenantHeader(List.of(pathParam("key"))),
                 List.of("400", "401", "403", "404", "409")));
-        defItemOps.put("delete", op("deleteDefinition", "删除无活跃执行的 JobDefinition", JobPermission.DEFINITION_WRITE.code(),
+        defItemOps.put("delete", op("deleteDefinition", "删除无活跃执行且未被工作流引用的 JobDefinition", JobPermission.DEFINITION_WRITE.code(),
                 null, false, null, "204",
                 withTenantHeader(List.of(pathParam("key"))),
                 List.of("401", "403", "404", "409")));
@@ -299,7 +318,7 @@ public final class AdminOpenApiDocumentBuilder {
                 ref("UpdateCalendarRequest"), true, ref("ExclusionCalendarResponse"), "200",
                 withTenantHeader(List.of(pathParam("key"))),
                 List.of("400", "401", "403", "404", "409")));
-        calItemOps.put("delete", op("deleteCalendar", "删除未被任意 JobDefinition 引用的 ExclusionCalendar",
+        calItemOps.put("delete", op("deleteCalendar", "删除未被任意 JobDefinition 或 WorkflowDefinition 引用的 ExclusionCalendar",
                 JobPermission.DEFINITION_WRITE.code(), null, false, null, "204",
                 withTenantHeader(List.of(
                         pathParam("key"),
@@ -391,6 +410,130 @@ public final class AdminOpenApiDocumentBuilder {
                         Map.of("x-sse-events", buildSseEventsSpec()))
         ));
 
+        Map<String, Object> workflowsOps = new LinkedHashMap<>();
+        workflowsOps.put("get", op("listWorkflows", "分页检索 WorkflowDefinition（按 allowedWorkerGroups 全包含过滤）",
+                JobPermission.READ.code(), null, false, pageOf("WorkflowDefinitionResponse"), "200",
+                withTenantHeader(List.of(
+                        queryParam("keyword", "string", false),
+                        queryEnumParam("triggerType", false, List.of("CRON", "MANUAL")),
+                        queryParam("enabled", "boolean", false),
+                        queryParam("page", "integer", false),
+                        queryParam("size", "integer", false))),
+                List.of("400", "401", "403")));
+        workflowsOps.put("post", op("createWorkflow", "新建 WorkflowDefinition 并同事务记录 CREATE 修订",
+                JobPermission.DEFINITION_WRITE.code(),
+                ref("CreateWorkflowRequest"), true, ref("WorkflowDefinitionResponse"), "201",
+                withTenantHeader(List.of()),
+                List.of("400", "401", "403", "409")));
+        paths.put("/workflows", workflowsOps);
+
+        paths.put("/workflows/validate", Map.of(
+                "post", op("validateWorkflowDag", "静态预校验工作流 DAG 结构、Kahn 防环、条件引擎与同租户引用",
+                        JobPermission.READ.code(),
+                        ref("ValidateWorkflowDagRequest"), true, ref("ValidateWorkflowDagResponse"), "200",
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403"))
+        ));
+
+        Map<String, Object> workflowItemOps = new LinkedHashMap<>();
+        workflowItemOps.put("get", op("getWorkflow", "查询单个 WorkflowDefinition 详情（含拓扑与涉及工作组）",
+                JobPermission.READ.code(), null, false, ref("WorkflowDefinitionResponse"), "200",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("400", "401", "403", "404")));
+        workflowItemOps.put("put", op("updateWorkflow", "基于乐观锁更新 WorkflowDefinition 并追加 UPDATE 修订",
+                JobPermission.DEFINITION_WRITE.code(),
+                ref("UpdateWorkflowRequest"), true, ref("WorkflowDefinitionResponse"), "200",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("400", "401", "403", "404", "409")));
+        workflowItemOps.put("delete", op("deleteWorkflow", "原子删除无活跃运行实例的 WorkflowDefinition",
+                JobPermission.DEFINITION_WRITE.code(), null, false, null, "204",
+                withTenantHeader(List.of(pathParam("key"))),
+                List.of("400", "401", "403", "404", "409")));
+        paths.put("/workflows/{key}", workflowItemOps);
+
+        paths.put("/workflows/{key}/enable", Map.of(
+                "post", op("enableWorkflow", "启用 WorkflowDefinition、重算下次触发时刻并追加 ENABLE 修订",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("ToggleWorkflowRequest"), false, ref("WorkflowDefinitionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflows/{key}/disable", Map.of(
+                "post", op("disableWorkflow", "停用 WorkflowDefinition 并追加 DISABLE 修订",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("ToggleWorkflowRequest"), false, ref("WorkflowDefinitionResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflows/{key}/revisions", Map.of(
+                "get", op("listWorkflowRevisions", "分页查询 WorkflowDefinition 变更修订历史与字段/DAG 联合 Diff",
+                        JobPermission.READ.code(), null, false, pageOf("WorkflowRevisionSummaryResponse"), "200",
+                        withTenantHeader(List.of(
+                                pathParam("key"),
+                                queryEnumParam("action", false, List.of("CREATE", "UPDATE", "ENABLE", "DISABLE", "ROLLBACK")),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflows/{key}/revisions/{revisionNo}", Map.of(
+                "get", op("getWorkflowRevision", "查询单条 WorkflowRevision 完整受管配置与拓扑快照及联合 Diff",
+                        JobPermission.READ.code(), null, false, ref("WorkflowRevisionDetailResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"), pathParam("revisionNo", "integer"))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflows/{key}/revisions/{revisionNo}/rollback", Map.of(
+                "post", op("rollbackWorkflow", "基于乐观锁一键追加式回滚 WorkflowDefinition 至历史版本",
+                        JobPermission.DEFINITION_WRITE.code(),
+                        ref("RollbackWorkflowRequest"), false, ref("RollbackWorkflowResponse"), "200",
+                        withTenantHeader(List.of(pathParam("key"), pathParam("revisionNo", "integer"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
+        paths.put("/workflows/{key}/trigger", Map.of(
+                "post", op("triggerWorkflow", "手动触发一次 WorkflowRun 并固化瞬时 DAG 快照",
+                        JobPermission.EXECUTION_TRIGGER.code(),
+                        ref("TriggerWorkflowApiRequest"), false, ref("WorkflowRunResponse"), "201",
+                        withTenantHeader(List.of(pathParam("key"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
+
+        paths.put("/workflow-runs", Map.of(
+                "get", op("listWorkflowRuns", "分页倒序查询 WorkflowRun 历史（按 allowedWorkerGroups 全包含过滤）",
+                        JobPermission.READ.code(), null, false, pageOf("WorkflowRunResponse"), "200",
+                        withTenantHeader(List.of(
+                                queryParam("workflowKey", "string", false),
+                                queryEnumParam("status", false, List.of("PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "DISCARDED")),
+                                queryParam("bizKey", "string", false),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403"))
+        ));
+        paths.put("/workflow-runs/cancel-by-biz-key", Map.of(
+                "post", op("cancelWorkflowRunByBizKey", "按活跃业务幂等键 (workflowKey + bizKey) 原子取消 WorkflowRun",
+                        JobPermission.EXECUTION_CANCEL.code(),
+                        ref("CancelWorkflowRunByBizKeyRequest"), true, ref("CancelWorkflowRunByBizKeyResponse"), "200",
+                        withTenantHeader(List.of()),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflow-runs/{runId}", Map.of(
+                "get", op("getWorkflowRunDetail", "查询单次 WorkflowRun 及全量 WorkflowNodeRun 节点状态详情",
+                        JobPermission.READ.code(), null, false, ref("WorkflowRunDetailResponse"), "200",
+                        withTenantHeader(List.of(pathParam("runId"))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflow-runs/{runId}/cancel", Map.of(
+                "post", op("cancelWorkflowRun", "人工中止指定 WorkflowRun 并级联取消挂起节点与在途子执行",
+                        JobPermission.EXECUTION_CANCEL.code(), null, false, ref("CancelWorkflowRunResponse"), "200",
+                        withTenantHeader(List.of(pathParam("runId"))),
+                        List.of("400", "401", "403", "404"))
+        ));
+        paths.put("/workflow-runs/{runId}/resume", Map.of(
+                "post", op("resumeWorkflowRun", "面向终态 WorkflowRun 执行不可变派生式断点续跑",
+                        JobPermission.EXECUTION_TRIGGER.code(),
+                        ref("ResumeWorkflowRunRequest"), false, ref("ResumeWorkflowRunResponse"), "201",
+                        withTenantHeader(List.of(pathParam("runId"))),
+                        List.of("400", "401", "403", "404", "409"))
+        ));
+
         return paths;
     }
 
@@ -433,6 +576,25 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("ImportCalendarsRequest", schemaOf(ImportCalendarsRequest.class));
         schemas.put("ImportCalendarsResponse", schemaOf(ImportCalendarsResponse.class));
         schemas.put("WorkerNodeResponse", schemaOf(WorkerNodeResponse.class));
+        schemas.put("CreateWorkflowRequest", schemaOf(CreateWorkflowRequest.class));
+        schemas.put("UpdateWorkflowRequest", schemaOf(UpdateWorkflowRequest.class));
+        schemas.put("ToggleWorkflowRequest", schemaOf(ToggleWorkflowRequest.class));
+        schemas.put("ValidateWorkflowDagRequest", schemaOf(ValidateWorkflowDagRequest.class));
+        schemas.put("ValidateWorkflowDagResponse", schemaOf(ValidateWorkflowDagResponse.class));
+        schemas.put("WorkflowDefinitionResponse", schemaOf(WorkflowDefinitionResponse.class));
+        schemas.put("WorkflowRevisionSummaryResponse", schemaOf(WorkflowRevisionSummaryResponse.class));
+        schemas.put("WorkflowRevisionDetailResponse", schemaOf(WorkflowRevisionDetailResponse.class));
+        schemas.put("RollbackWorkflowRequest", schemaOf(RollbackWorkflowRequest.class));
+        schemas.put("RollbackWorkflowResponse", schemaOf(RollbackWorkflowResponse.class));
+        schemas.put("TriggerWorkflowApiRequest", schemaOf(TriggerWorkflowApiRequest.class));
+        schemas.put("WorkflowRunResponse", schemaOf(WorkflowRunResponse.class));
+        schemas.put("WorkflowNodeRunResponse", schemaOf(WorkflowNodeRunResponse.class));
+        schemas.put("WorkflowRunDetailResponse", schemaOf(WorkflowRunDetailResponse.class));
+        schemas.put("CancelWorkflowRunResponse", schemaOf(CancelWorkflowRunResponse.class));
+        schemas.put("CancelWorkflowRunByBizKeyRequest", schemaOf(CancelWorkflowRunByBizKeyRequest.class));
+        schemas.put("CancelWorkflowRunByBizKeyResponse", schemaOf(CancelWorkflowRunByBizKeyResponse.class));
+        schemas.put("ResumeWorkflowRunRequest", schemaOf(ResumeWorkflowRunRequest.class));
+        schemas.put("ResumeWorkflowRunResponse", schemaOf(ResumeWorkflowRunResponse.class));
         schemas.put("ProblemDetail", problemDetailSchema());
 
         Map<String, Object> securitySchemes = new LinkedHashMap<>();

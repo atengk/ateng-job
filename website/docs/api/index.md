@@ -20,14 +20,14 @@
 
 | 权限原子 | 业务含义 |
 | :--- | :--- |
-| `ateng-job:definition:write` | 创建、修改、启停与删除 JobDefinition |
-| `ateng-job:execution:cancel` | 取消活跃 PENDING/RUNNING 状态执行实例 |
-| `ateng-job:execution:trigger` | 手动触发任务或人工重跑派生新 JobExecution |
+| `ateng-job:definition:write` | 创建、修改、启停、删除与回滚 JobDefinition / WorkflowDefinition / ExclusionCalendar |
+| `ateng-job:execution:cancel` | 取消活跃 PENDING/RUNNING 状态的任务执行或工作流运行实例 |
+| `ateng-job:execution:trigger` | 手动触发任务或工作流、人工重跑、分片续跑或工作流断点续跑 |
 | `ateng-job:log:read` | 读取任务执行结构化日志与实时 SSE 日志流 |
-| `ateng-job:read` | 只读查看定义、执行历史、处理器、节点与大盘指标 |
+| `ateng-job:read` | 只读查看任务与工作流定义、执行/运行历史、修订审计、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 37 个）
+## 全量端点速查（共 54 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -38,7 +38,7 @@
 | `POST` | [`/calendars/import`](#post-importcalendars) | `ateng-job:definition:write` | 批量导入 ExclusionCalendar JSON（写 global 域须 TENANT_ADMIN） |
 | `GET` | [`/calendars/{key}`](#get-getcalendar) | `ateng-job:read` | 查询单个 ExclusionCalendar（默认租户优先回落 global） |
 | `PUT` | [`/calendars/{key}`](#put-updatecalendar) | `ateng-job:definition:write` | 乐观锁更新 ExclusionCalendar 并联动重算受影响启用定义 |
-| `DELETE` | [`/calendars/{key}`](#delete-deletecalendar) | `ateng-job:definition:write` | 删除未被任意 JobDefinition 引用的 ExclusionCalendar |
+| `DELETE` | [`/calendars/{key}`](#delete-deletecalendar) | `ateng-job:definition:write` | 删除未被任意 JobDefinition 或 WorkflowDefinition 引用的 ExclusionCalendar |
 | `POST` | [`/cron/preview`](#post-previewcron) | `ateng-job:read` | 按指定时区与可选排除日历预演 6 位 Cron 未来 N 次触发时刻 |
 | `GET` | [`/definitions`](#get-listdefinitions) | `ateng-job:read` | 分页查询 JobDefinition |
 | `POST` | [`/definitions`](#post-createdefinition) | `ateng-job:definition:write` | 新建 JobDefinition |
@@ -46,7 +46,7 @@
 | `POST` | [`/definitions/batch-enable`](#post-batchenabledefinitions) | `ateng-job:definition:write` | 批量启用 JobDefinition（返回逐项成功与失败明细） |
 | `GET` | [`/definitions/{key}`](#get-getdefinition) | `ateng-job:read` | 查询单个 JobDefinition |
 | `PUT` | [`/definitions/{key}`](#put-updatedefinition) | `ateng-job:definition:write` | 乐观锁更新 JobDefinition |
-| `DELETE` | [`/definitions/{key}`](#delete-deletedefinition) | `ateng-job:definition:write` | 删除无活跃执行的 JobDefinition |
+| `DELETE` | [`/definitions/{key}`](#delete-deletedefinition) | `ateng-job:definition:write` | 删除无活跃执行且未被工作流引用的 JobDefinition |
 | `POST` | [`/definitions/{key}/disable`](#post-disabledefinition) | `ateng-job:definition:write` | 停用 JobDefinition |
 | `POST` | [`/definitions/{key}/enable`](#post-enabledefinition) | `ateng-job:definition:write` | 启用 JobDefinition 并重算下次触发时刻 |
 | `GET` | [`/definitions/{key}/revisions`](#get-listdefinitionrevisions) | `ateng-job:read` | 分页查询 JobDefinition 变更修订历史与字段级 Diff |
@@ -68,6 +68,23 @@
 | `GET` | [`/nodes`](#get-listnodes) | `ateng-job:read` | 分页查询集群 WorkerNode 存活与容量 |
 | `GET` | [`/openapi.json`](#get-openapi) | `ateng-job:read` | 导出 OpenAPI 3.1.0 文档 |
 | `GET` | [`/overview/metrics`](#get-overviewmetrics) | `ateng-job:read` | 查询大盘聚合 KPI 与时序桶趋势 |
+| `GET` | [`/workflow-runs`](#get-listworkflowruns) | `ateng-job:read` | 分页倒序查询 WorkflowRun 历史（按 allowedWorkerGroups 全包含过滤） |
+| `POST` | [`/workflow-runs/cancel-by-biz-key`](#post-cancelworkflowrunbybizkey) | `ateng-job:execution:cancel` | 按活跃业务幂等键 (workflowKey + bizKey) 原子取消 WorkflowRun |
+| `GET` | [`/workflow-runs/{runId}`](#get-getworkflowrundetail) | `ateng-job:read` | 查询单次 WorkflowRun 及全量 WorkflowNodeRun 节点状态详情 |
+| `POST` | [`/workflow-runs/{runId}/cancel`](#post-cancelworkflowrun) | `ateng-job:execution:cancel` | 人工中止指定 WorkflowRun 并级联取消挂起节点与在途子执行 |
+| `POST` | [`/workflow-runs/{runId}/resume`](#post-resumeworkflowrun) | `ateng-job:execution:trigger` | 面向终态 WorkflowRun 执行不可变派生式断点续跑 |
+| `GET` | [`/workflows`](#get-listworkflows) | `ateng-job:read` | 分页检索 WorkflowDefinition（按 allowedWorkerGroups 全包含过滤） |
+| `POST` | [`/workflows`](#post-createworkflow) | `ateng-job:definition:write` | 新建 WorkflowDefinition 并同事务记录 CREATE 修订 |
+| `POST` | [`/workflows/validate`](#post-validateworkflowdag) | `ateng-job:read` | 静态预校验工作流 DAG 结构、Kahn 防环、条件引擎与同租户引用 |
+| `GET` | [`/workflows/{key}`](#get-getworkflow) | `ateng-job:read` | 查询单个 WorkflowDefinition 详情（含拓扑与涉及工作组） |
+| `PUT` | [`/workflows/{key}`](#put-updateworkflow) | `ateng-job:definition:write` | 基于乐观锁更新 WorkflowDefinition 并追加 UPDATE 修订 |
+| `DELETE` | [`/workflows/{key}`](#delete-deleteworkflow) | `ateng-job:definition:write` | 原子删除无活跃运行实例的 WorkflowDefinition |
+| `POST` | [`/workflows/{key}/disable`](#post-disableworkflow) | `ateng-job:definition:write` | 停用 WorkflowDefinition 并追加 DISABLE 修订 |
+| `POST` | [`/workflows/{key}/enable`](#post-enableworkflow) | `ateng-job:definition:write` | 启用 WorkflowDefinition、重算下次触发时刻并追加 ENABLE 修订 |
+| `GET` | [`/workflows/{key}/revisions`](#get-listworkflowrevisions) | `ateng-job:read` | 分页查询 WorkflowDefinition 变更修订历史与字段/DAG 联合 Diff |
+| `GET` | [`/workflows/{key}/revisions/{revisionNo}`](#get-getworkflowrevision) | `ateng-job:read` | 查询单条 WorkflowRevision 完整受管配置与拓扑快照及联合 Diff |
+| `POST` | [`/workflows/{key}/revisions/{revisionNo}/rollback`](#post-rollbackworkflow) | `ateng-job:definition:write` | 基于乐观锁一键追加式回滚 WorkflowDefinition 至历史版本 |
+| `POST` | [`/workflows/{key}/trigger`](#post-triggerworkflow) | `ateng-job:execution:trigger` | 手动触发一次 WorkflowRun 并固化瞬时 DAG 快照 |
 
 ## 系统引导与运行大盘
 
@@ -383,7 +400,7 @@ curl -X PUT \
 
 ### `DELETE /definitions/{key}` {#delete-deletedefinition}
 
-**删除无活跃执行的 JobDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteDefinition`
+**删除无活跃执行且未被工作流引用的 JobDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteDefinition`
 
 **请求参数**
 
@@ -814,7 +831,7 @@ curl -X PUT \
 
 ### `DELETE /calendars/{key}` {#delete-deletecalendar}
 
-**删除未被任意 JobDefinition 引用的 ExclusionCalendar** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteCalendar`
+**删除未被任意 JobDefinition 或 WorkflowDefinition 引用的 ExclusionCalendar** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteCalendar`
 
 **请求参数**
 
@@ -1219,6 +1236,548 @@ curl -X GET \
   "http://localhost:8080/ateng-job/api/v1/openapi.json"
 ```
 
+### `GET /workflow-runs` {#get-listworkflowruns}
+
+**分页倒序查询 WorkflowRun 历史（按 allowedWorkerGroups 全包含过滤）** · 所需权限：`ateng-job:read` · Operation ID：`listWorkflowRuns`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `workflowKey` | `query` | 否 | string | - |
+| `status` | `query` | 否 | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | - |
+| `bizKey` | `query` | 否 | string | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs"
+```
+
+### `POST /workflow-runs/cancel-by-biz-key` {#post-cancelworkflowrunbybizkey}
+
+**按活跃业务幂等键 (workflowKey + bizKey) 原子取消 WorkflowRun** · 所需权限：`ateng-job:execution:cancel` · Operation ID：`cancelWorkflowRunByBizKey`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[CancelWorkflowRunByBizKeyRequest](#schema-cancelworkflowrunbybizkeyrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CancelWorkflowRunByBizKeyResponse](#schema-cancelworkflowrunbybizkeyresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/cancel-by-biz-key"
+```
+
+### `GET /workflow-runs/{runId}` {#get-getworkflowrundetail}
+
+**查询单次 WorkflowRun 及全量 WorkflowNodeRun 节点状态详情** · 所需权限：`ateng-job:read` · Operation ID：`getWorkflowRunDetail`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `runId` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkflowRunDetailResponse](#schema-workflowrundetailresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/{runId}"
+```
+
+### `POST /workflow-runs/{runId}/cancel` {#post-cancelworkflowrun}
+
+**人工中止指定 WorkflowRun 并级联取消挂起节点与在途子执行** · 所需权限：`ateng-job:execution:cancel` · Operation ID：`cancelWorkflowRun`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `runId` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CancelWorkflowRunResponse](#schema-cancelworkflowrunresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/{runId}/cancel"
+```
+
+### `POST /workflow-runs/{runId}/resume` {#post-resumeworkflowrun}
+
+**面向终态 WorkflowRun 执行不可变派生式断点续跑** · 所需权限：`ateng-job:execution:trigger` · Operation ID：`resumeWorkflowRun`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `runId` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[ResumeWorkflowRunRequest](#schema-resumeworkflowrunrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [ResumeWorkflowRunResponse](#schema-resumeworkflowrunresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/{runId}/resume"
+```
+
+### `GET /workflows` {#get-listworkflows}
+
+**分页检索 WorkflowDefinition（按 allowedWorkerGroups 全包含过滤）** · 所需权限：`ateng-job:read` · Operation ID：`listWorkflows`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `keyword` | `query` | 否 | string | - |
+| `triggerType` | `query` | 否 | string（`CRON` / `MANUAL`） | - |
+| `enabled` | `query` | 否 | boolean | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflows"
+```
+
+### `POST /workflows` {#post-createworkflow}
+
+**新建 WorkflowDefinition 并同事务记录 CREATE 修订** · 所需权限：`ateng-job:definition:write` · Operation ID：`createWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[CreateWorkflowRequest](#schema-createworkflowrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [WorkflowDefinitionResponse](#schema-workflowdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows"
+```
+
+### `POST /workflows/validate` {#post-validateworkflowdag}
+
+**静态预校验工作流 DAG 结构、Kahn 防环、条件引擎与同租户引用** · 所需权限：`ateng-job:read` · Operation ID：`validateWorkflowDag`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[ValidateWorkflowDagRequest](#schema-validateworkflowdagrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [ValidateWorkflowDagResponse](#schema-validateworkflowdagresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows/validate"
+```
+
+### `GET /workflows/{key}` {#get-getworkflow}
+
+**查询单个 WorkflowDefinition 详情（含拓扑与涉及工作组）** · 所需权限：`ateng-job:read` · Operation ID：`getWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkflowDefinitionResponse](#schema-workflowdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report"
+```
+
+### `PUT /workflows/{key}` {#put-updateworkflow}
+
+**基于乐观锁更新 WorkflowDefinition 并追加 UPDATE 修订** · 所需权限：`ateng-job:definition:write` · Operation ID：`updateWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[UpdateWorkflowRequest](#schema-updateworkflowrequest)（必填）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkflowDefinitionResponse](#schema-workflowdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X PUT \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report"
+```
+
+### `DELETE /workflows/{key}` {#delete-deleteworkflow}
+
+**原子删除无活跃运行实例的 WorkflowDefinition** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `204` | 操作成功 | - |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report"
+```
+
+### `POST /workflows/{key}/disable` {#post-disableworkflow}
+
+**停用 WorkflowDefinition 并追加 DISABLE 修订** · 所需权限：`ateng-job:definition:write` · Operation ID：`disableWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[ToggleWorkflowRequest](#schema-toggleworkflowrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkflowDefinitionResponse](#schema-workflowdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/disable"
+```
+
+### `POST /workflows/{key}/enable` {#post-enableworkflow}
+
+**启用 WorkflowDefinition、重算下次触发时刻并追加 ENABLE 修订** · 所需权限：`ateng-job:definition:write` · Operation ID：`enableWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[ToggleWorkflowRequest](#schema-toggleworkflowrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkflowDefinitionResponse](#schema-workflowdefinitionresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/enable"
+```
+
+### `GET /workflows/{key}/revisions` {#get-listworkflowrevisions}
+
+**分页查询 WorkflowDefinition 变更修订历史与字段/DAG 联合 Diff** · 所需权限：`ateng-job:read` · Operation ID：`listWorkflowRevisions`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `action` | `query` | 否 | string（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`） | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/revisions"
+```
+
+### `GET /workflows/{key}/revisions/{revisionNo}` {#get-getworkflowrevision}
+
+**查询单条 WorkflowRevision 完整受管配置与拓扑快照及联合 Diff** · 所需权限：`ateng-job:read` · Operation ID：`getWorkflowRevision`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `revisionNo` | `path` | 是 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkflowRevisionDetailResponse](#schema-workflowrevisiondetailresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/revisions/1"
+```
+
+### `POST /workflows/{key}/revisions/{revisionNo}/rollback` {#post-rollbackworkflow}
+
+**基于乐观锁一键追加式回滚 WorkflowDefinition 至历史版本** · 所需权限：`ateng-job:definition:write` · Operation ID：`rollbackWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `revisionNo` | `path` | 是 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[RollbackWorkflowRequest](#schema-rollbackworkflowrequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [RollbackWorkflowResponse](#schema-rollbackworkflowresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/revisions/1/rollback"
+```
+
+### `POST /workflows/{key}/trigger` {#post-triggerworkflow}
+
+**手动触发一次 WorkflowRun 并固化瞬时 DAG 快照** · 所需权限：`ateng-job:execution:trigger` · Operation ID：`triggerWorkflow`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `key` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**请求体**
+
+- `application/json`：[TriggerWorkflowApiRequest](#schema-triggerworkflowapirequest)（可选）
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `201` | 操作成功 | `application/json` → [WorkflowRunResponse](#schema-workflowrunresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/trigger"
+```
+
 ## 核心数据模型（Components / Schemas）
 
 以下 Schema 均由后端 `VictoolsJobSchemaGenerator`（JSON Schema Draft 2020-12）自动导出，与运行时控制面逐字段一致。
@@ -1287,6 +1846,31 @@ curl -X GET \
 | `executionId` | string | 否 | - |
 | `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
 
+### CancelWorkflowRunByBizKeyRequest {#schema-cancelworkflowrunbybizkeyrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `workflowKey` | string | 否 | - |
+
+### CancelWorkflowRunByBizKeyResponse {#schema-cancelworkflowrunbybizkeyresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `operator` | string | 否 | - |
+| `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
+| `tenantId` | string | 否 | - |
+| `workflowKey` | string | 否 | - |
+
+### CancelWorkflowRunResponse {#schema-cancelworkflowrunresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `operator` | string | 否 | - |
+| `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
+| `runId` | string | 否 | - |
+
 ### CreateCalendarRequest {#schema-createcalendarrequest}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -1330,6 +1914,30 @@ curl -X GET \
 | `triggerConfig` | string | 否 | - |
 | `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
 | `workerGroup` | string | 否 | - |
+
+### CreateWorkflowRequest {#schema-createworkflowrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `alertCooldownMs` | integer | 否 | - |
+| `alertFailureThreshold` | integer | 否 | - |
+| `calendarKey` | string | 否 | - |
+| `dag` | object | 否 | - |
+| `dagJson` | string | 否 | - |
+| `defaultInput` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `enabled` | boolean | 否 | - |
+| `failurePolicy` | string（`FAIL_FAST` / `WAIT_ACTIVE`） | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `maxQueueSize` | integer | 否 | - |
+| `misfirePolicy` | string（`IGNORE` / `FIRE_ONCE`） | 否 | - |
+| `misfireThresholdMs` | integer | 否 | - |
+| `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
+| `reason` | string | 否 | - |
+| `triggerConfig` | string | 否 | - |
+| `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
+| `workflowKey` | string | 否 | - |
 
 ### CronPreviewRequest {#schema-cronpreviewrequest}
 
@@ -1677,6 +2285,24 @@ curl -X GET \
 | `execution` | object | 否 | - |
 | `sourceExecutionId` | string | 否 | - |
 
+### ResumeWorkflowRunRequest {#schema-resumeworkflowrunrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `delayMs` | integer | 否 | - |
+| `fromNodeIds` | array&lt;string&gt; | 否 | - |
+| `input` | object | 否 | - |
+| `overrideInput` | boolean | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+
+### ResumeWorkflowRunResponse {#schema-resumeworkflowrunresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `run` | object | 否 | - |
+| `sourceRunId` | string | 否 | - |
+
 ### RollbackDefinitionRequest {#schema-rollbackdefinitionrequest}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -1692,6 +2318,27 @@ curl -X GET \
 | `revision` | object | 否 | - |
 | `rollbackFromRevision` | integer | 否 | - |
 
+### RollbackWorkflowRequest {#schema-rollbackworkflowrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `reason` | string | 否 | - |
+| `version` | integer | 否 | - |
+
+### RollbackWorkflowResponse {#schema-rollbackworkflowresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `revision` | object | 否 | - |
+| `rollbackFromRevision` | integer | 否 | - |
+| `workflow` | object | 否 | - |
+
+### ToggleWorkflowRequest {#schema-toggleworkflowrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `reason` | string | 否 | - |
+
 ### TriggerDefinitionRequest {#schema-triggerdefinitionrequest}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -1700,6 +2347,16 @@ curl -X GET \
 | `conflictPolicy` | string（`IGNORE_EXISTING` / `RESCHEDULE_IF_PENDING`） | 否 | - |
 | `delayMs` | integer | 否 | - |
 | `params` | object | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+
+### TriggerWorkflowApiRequest {#schema-triggerworkflowapirequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `bizKey` | string | 否 | - |
+| `conflictPolicy` | string（`IGNORE_EXISTING` / `RESCHEDULE_IF_PENDING`） | 否 | - |
+| `delayMs` | integer | 否 | - |
+| `input` | object | 否 | - |
 | `scheduledAt` | integer | 否 | - |
 
 ### UpdateCalendarRequest {#schema-updatecalendarrequest}
@@ -1746,6 +2403,48 @@ curl -X GET \
 | `version` | integer | 否 | - |
 | `workerGroup` | string | 否 | - |
 
+### UpdateWorkflowRequest {#schema-updateworkflowrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `alertCooldownMs` | integer | 否 | - |
+| `alertFailureThreshold` | integer | 否 | - |
+| `calendarKey` | string | 否 | - |
+| `dag` | object | 否 | - |
+| `dagJson` | string | 否 | - |
+| `defaultInput` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `enabled` | boolean | 否 | - |
+| `failurePolicy` | string（`FAIL_FAST` / `WAIT_ACTIVE`） | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `maxQueueSize` | integer | 否 | - |
+| `misfirePolicy` | string（`IGNORE` / `FIRE_ONCE`） | 否 | - |
+| `misfireThresholdMs` | integer | 否 | - |
+| `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
+| `reason` | string | 否 | - |
+| `triggerConfig` | string | 否 | - |
+| `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
+| `version` | integer | 否 | - |
+
+### ValidateWorkflowDagRequest {#schema-validateworkflowdagrequest}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `dag` | object | 否 | - |
+| `dagJson` | string | 否 | - |
+
+### ValidateWorkflowDagResponse {#schema-validateworkflowdagresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `dag` | object | 否 | - |
+| `dagJson` | string | 否 | - |
+| `referencedDefinitionKeys` | array&lt;string&gt; | 否 | - |
+| `referencedWorkerGroups` | array&lt;string&gt; | 否 | - |
+| `topologicalOrder` | array&lt;string&gt; | 否 | - |
+| `valid` | boolean | 否 | - |
+
 ### WorkerNodeResponse {#schema-workernoderesponse}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -1763,3 +2462,134 @@ curl -X GET \
 | `status` | string（`ONLINE` / `OFFLINE`） | 否 | - |
 | `transportMode` | string（`DIRECT_JDBC` / `HTTP_PULL`） | 否 | - |
 | `workerGroup` | string | 否 | - |
+
+### WorkflowDefinitionResponse {#schema-workflowdefinitionresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `alertCooldownMs` | integer | 否 | - |
+| `alertFailureThreshold` | integer | 否 | - |
+| `calendarKey` | string | 否 | - |
+| `consecutiveFailures` | integer | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `dag` | object | 否 | - |
+| `dagJson` | string | 否 | - |
+| `defaultInput` | string | 否 | - |
+| `description` | string | 否 | - |
+| `displayName` | string | 否 | - |
+| `enabled` | boolean | 否 | - |
+| `failurePolicy` | string（`FAIL_FAST` / `WAIT_ACTIVE`） | 否 | - |
+| `id` | string | 否 | - |
+| `lastAlertAt` | integer | 否 | - |
+| `lastFireAt` | integer | 否 | - |
+| `maxConcurrency` | integer | 否 | - |
+| `maxQueueSize` | integer | 否 | - |
+| `misfirePolicy` | string（`IGNORE` / `FIRE_ONCE`） | 否 | - |
+| `misfireThresholdMs` | integer | 否 | - |
+| `nextFireAt` | integer | 否 | - |
+| `overlappingPolicy` | string（`SKIP` / `QUEUE` / `CONCURRENT` / `CANCEL_PREVIOUS`） | 否 | - |
+| `referencedWorkerGroups` | array&lt;string&gt; | 否 | - |
+| `runningCount` | integer | 否 | - |
+| `source` | string（`CODE` / `CONSOLE` / `API`） | 否 | - |
+| `suppressedAlertCount` | integer | 否 | - |
+| `tenantId` | string | 否 | - |
+| `triggerConfig` | string | 否 | - |
+| `triggerType` | string（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` / `ONE_SHOT`） | 否 | - |
+| `updatedAt` | integer | 否 | - |
+| `updatedBy` | string | 否 | - |
+| `version` | integer | 否 | - |
+| `workflowKey` | string | 否 | - |
+
+### WorkflowNodeRunResponse {#schema-workflownoderunresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `createdAt` | integer | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `errorCode` | string | 否 | - |
+| `errorMessage` | string | 否 | - |
+| `executionId` | string | 否 | - |
+| `finishedAt` | integer | 否 | - |
+| `id` | string | 否 | - |
+| `nodeId` | string | 否 | - |
+| `nodeType` | string（`TASK` / `CONDITION` / `DELAY`） | 否 | - |
+| `outputJson` | string | 否 | - |
+| `resumeAt` | integer | 否 | - |
+| `reusedFromExecutionId` | string | 否 | - |
+| `runId` | string | 否 | - |
+| `startedAt` | integer | 否 | - |
+| `status` | string（`PENDING` / `RUNNING` / `WAITING_DELAY` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `SKIPPED`） | 否 | - |
+| `tenantId` | string | 否 | - |
+| `updatedAt` | integer | 否 | - |
+| `version` | integer | 否 | - |
+| `workerGroup` | string | 否 | - |
+
+### WorkflowRevisionDetailResponse {#schema-workflowrevisiondetailresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `action` | string（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`） | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `diff` | object | 否 | - |
+| `id` | string | 否 | - |
+| `operator` | string | 否 | - |
+| `reason` | string | 否 | - |
+| `revisionNo` | integer | 否 | - |
+| `rollbackFromRevision` | integer | 否 | - |
+| `snapshot` | object | 否 | - |
+| `tenantId` | string | 否 | - |
+| `workflowId` | string | 否 | - |
+| `workflowKey` | string | 否 | - |
+
+### WorkflowRevisionSummaryResponse {#schema-workflowrevisionsummaryresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `action` | string（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`） | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `diff` | object | 否 | - |
+| `id` | string | 否 | - |
+| `operator` | string | 否 | - |
+| `reason` | string | 否 | - |
+| `revisionNo` | integer | 否 | - |
+| `rollbackFromRevision` | integer | 否 | - |
+| `tenantId` | string | 否 | - |
+| `workflowId` | string | 否 | - |
+| `workflowKey` | string | 否 | - |
+
+### WorkflowRunDetailResponse {#schema-workflowrundetailresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `dag` | object | 否 | - |
+| `nodes` | array&lt;object&gt; | 否 | - |
+| `run` | object | 否 | - |
+
+### WorkflowRunResponse {#schema-workflowrunresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `active` | boolean | 否 | - |
+| `bizKey` | string | 否 | - |
+| `cancelRequested` | boolean | 否 | - |
+| `createdAt` | integer | 否 | - |
+| `dagSnapshotJson` | string | 否 | - |
+| `errorCode` | string | 否 | - |
+| `errorMessage` | string | 否 | - |
+| `failurePolicy` | string（`FAIL_FAST` / `WAIT_ACTIVE`） | 否 | - |
+| `finishedAt` | integer | 否 | - |
+| `id` | string | 否 | - |
+| `inputJson` | string | 否 | - |
+| `referencedWorkerGroups` | array&lt;string&gt; | 否 | - |
+| `resultSummary` | string | 否 | - |
+| `resumedFromRunId` | string | 否 | - |
+| `scheduledAt` | integer | 否 | - |
+| `startedAt` | integer | 否 | - |
+| `status` | string（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `DISCARDED`） | 否 | - |
+| `tenantId` | string | 否 | - |
+| `triggerSource` | string（`SCHEDULED` / `MANUAL` / `ONE_SHOT` / `RERUN`） | 否 | - |
+| `triggeredBy` | string | 否 | - |
+| `updatedAt` | integer | 否 | - |
+| `version` | integer | 否 | - |
+| `workflowId` | string | 否 | - |
+| `workflowKey` | string | 否 | - |
