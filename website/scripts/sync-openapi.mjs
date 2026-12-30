@@ -147,7 +147,7 @@ export function buildApiMarkdown(spec, downloadHref = '/openapi/ateng-job-admin-
   out.push(`> **场景痛点**：外部运维平台、CI 流水线或自研宿主前端需要调用 AtengJob 控制面接口时，最怕手写文档与后端控制器漂移。本页在每次构建与 CI 中由 [\`docs/openapi/ateng-job-admin-v1.json\`](https://github.com/atengk/ateng-job/blob/main/docs/openapi/ateng-job-admin-v1.json) 自动同步生成，并支持全站中文检索。`);
   out.push('');
   out.push(`- **契约标题**：${spec.info?.title ?? 'ateng-job Admin Control Plane API'}`);
-  out.push(`- **当前版本**：\`${spec.info?.version ?? '0.2.0'}\`（OpenAPI \`${spec.openapi ?? '3.1.0'}\`）`);
+  out.push(`- **当前版本**：\`${spec.info?.version ?? '0.3.0-SNAPSHOT'}\`（OpenAPI \`${spec.openapi ?? '3.1.0'}\`）`);
   out.push(`- **默认服务前缀**：\`${serverUrl}\`（部署于非根 \`server.servlet.context-path\` 时自动拼接前缀）`);
   out.push(`- **原始契约下载**：[ateng-job-admin-v1.json](${downloadHref}){target="_blank"}（运行时端点：\`${serverUrl}/openapi.json\`）`);
   out.push('- **错误体规范**：全部非 2xx 错误统一返回 RFC 9457 `application/problem+json`（详见 [错误码与 FAQ](../reference/error-codes-and-faq.md)）');

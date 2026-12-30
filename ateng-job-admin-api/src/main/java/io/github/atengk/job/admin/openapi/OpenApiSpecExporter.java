@@ -20,7 +20,7 @@ public final class OpenApiSpecExporter {
 
     public static void main(String[] args) throws IOException {
         Path out = args.length > 0 ? Path.of(args[0]) : Path.of("docs/openapi/ateng-job-admin-v1.json");
-        String version = args.length > 1 ? args[1] : "0.2.0";
+        String version = args.length > 1 ? args[1] : "0.3.0-SNAPSHOT";
         String json = new AdminOpenApiDocumentBuilder(new ObjectMapper().findAndRegisterModules(), version).buildJson();
         if (out.getParent() != null) {
             Files.createDirectories(out.getParent());
