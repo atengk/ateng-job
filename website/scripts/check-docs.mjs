@@ -276,6 +276,9 @@ async function runCli() {
     ...walkFiles(resolve(websiteRoot, 'scripts'), new Set(['.mjs', '.md'])).filter((f) => !f.endsWith('.test.mjs')),
     ...walkFiles(resolve(websiteRoot, 'assets', 'diagrams'), new Set(['.drawio'])),
     ...walkFiles(resolve(repoRoot, 'docs'), new Set(['.md'])),
+    ...walkFiles(resolve(repoRoot, 'benchmarks'), new Set(['.md'])),
+    resolve(repoRoot, 'deploy', 'README.md'),
+    resolve(repoRoot, 'samples', 'sample-distributed-cluster', 'README.md'),
     resolve(repoRoot, 'README.md'),
   ].filter((f) => existsSync(f));
 

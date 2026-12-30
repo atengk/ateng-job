@@ -22,6 +22,7 @@ const REFERENCE_GROUPS = [
     items: [
       { text: '下载、安装与官方制品仓库', link: '/reference/packages-and-releases' },
       { text: '全量配置参考与场景模板', link: '/reference/configuration' },
+      { text: '公开性能基准报告', link: '/reference/benchmarks' },
     ],
   },
   {
@@ -37,7 +38,7 @@ export default withMermaid(
   defineConfig({
     lang: 'zh-CN',
     title: 'AtengJob',
-    description: '现代 Java 定时与延迟任务调度框架：仅需关系数据库即可运行，内置可视化控制台与实时日志，支持嵌入式接入与独立集群部署',
+    description: '嵌入式极简起步、插件化云原生升维的现代 Java 任务调度平台：仅需关系数据库即可运行，按需扩展跨库分布式集群、Redis 唤醒与 Loki/S3 日志',
     base: SITE_BASE,
     cleanUrls: false,
     ignoreDeadLinks: false,
@@ -82,6 +83,14 @@ export default withMermaid(
               { text: '@AtengJob 注解与任务模型', link: '/guide/job-annotations' },
               { text: '动态管控与同事务延迟', link: '/guide/handlers-and-enqueue' },
               { text: '并发控制、重试超时与自愈', link: '/guide/resilience-and-concurrency' },
+              { text: '广播、排除日历、审计与 HttpJob', link: '/guide/m2-governance-features' },
+            ],
+          },
+          {
+            text: '跨库分布式与云原生升维',
+            items: [
+              { text: '零 DB 跨库执行器与 HttpJobClient', link: '/guide/remote-worker' },
+              { text: '官方云原生中间件插件指南', link: '/guide/cloud-native-plugins' },
             ],
           },
           {
@@ -127,9 +136,10 @@ export default withMermaid(
         ],
         '/migration/': [
           {
-            text: '15 分钟平滑迁移',
+            text: '平滑升级与 15 分钟迁移',
             items: [
               { text: '迁移总览与灰度清单', link: '/migration/' },
+              { text: '从 M1 (V001) 升级至 M2 (V002)', link: '/migration/v001-to-v002' },
               { text: '从 XXL-JOB 迁移', link: '/migration/from-xxl-job' },
               { text: '从 Quartz 迁移', link: '/migration/from-quartz' },
               { text: '从 @Scheduled 迁移', link: '/migration/from-scheduled' },
