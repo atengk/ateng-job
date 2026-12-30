@@ -4,6 +4,7 @@ import io.github.atengk.job.core.http.HttpJobConfig;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
+import io.github.atengk.job.core.model.WorkflowDefaults;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
@@ -60,6 +61,7 @@ public class AtengJobProperties {
     private final Metrics metrics = new Metrics();
     private final HttpJob httpJob = new HttpJob();
     private final Sharding sharding = new Sharding();
+    private final Workflow workflow = new Workflow();
 
     public boolean isEnabled() {
         return enabled;
@@ -143,6 +145,10 @@ public class AtengJobProperties {
 
     public Sharding getSharding() {
         return sharding;
+    }
+
+    public Workflow getWorkflow() {
+        return workflow;
     }
 
     /**
@@ -981,6 +987,25 @@ public class AtengJobProperties {
             } else {
                 this.reducePageSize = Math.min(reducePageSize, ShardingDefaults.MAX_REDUCE_PAGE_SIZE);
             }
+        }
+    }
+
+    /**
+     * {@code WorkflowDag} 工作流编排护栏配置（{@code ateng.job.workflow.*}）。
+     */
+    public static class Workflow {
+
+        /**
+         * 单张 {@code WorkflowDag} 允许的最大节点数上限（默认 200）。
+         */
+        private int maxNodes = WorkflowDefaults.DEFAULT_MAX_NODES;
+
+        public int getMaxNodes() {
+            return maxNodes;
+        }
+
+        public void setMaxNodes(int maxNodes) {
+            this.maxNodes = maxNodes <= 0 ? WorkflowDefaults.DEFAULT_MAX_NODES : maxNodes;
         }
     }
 }

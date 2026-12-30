@@ -26,6 +26,12 @@ public final class JobInputValidator {
     /** 对应 {@code definition_key VARCHAR(128)}。 */
     public static final int MAX_DEFINITION_KEY_LENGTH = 128;
 
+    /** 对应 {@code workflow_key VARCHAR(128)}。 */
+    public static final int MAX_WORKFLOW_KEY_LENGTH = 128;
+
+    /** 对应 {@code workflow_node_id} / {@code node_id VARCHAR(128)}。 */
+    public static final int MAX_WORKFLOW_NODE_ID_LENGTH = 128;
+
     /** 对应 {@code worker_group VARCHAR(64)}。 */
     public static final int MAX_WORKER_GROUP_LENGTH = 64;
 

@@ -3,6 +3,7 @@ package io.github.atengk.job.spring.autoconfigure;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.clock.DatabaseSyncedClock;
 import io.github.atengk.job.core.http.HttpJobConfig;
 import io.github.atengk.job.core.http.HttpJobHandler;
@@ -22,12 +23,15 @@ import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.LoggingAlertExecutionEventSink;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
+import io.github.atengk.job.core.spi.WorkflowConditionEvaluator;
 import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
+import io.github.atengk.job.core.store.WorkflowDefinitionStore;
+import io.github.atengk.job.core.store.WorkflowRevisionStore;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.spring.handler.AtengJobHandlerRegistrar;
@@ -46,6 +50,8 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowDefinitionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRevisionStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import io.github.atengk.job.storage.jdbc.wakeup.PostgresListenWakeupNotifier;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -209,6 +215,21 @@ public class AtengJobAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public WorkflowDefinitionStore atengJobWorkflowDefinitionStore(ConnectionProvider connectionProvider,
+                                                                   SqlDialect sqlDialect,
+                                                                   JobJsonCodec jsonCodec) {
+        return new JdbcWorkflowDefinitionStore(connectionProvider, sqlDialect, jsonCodec);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public WorkflowRevisionStore atengJobWorkflowRevisionStore(ConnectionProvider connectionProvider,
+                                                               SqlDialect sqlDialect) {
+        return new JdbcWorkflowRevisionStore(connectionProvider, sqlDialect);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public ExecutionTransport atengJobExecutionTransport(ConnectionProvider connectionProvider,
                                                          SqlDialect sqlDialect,
                                                          JobLogStore logStore,
@@ -361,6 +382,7 @@ public class AtengJobAutoConfiguration {
                 .shardingMaxShardPayloadBytes(sharding.getMaxShardPayloadBytes())
                 .shardingDispatchBatchSize(sharding.getDispatchBatchSize())
                 .shardingReducePageSize(sharding.getReducePageSize())
+                .workflowMaxNodes(properties.getWorkflow().getMaxNodes())
                 .virtualThreads(properties.isVirtualThreads())
                 .retentionEnabled(ret.isEnabled())
                 .retentionInterval(ret.getInterval())
@@ -391,6 +413,9 @@ public class AtengJobAutoConfiguration {
                                     RetentionStore retentionStore,
                                     ExclusionCalendarStore calendarStore,
                                     DefinitionRevisionStore definitionRevisionStore,
+                                    WorkflowDefinitionStore workflowDefinitionStore,
+                                    WorkflowRevisionStore workflowRevisionStore,
+                                    ObjectProvider<WorkflowConditionEvaluator> workflowConditionEvaluators,
                                     ExecutionTransport executionTransport,
                                     ScheduleWakeupNotifier wakeupNotifier,
                                     JobLogStore logStore,
@@ -401,6 +426,7 @@ public class AtengJobAutoConfiguration {
                                     ObjectProvider<JobObservationListener> observationListeners) {
         List<JobObservationListener> listeners = observationListeners.orderedStream().toList();
         List<ExecutionEventSink> sinks = eventSinks.orderedStream().toList();
+        List<WorkflowConditionEvaluator> evaluators = workflowConditionEvaluators.orderedStream().toList();
         return JobEngine.builder()
                 .clock(clock)
                 .config(config)
@@ -410,6 +436,9 @@ public class AtengJobAutoConfiguration {
                 .retentionStore(retentionStore)
                 .calendarStore(calendarStore)
                 .definitionRevisionStore(definitionRevisionStore)
+                .workflowDefinitionStore(workflowDefinitionStore)
+                .workflowRevisionStore(workflowRevisionStore)
+                .workflowConditionEvaluators(evaluators)
                 .executionTransport(executionTransport)
                 .wakeupNotifier(wakeupNotifier)
                 .transactionHookRegistry(connectionProvider)
@@ -426,6 +455,12 @@ public class AtengJobAutoConfiguration {
     @ConditionalOnMissingBean
     public JobClient atengJobClient(JobEngine jobEngine) {
         return jobEngine.client();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public WorkflowClient atengWorkflowClient(JobEngine jobEngine) {
+        return jobEngine.workflowClient();
     }
 
     @Bean

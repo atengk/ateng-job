@@ -20,6 +20,14 @@ public class JobValidationException extends IllegalArgumentException {
     public static final String CODE_INVALID_CALENDAR_RULES = "INVALID_CALENDAR_RULES";
     public static final String CODE_OUTPUT_LIMIT_EXCEEDED = "OUTPUT_LIMIT_EXCEEDED";
     public static final String CODE_INVALID_OUTPUT_JSON = "INVALID_OUTPUT_JSON";
+    public static final String CODE_INVALID_WORKFLOW_DAG = "INVALID_WORKFLOW_DAG";
+    public static final String CODE_WORKFLOW_DAG_CYCLE = "WORKFLOW_DAG_CYCLE";
+    public static final String CODE_WORKFLOW_NODE_LIMIT_EXCEEDED = "WORKFLOW_NODE_LIMIT_EXCEEDED";
+    public static final String CODE_UNKNOWN_WORKFLOW_NODE_TYPE = "UNKNOWN_WORKFLOW_NODE_TYPE";
+    public static final String CODE_WORKFLOW_DEFINITION_REF_NOT_FOUND = "WORKFLOW_DEFINITION_REF_NOT_FOUND";
+    public static final String CODE_WORKFLOW_INVALID_EDGE = "WORKFLOW_INVALID_EDGE";
+    public static final String CODE_WORKFLOW_INVALID_CONDITION = "WORKFLOW_INVALID_CONDITION";
+    public static final String CODE_EXPRESSION_ENGINE_UNAVAILABLE = "EXPRESSION_ENGINE_UNAVAILABLE";
 
     private final String errorCode;
 

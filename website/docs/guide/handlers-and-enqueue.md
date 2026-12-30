@@ -259,6 +259,86 @@ curl -s -X POST "http://127.0.0.1:8080/ateng-job/api/v1/executions/${PARENT_ID}/
   - `POST /executions/{id}/resume-failed-shards` 返回 `201 Created` 及新派生的 `SHARD_PARENT`（`resumedFromExecutionId = sourceExecutionId`、`triggerSource = RERUN`）；
   - 调度引擎自动写入冷表合成 `SUCCEEDED SHARD_MAP` 跳过 `map()`，全部原已成功分片仅写冷表继承 `output_json`（零热表入队、零重复执行），仅对原非成功分片派发新 `SHARD_TASK`，补跑全部收敛后自动触发 `SHARD_REDUCE` 汇总全量输出；原父实例终态保持 100% 不可变（若对非终态、已 `SUCCEEDED` 或拆片未成功的父实例发起续跑，返回 `409 SHARDING_NOT_RESUMABLE`）。
 
+## 6. `WorkflowDefinition` 工作流定义、防环校验与 `WorkflowRevision` 审计回滚
+
+> **场景痛点**：跨多个 `WorkerGroup` 的 ETL/对账多阶段编排需要独立于单工作组 `JobDefinition` 的一等工作流建模；若不先在保存期强校验无环拓扑、节点上限与同租户引用存在性，或不阻止误删仍在被工作流引用的任务定义与排除日历，就会在凌晨触发瞬间出现运行期雪崩，且拓扑误改后难以追溯一键还原。
+
+AtengJob 提供与 `JobClient` 平级的编程式门面 **`WorkflowClient`**（Spring Boot 宿主直接注入 `WorkflowClient` Bean；纯 Java 宿主通过 `engine.workflowClient()` 获取）：
+
+```java
+import io.github.atengk.job.core.client.WorkflowClient;
+import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.RollbackWorkflowResult;
+import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
+import io.github.atengk.job.core.model.WorkflowConditionBranch;
+import io.github.atengk.job.core.model.WorkflowDag;
+import io.github.atengk.job.core.model.WorkflowDagNode;
+import io.github.atengk.job.core.model.WorkflowDefinition;
+import io.github.atengk.job.core.model.WorkflowFailurePolicy;
+import io.github.atengk.job.core.model.WorkflowJoinPolicy;
+
+import java.time.ZoneId;
+
+// 1. 声明含 TASK / CONDITION / DELAY 与菱形汇合的无环拓扑（节点上限默认 200，保存期强制 Kahn 防环与同租户定义存在性校验）
+WorkflowDag dag = WorkflowDag.builder()
+        .addNode(WorkflowDagNode.task("extract", "orders-extract"))
+        .addNode(WorkflowDagNode.conditionBuilder("route")
+                .addBranch(WorkflowConditionBranch.ruleTree(
+                        "high-value",
+                        "{\"path\":\"$.nodes.extract.output.amount\",\"op\":\">=\",\"value\":10000}",
+                        "audit"))
+                .defaultTargetNodeId("fast-settle")
+                .build())
+        .addNode(WorkflowDagNode.task("audit", "risk-audit"))
+        .addNode(WorkflowDagNode.delay("fast-settle", 5_000L))
+        .addNode(WorkflowDagNode.taskBuilder("notify", "merchant-notify")
+                .joinPolicy(WorkflowJoinPolicy.ALL_ACTIVE_SUCCESS)
+                .build())
+        .addEdge("extract", "route")
+        .addEdge("route", "audit")
+        .addEdge("route", "fast-settle")
+        .addEdge("audit", "notify")
+        .addEdge("fast-settle", "notify")
+        .build();
+
+// 2. 创建工作流（支持 Cron/Manual、ExclusionCalendar 联动计算 next_fire_at 与 FAIL_FAST/WAIT_ACTIVE 失败策略）
+WorkflowDefinition created = workflowClient.createWorkflow(
+        CreateWorkflowDefinitionRequest.builder("daily-settlement-dag")
+                .tenantId("tenant-retail")
+                .displayName("日终跨组结算工作流")
+                .dag(dag)
+                .cron("0 0 2 * * *", ZoneId.of("Asia/Shanghai"))
+                .calendarKey("cn-holidays")
+                .failurePolicy(WorkflowFailurePolicy.FAIL_FAST)
+                .updatedBy("ops-alice")
+                .reason("初始化日终结算拓扑")
+                .build());
+
+// 3. 乐观锁更新配置/拓扑并自动追加单调递增 WorkflowRevision（含字段与节点/边拓扑 Diff）
+WorkflowDefinition updated = workflowClient.updateWorkflow(
+        UpdateWorkflowDefinitionRequest.builder("daily-settlement-dag", created.version())
+                .tenantId("tenant-retail")
+                .failurePolicy(WorkflowFailurePolicy.WAIT_ACTIVE)
+                .updatedBy("ops-bob")
+                .reason("切换等待在途分支收口")
+                .build());
+
+// 4. 一键追加式回滚至历史版本 1：配置与拓扑准确还原，历史修订零删改，新追加 ROLLBACK 修订并标注 rollbackFromRevision=1
+RollbackWorkflowResult rolledBack = workflowClient.rollbackWorkflow(
+        RollbackWorkflowDefinitionRequest.builder("daily-settlement-dag", 1L)
+                .tenantId("tenant-retail")
+                .expectedVersion(updated.version())
+                .updatedBy("ops-alice")
+                .reason("回退至初版配置")
+                .build());
+```
+
+- **预期落库与跨聚合保护形态**：
+  - `ateng_job_workflow` 持久化工作流配置、`dag_json` 与叠加 `ExclusionCalendar` 后的 `next_fire_at`；当关联 `ExclusionCalendar` 发生新增或规则变更时，系统自动 CAS 重算全部受影响启用中工作流的 `next_fire_at`；
+  - `ateng_job_workflow_revision` 以 Append-Only 方式记录 `1..N` 单调递增快照与 `WorkflowRevisionDiff`（同时包含标量字段变更与 `addedNodes`/`removedNodes`/`modifiedNodes`/`addedEdges`/`removedEdges` 拓扑差异）；
+  - 尝试删除仍被同租户工作流引用的 `JobDefinition` 返回 `409 DEFINITION_IN_USE_BY_WORKFLOW`，尝试删除仍被工作流引用的 `ExclusionCalendar` 返回 `409 CALENDAR_IN_USE`，解除引用后即可正常删除。
+
 ## 下一步
 
 - 深入了解广播父子轻聚合、排除日历、审计回滚与零代码 `HttpJob` → [广播、日历、审计回滚与 `HttpJob`](./m2-governance-features.md)

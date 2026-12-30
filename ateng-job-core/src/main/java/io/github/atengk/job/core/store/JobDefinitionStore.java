@@ -195,10 +195,42 @@ public interface JobDefinitionStore {
      *
      * @param tenantId      租户隔离域标识
      * @param definitionKey 定义键
-     * @return 成功删除返回 {@code true}；记录不存在或仍存在活跃执行实例返回 {@code false}
+     * @return 成功删除返回 {@code true}；记录不存在、存在活跃执行或被工作流引用返回 {@code false}
      */
     default boolean deleteByKeyIfNoActive(String tenantId, String definitionKey) {
         throw new UnsupportedOperationException("当前 JobDefinitionStore 未实现 deleteByKeyIfNoActive");
+    }
+
+    /**
+     * 在同一数据库事务内原子核验无 {@code WorkflowDefinition} 引用且无活跃执行实例后删除 {@code JobDefinition}，
+     * 返回精准拒绝原因以便区分 404、{@code DEFINITION_IN_USE_BY_WORKFLOW} 与 {@code ACTIVE_EXECUTIONS_EXIST}。
+     *
+     * @param tenantId      租户隔离域标识
+     * @param definitionKey 定义键
+     * @return 受保护删除结果
+     */
+    default DeleteResult deleteByKeyGuarded(String tenantId, String definitionKey) {
+        if (deleteByKeyIfNoActive(tenantId, definitionKey)) {
+            return DeleteResult.DELETED;
+        }
+        if (findByKey(tenantId, definitionKey).isEmpty()) {
+            return DeleteResult.NOT_FOUND;
+        }
+        return DeleteResult.ACTIVE_EXECUTIONS_EXIST;
+    }
+
+    /**
+     * {@link #deleteByKeyGuarded(String, String)} 的原子删除结果分类。
+     */
+    enum DeleteResult {
+        /** 已原子删除。 */
+        DELETED,
+        /** 目标定义不存在。 */
+        NOT_FOUND,
+        /** 仍被同租户下至少一个 {@code WorkflowDefinition} 的 {@code TASK} 节点引用，禁止删除。 */
+        REFERENCED_BY_WORKFLOW,
+        /** 存在活跃（{@code PENDING}/{@code RUNNING}）{@code JobExecution} 实例，禁止删除。 */
+        ACTIVE_EXECUTIONS_EXIST
     }
 
     /**

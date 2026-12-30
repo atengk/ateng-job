@@ -29,6 +29,14 @@
 | `400` | `INVALID_JSON` | 请求体或结构化配置 JSON 语法错误 | 检查 `Content-Type: application/json` 与载荷结构 |
 | `400` | `INVALID_PARAMS_JSON` | `defaultParams` 或手动触发/重跑入参 JSON 语法非法或超 1 MiB 上限 | 核查入参 JSON 合法性与体积上限 |
 | `400` | `INVALID_CALENDAR_RULES` | `ExclusionCalendar` 规则格式非法（如非 ISO 日期、`start >= end` 区间、非法星期名或 `start == end` 每日时段） | 核对 4 类规则 JSON 结构与半开区间边界 |
+| `400` | `INVALID_WORKFLOW_DAG` | `WorkflowDag` 节点为空、节点 ID 非法/重复、非法 `joinPolicy` 或 `DELAY` 时长非法 | 修正 DAG JSON 结构，确保节点 ID 匹配 `^[A-Za-z0-9_-]{1,128}$` |
+| `400` | `WORKFLOW_DAG_CYCLE` | `WorkflowDag` 存在自环或有向环路，未通过 Kahn 拓扑排序防环校验 | 移除循环依赖边，确保工作流拓扑严格无环 |
+| `400` | `WORKFLOW_NODE_LIMIT_EXCEEDED` | 单张 `WorkflowDag` 节点数超出上限（默认 `200`） | 拆分大工作流或调整 `ateng.job.workflow.max-nodes` 护栏配置 |
+| `400` | `UNKNOWN_WORKFLOW_NODE_TYPE` | `WorkflowDag` 节点声明了不受支持的类型（仅允许 `TASK` / `CONDITION` / `DELAY`） | 将节点 `type` 收敛至 `TASK`、`CONDITION` 或 `DELAY` |
+| `400` | `WORKFLOW_DEFINITION_REF_NOT_FOUND` | `TASK` 节点引用了同租户下不存在或归属其他租户的 `JobDefinition` | 先在同租户创建目标 `JobDefinition` 后再保存工作流 |
+| `400` | `WORKFLOW_INVALID_EDGE` | 有向边引用不存在节点、重复边，或 `CONDITION` 节点分支目标与声明出边不一致（悬空边） | 核对 `edges` 与 `CONDITION` 节点的 `branches` / `defaultTargetNodeId` 双向一致 |
+| `400` | `WORKFLOW_INVALID_CONDITION` | `CONDITION` 节点分支为空或 `RULE_TREE` 条件树语法/算子非法 | 核对 `all`/`any`/`not` 与支持算子及路径格式 |
+| `400` | `EXPRESSION_ENGINE_UNAVAILABLE` | `CONDITION` 节点使用了 `CEL` 表达式但运行时未装配 `ateng-job-plugin-expr-cel` 插件 | 改用内核自带 `RULE_TREE` 条件树，或启用 `ateng-job-plugin-expr-cel` 插件 |
 | `400` | `INVALID_TIME_RANGE` | 查询起止时间倒挂或大盘时间窗超过 31 天 | 确保 `from <= to` 且指标查询区间 `<= 31d` |
 | `400` | `VALIDATION_FAILED` | Jakarta Bean Validation 校验失败 | 根据 `detail` 提示修正字段取值 |
 | `400` | `VERSION_REQUIRED` | `PUT /definitions/{key}` 缺失乐观锁 `version` | 先 `GET` 最新定义携带当前 `version` 提交 |
@@ -48,7 +56,10 @@
 | `409` | `BIZ_KEY_CONFLICT` | 重跑或触发指定的 `bizKey` 与既有活跃实例冲突 | 更换新 `bizKey` 或先取消既有活跃执行 |
 | `409` | `TARGET_NODE_OFFLINE` | 对广播子执行或定向执行发起单子重跑时，原 `targetNodeId` 节点已离线或不再持有目标处理器 | 确认目标节点重新上线并上报心跳后重试，或改对广播父实例发起重跑以按最新在线节点集重新扇出 |
 | `409` | `CALENDAR_ALREADY_EXISTS` | 新建的 `(tenantId, calendarKey)` 排除日历已存在 | 改用 `PUT /calendars/{key}` 携带乐观锁 `version` 更新，或使用 `POST /calendars/import`（`overwrite=true`） |
-| `409` | `CALENDAR_IN_USE` | 尝试删除仍被任意 `JobDefinition.calendarKey`（含跨租户引用 `global`）绑定的排除日历 | 先解绑全部引用该日历的任务定义后再执行删除 |
+| `409` | `CALENDAR_IN_USE` | 尝试删除仍被任意 `JobDefinition.calendarKey` 或 `WorkflowDefinition.calendarKey`（含跨租户引用 `global`）绑定的排除日历 | 先解绑全部引用该日历的任务定义与工作流定义后再执行删除 |
+| `409` | `DEFINITION_IN_USE_BY_WORKFLOW` | 尝试删除仍被同租户下 `WorkflowDefinition` 的 `TASK` 节点引用的 `JobDefinition` | 先修改或删除引用该定义的 `WorkflowDefinition` 后再删除任务定义 |
+| `409` | `WORKFLOW_ALREADY_EXISTS` | 同租户下已存在同名 `workflowKey` 的 `WorkflowDefinition` | 改用乐观锁更新或 `saveOrUpdateWorkflow` |
+| `409` | `ACTIVE_WORKFLOW_RUNS_EXIST` | 尝试删除仍存在活跃 `PENDING`/`RUNNING` 运行实例的 `WorkflowDefinition` | 先取消或等待在途 `WorkflowRun` 进入终态后再删除 |
 | `409` | `SHARDING_NOT_RESUMABLE` | 对非终态、已 `SUCCEEDED`、`SHARD_MAP` 未成功或所属定义已切换非 `SHARDING` 模式的动态切片父实例调用「续跑失败分片」 | 仅面向已进入 `FAILED`/`CANCELLED` 终态且拆片成功的 `SHARD_PARENT` 调用续跑；拆片未成功时请改用整批重跑（`rerun`） |
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |

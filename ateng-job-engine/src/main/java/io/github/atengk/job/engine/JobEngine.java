@@ -2,6 +2,7 @@ package io.github.atengk.job.engine;
 
 import io.github.atengk.job.core.calendar.ExclusionCalendarEvaluator;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.handler.JobContext;
@@ -57,12 +58,15 @@ import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
+import io.github.atengk.job.core.spi.WorkflowConditionEvaluator;
 import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
+import io.github.atengk.job.core.store.WorkflowDefinitionStore;
+import io.github.atengk.job.core.store.WorkflowRevisionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -121,6 +125,8 @@ public final class JobEngine implements AutoCloseable {
     private final RetentionStore retentionStore;
     private final ExclusionCalendarStore calendarStore;
     private final DefinitionRevisionStore definitionRevisionStore;
+    private final WorkflowDefinitionStore workflowDefinitionStore;
+    private final WorkflowRevisionStore workflowRevisionStore;
     private final ExecutionTransport executionTransport;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
@@ -132,6 +138,7 @@ public final class JobEngine implements AutoCloseable {
     private final JobDefinitionLifecycleCoordinator definitionCoordinator;
     private final boolean pureRemoteWorkerMode;
     private final JobClient jobClient;
+    private final WorkflowClient workflowClient;
     private final String hostName;
     private final String ipAddress;
 
@@ -184,6 +191,12 @@ public final class JobEngine implements AutoCloseable {
         this.definitionRevisionStore = builder.definitionRevisionStore != null
                 ? builder.definitionRevisionStore
                 : DefinitionRevisionStore.noop();
+        this.workflowDefinitionStore = builder.workflowDefinitionStore != null
+                ? builder.workflowDefinitionStore
+                : WorkflowDefinitionStore.noop();
+        this.workflowRevisionStore = builder.workflowRevisionStore != null
+                ? builder.workflowRevisionStore
+                : WorkflowRevisionStore.noop();
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
@@ -202,7 +215,7 @@ public final class JobEngine implements AutoCloseable {
                 ? null
                 : new JobDefinitionLifecycleCoordinator(
                         clock, idGenerator, definitionStore, calendarStore,
-                        definitionRevisionStore, jsonCodec, scheduleCalculator);
+                        definitionRevisionStore, workflowDefinitionStore, jsonCodec, scheduleCalculator);
         this.concurrencySlots = new Semaphore(config.maxConcurrency());
         String[] localHost = resolveLocalHost();
         this.hostName = localHost[0];
@@ -224,12 +237,29 @@ public final class JobEngine implements AutoCloseable {
                     workerNodeStore,
                     calendarStore,
                     definitionRevisionStore,
+                    workflowDefinitionStore,
                     jsonCodec,
                     traceContextProvider,
                     observationListener,
                     eventSink);
         } else {
             this.jobClient = null;
+        }
+        if (builder.workflowClient != null) {
+            this.workflowClient = builder.workflowClient;
+        } else if (!this.pureRemoteWorkerMode) {
+            this.workflowClient = new DefaultWorkflowClient(
+                    clock,
+                    idGenerator,
+                    workflowDefinitionStore,
+                    workflowRevisionStore,
+                    definitionStore,
+                    calendarStore,
+                    jsonCodec,
+                    config.workflowMaxNodes(),
+                    builder.workflowConditionEvaluators);
+        } else {
+            this.workflowClient = null;
         }
     }
 
@@ -727,6 +757,34 @@ public final class JobEngine implements AutoCloseable {
                     "纯远程 Worker 模式未配置本地数据库存储或远程 JobClient，请通过 JobEngine.Builder#jobClient 注入远程客户端");
         }
         return jobClient;
+    }
+
+    /**
+     * 获取绑定至当前引擎存储或显式注入的 {@link WorkflowClient} 工作流门面。
+     *
+     * @return 工作流客户端门面实例
+     * @throws IllegalStateException 纯远程 Worker 模式且未注入自定义 {@link WorkflowClient} 时抛出
+     */
+    public WorkflowClient workflowClient() {
+        if (workflowClient == null) {
+            throw new IllegalStateException(
+                    "纯远程 Worker 模式未配置本地数据库存储或远程 WorkflowClient，请通过 JobEngine.Builder#workflowClient 注入远程客户端");
+        }
+        return workflowClient;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link WorkflowDefinitionStore} 存储 SPI。
+     */
+    public WorkflowDefinitionStore workflowDefinitionStore() {
+        return workflowDefinitionStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link WorkflowRevisionStore} 存储 SPI。
+     */
+    public WorkflowRevisionStore workflowRevisionStore() {
+        return workflowRevisionStore;
     }
 
     private void requireLocalStorage(String operation) {
@@ -2263,6 +2321,9 @@ public final class JobEngine implements AutoCloseable {
         private RetentionStore retentionStore = RetentionStore.noop();
         private ExclusionCalendarStore calendarStore = ExclusionCalendarStore.noop();
         private DefinitionRevisionStore definitionRevisionStore = DefinitionRevisionStore.noop();
+        private WorkflowDefinitionStore workflowDefinitionStore = WorkflowDefinitionStore.noop();
+        private WorkflowRevisionStore workflowRevisionStore = WorkflowRevisionStore.noop();
+        private final List<WorkflowConditionEvaluator> workflowConditionEvaluators = new ArrayList<>();
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier = new InMemoryScheduleWakeupNotifier();
         private TransactionHookRegistry transactionHookRegistry = TransactionHookRegistry.immediate();
@@ -2273,6 +2334,7 @@ public final class JobEngine implements AutoCloseable {
         private JobObservationListener observationListener;
         private TraceContextProvider traceContextProvider;
         private JobClient jobClient;
+        private WorkflowClient workflowClient;
 
         public Builder clock(Clock clock) {
             this.clock = clock;
@@ -2316,6 +2378,34 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder definitionRevisionStore(DefinitionRevisionStore definitionRevisionStore) {
             this.definitionRevisionStore = definitionRevisionStore;
+            return this;
+        }
+
+        public Builder workflowDefinitionStore(WorkflowDefinitionStore workflowDefinitionStore) {
+            this.workflowDefinitionStore = workflowDefinitionStore;
+            return this;
+        }
+
+        public Builder workflowRevisionStore(WorkflowRevisionStore workflowRevisionStore) {
+            this.workflowRevisionStore = workflowRevisionStore;
+            return this;
+        }
+
+        public Builder workflowConditionEvaluator(WorkflowConditionEvaluator evaluator) {
+            if (evaluator != null) {
+                this.workflowConditionEvaluators.add(evaluator);
+            }
+            return this;
+        }
+
+        public Builder workflowConditionEvaluators(java.util.Collection<WorkflowConditionEvaluator> evaluators) {
+            if (evaluators != null) {
+                for (WorkflowConditionEvaluator evaluator : evaluators) {
+                    if (evaluator != null) {
+                        this.workflowConditionEvaluators.add(evaluator);
+                    }
+                }
+            }
             return this;
         }
 
@@ -2378,6 +2468,14 @@ public final class JobEngine implements AutoCloseable {
          */
         public Builder jobClient(JobClient jobClient) {
             this.jobClient = jobClient;
+            return this;
+        }
+
+        /**
+         * 显式注入自定义 {@link WorkflowClient}（例如跨库远程 Worker 模式的 {@code HttpWorkflowClient}）。
+         */
+        public Builder workflowClient(WorkflowClient workflowClient) {
+            this.workflowClient = workflowClient;
             return this;
         }
 

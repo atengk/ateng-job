@@ -25,6 +25,7 @@ import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.store.JobDefinitionStore;
+import io.github.atengk.job.core.workflow.WorkflowDagValidator;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -128,6 +129,10 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     private static final String SELECT_ID_BY_KEY_SQL = """
             SELECT id FROM ateng_job_definition WHERE tenant_id = ? AND definition_key = ?
+            """;
+
+    private static final String SELECT_WORKFLOW_DAGS_BY_TENANT_SQL = """
+            SELECT dag_json FROM ateng_job_workflow WHERE tenant_id = ?
             """;
 
     private static final String DELETE_BY_KEY_SQL = """
@@ -1049,7 +1054,123 @@ public final class JdbcJobDefinitionStore implements JobDefinitionStore {
 
     @Override
     public boolean deleteByKeyIfNoActive(String tenantId, String definitionKey) {
-        return executeDelete(DELETE_BY_KEY_IF_NO_ACTIVE_SQL, tenantId, definitionKey);
+        return deleteByKeyGuarded(tenantId, definitionKey) == DeleteResult.DELETED;
+    }
+
+    @Override
+    public DeleteResult deleteByKeyGuarded(String tenantId, String definitionKey) {
+        String effectiveTenant = (tenantId == null || tenantId.isBlank()) ? TenantScope.DEFAULT_ID : tenantId;
+        String lockSql = dialect.supportsSelectForUpdate()
+                ? SELECT_ID_BY_KEY_SQL + " FOR UPDATE"
+                : SELECT_ID_BY_KEY_SQL;
+        Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                prevIsolation = conn.getTransactionIsolation();
+                if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                        && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                    conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                    switchedIsolation = true;
+                }
+                conn.setAutoCommit(false);
+            }
+            try {
+                // 1. 严格遵守 definition -> workflow / active 锁序：先行锁定目标 JobDefinition 行
+                String definitionId;
+                try (PreparedStatement ps = conn.prepareStatement(lockSql)) {
+                    ps.setString(1, effectiveTenant);
+                    ps.setString(2, definitionKey);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) {
+                            if (!externalTx) {
+                                conn.commit();
+                            }
+                            return DeleteResult.NOT_FOUND;
+                        }
+                        definitionId = rs.getString(1);
+                    }
+                }
+                // 2. 跨聚合引用保护：核验同租户下无任意 WorkflowDefinition 的 TASK 节点引用该定义
+                if (isReferencedByAnyWorkflow(conn, effectiveTenant, definitionKey)) {
+                    if (!externalTx) {
+                        conn.commit();
+                    }
+                    return DeleteResult.REFERENCED_BY_WORKFLOW;
+                }
+                // 3. 核验热表无活跃执行实例后执行原子删除
+                long activeCount;
+                try (PreparedStatement ps = conn.prepareStatement(COUNT_ACTIVE_BY_DEF_SQL)) {
+                    ps.setString(1, definitionId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        activeCount = rs.next() ? rs.getLong(1) : 0L;
+                    }
+                }
+                if (activeCount > 0L) {
+                    if (!externalTx) {
+                        conn.commit();
+                    }
+                    return DeleteResult.ACTIVE_EXECUTIONS_EXIST;
+                }
+                int deletedRows;
+                try (PreparedStatement ps = conn.prepareStatement(DELETE_BY_KEY_IF_NO_ACTIVE_SQL)) {
+                    ps.setString(1, effectiveTenant);
+                    ps.setString(2, definitionKey);
+                    deletedRows = ps.executeUpdate();
+                }
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return deletedRows == 1 ? DeleteResult.DELETED : DeleteResult.ACTIVE_EXECUTIONS_EXIST;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("受保护删除 JobDefinition 失败: " + definitionKey, e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            if (switchedIsolation) {
+                try {
+                    conn.setTransactionIsolation(prevIsolation);
+                } catch (SQLException ignored) {
+                    // 连接可能已断开，忽略隔离级别还原异常
+                }
+            }
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private boolean isReferencedByAnyWorkflow(Connection conn, String tenantId, String definitionKey) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_WORKFLOW_DAGS_BY_TENANT_SQL)) {
+            ps.setString(1, tenantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String dagJson = rs.getString(1);
+                    if (WorkflowDagValidator.extractReferencedDefinitionKeys(dagJson, jsonCodec).contains(definitionKey)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     @Override

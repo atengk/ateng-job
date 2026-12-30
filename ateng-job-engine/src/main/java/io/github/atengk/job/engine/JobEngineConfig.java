@@ -3,6 +3,7 @@ package io.github.atengk.job.engine;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
+import io.github.atengk.job.core.model.WorkflowDefaults;
 import io.github.atengk.job.core.spi.JobLogStore;
 
 import java.time.Duration;
@@ -94,8 +95,14 @@ public record JobEngineConfig(
         int shardingMaxShards,
         int shardingMaxShardPayloadBytes,
         int shardingDispatchBatchSize,
-        int shardingReducePageSize
+        int shardingReducePageSize,
+        int workflowMaxNodes
 ) {
+
+    /**
+     * 单张 {@code WorkflowDag} 默认最大节点数上限（200）。
+     */
+    public static final int DEFAULT_WORKFLOW_MAX_NODES = WorkflowDefaults.DEFAULT_MAX_NODES;
 
     /**
      * 单个 {@code JobDefinition} 默认保留的最新审计修订版本数上限。
@@ -126,6 +133,60 @@ public record JobEngineConfig(
      * {@code SHARD_REDUCE} 默认游标分页单页条数（200）。
      */
     public static final int DEFAULT_SHARDING_REDUCE_PAGE_SIZE = ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+
+    /**
+     * 兼容 M3-02/M3-03 38 参构造器（缺省 {@code workflowMaxNodes = 200}）。
+     */
+    public JobEngineConfig(String nodeId,
+                           String workerGroup,
+                           boolean schedulerEnabled,
+                           boolean workerEnabled,
+                           boolean consoleEnabled,
+                           Duration schedulerScanInterval,
+                           int schedulerBatchSize,
+                           int maxConcurrency,
+                           int claimBatchSize,
+                           Duration leaseDuration,
+                           Duration heartbeatInterval,
+                           Duration leaseSweepInterval,
+                           int leaseSweepBatchSize,
+                           Duration timeoutGracePeriod,
+                           Duration workerOfflineThreshold,
+                           Duration pollMinBackoff,
+                           Duration pollMaxBackoff,
+                           Duration shutdownTimeout,
+                           boolean virtualThreads,
+                           Set<Class<? extends Throwable>> fatalExceptions,
+                           boolean retentionEnabled,
+                           Duration retentionInterval,
+                           Duration executionRetention,
+                           Duration logRetention,
+                           Duration offlineNodeRetention,
+                           int retentionBatchSize,
+                           Duration retentionBatchPause,
+                           int logBatchSize,
+                           Duration logFlushInterval,
+                           int logMaxLinesPerExecution,
+                           boolean mirrorLogToSlf4j,
+                           Duration claimLongPollWait,
+                           int definitionRevisionRetentionCount,
+                           int maxOutputBytes,
+                           int shardingMaxShards,
+                           int shardingMaxShardPayloadBytes,
+                           int shardingDispatchBatchSize,
+                           int shardingReducePageSize) {
+        this(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
+                schedulerScanInterval, schedulerBatchSize, maxConcurrency, claimBatchSize,
+                leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                definitionRevisionRetentionCount, maxOutputBytes,
+                shardingMaxShards, shardingMaxShardPayloadBytes,
+                shardingDispatchBatchSize, shardingReducePageSize, DEFAULT_WORKFLOW_MAX_NODES);
+    }
 
     /**
      * 兼容 M3-01 34 参构造器（动态切片护栏与分页步长采用缺省基线）。
@@ -393,6 +454,9 @@ public record JobEngineConfig(
             throw new IllegalArgumentException(
                     "shardingReducePageSize 必须在 1.." + ShardingDefaults.MAX_REDUCE_PAGE_SIZE + " 之间");
         }
+        if (workflowMaxNodes <= 0) {
+            throw new IllegalArgumentException("workflowMaxNodes 必须大于 0");
+        }
     }
 
     private static void requirePositive(Duration value, String name) {
@@ -445,6 +509,7 @@ public record JobEngineConfig(
         private int shardingMaxShardPayloadBytes = DEFAULT_SHARDING_MAX_SHARD_PAYLOAD_BYTES;
         private int shardingDispatchBatchSize = DEFAULT_SHARDING_DISPATCH_BATCH_SIZE;
         private int shardingReducePageSize = DEFAULT_SHARDING_REDUCE_PAGE_SIZE;
+        private int workflowMaxNodes = DEFAULT_WORKFLOW_MAX_NODES;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -644,6 +709,11 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder workflowMaxNodes(int workflowMaxNodes) {
+            this.workflowMaxNodes = workflowMaxNodes;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -656,7 +726,7 @@ public record JobEngineConfig(
                     logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
                     definitionRevisionRetentionCount, maxOutputBytes,
                     shardingMaxShards, shardingMaxShardPayloadBytes,
-                    shardingDispatchBatchSize, shardingReducePageSize);
+                    shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes);
         }
     }
 }

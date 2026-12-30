@@ -12,9 +12,11 @@ import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
+import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
+import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,8 +30,8 @@ import java.util.Optional;
  * {@link ExclusionCalendar} 内核级生命周期编排、规则校验、引用删除保护与受影响定义联动重算协调器。
  *
  * <p>供纯 Java {@code JobClient} 与控制面 REST 服务共用单一事实源逻辑：
- * 新增/更新日历规则后，自动同步重算所有受该日历影响的启用中周期 {@link JobDefinition}
- * 的 {@code next_fire_at}；删除日历前原子校验无任意定义（含跨租户引用 {@code global}）绑定。</p>
+ * 新增/更新日历规则后，自动同步重算所有受该日历影响的启用中周期 {@link JobDefinition} 与 {@link WorkflowDefinition}
+ * 的 {@code next_fire_at}；删除日历前原子校验无任意作业或工作流定义（含跨租户引用 {@code global}）绑定。</p>
  *
  * @author Ateng
  * @since 2026-12-29
@@ -44,6 +46,7 @@ public final class ExclusionCalendarLifecycleCoordinator {
     private final UuidV7Generator idGenerator;
     private final ExclusionCalendarStore calendarStore;
     private final JobDefinitionStore definitionStore;
+    private final WorkflowDefinitionStore workflowStore;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
 
@@ -53,10 +56,22 @@ public final class ExclusionCalendarLifecycleCoordinator {
                                                  JobDefinitionStore definitionStore,
                                                  JobJsonCodec jsonCodec,
                                                  TriggerScheduleCalculator scheduleCalculator) {
+        this(clock, idGenerator, calendarStore, definitionStore,
+                WorkflowDefinitionStore.noop(), jsonCodec, scheduleCalculator);
+    }
+
+    public ExclusionCalendarLifecycleCoordinator(Clock clock,
+                                                 UuidV7Generator idGenerator,
+                                                 ExclusionCalendarStore calendarStore,
+                                                 JobDefinitionStore definitionStore,
+                                                 WorkflowDefinitionStore workflowStore,
+                                                 JobJsonCodec jsonCodec,
+                                                 TriggerScheduleCalculator scheduleCalculator) {
         this.clock = Objects.requireNonNull(clock, "clock 不能为空");
         this.idGenerator = Objects.requireNonNull(idGenerator, "idGenerator 不能为空");
         this.calendarStore = Objects.requireNonNull(calendarStore, "calendarStore 不能为空");
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
+        this.workflowStore = workflowStore != null ? workflowStore : WorkflowDefinitionStore.noop();
         this.jsonCodec = Objects.requireNonNull(jsonCodec, "jsonCodec 不能为空");
         this.scheduleCalculator = Objects.requireNonNull(scheduleCalculator, "scheduleCalculator 不能为空");
     }
@@ -192,7 +207,7 @@ public final class ExclusionCalendarLifecycleCoordinator {
     }
 
     /**
-     * 原子删除未被任意 {@link JobDefinition} 引用的排除日历；
+     * 原子删除未被任意 {@link JobDefinition} 或 {@link WorkflowDefinition} 引用的排除日历；
      * 不存在抛 {@link JobResourceNotFoundException}，在用抛 {@link JobConflictException}（{@code CALENDAR_IN_USE}）。
      */
     public void deleteCalendar(String tenantId, String calendarKey) {
@@ -208,15 +223,15 @@ public final class ExclusionCalendarLifecycleCoordinator {
             long refCount = calendarStore.countReferencingDefinitions(effectiveTenant, effectiveKey);
             throw new JobConflictException(
                     JobConflictException.CODE_CALENDAR_IN_USE,
-                    "排除日历仍被 " + Math.max(1L, refCount) + " 个 JobDefinition 引用，请先解绑后再删除: " + effectiveKey
+                    "排除日历仍被 " + Math.max(1L, refCount) + " 个 JobDefinition / WorkflowDefinition 引用，请先解绑后再删除: " + effectiveKey
             );
         }
     }
 
     /**
-     * 联动重算受指定日历影响的全部启用中周期 {@link JobDefinition} 的 {@code next_fire_at}。
+     * 联动重算受指定日历影响的全部启用中周期 {@link JobDefinition} 与 {@link WorkflowDefinition} 的 {@code next_fire_at}。
      *
-     * @return 成功重算更新的定义数量
+     * @return 成功重算更新的定义与工作流总数量
      */
     public int recomputeAffectedDefinitions(String calendarTenantId,
                                             String calendarKey,
@@ -229,7 +244,47 @@ public final class ExclusionCalendarLifecycleCoordinator {
                 recomputedCount++;
             }
         }
+        List<WorkflowDefinition> affectedWorkflows = workflowStore.findEnabledByCalendarKey(calendarTenantId, calendarKey);
+        for (WorkflowDefinition wfSnapshot : affectedWorkflows) {
+            if (recomputeSingleWorkflow(wfSnapshot, calendarKey, evaluator, nowMs)) {
+                recomputedCount++;
+            }
+        }
         return recomputedCount;
+    }
+
+    private boolean recomputeSingleWorkflow(WorkflowDefinition initialSnapshot,
+                                            String calendarKey,
+                                            ExclusionCalendarEvaluator evaluator,
+                                            long nowMs) {
+        WorkflowDefinition current = initialSnapshot;
+        for (int attempt = 0; attempt < MAX_RECOMPUTE_CAS_ATTEMPTS; attempt++) {
+            if (!current.enabled() || !Objects.equals(calendarKey, current.calendarKey())) {
+                return false;
+            }
+            if (current.triggerType() != TriggerType.CRON) {
+                return false;
+            }
+            TriggerScheduleCalculator.ProbeResult probe = scheduleCalculator.probeInitialNextFireAt(
+                    current.triggerType(), current.triggerConfig(), nowMs, evaluator);
+            if (probe.limitExceeded()) {
+                log.warn("ateng-job 排除日历联动重算 WorkflowDefinition 命中 366 天 / 1000 次探查上限，已暂停自动推进: "
+                                + "tenantId={}, workflowKey={}, calendarKey={}",
+                        current.tenantId(), current.workflowKey(), calendarKey);
+            }
+            if (Objects.equals(current.nextFireAt(), probe.nextFireAt())) {
+                return false;
+            }
+            if (workflowStore.updateNextFireAt(current.id(), current.version(), probe.nextFireAt(), nowMs)) {
+                return true;
+            }
+            Optional<WorkflowDefinition> reloaded = workflowStore.findByKey(current.tenantId(), current.workflowKey());
+            if (reloaded.isEmpty()) {
+                return false;
+            }
+            current = reloaded.get();
+        }
+        return false;
     }
 
     private boolean recomputeSingleDefinition(JobDefinition initialSnapshot,
