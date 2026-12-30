@@ -40,8 +40,9 @@ export interface HttpJobParamsEditorProps {
   externalError?: string;
 }
 
-const FIELD_CLASS =
-  'console-field-input w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]';
+const BASE_FIELD_CLASS =
+  'console-field-input rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]';
+const FIELD_CLASS = `w-full ${BASE_FIELD_CLASS}`;
 
 export function HttpJobParamsEditor({
   value,
@@ -354,7 +355,10 @@ export function HttpJobParamsEditor({
               </Button>
             </div>
             {draft.headers.map((entry, idx) => (
-              <div key={headerRowIds[idx] ?? `hdr-fallback-${idx}`} className="flex items-center gap-2">
+              <div
+                key={headerRowIds[idx] ?? `hdr-fallback-${idx}`}
+                className="grid grid-cols-[10rem_minmax(0,1fr)_auto] items-center gap-2"
+              >
                 <input
                   type="text"
                   aria-label={`请求头名称 ${idx + 1}`}
@@ -370,7 +374,7 @@ export function HttpJobParamsEditor({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  className={cn(FIELD_CLASS, 'w-40 shrink-0 font-mono-tabular')}
+                  className={cn(FIELD_CLASS, 'font-mono-tabular')}
                 />
                 <input
                   type="text"
@@ -387,7 +391,7 @@ export function HttpJobParamsEditor({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  className={cn(FIELD_CLASS, 'flex-1 font-mono-tabular')}
+                  className={cn(FIELD_CLASS, 'font-mono-tabular')}
                 />
                 <Button
                   type="button"
@@ -431,7 +435,10 @@ export function HttpJobParamsEditor({
               </Button>
             </div>
             {draft.queryParams.map((entry, idx) => (
-              <div key={queryRowIds[idx] ?? `qry-fallback-${idx}`} className="flex items-center gap-2">
+              <div
+                key={queryRowIds[idx] ?? `qry-fallback-${idx}`}
+                className="grid grid-cols-[10rem_minmax(0,1fr)_auto] items-center gap-2"
+              >
                 <input
                   type="text"
                   aria-label={`查询参数键 ${idx + 1}`}
@@ -447,7 +454,7 @@ export function HttpJobParamsEditor({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  className={cn(FIELD_CLASS, 'w-40 shrink-0 font-mono-tabular')}
+                  className={cn(FIELD_CLASS, 'font-mono-tabular')}
                 />
                 <input
                   type="text"
@@ -464,7 +471,7 @@ export function HttpJobParamsEditor({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  className={cn(FIELD_CLASS, 'flex-1 font-mono-tabular')}
+                  className={cn(FIELD_CLASS, 'font-mono-tabular')}
                 />
                 <Button
                   type="button"
@@ -603,7 +610,7 @@ export function HttpJobParamsEditor({
             </label>
             {draft.followRedirects && (
               <div className="inline-flex items-center gap-1.5">
-                <label htmlFor="http-max-redirects" className="text-[11px] text-[var(--text-secondary)]">
+                <label htmlFor="http-max-redirects" className="whitespace-nowrap text-[11px] text-[var(--text-secondary)]">
                   最大跳数
                 </label>
                 <input
@@ -616,7 +623,7 @@ export function HttpJobParamsEditor({
                   onChange={(e) =>
                     commitDraft((prev) => ({ ...prev, maxRedirects: e.target.value }))
                   }
-                  className={cn(FIELD_CLASS, 'h-7 w-20 font-mono-tabular')}
+                  className={cn(BASE_FIELD_CLASS, 'h-7 w-20 font-mono-tabular')}
                 />
               </div>
             )}
@@ -671,7 +678,7 @@ export function HttpJobParamsEditor({
                   return (
                     <div
                       key={assertionRowIds[idx] ?? `asr-fallback-${idx}`}
-                      className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 sm:grid-cols-[1fr_8.5rem_1fr_auto]"
+                      className="grid grid-cols-1 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 sm:grid-cols-[minmax(0,1fr)_10.5rem_minmax(0,1fr)_auto]"
                     >
                       <input
                         type="text"

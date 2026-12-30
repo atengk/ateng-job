@@ -106,11 +106,17 @@ export function NodesPage() {
                     : 'bg-rose-500/80',
                 )}
               />
-              <div className="min-w-0">
-                <p className="truncate font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+              <div className="min-w-0 max-w-[13rem]">
+                <p
+                  title={row.nodeId}
+                  className="truncate font-mono-tabular text-xs font-semibold text-[var(--text-primary)]"
+                >
                   {row.nodeId}
                 </p>
-                <p className="truncate font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                <p
+                  title={`${row.hostName ?? '—'} · ${row.ipAddress ?? '—'}`}
+                  className="truncate font-mono-tabular text-[11px] text-[var(--text-muted)]"
+                >
                   {row.hostName ?? '—'} · {row.ipAddress ?? '—'}
                 </p>
               </div>
@@ -132,17 +138,25 @@ export function NodesPage() {
           const mode = info.getValue() ?? 'DIRECT_JDBC';
           if (mode === 'HTTP_PULL') {
             return (
-              <Badge tone="info" className="font-mono-tabular">
-                <Globe className="size-3" aria-hidden="true" />
-                HTTP_PULL · 跨库长轮询
-              </Badge>
+              <div className="space-y-0.5 whitespace-nowrap" title="HTTP_PULL · 跨库长轮询">
+                <Badge tone="info" className="font-mono-tabular">
+                  <Globe className="size-3" aria-hidden="true" />
+                  HTTP_PULL
+                </Badge>
+                <span className="visually-hidden"> · </span>
+                <p className="text-[11px] text-[var(--text-muted)]">跨库长轮询</p>
+              </div>
             );
           }
           return (
-            <Badge tone="neutral" className="font-mono-tabular">
-              <Database className="size-3" aria-hidden="true" />
-              DIRECT_JDBC · 嵌入式直连
-            </Badge>
+            <div className="space-y-0.5 whitespace-nowrap" title="DIRECT_JDBC · 嵌入式直连">
+              <Badge tone="neutral" className="font-mono-tabular">
+                <Database className="size-3" aria-hidden="true" />
+                DIRECT_JDBC
+              </Badge>
+              <span className="visually-hidden"> · </span>
+              <p className="text-[11px] text-[var(--text-muted)]">嵌入式直连</p>
+            </div>
           );
         },
       }),
@@ -190,7 +204,7 @@ export function NodesPage() {
           const barTone =
             pct >= 85 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-500' : 'bg-[var(--brand)]';
           return (
-            <div className="min-w-28 space-y-1.5">
+            <div className="min-w-24 space-y-1.5">
               <div className="flex items-center justify-between font-mono-tabular text-[11px]">
                 <span className="font-medium text-[var(--text-primary)]">
                   {active} / {max}
@@ -222,12 +236,12 @@ export function NodesPage() {
             return <span className="text-xs text-[var(--text-muted)]">无</span>;
           }
           return (
-            <div className="flex max-w-52 flex-wrap gap-1">
+            <div className="flex max-w-44 flex-wrap gap-1">
               {handlers.slice(0, 3).map((name) => (
                 <Badge
                   key={name}
                   tone="neutral"
-                  className="max-w-48 truncate font-mono-tabular text-[10px]"
+                  className="max-w-40 truncate font-mono-tabular text-[10px]"
                 >
                   {name}
                 </Badge>
@@ -420,7 +434,7 @@ export function NodesPage() {
                   <th
                     key={header.id}
                     scope="col"
-                    className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap"
+                    className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap"
                   >
                     {header.isPlaceholder
                       ? null
@@ -449,7 +463,7 @@ export function NodesPage() {
                   {row.getVisibleCells().map((cell) => (
                     <td
                       key={cell.id}
-                      className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle"
+                      className="border-b border-[var(--border-subtle)] px-2.5 py-3.5 align-middle"
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>

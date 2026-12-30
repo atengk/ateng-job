@@ -279,7 +279,7 @@ export function DateTimePickerField({
           aria-describedby={describedBy}
           onChange={(e) => handleManualInput(e.target.value)}
           className={cn(
-            'console-field-input h-8 w-[11.25rem] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-2.5 pr-8 text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50',
+            'console-field-input h-8 w-[11rem] rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-2.5 pr-8 text-xs font-mono-tabular text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50',
             open && 'border-[var(--brand)] ring-2 ring-[var(--brand-soft)]',
           )}
         />

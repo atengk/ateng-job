@@ -25,14 +25,14 @@ export function ToastViewport({ items, onDismiss }: ToastViewportProps) {
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2 pointer-events-none"
+      className="fixed top-2.5 left-1/2 z-[60] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 flex-col items-center gap-2 pointer-events-none"
     >
       {items.map((item) => (
         <div
           key={item.id}
           role="status"
           className={cn(
-            'pointer-events-auto flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-xs shadow-xl backdrop-blur',
+            'pointer-events-auto flex w-fit max-w-full items-start gap-2 rounded-lg border px-3.5 py-2 text-xs shadow-xl backdrop-blur',
             item.tone === 'error'
               ? 'border-rose-500/40 bg-[var(--surface-panel)] text-rose-700 dark:text-rose-300'
               : item.tone === 'success'

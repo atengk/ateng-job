@@ -342,8 +342,18 @@ export function DefinitionFormDrawer({
           ? '绑定 JobHandler 并配置触发计划与并发治理策略'
           : `当前乐观锁版本 v${editing.version ?? 0}，保存遵循 DB-Wins 运行态真源`
       }
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+            取消
+          </Button>
+          <Button type="submit" form="ateng-definition-form" variant="primary" disabled={submitting}>
+            {submitting ? '保存中...' : isNew ? '创建定义' : '保存变更'}
+          </Button>
+        </>
+      }
     >
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form id="ateng-definition-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         {formError && (
           <div
             role="alert"
@@ -806,15 +816,6 @@ export function DefinitionFormDrawer({
             placeholder={isNew ? '例如：初始化业务调度任务' : '例如：调整 Cron 频率并绑定节假日排除日历'}
             className={INPUT_CLASS}
           />
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
-            取消
-          </Button>
-          <Button type="submit" variant="primary" disabled={submitting}>
-            {submitting ? '保存中...' : isNew ? '创建定义' : '保存变更'}
-          </Button>
         </div>
       </form>
     </Dialog>
