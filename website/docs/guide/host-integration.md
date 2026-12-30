@@ -26,7 +26,7 @@ flowchart LR
     S5 --> Core
     E3 --> Core
     E4 --> Core
-    Core --> API["控制面 REST / SSE (24 端点)<br/>越权返回 RFC 9457 401 / 403"]
+    Core --> API["控制面 REST / SSE (35 端点)<br/>越权返回 RFC 9457 401 / 403"]
 ```
 
 ### 两种部署形态的认证与权限对照
@@ -39,7 +39,7 @@ flowchart LR
 | **未配置鉴权时的安全提醒** | `NONE` 模式启动输出 `[SECURITY WARNING]` 横幅 | 回落 `AllowAllAtengJobAuthProvider` 时启动输出 `[AtengJob][SECURITY ADVISORY]` 告警 |
 | **是否需要新建账号/角色表** | **否**（零账号表） | **否**（零账号表，100% 委派宿主 RBAC） |
 
-> 独立部署的 `Nginx + OAuth2 Proxy` 完整生产配置、共享密钥防绕过规则与 `curl` 验证命令，详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
+> 独立部署的 `Nginx + OAuth2 Proxy` 完整生产配置、共享密钥防绕过规则与 `curl` 验证命令，详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。跨库远程执行器使用的 `/internal/worker/*` 机器通道与人机控制台鉴权完全物理隔离（支持按 `WorkerGroup` 绑定的 `HMAC_SHA256` 防重放签名），详见 [零 DB 跨库执行器与 `HttpJobClient`](./remote-worker.md)。
 
 ## 2. 零表 6 项固定语义权限原子与数据域隔离
 
@@ -95,7 +95,7 @@ http.headers(headers -> headers.frameOptions(frame -> frame.disable()));
 
 ## 4. 嵌入式接入：Sa-Token / Shiro / 自定义 RBAC SPI
 
-非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 24 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
+非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 35 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
 
 ```java
 import io.github.atengk.job.admin.security.AtengJobAuthProvider;

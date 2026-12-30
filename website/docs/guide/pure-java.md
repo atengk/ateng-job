@@ -14,7 +14,7 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -36,7 +36,7 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:0.1.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:0.2.0"))
     implementation("io.github.atengk:ateng-job-engine")
     implementation("io.github.atengk:ateng-job-storage-jdbc")
     // 按需引入目标数据库 JDBC 驱动
@@ -45,7 +45,7 @@ dependencies {
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:0.1.0')
+    implementation platform('io.github.atengk:ateng-job-bom:0.2.0')
     implementation 'io.github.atengk:ateng-job-engine'
     implementation 'io.github.atengk:ateng-job-storage-jdbc'
     // 按需引入目标数据库 JDBC 驱动
@@ -54,7 +54,7 @@ dependencies {
 
 :::
 
-> 全量 8 个 Maven Central 发布模块职责与全部官方分发渠道坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
+> 全量 18 个 Maven Central 发布模块职责与全部官方分发渠道坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需纯 Java 零数据库远程 Worker，可仅引入 `ateng-job-engine` + `ateng-job-transport-http`（代码范例见 [配置参考第 9 节](../reference/configuration.md#_9-跨库-http-长轮询传输与机器鉴权-ateng-job-transport-http)）。
 
 ## 2. 复制即用的纯 Java 最小闭环
 
@@ -97,7 +97,7 @@ try (DatabaseSyncedClock clock = DatabaseSyncedClock
         .build()) {
     clock.start();
 
-    // 3. 幂等建出 6 张 ateng_job_* 表（生产可传 SchemaMigrationConfig.disabled() 关闭自动建表）
+    // 3. 幂等建出 8 张 ateng_job_* 表（V001 + V002；生产可传 SchemaMigrationConfig.disabled() 关闭自动建表）
     new JdbcSchemaMigrator(provider, dialect, clock).migrate();
 
     JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
@@ -168,15 +168,15 @@ String executionId = provider.executeInTransaction(() -> {
 });
 ```
 
-## 4. `JobEngine.Builder` 全部 16 个组件与运行期观测方法
+## 4. `JobEngine.Builder` 全部 19 个组件与运行期观测方法
 
 ### 可装配组件一览
 
-`JobEngine.builder()` 开放 16 个解耦装配项：
-- **基础配置与时钟**：`clock`、`config`（`JobEngineConfig`，完整 31 项配置见 [全量配置参考](../reference/configuration.md#_7-纯-java-jobengineconfig-参数对照-31-项)）、`registerHandler`（可重复调用）；
-- **存储仓库**：`definitionStore`、`executionStore`、`workerNodeStore`、`retentionStore`；
+`JobEngine.builder()` 开放 19 个解耦装配项：
+- **基础配置与时钟**：`clock`、`config`（`JobEngineConfig`，完整 33 项配置见 [全量配置参考](../reference/configuration.md#_7-纯-java-jobengineconfig-参数对照-33-项)）、`registerHandler`（可重复调用）；
+- **存储仓库（6 项）**：`definitionStore`、`executionStore`、`workerNodeStore`、`retentionStore`、`calendarStore`（排除日历）、`definitionRevisionStore`（配置变更审计）；
 - **四大插件接缝**：`executionTransport`、`wakeupNotifier`、`logStore`、`eventSink`；
-- **事务、编解码与观测**：`transactionHookRegistry`、`jsonCodec`、`schemaGenerator`、`observationListener`、`traceContextProvider`。
+- **事务、编解码、观测与远程客户端**：`transactionHookRegistry`、`jsonCodec`、`schemaGenerator`、`observationListener`、`traceContextProvider`、`jobClient`（供纯远程 Worker 注入 `HttpJobClient`）。
 
 ### 确定性单步推进与运行时探针方法
 
@@ -198,7 +198,7 @@ java -Dateng.job.virtual-threads=true -jar your-app.jar
 
 ## 6. 预期输出与落库形态
 
-- `ateng_job_schema_version` 写入 `V001` 迁移记录及 64 位 SHA-256 校验和，`success = 1`；
+- `ateng_job_schema_version` 依次写入 `V001` 与 `V002` 迁移记录及 64 位 SHA-256 校验和，`success = 1`；
 - `execution.status()` 收敛为 `SUCCEEDED`，`resultSummary` 为 `"greeted:ateng-jobx3"`，`attempt = 1`；
 - `client.isExecutionActive(executionId)` 返回 `false`（热表记录已在终态提交同事务内删除）；
 - `client.queryLogs(executionId, 1, 0, 100)` 可读到 `[INFO] 开始问候 ateng-job，次数=3`。

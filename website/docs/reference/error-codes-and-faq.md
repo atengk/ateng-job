@@ -34,8 +34,11 @@
 | `400` | `VERSION_REQUIRED` | `PUT /definitions/{key}` 缺失乐观锁 `version` | 先 `GET` 最新定义携带当前 `version` 提交 |
 | `400` | `INVALID_LAST_EVENT_ID` | SSE 请求头 `Last-Event-ID` 不是 `<attempt>:<seq>` 格式 | 确保格式形如 `1:42`，首连可省略或传 `1:0` |
 | `401` | `UNAUTHORIZED` | 未携带令牌、令牌无效/过期或 `TRUSTED_HEADER` 共享密钥不匹配 | 确认 `Authorization: Bearer`、独立解锁令牌或网关 `X-Ateng-Job-Proxy-Secret` |
+| `401` | `AUTH_INVALID_SIGNATURE` | `/internal/worker/*` 跨库机器请求 `HMAC_SHA256` 签名校验失败 | 核对中心与 Worker 对应 `WorkerGroup` 密钥一致，并确认反向代理未改写原始请求路径 |
+| `401` | `AUTH_TIMESTAMP_EXPIRED` | `/internal/worker/*` 机器请求 `X-Ateng-Worker-Timestamp` 超出 `max-clock-skew`（默认 `5m`） | 校对中心与业务微服务节点 NTP 时钟同步 |
+| `401` | `AUTH_NONCE_REPLAYED` | `/internal/worker/*` 机器请求重复提交相同 `X-Ateng-Worker-Nonce` 防重放头 | 排查中间代理错误重放非幂等请求或自定义客户端未按次生成随机 Nonce |
 | `403` | `PERMISSION_DENIED` | 缺少目标操作所需的 6 项语义权限原子之一 | 检查响应扩展字段 `requiredPermission` 并核对宿主角色映射 |
-| `403` | `WORKER_GROUP_FORBIDDEN` | 越权访问不在 `allowedWorkerGroups` 范围内的任务/执行 | 为主体补充对应 `ateng-job:group:<name>` 或网关工作组头授权 |
+| `403` | `WORKER_GROUP_FORBIDDEN` | 越权访问不在 `allowedWorkerGroups` 范围内的任务/执行，或远程 Worker 跨组调用 | 为控制台主体补充 `ateng-job:group:<name>`，或核对远程 Worker 密钥归属的 `WorkerGroup` |
 | `404` | `NOT_FOUND` | 定义、执行实例不存在或属于其他租户域 | 核对 `X-Tenant-Id` 与目标标识 |
 | `405` | `METHOD_NOT_ALLOWED` | HTTP 方法与端点不匹配 | 对照 [OpenAPI 3.1.0 契约](../api/index.md) 修正方法 |
 | `409` | `DEFINITION_ALREADY_EXISTS` | 新建的 `(tenantId, definitionKey)` 已存在 | 改用 `PUT /definitions/{key}` 或 Java `saveOrUpdateDefinition` |
@@ -52,6 +55,8 @@
 | `501` | `NOT_IMPLEMENTED` | 当前引擎或客户端未启用对应可选能力（如实时日志尾随） | 检查 `JobClient` / `JobLogStore` 装配配置 |
 | `503` | `SSE_CAPACITY_EXCEEDED` | 单节点活跃 SSE 实时日志流数达到 `sse-max-active-streams` 上限 | 关闭多余日志标签页，或按容量评估调高 `ateng.job.console.sse-max-active-streams` |
 | `503` | `STREAM_TIMEOUT` | SSE 异步日志流在响应提交前发生超时 | 检查网关/服务端 `sse-stream-timeout` 配置 |
+
+> **执行态常见终态错误码（落盘于 `JobExecution.errorCode`）**：除上述 HTTP 接口错误码外，调度与执行运行态还使用 `TIMEOUT`（硬超时耗尽宽限期）、`SSRF_BLOCKED`（`HttpJob` 命中高危网段或云元数据拦截，短路不重试）、`NO_ONLINE_WORKERS`（`BROADCAST` 触发瞬间无在线可执行节点）与 `TARGET_NODE_OFFLINE`（广播子执行目标节点下线，禁止跨节点漂移）。
 
 ## 高频踩坑 FAQ
 
@@ -137,3 +142,23 @@ proxy_read_timeout 3600s;
 ```bash
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,ateng-job-server -am package -DskipTests
 ```
+
+### 14. 同时开启 Grafana Loki 与 S3/MinIO 日志插件为什么会在启动期报错？
+
+这是刻意设计的**互斥快速失败护栏**。接缝三（`JobLogStore`）在同一中心实例上只能激活单一外部日志后端（`JDBC` / `Loki 3.0+` / `S3` 三选一）；无论运行在嵌入式 Spring Boot 还是 `ateng-job-server` 中，若同时将 `ateng.job.log.loki.enabled=true` 与 `ateng.job.log.s3.enabled=true` 置为开启，自动装配层会在容器刷新期直接抛出清晰的中文 `IllegalStateException`，避免依赖类路径顺序产生隐式覆盖。
+
+### 15. 零 DB 跨库微服务的 `HttpJobClient.enqueue(...)` 支持和本地业务库同事务回滚吗？
+
+**不支持本地 ACID 同事务**。`ateng-job-worker-spring-boot-starter` 的核心价值是零数据库直连，因此 `HttpJobClient` 本质上是对独立调度中心的显式 HTTP 远程调用。如遇网络抖动或超时，中心可能已落盘；生产务必在本地事务提交后（`TransactionSynchronization#afterCommit`）调用，并传入稳定 `bizKey` 配合 `IGNORE_EXISTING` 实现幂等补偿。对强同事务延迟场景，请改用同库嵌入式 `ateng-job-spring-boot-starter`（详见 [零 DB 跨库执行器指南](../guide/remote-worker.md)）。
+
+### 16. 零代码 `HttpJob` 回调内网微服务报 `SSRF_BLOCKED` 怎么排查？
+
+`HttpJob` 默认硬阻断环回（`127.0.0.0/8`、`::1`）、私有内网（`10/8`、`172.16/12`、`192.168/16`）、链路本地与云厂商元数据 IP，且**不可重试**（短路进入终态 `FAILED`）。调用受信任内网业务服务时，请按最小权限在出口节点配置白名单 `ateng.job.http-job.ssrf.allow-hosts`（精确主机名或 `*.svc.cluster.local`，禁止纯 `*`）或 `allow-cidrs`（如 `10.20.0.0/16`）；注意 `block-cloud-metadata: true` 优先级始终高于白名单。
+
+### 17. `ateng-job-plugin-event-rocketmq` 能否直接连接存量 RocketMQ 4.x NameServer？
+
+**不能**。为避免传统 RocketMQ 4.x 客户端携带冲突的 Netty/Guava 依赖，官方插件采用 Apache 官方 5.x Shaded 客户端 `rocketmq-client-java`（Apache-2.0），仅通过 gRPC 对接 **Apache RocketMQ 5.x Proxy（默认端口 `8081`）**，不支持 4.x NameServer（`9876`）Remoting 协议。存量 RocketMQ 4.x 环境可通过自定义 `ExecutionEventSink` Bean 桥接，或改用 Webhook / Kafka / RabbitMQ 插件。
+
+### 18. `BROADCAST` 广播任务有单个节点中途宕机下线，会影响其他节点或导致父任务卡死吗？
+
+不会。广播子执行（`BROADCAST_CHILD`）严格绑定目标 `target_node_id`，**严禁跨节点漂移**；当某目标节点下线后，租约巡检会自动将该节点子执行收敛为 `FAILED`（错误码 `TARGET_NODE_OFFLINE`），其余健康节点不受影响继续执行，待全部子节点到达终态后父实例（`BROADCAST_PARENT`）正常收口为 `FAILED` 并聚合评估一次告警。待故障节点恢复上线后，可在控制台详情抽屉仅对失败子节点点击「定向重跑」（详见 [广播、日历、审计回滚与 `HttpJob`](../guide/m2-governance-features.md)）。

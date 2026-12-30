@@ -149,7 +149,7 @@ export function ExecutionsPage() {
         cell: (info) => {
           const row = info.row.original;
           return (
-            <div className="min-w-0 max-w-[14rem] space-y-1">
+            <div className="min-w-0 max-w-[12.5rem] space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <p
                   title={row.definitionKey}
@@ -215,7 +215,7 @@ export function ExecutionsPage() {
           return val ? (
             <span
               title={val}
-              className="inline-block max-w-36 truncate rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono-tabular text-[11px] text-[var(--text-primary)]"
+              className="inline-block max-w-32 truncate rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono-tabular text-[11px] text-[var(--text-primary)]"
             >
               {val}
             </span>
@@ -489,7 +489,7 @@ export function ExecutionsPage() {
                   <th
                     key={header.id}
                     scope="col"
-                    className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap last:text-right"
+                    className="border-b border-[var(--border-subtle)] px-2 py-3 whitespace-nowrap last:text-right"
                   >
                     {header.isPlaceholder
                       ? null
@@ -527,7 +527,7 @@ export function ExecutionsPage() {
                   {row.getVisibleCells().map((cell) => (
                     <td
                       key={cell.id}
-                      className="border-b border-[var(--border-subtle)] px-2.5 py-3 align-middle last:text-right"
+                      className="border-b border-[var(--border-subtle)] px-2 py-3 align-middle last:text-right"
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>

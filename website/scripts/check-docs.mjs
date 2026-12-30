@@ -124,6 +124,25 @@ function collectMarkdownLinks(markdown) {
   return links;
 }
 
+function collectComponentAssetRefs(markdown) {
+  const cleaned = stripInlineCode(stripFencedCodeBlocks(markdown));
+  const refs = [];
+  const tagRe = /<(DocShot|DocDiagram)\b([\s\S]*?)\/?>/g;
+  const attrRe = /\b(?:src|dark-src|darkSrc)=["']([^"']+)["']/g;
+  let tagMatch;
+  while ((tagMatch = tagRe.exec(cleaned)) !== null) {
+    const attrs = tagMatch[2];
+    let attrMatch;
+    while ((attrMatch = attrRe.exec(attrs)) !== null) {
+      const target = attrMatch[1].trim().split('#')[0].split('?')[0];
+      if (target && !/^[a-z]+:/i.test(target) && !target.startsWith('//')) {
+        refs.push(target);
+      }
+    }
+  }
+  return refs;
+}
+
 function resolveDocTarget(fromFile, target, repoRoot, websiteDocsRoot) {
   if (target.startsWith('/')) {
     if (websiteDocsRoot) {
@@ -192,6 +211,20 @@ export function scanPaths(files, { repoRoot, websiteDocsRoot }) {
             file: rel,
             message: `相对链接目标不存在: ${target}`,
           });
+        }
+      }
+      if (websiteDocsRoot) {
+        for (const assetTarget of collectComponentAssetRefs(text)) {
+          const assetFile = assetTarget.startsWith('/')
+            ? resolve(websiteDocsRoot, 'public', assetTarget.slice(1))
+            : resolve(dirname(file), assetTarget);
+          if (!existsSync(assetFile)) {
+            issues.push({
+              rule: 'component-asset-exists',
+              file: rel,
+              message: `图文组件引用的图片资产不存在: ${assetTarget}`,
+            });
+          }
         }
       }
       for (const url of extractExternalUrls(text)) {
@@ -273,8 +306,9 @@ async function runCli() {
 
   const files = [
     ...walkFiles(websiteDocsRoot, new Set(['.md', '.ts', '.mts', '.css', '.vue'])),
-    ...walkFiles(resolve(websiteRoot, 'scripts'), new Set(['.mjs', '.md'])).filter((f) => !f.endsWith('.test.mjs')),
+    ...walkFiles(resolve(websiteRoot, 'scripts'), new Set(['.mjs', '.md', '.sql'])).filter((f) => !f.endsWith('.test.mjs')),
     ...walkFiles(resolve(websiteRoot, 'assets', 'diagrams'), new Set(['.drawio'])),
+    ...walkFiles(resolve(websiteRoot, 'assets', 'charts'), new Set(['.html'])),
     ...walkFiles(resolve(repoRoot, 'docs'), new Set(['.md'])),
     ...walkFiles(resolve(repoRoot, 'benchmarks'), new Set(['.md'])),
     resolve(repoRoot, 'deploy', 'README.md'),

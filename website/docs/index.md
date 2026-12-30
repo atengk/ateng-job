@@ -39,3 +39,23 @@ features:
     link: /guide/console-guide
     linkText: 控制台与系统集成
 ---
+
+<DocShot
+  hero
+  src="/images/screenshots/overview-light.png"
+  dark-src="/images/screenshots/overview-dark.png"
+  alt="AtengJob M2 调度控制台运行大盘（亮/暗双主题）"
+  caption="单 Jar 内置 React 19 管理台——实时掌控窗口成功率、热表水位、ECharts 6 趋势、排除日历、广播进度与集群节点（点击放大预览）"
+/>
+
+<div style="max-width: 1152px; margin: 2.5rem auto 1rem; padding: 0 24px;">
+
+## 从单库极简嵌入到云原生分布式中心
+
+<DocShot
+  src="/images/charts/ateng-job-evolution-card.png"
+  alt="AtengJob M1 嵌入式起步到 M2 云原生分布式中心演进路线卡片"
+  caption="小可零中间件嵌入业务进程 30 秒投产，大可零业务代码改造沿四大一等插件接缝平滑升维至跨库分布式调度中心"
+/>
+
+</div>

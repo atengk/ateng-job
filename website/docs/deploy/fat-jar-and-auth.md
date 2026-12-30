@@ -13,21 +13,21 @@
 ::: code-group
 
 ```bash [Linux (bash)]
-VERSION="0.1.0"
+VERSION="0.2.0"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
 sha256sum -c checksums.txt
 ```
 
 ```bash [macOS (zsh / bash)]
-VERSION="0.1.0"
+VERSION="0.2.0"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
 shasum -a 256 -c checksums.txt
 ```
 
 ```powershell [Windows (PowerShell)]
-$Version = "0.1.0"
+$Version = "0.2.0"
 Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/ateng-job-server-$Version.jar" -OutFile "ateng-job-server-$Version.jar"
 Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/checksums.txt" -OutFile "checksums.txt"
 $expected = (Get-Content .\checksums.txt | Select-Object -First 1).Split()[0].ToLower()
@@ -64,10 +64,10 @@ ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
 ATENG_JOB_NODE_ID="job-server-01" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
-> 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全部 53 项显式服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
+> 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全量服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
 
 ## 3. 无表三态轻鉴权模式
 
@@ -98,7 +98,7 @@ java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
 
 在具备企业 SSO（OIDC / Keycloak / Authing / 飞书 / 企微 / LDAP）的生产环境中，强烈推荐使用 `TRUSTED_HEADER` 模式，将认证与 RBAC 统一交给前置网关，同时通过**共享密钥 + 内网隔离**防止请求头伪造。
 
-### 步骤 A：启动 `ateng-job-server`（仅监听内网地址）
+### 第一步：启动 `ateng-job-server`（仅监听内网地址）
 
 ```bash
 SERVER_ADDRESS="127.0.0.1" \
@@ -114,10 +114,10 @@ ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER="X-Forwarded-Worker-Groups" \
 ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER="X-Forwarded-Tenant" \
 ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
-### 步骤 B：Nginx + `oauth2-proxy` 反向代理配置（含 SSE 长连接保障）
+### 第二步：Nginx + `oauth2-proxy` 反向代理配置（含 SSE 长连接保障）
 
 ```nginx
 upstream ateng_job_upstream {
@@ -236,7 +236,7 @@ ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS="YOUR_ORDERS_HMAC_SECRET_
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING="YOUR_BILLING_HMAC_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT="20s" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT="30s" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
 预期安全边界验证：

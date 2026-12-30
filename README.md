@@ -45,11 +45,11 @@
 
 AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型独立调度中心”之间的断层——**小可零额外进程细胞级嵌入三方业务系统，大可通过一等插件接缝平滑升维为云原生分布式调度中心**：
 
-- **零重中间件极简起步（M1）**：仅需单个关系数据库（内置 8 套方言：PostgreSQL / MySQL 8+ / MariaDB 走 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI CAS 降级，H2 / SQLite 供开发单测；并支持 `ansi` 兜底与 `SqlDialectProvider` SPI 扩展第 9+ 种库）即可组成 Active-Active 多活集群；
+- **零重中间件极简起步（M1 已交付）**：仅需单个关系数据库（内置 8 套方言：PostgreSQL / MySQL 8+ / MariaDB 走 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI CAS 降级，H2 / SQLite 供开发单测；并支持 `ansi` 兜底与 `SqlDialectProvider` SPI 扩展第 9+ 种库）即可组成 Active-Active 多活集群；
 - **纯 Java 17/JDBC 零污染内核**：核心三模块仅依赖 JDK 17 标准库 + `slf4j-api`，全链路 `ReentrantLock` + `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；
-- **动态管控与同事务延迟**：`JobClient` 原生提供代码侧动态增删改启停定时任务能力，`TransactionalEnqueue` 让业务写库与 `ONE_SHOT` 延迟任务原子同提交/同回滚，单列可空 `active_biz_key_hash` 跨库唯一约束免疫历史表膨胀；
-- **现代控制台双模交付**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时服务**单 Jar 内置静态 SPA**（支持独立部署 401 内存令牌解锁与网关信任头）与**免登通信 `iframe` 桥接 SDK**，零自建用户表、6 项权限原子直接委派宿主；
-- **四大接缝平滑升维（M2 / M3）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，零内核重构扩展 HTTP Pull 独立中心、`Lettuce` Redis 唤醒、零 SDK `Loki 3.0+` / `S3` 日志与动态切片 / JSON DAG。
+- **动态管控、同事务延迟与高阶治理**：`JobClient` 原生提供代码侧动态增删改启停定时任务、排除日历与审计回滚能力，`TransactionalEnqueue` 让业务写库与 `ONE_SHOT` 延迟任务原子同提交/同回滚，单列可空 `active_biz_key_hash` 跨库唯一约束免疫历史表膨胀；
+- **现代控制台双模交付**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时服务**单 Jar 内置静态 SPA**（5 大核心视图，支持独立部署 401 内存令牌解锁与网关信任头）与**免登通信 `iframe` 桥接 SDK**，零自建用户表、6 项权限原子直接委派宿主；
+- **四大接缝平滑升维（M2 已交付 / M3 规划中）**：围绕执行传输、无状态触发唤醒、云原生日志存储与只读旁路事件四大一等接缝，M2 已零内核重构交付跨库 HTTP 长轮询中心、`ateng-job-worker-spring-boot-starter`、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志、4 类旁路事件插件与广播/日历/审计回滚/零代码 `HttpJob`；M3 聚焦 `DynamicSharding` 动态切片与轻量 JSON DAG。
 
 ---
 
@@ -90,7 +90,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 
 ## 📦 官方制品与安装坐标
 
-AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；M1 首个正式稳定版为 **`0.1.0`**，预发通道见 Releases / `next` 标签）：
+AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前 M2 版本线为 **`0.2.0`**，M1 首个稳定版为 `0.1.0`，预发通道见 Releases / `next` 标签）：
 
 | 制品类型 | 坐标 / 拉取命令 | 官方仓库 |
 | :--- | :--- | :--- |
@@ -112,28 +112,28 @@ AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对�
 | :--- | :--- |
 | [**为什么选择 AtengJob**](https://atengk.github.io/ateng-job/guide/why-ateng-job.html) | 对比 XXL-JOB / PowerJob / SnailJob / Quartz / db-scheduler / JobRunr |
 | [**5 分钟快速上手**](https://atengk.github.io/ateng-job/guide/quickstart.html) | BOM/Starter 坐标、最小配置、第一个 `@AtengJob` 与控制台亮/暗预览 |
-| [**典型业务场景与选型矩阵**](https://atengk.github.io/ateng-job/guide/scenarios.html) | 9 大典型业务场景（同事务延迟、SaaS 动态定时、多数据源、信创、门户嵌入等）速配 |
-| [**核心概念与架构原理**](https://atengk.github.io/ateng-job/guide/concepts.html) | 13 项领域术语、二维隔离模型与竞品 `Namespace` 对照、DB-Wins 与热冷分表 |
-| [**`@AtengJob` 注解与任务模型**](https://atengk.github.io/ateng-job/guide/job-annotations.html) | 22 项注解属性、4 种触发模式、DTO 动态表单、`JobContext` / `JobResult` |
-| [**动态管控与同事务延迟**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | `JobClient` 22 个方法动态管控、`TransactionalEnqueue` 与活跃态 `bizKey` |
+| [**典型业务场景与选型矩阵**](https://atengk.github.io/ateng-job/guide/scenarios.html) | 12 大典型业务场景（同事务延迟、SaaS 动态定时、跨库微服务、云原生插件、信创、门户嵌入等）速配 |
+| [**核心概念与架构原理**](https://atengk.github.io/ateng-job/guide/concepts.html) | 15 项领域术语、二维隔离模型与竞品 `Namespace` 对照、DB-Wins 与 8 表热冷分表 |
+| [**`@AtengJob` 注解与任务模型**](https://atengk.github.io/ateng-job/guide/job-annotations.html) | 23 项注解属性、4 种触发模式、`BROADCAST` 模式、DTO 动态表单、`JobContext` / `JobResult` |
+| [**动态管控与同事务延迟**](https://atengk.github.io/ateng-job/guide/handlers-and-enqueue.html) | `JobClient` 全量编程接口（含日历/审计/广播）、`TransactionalEnqueue` 与活跃态 `bizKey` |
 | [**并发控制、重试超时与自愈**](https://atengk.github.io/ateng-job/guide/resilience-and-concurrency.html) | `OverlappingPolicy`、`MisfirePolicy`、退避重试、租约 Failover 与时钟校准 |
-| [**可视化控制台使用指南**](https://atengk.github.io/ateng-job/guide/console-guide.html) | 4 大视图、多选批量启停、50k SSE 终端与 `.log` 导出、侧栏三态与独立 401 解锁 |
+| [**可视化控制台使用指南**](https://atengk.github.io/ateng-job/guide/console-guide.html) | 5 大视图、多选批量启停、日历/审计 Diff/`HttpJob` 表单、50k SSE 终端与 `.log` 导出、侧栏三态与独立 401 解锁 |
 | [**宿主权限、独立鉴权与多租户**](https://atengk.github.io/ateng-job/guide/host-integration.html) | 独立 vs 嵌入式认证全景、6 项权限原子、Spring Security / Sa-Token 与 `TenantScopeResolver` |
 | [**免登 `iframe` 与 `@atengk/job-embed` SDK**](https://atengk.github.io/ateng-job/guide/embed-sdk.html) | 单 Jar IIFE 与 npm `@atengk/job-embed` 双形态、16 项挂载参数、7 项句柄方法与 React/Vue 范例 |
-| [**可观测性、双通道日志与告警 SPI**](https://atengk.github.io/ateng-job/guide/observability-and-alerts.html) | 双通道日志与 Logback MDC 桥接、Micrometer 9 项指标、W3C `traceparent` 与三阶告警 |
-| [**纯 Java 零 Spring 嵌入**](https://atengk.github.io/ateng-job/guide/pure-java.html) | `JobEngine.builder()` 16 组件、`ThreadBoundConnectionProvider` 与 JDK 21/25 虚拟线程 |
+| [**可观测性、双通道日志与告警 SPI**](https://atengk.github.io/ateng-job/guide/observability-and-alerts.html) | 双通道日志与 Logback MDC 桥接、Loki/S3 外置日志、Micrometer 指标、W3C `traceparent` 与三阶告警 |
+| [**纯 Java 零 Spring 嵌入**](https://atengk.github.io/ateng-job/guide/pure-java.html) | `JobEngine.builder()` 19 组件、33 项 `JobEngineConfig`、`ThreadBoundConnectionProvider` 与 JDK 21/25 虚拟线程 |
 | [**多库方言、扩展与 DBA 运维**](https://atengk.github.io/ateng-job/guide/databases-and-dba.html) | 8 库矩阵、协议兼容映射、自定义方言 SPI、独立 Schema、PG `LISTEN/NOTIFY` 与 Retention |
-| [**核心 SPI 扩展与工程工具箱**](https://atengk.github.io/ateng-job/guide/spi-and-tooling.html) | 全部开放 SPI 清单、3 个官方示例工程与 `scripts/` 全套提效脚本 |
+| [**核心 SPI 扩展与工程工具箱**](https://atengk.github.io/ateng-job/guide/spi-and-tooling.html) | 全部开放 SPI 清单、4 个官方示例工程、`benchmarks/` 压测与 `scripts/` 全套提效脚本 |
 | [**广播、排除日历、审计与 `HttpJob`**](https://atengk.github.io/ateng-job/guide/m2-governance-features.html) | `BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 回滚与防 SSRF 零代码 `HttpJob` |
 | [**零 DB 跨库执行器与 `HttpJobClient`**](https://atengk.github.io/ateng-job/guide/remote-worker.html) | `ateng-job-worker-spring-boot-starter` 单向长轮询、HMAC 按组鉴权与非同事务边界 |
 | [**官方云原生中间件插件指南**](https://atengk.github.io/ateng-job/guide/cloud-native-plugins.html) | 7 大官方可选插件（Redis / Loki / S3 / Webhook / Kafka / RabbitMQ / RocketMQ 5.x Proxy）选型与边界 |
 | [**下载、安装与官方制品仓库**](https://atengk.github.io/ateng-job/reference/packages-and-releases.html) | Maven Central 18 模块（Maven/Gradle）、npm `@atengk/job-embed`、Fat Jar、GHCR/ACR 镜像与 Helm OCI 全表 |
-| [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **6 套场景完整配置模板**、全部 `ateng.job.*` / 服务端环境变量与 7 大插件配置全表 |
+| [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **7 套场景完整配置模板**、全部 `ateng.job.*` / 服务端环境变量与 7 大插件配置全表 |
 | [**公开性能基准报告**](https://atengk.github.io/ateng-job/reference/benchmarks.html) | 纯 RDBMS 基线、Redis 唤醒降载、跨库长轮询横向扩展与 JDBC/Loki/S3 高频日志实测对比 |
 | [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、跨库分布式集群实战 |
 | [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **M1 (`V001`) → M2 (`V002`) 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
 | [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 35 个 REST / SSE 端点（29 条路径）自动同步文档与原始 JSON 下载 |
-| [**RFC 9457 错误码与 FAQ**](https://atengk.github.io/ateng-job/reference/error-codes-and-faq.html) | 26 项错误码速查与 13 条生产高频排错解答 |
+| [**RFC 9457 错误码与 FAQ**](https://atengk.github.io/ateng-job/reference/error-codes-and-faq.html) | 33 项错误码速查（含跨库 HMAC 机器鉴权）与 18 条生产高频排错解答 |
 
 ---
 

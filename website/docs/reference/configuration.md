@@ -1,10 +1,10 @@
 # 全量配置参考与场景模板
 
-> **场景痛点**：刚接入时只需要 7 行最小配置，但一进入生产落地，团队立刻会面对「多副本集群怎么配优雅停机与租约」「多数据源宿主怎么指定调度库」「独立服务端有哪些环境变量」「虚拟线程与双通道日志怎么开」「纯 Java 的 `JobEngineConfig` 参数怎么对应」等问题。本页先给出 **6 套复制即用的场景化完整模板**，再提供与源码逐字段一致的全量配置与环境变量速查表。
+> **场景痛点**：刚接入时只需要 7 行最小配置，但一进入生产落地，团队立刻会面对「多副本集群怎么配优雅停机与租约」「多数据源宿主怎么指定调度库」「独立服务端有哪些环境变量」「跨库零 DB 微服务与 Redis/Loki/S3/MQ 插件怎么组合」「虚拟线程与双通道日志怎么开」「纯 Java 的 `JobEngineConfig` 参数怎么对应」等问题。本页先给出 **7 套复制即用的场景化完整模板**，再提供与源码逐字段一致的全量配置与环境变量速查表。
 
 ---
 
-## 一、6 套典型场景完整配置模板（复制即用）
+## 一、7 套典型场景完整配置模板（复制即用）
 
 ### 场景 1：本地开发与快速评估（H2 内存库 + 自动建表）
 
@@ -51,7 +51,7 @@ ateng:
     storage:
       dialect: auto               # 已知 8 库自动识别；协议兼容库显式填 mysql / postgresql / oracle / ansi
     schema:
-      auto-migrate: false         # 生产关闭自动 DDL，仅保留 6 张表最小 DML 权限
+      auto-migrate: false         # 生产关闭自动 DDL，仅保留 8 张表最小 DML 权限
     scheduler:
       enabled: true
       scan-interval: 500ms
@@ -154,7 +154,7 @@ ATENG_JOB_CONSOLE_BASE_PATH="/ateng-job" \
 ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS="100" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
 #### 配套业务执行端（Worker-Only，共享同库接入）
@@ -206,7 +206,7 @@ ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
 ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS="default,tenant-alpha,tenant-beta,global" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.1.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
 ```
 
 ### 场景 6：高并发虚拟线程与全链路可观测调优（JDK 21 / 25）
@@ -233,6 +233,58 @@ ateng:
       max-lines-per-execution: 50000
     metrics:
       enabled: true                 # 配合 /actuator/prometheus 暴露 9 项 ateng.job.* 指标
+```
+
+### 场景 7：跨库云原生分布式集群 + 云原生插件组合（独立中心 + 零 DB 微服务）
+
+适用于微服务按业务域独立建库、禁止直连调度库，且需要 Redis 毫秒级无状态唤醒、Grafana Loki（或 MinIO/S3）外置日志、旁路事件广播与 `HttpJob` 出口隔离的中大型集群（一键 Docker 复现见 [跨库云原生分布式集群实战](../deploy/distributed-cluster.md)）：
+
+```bash
+# 调度中心（ateng-job-server 原位内置全部 7 个官方插件，按环境变量零重打包激活）
+SERVER_PORT=8080 \
+SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
+SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
+SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
+ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
+ATENG_JOB_VIRTUAL_THREADS="true" \
+ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_CONSOLE_TOKEN_MIN_32_CHARS" \
+ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED="true" \
+ATENG_JOB_SERVER_WORKER_AUTH_MODE="HMAC_SHA256" \
+ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS="YOUR_ORDERS_HMAC_SECRET_32" \
+ATENG_JOB_WAKEUP_REDIS_ENABLED="true" \
+ATENG_JOB_WAKEUP_REDIS_URI="redis://10.0.0.20:6379/0" \
+ATENG_JOB_LOG_LOKI_ENABLED="true" \
+ATENG_JOB_LOG_LOKI_ENDPOINT="http://10.0.0.30:3100" \
+ATENG_JOB_EVENT_WEBHOOK_ENABLED="true" \
+ATENG_JOB_EVENT_WEBHOOK_URL="https://hooks.example.com/ateng-job" \
+ATENG_JOB_EVENT_WEBHOOK_SIGNING_SECRET="YOUR_WEBHOOK_HMAC_SECRET_32" \
+ATENG_JOB_HTTP_JOB_ENABLED="true" \
+ATENG_JOB_HTTP_JOB_WORKER_GROUP="http-egress" \
+ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS="*.svc.cluster.local" \
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+```
+
+```yaml
+# 配套零 DB 业务微服务（仅引入 ateng-job-worker-spring-boot-starter，零 DataSource / 零入站端口）
+ateng:
+  job:
+    node-id: ${HOSTNAME:worker-orders-1}
+    worker-group: orders
+    virtual-threads: true
+    remote:
+      server-urls: https://jobs.internal:8080
+      long-poll-wait: 20s
+      auth:
+        mode: HMAC_SHA256
+        hmac:
+          secret: ${ATENG_JOB_WORKER_HMAC_ORDERS:YOUR_ORDERS_HMAC_SECRET_32}
+          fixed-worker-group: orders
+    worker:
+      enabled: true
+      max-concurrency: 8
+    log:
+      mdc-bridge-enabled: true
 ```
 
 ---
@@ -406,23 +458,23 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_DECOMPRESSED_BODY_BYTES` | `ateng.job.server.worker-transport.max-decompressed-body-bytes` | `8388608` | 机器端点原始/gzip 解压后最大请求体字节数（默认 8 MiB 防压缩炸弹） |
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述 53 项显式绑定外，表中第 1~4 及第 8~15 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~17 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
-### 7. 纯 Java `JobEngineConfig` 参数对照（31 项）
+### 7. 纯 Java `JobEngineConfig` 参数对照（33 项）
 
-脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 31 个强类型构造参数与上方 Spring 属性一一对应：
+脱离 Spring Boot 使用 `JobEngineConfig.builder()` 时，全部 33 个强类型构造参数与上方 Spring 属性一一对应：
 
 | 分组 | `JobEngineConfig.Builder` 参数及默认值 |
 | :--- | :--- |
 | **节点与角色（5 项）** | `nodeId`（随机 `node-<uuid>`）、`workerGroup`（`default`）、`schedulerEnabled`（`true`）、`workerEnabled`（`true`）、`consoleEnabled`（`false`，纯 Java 默认无控制台） |
 | **调度与巡检（5 项）** | `schedulerScanInterval`（`500ms`）、`schedulerBatchSize`（`100`）、`leaseSweepInterval`（`15s`）、`leaseSweepBatchSize`（`100`）、`workerOfflineThreshold`（`45s`） |
-| **执行器与自愈（10 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`shutdownTimeout`（`10s`）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
-| **历史 Retention（7 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
+| **执行器、长轮询与自愈（11 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`claimLongPollWait`（`Duration.ZERO`，跨库长轮询单次挂起上限）、`shutdownTimeout`（`10s`）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
+| **历史 Retention（8 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`definitionRevisionRetentionCount`（`100`，单定义保留的最新审计修订数上限）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
 | **结构化日志（4 项）** | `logBatchSize`（`100`）、`logFlushInterval`（`250ms`）、`logMaxLinesPerExecution`（`50000`）、`mirrorLogToSlf4j`（`true`） |
 
 ### 8. 内置零代码 `HttpJob` 与防 SSRF 纵深护栏（`http-job.*`）
 
-详见专题 [处理器、动态管控与同事务入队](../guide/handlers-and-enqueue.md#_4-内置零代码-httpjob-ateng-http-防-ssrf-护栏与-jsonpath-断言)。
+详见专题 [广播执行、排除日历、审计回滚与零代码 `HttpJob`](../guide/m2-governance-features.md#_4-零代码-httpjob-ateng-http-与防-ssrf-纵深护栏)。
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -484,7 +536,7 @@ try (HttpPullTransport transport = new HttpPullTransport(transportConfig);
 
 #### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
 
-> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；在嵌入式业务应用或自定义整合服务端中按需声明以下坐标后开启开关即可生效（独立发行版 `ateng-job-server` 默认零外置中间件起步，如需在 `ateng-job-server` 启用可通过 `-Dloader.path=./plugins` 外挂或在后续总装版本按需激活）。
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；在嵌入式业务应用中按需声明以下坐标后开启开关即可生效。独立发行版 `ateng-job-server` 已原位内置本插件（默认关闭），直接设置 `ATENG_JOB_WAKEUP_REDIS_ENABLED=true` 即可零重打包激活。
 
 ```xml
 <dependency>
@@ -575,7 +627,7 @@ INFO  RedisScheduleWakeupNotifier -- Redis 无状态唤醒通道已就绪 [STAND
 
 #### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
 
-> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；仅要求目标 Grafana Loki 为 **3.0+ 版本且开启 `limits_config.allow_structured_metadata: true`**（搭配 `tsdb v13` Schema）。在嵌入式业务应用或自定义服务端中按需声明以下坐标并开启开关即可自动接管默认 `JdbcJobLogStore`（独立发行版 `ateng-job-server` 可经 `-Dloader.path=./plugins` 外挂启用）。
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；仅要求目标 Grafana Loki 为 **3.0+ 版本且开启 `limits_config.allow_structured_metadata: true`**（搭配 `tsdb v13` Schema）。嵌入式应用按需引入坐标后开启即可接管 `JdbcJobLogStore`；独立发行版 `ateng-job-server` 已原位内置本插件（默认关闭），直接设置 `ATENG_JOB_LOG_LOKI_ENABLED=true` 即可激活（与 `log-s3` 互斥快速失败）。
 
 ```xml
 <dependency>
@@ -658,7 +710,7 @@ INFO  AtengJobLokiLogAutoConfiguration -- 已启用 ateng-job Grafana Loki 3.0+ 
 
 #### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
 
-> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；在嵌入式业务应用或自定义服务端中按需声明以下坐标并显式开启开关即可同时接管 `JobLogStore`、`RetentionStore`（自动装饰兜底补归）与终态异步归档旁路监听（独立发行版 `ateng-job-server` 可经 `-Dloader.path=./plugins` 外挂启用）。
+> **适用范围说明**：本插件物理独立于 `ateng-job-plugins/`，不会经 `ateng-job-spring-boot-starter` 隐式传递；嵌入式应用按需声明以下坐标并显式开启开关即可同时接管 `JobLogStore`、`RetentionStore`（自动装饰兜底补归）与终态异步归档旁路监听。独立发行版 `ateng-job-server` 已原位内置本插件（默认关闭），直接设置 `ATENG_JOB_LOG_S3_ENABLED=true` 即可激活（与 `log-loki` 互斥快速失败）。
 
 ```xml
 <dependency>

@@ -16,6 +16,8 @@ export interface DialogProps {
   description?: string;
   variant?: 'modal' | 'drawer';
   maxWidthClass?: string;
+  /** 可选固定吸底操作栏，始终停留在抽屉/弹窗底部，避免长表单按钮被滚出视口或裁切 */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
@@ -26,6 +28,7 @@ export function Dialog({
   description,
   variant = 'modal',
   maxWidthClass,
+  footer,
   children,
 }: DialogProps) {
   const resolvedMaxWidth = maxWidthClass ?? (variant === 'drawer' ? 'max-w-2xl' : 'max-w-xl');
@@ -63,6 +66,11 @@ export function Dialog({
             </BaseDialog.Close>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
+          {footer && (
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] px-6 py-3.5">
+              {footer}
+            </div>
+          )}
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

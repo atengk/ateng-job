@@ -2,14 +2,14 @@
 
 > **场景痛点**：不同规模团队对任务调度的运维边界差异极大——初创或中台业务希望零额外进程直连业务库快速投产，运维平台团队则希望通过独立容器或 Kubernetes 集中管理与观测；选错拓扑往往带来不必要的运维复杂度或改造返工。
 
-AtengJob 在 M1 阶段依托 **RDBMS 唯一事实源** 与 **三正交角色开关**（`scheduler.enabled` / `worker.enabled` / `console.enabled`），用同一套核心内核和表结构无缝覆盖「嵌入式 P2P 多活集群」与「独立 `ateng-job-server` 多副本服务端」两大生产形态。
+AtengJob 依托 **RDBMS 唯一事实源**、**三正交角色开关**（`scheduler.enabled` / `worker.enabled` / `console.enabled`）与 **跨库 HTTP 长轮询传输接缝**，用同一套核心内核无缝覆盖「嵌入式 P2P 多活集群」「共享库独立控制面」与「零 DB 跨库分布式集群」三大生产形态。
 
-## 双部署拓扑对比
+## 三大生产部署拓扑对比
 
 <DocDiagram
   src="/images/diagrams/deployment-topologies.svg"
-  alt="嵌入式 P2P 多副本集群与独立 ateng-job-server 多副本集群拓扑对比"
-  caption="图 1：基于三正交角色开关的两大 M1 生产部署拓扑（零 Redis / ZooKeeper 强制依赖）"
+  alt="嵌入式 P2P 多副本集群、共享库独立控制面与零 DB 跨库分布式集群三大拓扑对比"
+  caption="图 1：三大生产部署拓扑——同一套业务 @AtengJob 代码平滑覆盖同库嵌入式、共享库控制面与零 DB 跨库云原生集群"
 />
 
 ## 场景选型速查矩阵
@@ -41,7 +41,7 @@ ateng:
 
 - **全能嵌入式节点**：三开关全开，适合绝大多数中小型业务系统；
 - **纯业务执行节点（Worker-Only）**：`scheduler=false, worker=true, console=false`，仅负责消费任务，配合独立的 `ateng-job-server`（共享同一数据库）实现控制面与计算面解耦；
-- **独立调度观测壳（`ateng-job-server` 默认形态）**：`scheduler=true, worker=false, console=true`，统一托管控制台、周期扫描与过期租约巡检，M2 阶段可通过 `HttpPullTransport` 插件原位升维为跨库微服务调度中心。
+- **独立调度观测壳（`ateng-job-server` 默认形态）**：`scheduler=true, worker=false, console=true`，统一托管控制台、周期扫描与过期租约巡检，并内置 `/internal/worker/*` 与全部 7 大云原生插件，按需以环境变量即可原位升维为跨库微服务调度中心。
 
 ## 独立 `ateng-job-server` 如何接入业务执行端（Worker-Only）
 
@@ -60,7 +60,7 @@ ateng:
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>

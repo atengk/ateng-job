@@ -1,0 +1,212 @@
+<!doctype html>
+<!--
+  AtengJob 公开基准图 B2：开启 Redis 无状态 Pub/Sub 唤醒前后对比（ateng-job-plugin-wakeup-redis）
+  数据源：benchmarks/RESULTS.md（PG 16 + Redis 7，1 入队节点 + 4 跨进程 Worker）
+  @author Ateng
+  @since 2026-12-30
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Redis 无状态唤醒降载与低延迟收益对比</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        width: 1200px;
+        height: 580px;
+        background: #ffffff;
+        font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #0f172a;
+        padding: 26px 32px 22px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 14px;
+      }
+      .title { font-size: 21px; font-weight: 700; color: #0f172a; }
+      .subtitle { font-size: 12.5px; color: #475569; margin-top: 5px; }
+      .badges { display: flex; gap: 10px; }
+      .badge {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .badge-emerald { background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; }
+      .badge-orange { background: #fff7ed; color: #c2410c; border: 1px solid #fdba74; }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1.25fr;
+        gap: 20px;
+        flex: 1;
+        margin-top: 16px;
+      }
+      .card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 16px 18px 10px;
+        display: flex;
+        flex-direction: column;
+      }
+      .card-title { font-size: 14.5px; font-weight: 700; color: #1e293b; }
+      .card-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; margin-bottom: 6px; }
+      .chart { flex: 1; width: 100%; min-height: 330px; }
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid #f1f5f9;
+        font-size: 11.5px;
+        color: #64748b;
+      }
+      .footer strong { color: #334155; }
+    </style>
+    <script src="/echarts.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'"></script>
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1 class="title">基准 2：开启 Redis 无状态唤醒前后对比（ateng-job-plugin-wakeup-redis）</h1>
+        <p class="subtitle">PostgreSQL 16 + Redis 7 · 1 个独立入队节点 + 4 个跨进程 Worker · 15s 空闲窗统计 DB 空轮询与 40 轮跨节点触发延迟</p>
+      </div>
+      <div class="badges">
+        <span class="badge badge-emerald">DB 空轮询最高降幅 -98.2%</span>
+        <span class="badge badge-orange">跨节点 P99 延迟 -87.8%</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-title">空闲期数据库空轮询 QPS（越低越好）</div>
+        <div class="card-sub">Redis 仅发无状态 Pub/Sub 信号，宕机自动静默回退 DB 零丢任务</div>
+        <div id="chart-qps" class="chart"></div>
+      </section>
+      <section class="card">
+        <div class="card-title">跨节点稀疏触发延迟分布（ms，越低越好）</div>
+        <div class="card-sub">对比默认自适应轮询（376.8ms）与低延迟轮询（181.6ms），Redis 唤醒压降至 45.8ms</div>
+        <div id="chart-p99" class="chart"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>降载明细：对比低延迟轮询 <strong>15.19 → 0.27 QPS (-98.2%)</strong> · 对比默认自适应轮询 <strong>2.13 → 0.27 QPS (-87.5%)</strong></span>
+      <span>数据来源：<strong>benchmarks/RESULTS.md（MIT Lettuce 无状态唤醒）</strong></span>
+    </footer>
+
+    <script>
+      window.addEventListener('load', () => {
+        const font = 'Microsoft YaHei, PingFang SC, sans-serif';
+        const c1 = echarts.init(document.getElementById('chart-qps'));
+        c1.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          grid: { top: 44, right: 20, bottom: 52, left: 52 },
+          xAxis: {
+            type: 'category',
+            data: ['纯 DB 低延迟\n(100..250ms)', '纯 DB 默认自适应\n(200..2000ms)', 'Redis Pub/Sub\n+ 15s 兜底'],
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 11.5, lineHeight: 16, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            name: 'QPS',
+            max: 18,
+            nameTextStyle: { color: '#64748b', fontSize: 11.5 },
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 11.5 },
+          },
+          series: [
+            {
+              type: 'bar',
+              barWidth: 56,
+              data: [
+                { value: 15.19, itemStyle: { color: '#94a3b8', borderRadius: [8, 8, 0, 0] } },
+                { value: 2.13, itemStyle: { color: '#38bdf8', borderRadius: [8, 8, 0, 0] } },
+                { value: 0.27, itemStyle: { color: '#059669', borderRadius: [8, 8, 0, 0] } },
+              ],
+              label: {
+                show: true,
+                position: 'top',
+                distance: 6,
+                formatter: (p) => (p.dataIndex === 2 ? '0.27 QPS\n(-98.2%)' : `${p.value.toFixed(2)}`),
+                color: '#0f172a',
+                fontSize: 12.5,
+                fontWeight: 700,
+                lineHeight: 16,
+              },
+            },
+          ],
+        });
+
+        const c2 = echarts.init(document.getElementById('chart-p99'));
+        c2.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          legend: {
+            top: 2,
+            right: 8,
+            itemWidth: 12,
+            itemHeight: 10,
+            textStyle: { color: '#334155', fontSize: 11.5, fontWeight: 600 },
+          },
+          grid: { top: 44, right: 20, bottom: 42, left: 54 },
+          xAxis: {
+            type: 'category',
+            data: ['P50 中位延迟', 'P95 延迟', 'P99 尾延迟'],
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 12, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            name: 'ms',
+            max: 450,
+            interval: 100,
+            nameTextStyle: { color: '#64748b', fontSize: 11.5 },
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 11.5 },
+          },
+          series: [
+            {
+              name: '纯 DB 默认自适应',
+              type: 'bar',
+              barWidth: 24,
+              barGap: '22%',
+              itemStyle: { color: '#cbd5e1', borderRadius: [5, 5, 0, 0] },
+              data: [163.8, 360.7, 376.8],
+              label: { show: true, position: 'top', formatter: '{c}', color: '#64748b', fontSize: 11, fontWeight: 600 },
+            },
+            {
+              name: '纯 DB 低延迟轮询',
+              type: 'bar',
+              barWidth: 24,
+              itemStyle: { color: '#38bdf8', borderRadius: [5, 5, 0, 0] },
+              data: [46.4, 120.5, 181.6],
+              label: { show: true, position: 'top', formatter: '{c}', color: '#0369a1', fontSize: 11, fontWeight: 600 },
+            },
+            {
+              name: 'Redis Pub/Sub 唤醒',
+              type: 'bar',
+              barWidth: 24,
+              itemStyle: { color: '#059669', borderRadius: [5, 5, 0, 0] },
+              data: [17.7, 36.1, 45.8],
+              label: { show: true, position: 'top', formatter: '{c}', color: '#047857', fontSize: 11.5, fontWeight: 700 },
+            },
+          ],
+        });
+        window.__CHART_READY__ = true;
+      });
+    </script>
+  </body>
+</html>

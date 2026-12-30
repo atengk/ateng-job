@@ -13,10 +13,11 @@ const STORAGE_THEME_KEY = 'ateng-host-theme';
 const STORAGE_COLOR_KEY = 'ateng-host-color';
 const STORAGE_DENSITY_KEY = 'ateng-host-density';
 const STORAGE_SIDEBAR_KEY = 'ateng-host-sidebar';
-const ALLOWED_ROUTES = new Set(['/overview', '/definitions', '/executions', '/nodes']);
+const ALLOWED_ROUTES = new Set(['/overview', '/definitions', '/calendars', '/executions', '/nodes']);
 const ROUTE_LABELS = {
   '/overview': '调度总览',
   '/definitions': '任务定义',
+  '/calendars': '排除日历',
   '/executions': '执行记录',
   '/nodes': '集群节点',
 };

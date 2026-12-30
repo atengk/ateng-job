@@ -1,0 +1,282 @@
+<!doctype html>
+<!--
+  AtengJob 公开基准图 B3：跨库 HttpPullTransport 长轮询横向扩展曲线与中心开销
+  数据源：benchmarks/RESULTS.md（单 ateng-job-server + PG 16 + Redis 7 + HMAC_SHA256）
+  @author Ateng
+  @since 2026-12-30
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>跨库 HttpPullTransport 横向扩展曲线与中心资源开销</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        width: 1200px;
+        height: 580px;
+        background: #ffffff;
+        font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #0f172a;
+        padding: 26px 32px 22px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 14px;
+      }
+      .title { font-size: 21px; font-weight: 700; color: #0f172a; }
+      .subtitle { font-size: 12.5px; color: #475569; margin-top: 5px; }
+      .badges { display: flex; gap: 10px; }
+      .badge {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .badge-sky { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+      .badge-violet { background: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd; }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 20px;
+        flex: 1;
+        margin-top: 16px;
+      }
+      .card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 16px 18px 10px;
+        display: flex;
+        flex-direction: column;
+      }
+      .card-title { font-size: 14.5px; font-weight: 700; color: #1e293b; }
+      .card-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; margin-bottom: 6px; }
+      .chart { flex: 1; width: 100%; min-height: 330px; }
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid #f1f5f9;
+        font-size: 11.5px;
+        color: #64748b;
+      }
+      .footer strong { color: #334155; }
+    </style>
+    <script src="/echarts.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'"></script>
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1 class="title">基准 3：跨库 HttpPullTransport 长轮询横向扩展与中心资源开销</h1>
+        <p class="subtitle">单台 ateng-job-server（DeferredResult 非阻塞长轮询 + HMAC_SHA256）· 每零 DB Worker 4 槽位（含 150ms 业务 I/O）</p>
+      </div>
+      <div class="badges">
+        <span class="badge badge-sky">2 节点 1.99x 近线性扩展</span>
+        <span class="badge badge-violet">4 节点中心仅 127.7 MB / 10.1% CPU</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-title">集群吞吐量与扩展倍率曲线（320 任务）</div>
+        <div class="card-sub">4 节点吞吐达 39.4 jobs/s（2.72x），逼近单容器 PG 强落盘基线天花板</div>
+        <div id="chart-scale" class="chart"></div>
+      </section>
+      <section class="card">
+        <div class="card-title">中心 ateng-job-server 实时资源开销与稳态 P99</div>
+        <div class="card-sub">Worker 扩容 4 倍期间，中心 JVM 堆与 CPU 增量极其克制</div>
+        <div id="chart-overhead" class="chart"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>稳态跨库触发 P99：1 节点 <strong>28.4ms</strong> · 2 节点 <strong>40.6ms</strong> · 4 节点 <strong>62.5ms</strong></span>
+      <span>数据来源：<strong>benchmarks/RESULTS.md（纯 JDK HttpClient 零 Netty）</strong></span>
+    </footer>
+
+    <script>
+      window.addEventListener('load', () => {
+        const font = 'Microsoft YaHei, PingFang SC, sans-serif';
+        const c1 = echarts.init(document.getElementById('chart-scale'));
+        c1.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          legend: {
+            top: 2,
+            left: 'center',
+            itemWidth: 14,
+            itemHeight: 10,
+            textStyle: { color: '#334155', fontSize: 11.5, fontWeight: 600 },
+          },
+          grid: { top: 58, right: 56, bottom: 42, left: 56 },
+          xAxis: {
+            type: 'category',
+            data: ['1 节点\n(4 并发槽)', '2 节点\n(8 并发槽)', '4 节点\n(16 并发槽)'],
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 11.5, lineHeight: 16, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: [
+            {
+              type: 'value',
+              name: 'jobs/s',
+              max: 50,
+              interval: 10,
+              nameGap: 14,
+              nameTextStyle: { color: '#0369a1', fontSize: 11 },
+              splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+              axisLabel: { color: '#64748b', fontSize: 11.5 },
+            },
+            {
+              type: 'value',
+              name: '倍率',
+              max: 3.5,
+              interval: 0.7,
+              nameGap: 14,
+              nameTextStyle: { color: '#047857', fontSize: 11 },
+              splitLine: { show: false },
+              axisLabel: { color: '#047857', fontSize: 11.5, formatter: (v) => `${v.toFixed(1)}x` },
+            },
+          ],
+          series: [
+            {
+              name: '集群吞吐 (jobs/s)',
+              type: 'bar',
+              barWidth: 56,
+              itemStyle: { color: '#0284c7', borderRadius: [7, 7, 0, 0] },
+              data: [14.5, 28.9, 39.4],
+              label: {
+                show: true,
+                position: 'insideTop',
+                distance: 10,
+                formatter: '{c}',
+                color: '#ffffff',
+                fontSize: 12.5,
+                fontWeight: 700,
+              },
+            },
+            {
+              name: '相对单节点倍率',
+              type: 'line',
+              yAxisIndex: 1,
+              symbol: 'circle',
+              symbolSize: 9,
+              lineStyle: { color: '#059669', width: 3 },
+              itemStyle: { color: '#059669', borderColor: '#ffffff', borderWidth: 2 },
+              data: [1.0, 1.99, 2.72],
+              label: {
+                show: true,
+                position: 'top',
+                distance: 10,
+                formatter: (p) => `${p.value.toFixed(2)}x`,
+                color: '#047857',
+                fontSize: 12,
+                fontWeight: 700,
+                backgroundColor: '#ecfdf5',
+                borderColor: '#6ee7b7',
+                borderWidth: 1,
+                padding: [2, 6],
+                borderRadius: 4,
+              },
+            },
+          ],
+        });
+
+        const c2 = echarts.init(document.getElementById('chart-overhead'));
+        c2.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          legend: {
+            top: 2,
+            left: 'center',
+            itemWidth: 14,
+            itemHeight: 10,
+            textStyle: { color: '#334155', fontSize: 11.5, fontWeight: 600 },
+          },
+          grid: { top: 58, right: 56, bottom: 42, left: 56 },
+          xAxis: {
+            type: 'category',
+            data: ['1 节点', '2 节点', '4 节点'],
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 12, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: [
+            {
+              type: 'value',
+              name: '堆内存 (MB)',
+              max: 160,
+              interval: 40,
+              nameGap: 14,
+              nameTextStyle: { color: '#6d28d9', fontSize: 11 },
+              splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+              axisLabel: { color: '#64748b', fontSize: 11.5 },
+            },
+            {
+              type: 'value',
+              name: 'CPU (%)',
+              max: 20,
+              interval: 5,
+              nameGap: 14,
+              nameTextStyle: { color: '#ea580c', fontSize: 11 },
+              splitLine: { show: false },
+              axisLabel: { color: '#ea580c', fontSize: 11.5, formatter: '{value}%' },
+            },
+          ],
+          series: [
+            {
+              name: '中心 JVM 堆 (MB)',
+              type: 'bar',
+              barWidth: 54,
+              itemStyle: { color: '#8b5cf6', borderRadius: [7, 7, 0, 0] },
+              data: [68.9, 117.3, 127.7],
+              label: {
+                show: true,
+                position: 'insideBottom',
+                distance: 10,
+                formatter: '{c} MB',
+                color: '#ffffff',
+                fontSize: 11.5,
+                fontWeight: 700,
+              },
+            },
+            {
+              name: '中心 JVM CPU (%)',
+              type: 'line',
+              yAxisIndex: 1,
+              symbol: 'diamond',
+              symbolSize: 10,
+              lineStyle: { color: '#ea580c', width: 3 },
+              itemStyle: { color: '#ea580c', borderColor: '#ffffff', borderWidth: 2 },
+              data: [8.5, 9.2, 10.1],
+              label: {
+                show: true,
+                position: 'top',
+                distance: 10,
+                formatter: '{c}%',
+                color: '#c2410c',
+                fontSize: 12,
+                fontWeight: 700,
+                backgroundColor: '#fff7ed',
+                borderColor: '#fdba74',
+                borderWidth: 1,
+                padding: [2, 6],
+                borderRadius: 4,
+              },
+            },
+          ],
+        });
+        window.__CHART_READY__ = true;
+      });
+    </script>
+  </body>
+</html>

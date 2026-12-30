@@ -88,6 +88,13 @@
               </svg>
               <span class="nav-label">任务定义</span>
             </button>
+            <button type="button" class="nav-item" data-job-route="/calendars" title="排除日历">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4M8 2v4M3 10h18M9 15l6 6M15 15l-6 6" />
+              </svg>
+              <span class="nav-label">排除日历</span>
+            </button>
             <button type="button" class="nav-item" data-job-route="/executions" title="执行记录">
               <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" />
@@ -528,6 +535,7 @@
                   <div class="route-grid">
                     <button type="button" class="route-chip" data-job-route="/overview">/overview</button>
                     <button type="button" class="route-chip" data-job-route="/definitions">/definitions</button>
+                    <button type="button" class="route-chip" data-job-route="/calendars">/calendars</button>
                     <button type="button" class="route-chip" data-job-route="/executions">/executions</button>
                     <button id="btn-nav-nodes" type="button" class="route-chip" data-job-route="/nodes">直达节点页</button>
                   </div>

@@ -217,7 +217,7 @@ export function DefinitionsPage() {
           const isOrphan = !def.handlerRegistered;
           const noOnlineWorker = Boolean(def.handlerRegistered) && (def.onlineWorkerCount ?? 0) === 0;
           return (
-            <div className="min-w-0 max-w-[16.5rem] space-y-1">
+            <div className="min-w-0 max-w-[15rem] space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
                   title={def.definitionKey}
@@ -282,15 +282,17 @@ export function DefinitionsPage() {
               <div className="flex flex-wrap items-center gap-1">
                 <Badge tone={def.triggerType === 'CRON' ? 'info' : 'neutral'}>{def.triggerType}</Badge>
                 {def.calendarKey && (
-                  <Badge tone="warn" className="font-mono-tabular">
-                    <CalendarOff className="size-3" aria-hidden="true" />
-                    {def.calendarKey}
+                  <Badge tone="warn" className="max-w-[12rem] font-mono-tabular">
+                    <CalendarOff className="size-3 shrink-0" aria-hidden="true" />
+                    <span title={def.calendarKey} className="truncate">
+                      {def.calendarKey}
+                    </span>
                   </Badge>
                 )}
               </div>
               <p
                 title={formatTriggerSummary(def)}
-                className="max-w-[12.5rem] truncate font-mono-tabular text-xs text-[var(--text-secondary)]"
+                className="max-w-[14.5rem] truncate font-mono-tabular text-xs text-[var(--text-secondary)]"
               >
                 {formatTriggerSummary(def)}
               </p>
@@ -349,12 +351,13 @@ export function DefinitionsPage() {
         cell: (info) => {
           const def = info.row.original;
           return (
-            <div className="inline-flex items-center gap-1 whitespace-nowrap">
+            <div className="inline-flex items-center gap-0.5 whitespace-nowrap">
               {canTrigger && (
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
+                  className="px-2"
                   aria-label={`触发 ${def.definitionKey}`}
                   onClick={() => setTriggerTarget(def)}
                 >
@@ -366,6 +369,7 @@ export function DefinitionsPage() {
                 type="button"
                 size="sm"
                 variant="ghost"
+                className="px-2"
                 aria-label={`查看 ${def.definitionKey} 变更历史`}
                 onClick={() => setRevisionsTarget(def)}
               >
@@ -378,6 +382,7 @@ export function DefinitionsPage() {
                     type="button"
                     size="sm"
                     variant="ghost"
+                    className="px-2"
                     aria-label={`编辑 ${def.definitionKey}`}
                     onClick={() => {
                       setEditing(def);
@@ -391,11 +396,13 @@ export function DefinitionsPage() {
                     type="button"
                     size="sm"
                     variant="ghost"
+                    className="px-2 hover:bg-rose-500/10"
+                    title="删除"
                     aria-label={`删除 ${def.definitionKey}`}
                     onClick={() => setDeleteTarget(def)}
                   >
                     <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">删除</span>
+                    <span className="visually-hidden">删除</span>
                   </Button>
                 </>
               )}
@@ -645,7 +652,7 @@ export function DefinitionsPage() {
                   <th
                     key={header.id}
                     scope="col"
-                    className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap last:text-right"
+                    className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap last:text-right"
                   >
                     {header.isPlaceholder
                       ? null
@@ -682,7 +689,7 @@ export function DefinitionsPage() {
                     {row.getVisibleCells().map((cell) => (
                       <td
                         key={cell.id}
-                        className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle last:text-right"
+                        className="border-b border-[var(--border-subtle)] px-2.5 py-3.5 align-middle last:text-right"
                       >
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>

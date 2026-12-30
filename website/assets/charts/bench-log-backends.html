@@ -1,0 +1,262 @@
+<!doctype html>
+<!--
+  AtengJob 公开基准图 B4：三大高频日志存储后端对比（JDBC vs Grafana Loki 3.7 vs MinIO S3 热缓冷归）
+  数据源：benchmarks/RESULTS.md（40 次并发执行 × 1,000 行 = 40,000 行结构化日志）
+  @author Ateng
+  @since 2026-12-30
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>三大高频日志存储后端三维度对比</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        width: 1200px;
+        height: 580px;
+        background: #ffffff;
+        font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #0f172a;
+        padding: 26px 32px 22px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 1px solid #e2e8f0;
+        padding-bottom: 14px;
+      }
+      .title { font-size: 21px; font-weight: 700; color: #0f172a; }
+      .subtitle { font-size: 12.5px; color: #475569; margin-top: 5px; }
+      .badges { display: flex; gap: 10px; }
+      .badge {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .badge-emerald { background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; }
+      .badge-sky { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 18px;
+        flex: 1;
+        margin-top: 16px;
+      }
+      .card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 15px 16px 8px;
+        display: flex;
+        flex-direction: column;
+      }
+      .card-title { font-size: 14px; font-weight: 700; color: #1e293b; }
+      .card-sub { font-size: 11px; color: #64748b; margin-top: 2px; margin-bottom: 4px; }
+      .chart { flex: 1; width: 100%; min-height: 330px; }
+      .footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid #f1f5f9;
+        font-size: 11.5px;
+        color: #64748b;
+      }
+      .footer strong { color: #334155; }
+    </style>
+    <script src="/echarts.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/echarts@6/dist/echarts.min.js'"></script>
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1 class="title">基准 4：高频日志存储对比（JDBC vs Grafana Loki 3.7 vs MinIO S3）</h1>
+        <p class="subtitle">40 次并发执行 × 1,000 行 = 40,000 行结构化日志 · 全量纯 JDK 零第三方 SDK 实现（Loki 与 S3 启动期互斥）</p>
+      </div>
+      <div class="badges">
+        <span class="badge badge-emerald">Loki 关系主库 0 行写入</span>
+        <span class="badge badge-sky">S3 归档 24.8x 体积压缩</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-title">① 写入吞吐（lines/s，越高越好）</div>
+        <div class="card-sub">均稳定支持万级或准万级行/秒</div>
+        <div id="chart-write" class="chart"></div>
+      </section>
+      <section class="card">
+        <div class="card-title">② 终态存储体积对比（KB，越低越好）</div>
+        <div class="card-sub">PG 占 15.2 MB，S3 仅 613.8 KB，Loki 主库 0 KB</div>
+        <div id="chart-size" class="chart"></div>
+      </section>
+      <section class="card">
+        <div class="card-title">③ 单执行 1,000 行回查延迟（ms）</div>
+        <div class="card-sub">S3 含冷对象 .jsonl.gz 实时流式解压</div>
+        <div id="chart-read" class="chart"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>主库最终残留行数：PG JDBC <strong>40,000 行</strong> · Grafana Loki <strong>0 行</strong> · MinIO S3 热缓冷归 <strong>0 行</strong></span>
+      <span>数据来源：<strong>benchmarks/RESULTS.md（2026-12-30）</strong></span>
+    </footer>
+
+    <script>
+      window.addEventListener('load', () => {
+        const font = 'Microsoft YaHei, PingFang SC, sans-serif';
+        const labels = ['PG JDBC\n裁剪表', 'Grafana\nLoki 3.7', 'MinIO S3\n热缓冷归'];
+        const colors = ['#64748b', '#059669', '#0284c7'];
+
+        const c1 = echarts.init(document.getElementById('chart-write'));
+        c1.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          grid: { top: 40, right: 16, bottom: 48, left: 56 },
+          xAxis: {
+            type: 'category',
+            data: labels,
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 11, lineHeight: 15, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            max: 20000,
+            interval: 5000,
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 10.5, formatter: (v) => `${v / 1000}k` },
+          },
+          series: [
+            {
+              type: 'bar',
+              barWidth: 42,
+              data: [16082.5, 10280.7, 8143.9].map((v, i) => ({
+                value: v,
+                itemStyle: { color: colors[i], borderRadius: [7, 7, 0, 0] },
+              })),
+              label: {
+                show: true,
+                position: 'top',
+                formatter: (p) => Math.round(p.value).toLocaleString(),
+                color: '#0f172a',
+                fontSize: 11.5,
+                fontWeight: 700,
+              },
+            },
+          ],
+        });
+
+        const c2 = echarts.init(document.getElementById('chart-size'));
+        c2.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          legend: {
+            top: 2,
+            right: 6,
+            itemWidth: 11,
+            itemHeight: 9,
+            textStyle: { color: '#475569', fontSize: 10.5 },
+          },
+          grid: { top: 40, right: 16, bottom: 48, left: 56 },
+          xAxis: {
+            type: 'category',
+            data: labels,
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 11, lineHeight: 15, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            max: 18000,
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 10.5, formatter: (v) => `${(v / 1000).toFixed(0)}k` },
+          },
+          series: [
+            {
+              name: '关系主库 (KB)',
+              type: 'bar',
+              stack: 'vol',
+              barWidth: 42,
+              itemStyle: { color: '#f97316', borderRadius: [6, 6, 0, 0] },
+              data: [
+                { value: 15208.0, label: { show: true, position: 'top', formatter: '15,208 KB', color: '#c2410c', fontSize: 11, fontWeight: 700 } },
+                { value: 0.0, label: { show: true, position: 'top', formatter: '主库 0 KB', color: '#047857', fontSize: 11, fontWeight: 700 } },
+                { value: 24.0, itemStyle: { borderRadius: [0, 0, 0, 0] } },
+              ],
+            },
+            {
+              name: '对象存储 .gz (KB)',
+              type: 'bar',
+              stack: 'vol',
+              barWidth: 42,
+              itemStyle: { color: '#0284c7', borderRadius: [6, 6, 0, 0] },
+              data: [
+                0,
+                0,
+                {
+                  value: 613.8,
+                  label: {
+                    show: true,
+                    position: 'top',
+                    formatter: '613.8 KB\n(24.8x 压缩)',
+                    color: '#0369a1',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    lineHeight: 14,
+                  },
+                },
+              ],
+            },
+          ],
+        });
+
+        const c3 = echarts.init(document.getElementById('chart-read'));
+        c3.setOption({
+          animation: false,
+          textStyle: { fontFamily: font },
+          grid: { top: 40, right: 16, bottom: 48, left: 52 },
+          xAxis: {
+            type: 'category',
+            data: labels,
+            axisLine: { lineStyle: { color: '#cbd5e1' } },
+            axisLabel: { color: '#334155', fontSize: 11, lineHeight: 15, fontWeight: 600 },
+            axisTick: { show: false },
+          },
+          yAxis: {
+            type: 'value',
+            max: 600,
+            interval: 150,
+            splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } },
+            axisLabel: { color: '#64748b', fontSize: 10.5, formatter: '{value}ms' },
+          },
+          series: [
+            {
+              type: 'bar',
+              barWidth: 42,
+              data: [16.5, 531.9, 176.7].map((v, i) => ({
+                value: v,
+                itemStyle: { color: colors[i], borderRadius: [7, 7, 0, 0] },
+              })),
+              label: {
+                show: true,
+                position: 'top',
+                formatter: '{c} ms',
+                color: '#0f172a',
+                fontSize: 11.5,
+                fontWeight: 700,
+              },
+            },
+          ],
+        });
+        window.__CHART_READY__ = true;
+      });
+    </script>
+  </body>
+</html>

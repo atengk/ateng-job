@@ -12,7 +12,7 @@ Helm Chart 默认开启以下生产安全与高可用配置：
 - 自动挂载 `/actuator/health/liveness` 与 `/actuator/health/readiness` 探针（就绪探针纳入 `readinessState`、`db` 与 `atengJobEngine`）；
 - 可选一键开启 Prometheus Operator `ServiceMonitor`。
 
-### 步骤 A：预先创建凭据 Secret
+### 第一步：预先创建凭据 Secret
 
 ```bash
 kubectl create namespace ateng-job
@@ -22,20 +22,20 @@ kubectl -n ateng-job create secret generic ateng-job-server-secret \
   --from-literal=static-token="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS"
 ```
 
-### 步骤 B：预览、安装、升级或离线导入 Helm Chart
+### 第二步：预览、安装、升级或离线导入 Helm Chart
 
 官方 Chart 发布于 GHCR OCI 仓库（`oci://ghcr.io/atengk/charts/ateng-job-server`），无需 `helm repo add`（如需体验预发版可将版本号替换为对应 `-rc.x`；全量制品总览见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)）：
 
 ```bash
 # 1. 导出并查看完整默认 values.yaml
-helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.1.0 > values.yaml
+helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.2.0 > values.yaml
 
 # 2. 直接从 GHCR OCI 仓库幂等安装或滚动升级（推荐）
 helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace ateng-job --create-namespace \
   --set image.repository="ghcr.io/atengk/ateng-job-server" \
-  --set image.tag="0.1.0" \
+  --set image.tag="0.2.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
   --set config.authMode="STATIC_TOKEN" \
@@ -43,8 +43,8 @@ helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-se
   --set serviceMonitor.enabled=true
 
 # 3. 内网 / 政企离线环境：先在外网拉取离线 .tgz 包，再拷贝至内网集群安装
-helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.1.0
-helm upgrade --install ateng-job-server ./ateng-job-server-0.1.0.tgz \
+helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.2.0
+helm upgrade --install ateng-job-server ./ateng-job-server-0.2.0.tgz \
   --namespace ateng-job --create-namespace \
   -f values-offline.yaml
 
@@ -52,7 +52,7 @@ helm upgrade --install ateng-job-server ./ateng-job-server-0.1.0.tgz \
 helm lint deploy/helm/ateng-job-server
 helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
   --namespace ateng-job --create-namespace \
-  --set image.tag="0.1.0" \
+  --set image.tag="0.2.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
   --set config.authMode="STATIC_TOKEN" \
@@ -91,13 +91,13 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
 - **搭配官方 Helm Chart（推荐不可变衍生镜像）**：通过 3 行 `Dockerfile` 将审批通过的 JDBC 驱动与方言插件打入企业私有镜像，再通过 `--set image.repository=<私仓镜像>` 安装，兼顾只读根文件系统与零模板侵入：
 
 ```dockerfile
-FROM ghcr.io/atengk/ateng-job-server:0.1.0
+FROM ghcr.io/atengk/ateng-job-server:0.2.0
 COPY --chown=10001:10001 drivers/*.jar /app/drivers/
 ```
 
 - **搭配原生 K8s YAML（`deploy/k8s/deployment.yaml`）**：直接为容器追加 `volumeMounts`（`mountPath: /app/drivers`，`readOnly: true`），配合只读 PVC 或通过 `initContainers` 从内部制品库拉取驱动 JAR 到共享 `emptyDir` 卷。
 
-### 步骤 C：Ingress 代理 SSE 实时日志关键注解
+### 第三步：Ingress 代理 SSE 实时日志关键注解
 
 使用 NGINX Ingress Controller 暴露 `/ateng-job/` 时，务必关闭代理缓冲并延长读超时，避免 SSE 实时日志流被缓冲或 60 秒自动断开：
 

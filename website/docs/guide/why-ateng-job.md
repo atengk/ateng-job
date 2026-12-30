@@ -12,7 +12,7 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 | 框架（基准版本） | 定位阵营 | 协议 / 版本分层 | 核心存储与表数 | 并发抢占 / 锁机制 |
 | :--- | :--- | :--- | :--- | :--- |
-| **AtengJob** `0.1.0`（M1） | 嵌入式起步 → 可选云原生中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**6 张表**（零重中间件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
+| **AtengJob** `0.2.0`（M1 + M2） | 嵌入式起步 + 跨库零 DB 分布式中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**8 张表**（可选 Redis/Loki/S3/MQ 插件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
 | **Quartz** `v2.5.2` | Java 嵌入式 | Apache-2.0 | RDBMS，11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 |
 | **db-scheduler** `v17.3.0` | Java 嵌入式 | Apache-2.0 | RDBMS，1 张表 | `SKIP LOCKED` / 乐观锁 |
 | **JobRunr** `v9.1.1` | Java 嵌入式 | LGPL-3.0 / 付费 Pro | RDBMS / Mongo / Redis，4~5 张表 | 乐观锁 `version` CAS |
@@ -25,7 +25,7 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 | 框架 | 多库与信创支持 | 控制台与日志形态 | 嵌入三方后台体验 |
 | :--- | :--- | :--- | :--- |
-| **AtengJob** | 8 套内置方言（含达梦 DM8、人大金仓）+ `ansi` / SPI 扩展 | 单 Jar 内置 React 19 SPA + DB 日志与 SSE 实时流 | `@atengk/job-embed` 免登 `iframe` + 零表权限委派 |
+| **AtengJob** | 8 套内置方言（含达梦 DM8、人大金仓）+ `ansi` / SPI 扩展 | 单 Jar 内置 React 19 SPA + JDBC / Loki 3.0+ / S3 日志与 SSE 实时流 | `@atengk/job-embed` 免登 `iframe` + 零表权限委派 |
 | **Quartz** | 多方言需配 Delegate | 无官方 UI，无执行历史与实时日志 | 无内置控制台，需完全自研 |
 | **db-scheduler** | 主流库（信创需自定义） | 无官方 UI，不留执行历史与日志 | 无内置控制台，适合纯后台队列 |
 | **JobRunr** | 主流库（无官方信创） | OSS 绑定独立 `8000` 端口看板 | SSO 与嵌入能力仅付费 Pro 版提供 |
@@ -39,7 +39,13 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 1. **零额外进程、零重中间件起步**：无需单独运维调度中心、Redis 或 ZooKeeper，直接复用宿主业务关系数据库和 Spring `@Transactional` 事务即可完成 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与同事务延迟任务 `ONE_SHOT` 闭环，并可通过 `JobClient` 在业务代码中动态增删改启停定时任务。
 2. **彻底告别“双写不一致”与本地磁盘日志**：`TransactionalEnqueue` 让业务落库与延迟任务入队原子同提交/同回滚；执行日志通过 `JobLogStore` 脱离执行器本地磁盘并内置 50,000 行截断护栏，Pod 重建零丢日志。
 3. **企业级嵌入与独立部署双模零摩擦**：不自建用户表与 RBAC 表，嵌入式通过 6 项固定语义权限原子与 `allowedWorkerGroups` 委派宿主 Spring Security / Sa-Token / Shiro 裁决；独立服务端提供 `STATIC_TOKEN`（含浏览器 401 内存令牌解锁）与 `TRUSTED_HEADER` 网关信任头；一套静态前端产物同时服务单 Jar 内置 SPA 与免登 `iframe` 安全嵌入。
-4. **纯 Java 17 零污染内核 + 可扩展方言与虚拟线程**：内核层（`core` / `storage-jdbc` / `engine`）仅依赖 JDK 17 标准库与 `slf4j-api`，全仓通过 Maven Enforcer 拦截零散工具包与重型 ORM；所有阻塞 I/O 临界区均使用 `ReentrantLock` 与 `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；数据库方言内置 8 库并开放 `ansi` 兜底与 `SqlDialectProvider` SPI 扩展。
+4. **纯 Java 17 零污染内核 + 插件化云原生升维**：内核层（`core` / `storage-jdbc` / `engine`）仅依赖 JDK 17 标准库与 `slf4j-api`，全仓通过 Maven Enforcer 拦截零散工具包与重型 ORM；所有阻塞 I/O 临界区均使用 `ReentrantLock` 与 `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；业务规模扩大后可零代码改动挂载跨库零 DB Worker、Redis 无状态唤醒、Loki/S3 日志与 4 类旁路事件插件。
+
+<DocShot
+  src="/images/charts/ateng-job-evolution-card.png"
+  alt="AtengJob 从 M1 嵌入式极简起步到 M2 云原生分布式中心演进全景"
+  caption="图：AtengJob 演进全景——小可单库嵌入 30 秒投产，大可沿四大一等接缝零重构升维至跨库云原生分布式调度中心"
+/>
 
 ## 什么场景不适合 AtengJob？
 
@@ -47,4 +53,4 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 - 如果你只需要单服务内的极简后台排队，且**完全不需要可视化控制台、执行历史、实时日志与在线启停**，直接采用 [`db-scheduler`](https://github.com/kagkarlsson/db-scheduler) 会更轻量；
 - 如果你需要**人工审批流、BPMN 编排或在线动态热编译脚本（GLUE）**，这属于 AtengJob 永久不做的高危/非目标边界；
-- 如果你需要**跨库 HTTP Pull 集中式调度中心、Redis 无状态唤醒、Loki/S3 日志插件、动态切片 `DynamicSharding` 或可视化 DAG `WorkflowDag`**，这些能力已通过四大插件接缝与预留列锁死在 M2 / M3 演进路线中，详见 [核心概念与架构原理](./concepts.md)。
+- 如果你需要**动态切片批处理 `DynamicSharding` 或可视化多任务编排 `WorkflowDag`**，这些高阶编排能力已预留父子关联列与架构接缝并排期在 **M3** 交付；而跨库 HTTP Pull 零 DB 中心、Redis 唤醒、Loki/S3 日志、旁路 MQ、广播执行、排除日历、变更审计回滚与零代码 `HttpJob` 均已在 **M2 (`0.2.0`)** 全量落地，详见 [核心概念与架构原理](./concepts.md)。

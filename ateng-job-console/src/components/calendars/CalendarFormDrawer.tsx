@@ -200,8 +200,18 @@ export function CalendarFormDrawer({
           ? '配置结构化法定节假日、封窗区间与维护时段（零脚本，原生接入 Cron 调度跳过）'
           : `所属域：${editing.tenantId ?? 'default'} · 乐观锁版本 v${editing.version ?? 0}，保存将自动重算关联定义的下次触发时间`
       }
+      footer={
+        <>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+            取消
+          </Button>
+          <Button type="submit" form="ateng-calendar-form" variant="primary" disabled={submitting}>
+            {submitting ? '保存中...' : isNew ? '创建日历' : '保存变更'}
+          </Button>
+        </>
+      }
     >
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form id="ateng-calendar-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         {formError && (
           <div
             role="alert"
@@ -254,7 +264,9 @@ export function CalendarFormDrawer({
               className={INPUT_CLASS}
             />
           </div>
+        </div>
 
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-[12rem_1fr]">
           <div className="space-y-1">
             <label htmlFor="cal-zone-id" className="block text-xs font-medium text-[var(--text-primary)]">
               生效 IANA 时区 (zoneId) <span className="text-[var(--status-danger)]">*</span>
@@ -515,14 +527,15 @@ export function CalendarFormDrawer({
           <legend className="px-1 text-xs font-semibold text-[var(--text-primary)]">
             4. 精确日期时间区间 (excludedRanges)
           </legend>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-[var(--text-muted)]">
+          <div className="flex items-start justify-between gap-3">
+            <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
               ISO-8601 半开区间 [start, end)，例如大促封网窗口 2026-11-10T20:00:00 ~ 2026-11-12T08:00:00。
             </p>
             <Button
               type="button"
               size="sm"
               variant="secondary"
+              className="shrink-0"
               onClick={() => {
                 setRangeRowIds((prev) => [...prev, `rng-${++rowSeqRef.current}`]);
                 setRules((prev) => ({
@@ -595,15 +608,6 @@ export function CalendarFormDrawer({
             </div>
           )}
         </fieldset>
-
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
-            取消
-          </Button>
-          <Button type="submit" variant="primary" disabled={submitting}>
-            {submitting ? '保存中...' : isNew ? '创建日历' : '保存变更'}
-          </Button>
-        </div>
       </form>
     </Dialog>
   );
