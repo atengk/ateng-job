@@ -10,6 +10,7 @@ import io.github.atengk.job.core.model.ExecutionQuery;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.ShardingDispatchResult;
 
 import java.util.Collection;
 import java.util.List;
@@ -60,6 +61,27 @@ public interface JobExecutionStore {
     default EnqueueOutcome enqueueBroadcast(JobExecution parentTemplate,
                                             BizKeyConflictPolicy conflictPolicy,
                                             long nowMs) {
+        return enqueue(parentTemplate, conflictPolicy);
+    }
+
+    /**
+     * 同事务以 {@code SHARDING} 动态切片两级父子状态机模式入队：
+     * <ul>
+     *   <li>若计划触发时刻在未来（{@code scheduledAt > nowMs}），写入 1 条热冷表均为 {@code PENDING} 的
+     *       {@code SHARD_PARENT} 占位实例，待到期扫描器激活并派发 {@code SHARD_MAP}；</li>
+     *   <li>若已到期且即时获取定义级槽位，同事务写入 1 条 {@code RUNNING SHARD_PARENT}（占 1 个
+     *       {@code running_count} 槽位、永不被 Worker 认领）与 1 条 {@code PENDING SHARD_MAP} 子执行，
+     *       并返回 {@code shouldWakeup = true}。</li>
+     * </ul>
+     *
+     * @param parentTemplate 父汇总执行模板（含定义标识、入参快照、{@code bizKey}、{@code scheduledAt} 等元信息）
+     * @param conflictPolicy 活跃业务键冲突策略
+     * @param nowMs          当前校准 UTC 毫秒时间戳
+     * @return 入队结果（包含父汇总实例 ID 及是否需提交后唤醒）
+     */
+    default EnqueueOutcome enqueueSharding(JobExecution parentTemplate,
+                                           BizKeyConflictPolicy conflictPolicy,
+                                           long nowMs) {
         return enqueue(parentTemplate, conflictPolicy);
     }
 
@@ -116,6 +138,18 @@ public interface JobExecutionStore {
      */
     default BroadcastDispatchResult dispatchDueBroadcastParents(long nowMs, int batchSize) {
         return BroadcastDispatchResult.empty();
+    }
+
+    /**
+     * 扫描并推进已到期（{@code scheduled_at <= nowMs}）且处于 {@code PENDING} 排队等待态的
+     * {@code SHARD_PARENT} 实例：原子获取定义级槽位后将其切为 {@code RUNNING} 并派发 1 条 {@code SHARD_MAP} 子执行。
+     *
+     * @param nowMs     当前校准 UTC 毫秒时间戳
+     * @param batchSize 单批扫描上限
+     * @return 推进统计、需唤醒工作组与衍生领域事件
+     */
+    default ShardingDispatchResult dispatchDueShardingParents(long nowMs, int batchSize) {
+        return ShardingDispatchResult.empty();
     }
 
     /**

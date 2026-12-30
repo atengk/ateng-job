@@ -7,6 +7,9 @@ import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.handler.JobHandlerRegistry;
+import io.github.atengk.job.core.handler.ShardReduceContext;
+import io.github.atengk.job.core.handler.ShardTaskContext;
+import io.github.atengk.job.core.handler.ShardingJobHandler;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.AdvanceScheduleResult;
 import io.github.atengk.job.core.model.BroadcastDispatchResult;
@@ -17,6 +20,7 @@ import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HandlerRegistration;
@@ -31,6 +35,13 @@ import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.RetentionCleanupResult;
+import io.github.atengk.job.core.model.ShardDispatchItem;
+import io.github.atengk.job.core.model.ShardDispatchRequest;
+import io.github.atengk.job.core.model.ShardDispatchResult;
+import io.github.atengk.job.core.model.ShardMapMetadata;
+import io.github.atengk.job.core.model.ShardSummaryStats;
+import io.github.atengk.job.core.model.ShardingDefaults;
+import io.github.atengk.job.core.model.ShardingDispatchResult;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
@@ -58,6 +69,7 @@ import org.slf4j.LoggerFactory;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -579,6 +591,19 @@ public final class JobEngine implements AutoCloseable {
         } catch (Exception e) {
             log.error("ateng-job 推进到期排队广播父实例失败，下轮重试: nodeId={}", config.nodeId(), e);
         }
+        // 同步推进到期且待激活的延迟/排队 SHARD_PARENT 实例（获取定义槽位后派发 SHARD_MAP）
+        try {
+            ShardingDispatchResult shardingResult = executionStore.dispatchDueShardingParents(
+                    nowMs, config.schedulerBatchSize());
+            for (ExecutionEvent event : shardingResult.events()) {
+                emitEvent(event);
+            }
+            for (String group : shardingResult.wakeupWorkerGroups()) {
+                wakeupNotifier.notifyDue(group);
+            }
+        } catch (Exception e) {
+            log.error("ateng-job 推进到期排队动态切片父实例失败，下轮重试: nodeId={}", config.nodeId(), e);
+        }
         notifyScheduleScanQuietly(advancedCount);
         return advancedCount;
     }
@@ -986,7 +1011,10 @@ public final class JobEngine implements AutoCloseable {
                     0L,
                     nowMs,
                     nowMs,
-                    registration.executionMode()
+                    registration.executionMode(),
+                    registration.shardMaxConcurrency(),
+                    registration.shardFailFast(),
+                    registration.shardReduceOnPartialFailure()
             );
             definitionCoordinator.registerCodeDefinitionIfAbsent(definition, "system:code");
         }
@@ -1032,7 +1060,10 @@ public final class JobEngine implements AutoCloseable {
                 handler.enabled(),
                 handler.alertFailureThreshold(),
                 handler.alertCooldownMs(),
-                handler.executionMode()
+                handler.executionMode(),
+                handler.shardMaxConcurrency(),
+                handler.shardFailFast(),
+                handler.shardReduceOnPartialFailure()
         );
     }
 
@@ -1451,7 +1482,7 @@ public final class JobEngine implements AutoCloseable {
         try {
             JobHandler<?> handler = handlerRegistry.find(execution.handlerName())
                     .orElseThrow(() -> new IllegalStateException("本地未找到已注册的 JobHandler: " + execution.handlerName()));
-            result = invokeHandler(handler, context, execution.paramsSnapshot());
+            result = invokeHandlerForExecution(handler, execution, context, inFlight);
             if (result == null) {
                 result = JobResult.ok();
             }
@@ -1583,7 +1614,7 @@ public final class JobEngine implements AutoCloseable {
                 emitEvent(followUp);
             }
             notifyCompletedQuietly(execution, JobExecutionStatus.SUCCEEDED, finishedAt);
-            wakeupNotifier.notifyDue(execution.workerGroup());
+            notifyWakeupGroups(execution.workerGroup(), result.wakeupWorkerGroups());
         }
     }
 
@@ -1624,7 +1655,7 @@ public final class JobEngine implements AutoCloseable {
                 emitEvent(followUp);
             }
             notifyCompletedQuietly(execution, JobExecutionStatus.FAILED, finishedAt);
-            wakeupNotifier.notifyDue(execution.workerGroup());
+            notifyWakeupGroups(execution.workerGroup(), result.wakeupWorkerGroups());
         }
     }
 
@@ -1664,7 +1695,20 @@ public final class JobEngine implements AutoCloseable {
                 emitEvent(followUp);
             }
             notifyCompletedQuietly(execution, JobExecutionStatus.CANCELLED, finishedAt);
-            wakeupNotifier.notifyDue(execution.workerGroup());
+            notifyWakeupGroups(execution.workerGroup(), result.wakeupWorkerGroups());
+        }
+    }
+
+    private void notifyWakeupGroups(String primaryGroup, Set<String> extraGroups) {
+        if (extraGroups == null || extraGroups.isEmpty()) {
+            wakeupNotifier.notifyDue(primaryGroup);
+            return;
+        }
+        Set<String> merged = new LinkedHashSet<>();
+        merged.add(primaryGroup);
+        merged.addAll(extraGroups);
+        for (String group : merged) {
+            wakeupNotifier.notifyDue(group);
         }
     }
 
@@ -1839,19 +1883,208 @@ public final class JobEngine implements AutoCloseable {
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private <P> JobResult invokeHandler(JobHandler<P> handler, JobContext context, String paramsSnapshot) throws Exception {
-        java.lang.reflect.Type genericType = handler.parameterGenericType();
-        Class<P> rawType = handler.parameterType();
-        P params;
-        if (rawType == null || rawType == Void.class || rawType == void.class) {
-            params = null;
-        } else if (genericType != null && !genericType.equals(rawType)) {
-            params = (P) jsonCodec.fromJson(paramsSnapshot, genericType);
-        } else {
-            params = jsonCodec.fromJson(paramsSnapshot, rawType);
+    private JobResult invokeHandlerForExecution(JobHandler<?> handler,
+                                                ClaimedExecution execution,
+                                                JobContext context,
+                                                InFlightExecution inFlight) throws Exception {
+        ExecutionKind kind = execution.executionKind();
+        if (kind == ExecutionKind.SHARD_MAP) {
+            return executeShardMap(requireShardingHandler(handler), execution, context, inFlight);
         }
+        if (kind == ExecutionKind.SHARD_TASK) {
+            return executeShardTask(requireShardingHandler(handler), execution, context);
+        }
+        if (kind == ExecutionKind.SHARD_REDUCE) {
+            return executeShardReduce(requireShardingHandler(handler), execution, context);
+        }
+        return invokeHandler(handler, context, execution.paramsSnapshot());
+    }
+
+    private static ShardingJobHandler<?, ?> requireShardingHandler(JobHandler<?> handler) {
+        if (handler instanceof ShardingJobHandler<?, ?> shardingHandler) {
+            return shardingHandler;
+        }
+        throw new NonRetryableJobException(
+                ShardingDefaults.ERROR_CODE_INVALID_SHARDING_HANDLER,
+                "处理器 [" + handler.name() + "] 未实现 ShardingJobHandler，无法执行 SHARDING 动态切片阶段"
+        );
+    }
+
+    /**
+     * 执行阶段一 {@code SHARD_MAP}：调用 {@code map()}、落库前全量核验分片数与单片载荷字节护栏、
+     * 幂等分批下发子分片并在全部落盘成功后回传 {@link ShardMapMetadata}。
+     */
+    private <P, S> JobResult executeShardMap(ShardingJobHandler<P, S> handler,
+                                             ClaimedExecution execution,
+                                             JobContext context,
+                                             InFlightExecution inFlight) throws Exception {
+        String parentExecutionId = execution.parentExecutionId();
+        if (parentExecutionId == null || parentExecutionId.isBlank()) {
+            throw new NonRetryableJobException(
+                    "INVALID_SHARD_CONTEXT",
+                    "SHARD_MAP 执行实例缺少 parentExecutionId: executionId=" + execution.id()
+            );
+        }
+        P params = deserializePayload(execution.paramsSnapshot(), handler.parameterType(), handler.parameterGenericType());
+        List<S> rawShards = handler.map(context, params);
+        if (inFlight.leaseLost.get() || inFlight.timedOut.get() || inFlight.cancelRequestedBySignal.get()) {
+            return JobResult.ok();
+        }
+
+        int totalShards = rawShards == null ? 0 : rawShards.size();
+        int maxShards = config.shardingMaxShards();
+        if (totalShards > maxShards) {
+            throw new NonRetryableJobException(
+                    ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED,
+                    "动态切片数量超出护栏上限（未落库任何半成品分片）: actualShards=" + totalShards
+                            + ", maxShards=" + maxShards
+            );
+        }
+
+        // 1. 落盘前先完成全部分片的序列化与单分片 UTF-8 字节上限核验，越界零写入直转 SHARD_LIMIT_EXCEEDED
+        int maxShardBytes = config.shardingMaxShardPayloadBytes();
+        List<ShardDispatchItem> dispatchItems = new ArrayList<>(totalShards);
+        for (int idx = 0; idx < totalShards; idx++) {
+            S shard = rawShards.get(idx);
+            String shardJson = shard == null ? null : jsonCodec.toJson(shard);
+            if (shardJson != null) {
+                int byteLen = shardJson.getBytes(StandardCharsets.UTF_8).length;
+                if (byteLen > maxShardBytes) {
+                    throw new NonRetryableJobException(
+                            ShardingDefaults.ERROR_CODE_SHARD_LIMIT_EXCEEDED,
+                            "分片载荷大小超出护栏上限（未落库任何半成品分片）: shardIndex=" + idx
+                                    + ", actualBytes=" + byteLen
+                                    + ", maxShardPayloadBytes=" + maxShardBytes
+                    );
+                }
+            }
+            dispatchItems.add(new ShardDispatchItem(idx, shardJson));
+        }
+
+        // 2. 0 分片属于合法空作业：直接回传元数据交由状态机触发空输入 Reduce 或直接 SUCCEEDED
+        ShardMapMetadata metadata = new ShardMapMetadata(totalShards, handler.reduceEnabled());
+        String metadataJson = jsonCodec.toJson(metadata);
+        if (totalShards == 0) {
+            return JobResult.ok("mapped 0 shards", metadataJson);
+        }
+
+        // 3. 按批幂等下发全部分片（默认每批 500 片），全部批次落盘成功前绝不结算 SHARD_MAP = SUCCEEDED
+        int batchSize = config.shardingDispatchBatchSize();
+        for (int start = 0; start < totalShards; start += batchSize) {
+            if (inFlight.leaseLost.get() || inFlight.timedOut.get() || inFlight.cancelRequestedBySignal.get()) {
+                return JobResult.ok();
+            }
+            List<ShardDispatchItem> chunk = dispatchItems.subList(start, Math.min(totalShards, start + batchSize));
+            ShardDispatchResult dispatchRes = executionTransport.dispatchShards(new ShardDispatchRequest(
+                    parentExecutionId,
+                    execution.id(),
+                    execution.leaseOwner(),
+                    execution.attempt(),
+                    totalShards,
+                    chunk,
+                    clock.millis()
+            ));
+            if (!dispatchRes.accepted()) {
+                // 下发被拒（租约失权或父作业已被取消）：立即探测心跳确认准确原因，避免取消态被误结为 FAILED
+                resolveShardDispatchRejection(execution, inFlight);
+                return JobResult.ok();
+            }
+        }
+
+        return JobResult.ok("mapped " + totalShards + " shards", metadataJson);
+    }
+
+    private void resolveShardDispatchRejection(ClaimedExecution execution, InFlightExecution inFlight) {
+        try {
+            long hbNow = clock.millis();
+            HeartbeatResponse hb = executionTransport.heartbeat(new HeartbeatRequest(
+                    config.nodeId(),
+                    List.of(new HeartbeatRequest.ExecutionLeaseRef(execution.id(), execution.attempt())),
+                    saturatedAdd(hbNow, config.leaseDuration().toMillis()),
+                    hbNow
+            ));
+            if (hb.lostLeaseIds() != null && hb.lostLeaseIds().contains(execution.id())) {
+                inFlight.leaseLost.set(true);
+                inFlight.leaseRenewalStopped.set(true);
+                inFlight.cancelled.set(true);
+                return;
+            }
+        } catch (Exception ignored) {
+            // 心跳探测失败时按协作取消兜底，若实际已失权后续 complete Fencing 仍会安全拒写
+        }
+        inFlight.cancelRequestedBySignal.set(true);
+        inFlight.cancelled.set(true);
+    }
+
+    /**
+     * 执行阶段二 {@code SHARD_TASK}：反序列化当前分片强类型载荷并委派至 {@link ShardingJobHandler#process}。
+     */
+    private <P, S> JobResult executeShardTask(ShardingJobHandler<P, S> handler,
+                                              ClaimedExecution execution,
+                                              JobContext context) throws Exception {
+        String parentExecutionId = execution.parentExecutionId();
+        if (parentExecutionId == null || parentExecutionId.isBlank()) {
+            throw new NonRetryableJobException(
+                    "INVALID_SHARD_CONTEXT",
+                    "SHARD_TASK 执行实例缺少 parentExecutionId: executionId=" + execution.id()
+            );
+        }
+        int shardIndex = execution.shardIndex() != null ? execution.shardIndex() : 0;
+        int shardTotal = execution.shardTotal() != null ? execution.shardTotal() : 0;
+        S shardPayload = deserializePayload(execution.paramsSnapshot(), handler.shardType(), handler.shardGenericType());
+        ShardTaskContext<S> shardContext = new ShardTaskContext<>(
+                context,
+                parentExecutionId,
+                execution.rootExecutionId(),
+                shardIndex,
+                shardTotal,
+                shardPayload,
+                execution.paramsSnapshot()
+        );
+        return handler.process(shardContext);
+    }
+
+    /**
+     * 执行阶段三 {@code SHARD_REDUCE}：基于游标分页构造恒定内存 {@link ShardReduceContext} 并委派至
+     * {@link ShardingJobHandler#reduce}。
+     */
+    private <P, S> JobResult executeShardReduce(ShardingJobHandler<P, S> handler,
+                                                ClaimedExecution execution,
+                                                JobContext context) throws Exception {
+        String parentExecutionId = execution.parentExecutionId();
+        if (parentExecutionId == null || parentExecutionId.isBlank()) {
+            throw new NonRetryableJobException(
+                    "INVALID_SHARD_CONTEXT",
+                    "SHARD_REDUCE 执行实例缺少 parentExecutionId: executionId=" + execution.id()
+            );
+        }
+        ShardSummaryStats summary = executionTransport.getShardSummary(parentExecutionId);
+        ShardReduceContext reduceContext = new ShardReduceContext(
+                context,
+                parentExecutionId,
+                execution.rootExecutionId(),
+                summary,
+                config.shardingReducePageSize(),
+                jsonCodec,
+                (afterShardIndex, limit) -> executionTransport.queryShardResults(parentExecutionId, afterShardIndex, limit)
+        );
+        return handler.reduce(reduceContext);
+    }
+
+    private <P> JobResult invokeHandler(JobHandler<P> handler, JobContext context, String paramsSnapshot) throws Exception {
+        P params = deserializePayload(paramsSnapshot, handler.parameterType(), handler.parameterGenericType());
         return handler.execute(context, params);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T deserializePayload(String jsonSnapshot, Class<T> rawType, java.lang.reflect.Type genericType) {
+        if (rawType == null || rawType == Void.class || rawType == void.class) {
+            return null;
+        }
+        if (genericType != null && !genericType.equals(rawType)) {
+            return (T) jsonCodec.fromJson(jsonSnapshot, genericType);
+        }
+        return jsonCodec.fromJson(jsonSnapshot, rawType);
     }
 
     private String generateSchemaQuietly(JobHandler<?> handler) {

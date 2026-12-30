@@ -5,33 +5,36 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * {@link JobDefinition} 全部 22 项受管运行态配置字段的不可变快照（严格排除高频运行态计数与调度指针列）。
+ * {@link JobDefinition} 全部 25 项受管运行态配置字段的不可变快照（严格排除高频运行态计数与调度指针列）。
  *
  * <p>用于持久化至 {@code ateng_job_definition_revision.snapshot_json}、计算字段级 {@link DefinitionRevisionDiff}
  * 以及一键追加式回滚还原。</p>
  *
- * @param workerGroup           目标工作组
- * @param handlerName           绑定的 {@code JobHandler} 名称
- * @param displayName           控制台展示名称
- * @param description           业务说明，可为空
- * @param triggerType           触发类型
- * @param triggerConfig         触发配置 JSON，可为空
- * @param defaultParams         默认入参 JSON，可为空
- * @param paramsSchema          入参 JSON Schema，可为空
- * @param overlappingPolicy     并发重叠裁决策略
- * @param misfirePolicy         漏跑补偿策略
- * @param misfireThresholdMs    漏跑判定阈值（毫秒）
- * @param maxConcurrency        定义级并发上限，{@code 0} 表示不限
- * @param maxQueueSize          {@code QUEUE} 策略最大排队数，{@code 0} 表示不限
- * @param maxRetries            业务异常自动重试上限
- * @param retryBackoffMs        退避重试基准间隔（毫秒）
- * @param failoverMaxRetries    宕机租约回收自愈重试上限
- * @param timeoutMs             单次执行硬超时（毫秒），{@code 0} 表示不限
- * @param enabled               是否启用
- * @param alertFailureThreshold 告警连续失败阈值
- * @param alertCooldownMs       告警冷却窗口（毫秒）
- * @param calendarKey           绑定的 {@code ExclusionCalendar} 业务键，可为空
- * @param executionMode         执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
+ * @param workerGroup                 目标工作组
+ * @param handlerName                 绑定的 {@code JobHandler} 名称
+ * @param displayName                 控制台展示名称
+ * @param description                 业务说明，可为空
+ * @param triggerType                 触发类型
+ * @param triggerConfig               触发配置 JSON，可为空
+ * @param defaultParams               默认入参 JSON，可为空
+ * @param paramsSchema                入参 JSON Schema，可为空
+ * @param overlappingPolicy           并发重叠裁决策略
+ * @param misfirePolicy               漏跑补偿策略
+ * @param misfireThresholdMs          漏跑判定阈值（毫秒）
+ * @param maxConcurrency              定义级并发上限，{@code 0} 表示不限
+ * @param maxQueueSize                {@code QUEUE} 策略最大排队数，{@code 0} 表示不限
+ * @param maxRetries                  业务异常自动重试上限
+ * @param retryBackoffMs              退避重试基准间隔（毫秒）
+ * @param failoverMaxRetries          宕机租约回收自愈重试上限
+ * @param timeoutMs                   单次执行硬超时（毫秒），{@code 0} 表示不限
+ * @param enabled                     是否启用
+ * @param alertFailureThreshold       告警连续失败阈值
+ * @param alertCooldownMs             告警冷却窗口（毫秒）
+ * @param calendarKey                 绑定的 {@code ExclusionCalendar} 业务键，可为空
+ * @param executionMode               执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
+ * @param shardMaxConcurrency         动态切片单父作业集群最大并行分片数，{@code 0} 表示不限
+ * @param shardFailFast               动态切片快速止损开关
+ * @param shardReduceOnPartialFailure 动态切片部分失败后仍触发 Reduce 开关
  * @author Ateng
  * @since 2026-12-29
  */
@@ -57,11 +60,53 @@ public record DefinitionRevisionSnapshot(
         int alertFailureThreshold,
         long alertCooldownMs,
         String calendarKey,
-        ExecutionMode executionMode
+        ExecutionMode executionMode,
+        int shardMaxConcurrency,
+        boolean shardFailFast,
+        boolean shardReduceOnPartialFailure
 ) {
 
     public DefinitionRevisionSnapshot {
         executionMode = executionMode != null ? executionMode : ExecutionMode.CLUSTER;
+        shardMaxConcurrency = Math.max(0, shardMaxConcurrency);
+    }
+
+    /**
+     * 向后兼容 22 参构造器（缺省动态切片配置为默认值）。
+     */
+    public DefinitionRevisionSnapshot(
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            long misfireThresholdMs,
+            int maxConcurrency,
+            int maxQueueSize,
+            int maxRetries,
+            long retryBackoffMs,
+            int failoverMaxRetries,
+            long timeoutMs,
+            boolean enabled,
+            int alertFailureThreshold,
+            long alertCooldownMs,
+            String calendarKey,
+            ExecutionMode executionMode
+    ) {
+        this(
+                workerGroup, handlerName, displayName, description, triggerType, triggerConfig,
+                defaultParams, paramsSchema, overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries, timeoutMs,
+                enabled, alertFailureThreshold, alertCooldownMs, calendarKey, executionMode,
+                JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY,
+                JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST,
+                JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE
+        );
     }
 
     /**
@@ -94,7 +139,10 @@ public record DefinitionRevisionSnapshot(
                 definition.alertFailureThreshold(),
                 definition.alertCooldownMs(),
                 definition.calendarKey(),
-                definition.executionMode()
+                definition.executionMode(),
+                definition.shardMaxConcurrency(),
+                definition.shardFailFast(),
+                definition.shardReduceOnPartialFailure()
         );
     }
 
@@ -138,6 +186,12 @@ public record DefinitionRevisionSnapshot(
                 before == null ? null : before.alertCooldownMs(), after.alertCooldownMs());
         compareField(items, "calendarKey", before == null ? null : before.calendarKey(), after.calendarKey());
         compareField(items, "executionMode", before == null ? null : before.executionMode(), after.executionMode());
+        compareField(items, "shardMaxConcurrency",
+                before == null ? null : before.shardMaxConcurrency(), after.shardMaxConcurrency());
+        compareField(items, "shardFailFast",
+                before == null ? null : before.shardFailFast(), after.shardFailFast());
+        compareField(items, "shardReduceOnPartialFailure",
+                before == null ? null : before.shardReduceOnPartialFailure(), after.shardReduceOnPartialFailure());
         return new DefinitionRevisionDiff(items);
     }
 

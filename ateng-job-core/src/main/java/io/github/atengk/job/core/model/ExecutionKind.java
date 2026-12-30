@@ -48,5 +48,26 @@ public enum ExecutionKind {
     /**
      * {@code WorkflowRun} 为 {@code TASK} 节点派发的标准执行实例，经 {@code root_execution_id} 关联所属工作流运行实例。
      */
-    WORKFLOW_NODE
+    WORKFLOW_NODE;
+
+    /**
+     * 是否为聚合父汇总实例（不直接由工作节点认领，由子执行状态机或协调器驱动流转）。
+     */
+    public boolean isAggregateParent() {
+        return this == BROADCAST_PARENT || this == SHARD_PARENT;
+    }
+
+    /**
+     * 是否为动态切片三阶段子执行（{@code SHARD_MAP} / {@code SHARD_TASK} / {@code SHARD_REDUCE}）。
+     */
+    public boolean isShardingSubExecution() {
+        return this == SHARD_MAP || this == SHARD_TASK || this == SHARD_REDUCE;
+    }
+
+    /**
+     * 是否豁免定义级 {@code running_count} 槽位扣减与归还（槽位已由父汇总实例统一持有）。
+     */
+    public boolean isQuotaExemptChild() {
+        return this == BROADCAST_CHILD || isShardingSubExecution();
+    }
 }

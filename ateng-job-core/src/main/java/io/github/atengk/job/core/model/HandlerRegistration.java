@@ -28,8 +28,11 @@ import java.util.Objects;
  * @param timeoutMs             单次执行硬超时（毫秒，{@code 0} 表示不限）
  * @param enabled               首次建档初始启停状态
  * @param alertFailureThreshold 告警连续失败次数阈值
- * @param alertCooldownMs       告警冷却窗口（毫秒）
- * @param executionMode         执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
+ * @param alertCooldownMs             告警冷却窗口（毫秒）
+ * @param executionMode               执行分发模式（默认 {@link ExecutionMode#CLUSTER}）
+ * @param shardMaxConcurrency         动态切片单父作业最大并行分片数（{@code 0} 表示不限）
+ * @param shardFailFast               动态切片快速止损开关
+ * @param shardReduceOnPartialFailure 动态切片部分失败后仍触发 Reduce 开关
  * @author Ateng
  * @since 2026-12-29
  */
@@ -55,7 +58,10 @@ public record HandlerRegistration(
         boolean enabled,
         int alertFailureThreshold,
         long alertCooldownMs,
-        ExecutionMode executionMode
+        ExecutionMode executionMode,
+        int shardMaxConcurrency,
+        boolean shardFailFast,
+        boolean shardReduceOnPartialFailure
 ) {
 
     public HandlerRegistration {
@@ -68,10 +74,51 @@ public record HandlerRegistration(
         Objects.requireNonNull(overlappingPolicy, "overlappingPolicy 不能为空");
         Objects.requireNonNull(misfirePolicy, "misfirePolicy 不能为空");
         executionMode = executionMode != null ? executionMode : ExecutionMode.CLUSTER;
+        shardMaxConcurrency = Math.max(0, shardMaxConcurrency);
     }
 
     /**
-     * 向后兼容 21 参构造器（默认 {@link ExecutionMode#CLUSTER}）。
+     * 向后兼容 22 参构造器（缺省动态切片配置为默认值）。
+     */
+    public HandlerRegistration(
+            String tenantId,
+            String handlerName,
+            String workerGroup,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            long misfireThresholdMs,
+            int maxConcurrency,
+            int maxQueueSize,
+            int maxRetries,
+            long retryBackoffMs,
+            int failoverMaxRetries,
+            long timeoutMs,
+            boolean enabled,
+            int alertFailureThreshold,
+            long alertCooldownMs,
+            ExecutionMode executionMode
+    ) {
+        this(
+                tenantId, handlerName, workerGroup, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
+                executionMode,
+                JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY,
+                JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST,
+                JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE
+        );
+    }
+
+    /**
+     * 向后兼容 21 参构造器（默认 {@link ExecutionMode#CLUSTER} 与缺省动态切片配置）。
      */
     public HandlerRegistration(
             String tenantId,
@@ -102,7 +149,10 @@ public record HandlerRegistration(
                 overlappingPolicy, misfirePolicy, misfireThresholdMs,
                 maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
                 timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
-                ExecutionMode.CLUSTER
+                ExecutionMode.CLUSTER,
+                JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY,
+                JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST,
+                JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE
         );
     }
 }

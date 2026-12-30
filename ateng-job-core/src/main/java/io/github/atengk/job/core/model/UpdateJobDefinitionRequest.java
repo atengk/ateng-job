@@ -36,8 +36,11 @@ import java.util.Objects;
  * @param alertCooldownMs       告警冷却窗口（毫秒，可空）
  * @param calendarKey           排除日历标识（{@code null} 保留，空白清空）
  * @param updatedBy             更新操作人标识（可空）
- * @param executionMode         执行分发模式（可空，非空时覆盖）
- * @param reason                可选变更审计原因（可空，最长 512 字符）
+ * @param executionMode               执行分发模式（可空，非空时覆盖）
+ * @param reason                      可选变更审计原因（可空，最长 512 字符）
+ * @param shardMaxConcurrency         动态切片单父作业最大并行分片数（可空，非空时覆盖）
+ * @param shardFailFast               动态切片快速止损开关（可空，非空时覆盖）
+ * @param shardReduceOnPartialFailure 动态切片部分失败后仍触发 Reduce 开关（可空，非空时覆盖）
  * @author Ateng
  * @since 2026-12-28
  */
@@ -68,7 +71,10 @@ public record UpdateJobDefinitionRequest(
         String calendarKey,
         String updatedBy,
         ExecutionMode executionMode,
-        String reason
+        String reason,
+        Integer shardMaxConcurrency,
+        Boolean shardFailFast,
+        Boolean shardReduceOnPartialFailure
 ) {
 
     public UpdateJobDefinitionRequest {
@@ -108,7 +114,50 @@ public record UpdateJobDefinitionRequest(
     }
 
     /**
-     * 向后兼容 26 参构造器（缺省 {@code reason = null}）。
+     * 向后兼容 27 参构造器（不修改动态切片策略字段）。
+     */
+    public UpdateJobDefinitionRequest(
+            String tenantId,
+            String definitionKey,
+            long expectedVersion,
+            String workerGroup,
+            String handlerName,
+            String displayName,
+            String description,
+            TriggerType triggerType,
+            String triggerConfig,
+            String defaultParams,
+            String paramsSchema,
+            OverlappingPolicy overlappingPolicy,
+            MisfirePolicy misfirePolicy,
+            Long misfireThresholdMs,
+            Integer maxConcurrency,
+            Integer maxQueueSize,
+            Integer maxRetries,
+            Long retryBackoffMs,
+            Integer failoverMaxRetries,
+            Long timeoutMs,
+            Boolean enabled,
+            Integer alertFailureThreshold,
+            Long alertCooldownMs,
+            String calendarKey,
+            String updatedBy,
+            ExecutionMode executionMode,
+            String reason
+    ) {
+        this(
+                tenantId, definitionKey, expectedVersion, workerGroup, handlerName, displayName, description,
+                triggerType, triggerConfig, defaultParams, paramsSchema,
+                overlappingPolicy, misfirePolicy, misfireThresholdMs,
+                maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
+                timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
+                calendarKey, updatedBy, executionMode, reason,
+                null, null, null
+        );
+    }
+
+    /**
+     * 向后兼容 26 参构造器（缺省 {@code reason = null} 及动态切片配置）。
      */
     public UpdateJobDefinitionRequest(
             String tenantId,
@@ -230,6 +279,9 @@ public record UpdateJobDefinitionRequest(
         private String updatedBy;
         private ExecutionMode executionMode;
         private String reason;
+        private Integer shardMaxConcurrency;
+        private Boolean shardFailFast;
+        private Boolean shardReduceOnPartialFailure;
 
         private Builder(String definitionKey, long expectedVersion) {
             this.definitionKey = definitionKey;
@@ -410,6 +462,21 @@ public record UpdateJobDefinitionRequest(
             return this;
         }
 
+        public Builder shardMaxConcurrency(Integer shardMaxConcurrency) {
+            this.shardMaxConcurrency = shardMaxConcurrency;
+            return this;
+        }
+
+        public Builder shardFailFast(Boolean shardFailFast) {
+            this.shardFailFast = shardFailFast;
+            return this;
+        }
+
+        public Builder shardReduceOnPartialFailure(Boolean shardReduceOnPartialFailure) {
+            this.shardReduceOnPartialFailure = shardReduceOnPartialFailure;
+            return this;
+        }
+
         public UpdateJobDefinitionRequest build() {
             return new UpdateJobDefinitionRequest(
                     tenantId, definitionKey, expectedVersion, workerGroup, handlerName, displayName, description,
@@ -417,7 +484,8 @@ public record UpdateJobDefinitionRequest(
                     overlappingPolicy, misfirePolicy, misfireThresholdMs,
                     maxConcurrency, maxQueueSize, maxRetries, retryBackoffMs, failoverMaxRetries,
                     timeoutMs, enabled, alertFailureThreshold, alertCooldownMs,
-                    calendarKey, updatedBy, executionMode, reason
+                    calendarKey, updatedBy, executionMode, reason,
+                    shardMaxConcurrency, shardFailFast, shardReduceOnPartialFailure
             );
         }
     }

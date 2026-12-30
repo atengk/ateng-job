@@ -261,7 +261,10 @@ public final class WorkerTransportService {
                     0L,
                     nowMs,
                     nowMs,
-                    reg.executionMode()
+                    reg.executionMode(),
+                    reg.shardMaxConcurrency(),
+                    reg.shardFailFast(),
+                    reg.shardReduceOnPartialFailure()
             );
             if (definitionCoordinator.registerCodeDefinitionIfAbsent(definition, workerActor)) {
                 registered++;
@@ -429,7 +432,12 @@ public final class WorkerTransportService {
             }
             String effectiveGroup = beforeSnapshot.map(JobExecution::workerGroup).orElse(workerGroup);
             emitTerminalEvents(beforeSnapshot.orElse(null), serverCompletion, result.followUpEvents());
-            wakeupNotifier.notifyDue(effectiveGroup);
+            Set<String> groupsToWake = new LinkedHashSet<>();
+            groupsToWake.add(effectiveGroup);
+            groupsToWake.addAll(result.wakeupWorkerGroups());
+            for (String group : groupsToWake) {
+                wakeupNotifier.notifyDue(group);
+            }
             return new CompleteExecutionResponse(true, false, result.followUpEvents(), serverNowMs);
         }
 

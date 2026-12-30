@@ -775,11 +775,16 @@ public final class JdbcBroadcastSupport {
             JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parent.id(), settledAtMs);
         }
 
-        // 5. 槽位释放后立即推进同定义下已到期排队的 PENDING 广播父实例（实现 QUEUE / CANCEL_PREVIOUS 零延迟无重叠接力）
+        // 5. 槽位释放后立即推进同定义下已到期排队的 PENDING 广播或动态切片父实例（实现 QUEUE / CANCEL_PREVIOUS 零延迟无重叠接力）
         ActivationBatch activated = activateDuePendingParentsForDefinition(
                 conn, parent.definitionId(), settledAtMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
         events.addAll(activated.events());
-        return new SettlementOutcome(true, events, activated.wakeupWorkerGroups());
+        Set<String> wakeupGroups = new LinkedHashSet<>(activated.wakeupWorkerGroups());
+        JdbcShardingSupport.ActivationBatch shardingActivated =
+                JdbcShardingSupport.activateDuePendingParentsForDefinition(
+                        conn, parent.definitionId(), settledAtMs, idGenerator, dialect);
+        wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
+        return new SettlementOutcome(true, events, wakeupGroups);
     }
 
     /**
@@ -1022,6 +1027,18 @@ public final class JdbcBroadcastSupport {
 
         public boolean isBroadcastParent() {
             return executionKind == ExecutionKind.BROADCAST_PARENT;
+        }
+
+        public boolean isShardingParent() {
+            return executionKind == ExecutionKind.SHARD_PARENT;
+        }
+
+        public boolean isShardingSubExecution() {
+            return executionKind != null && executionKind.isShardingSubExecution();
+        }
+
+        public boolean isQuotaExemptChild() {
+            return executionKind != null && executionKind.isQuotaExemptChild();
         }
     }
 

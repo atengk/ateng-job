@@ -92,7 +92,7 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
                 FROM ateng_job_execution_active a
                 INNER JOIN ateng_job_execution e ON e.id = a.id
                 WHERE a.status = 'RUNNING'
-                  AND e.execution_kind <> 'BROADCAST_CHILD'
+                  AND e.execution_kind NOT IN ('BROADCAST_CHILD', 'SHARD_MAP', 'SHARD_TASK', 'SHARD_REDUCE')
                 GROUP BY a.definition_id
             ) r ON r.definition_id = d.id
             WHERE d.running_count <> COALESCE(r.actual_running, 0)
@@ -104,7 +104,7 @@ public final class JdbcDefinitionQuotaAndAlertSupport {
             INNER JOIN ateng_job_execution e ON e.id = a.id
             WHERE a.definition_id = ?
               AND a.status = 'RUNNING'
-              AND e.execution_kind <> 'BROADCAST_CHILD'
+              AND e.execution_kind NOT IN ('BROADCAST_CHILD', 'SHARD_MAP', 'SHARD_TASK', 'SHARD_REDUCE')
             """;
 
     private static final String SET_RUNNING_COUNT_SQL = """

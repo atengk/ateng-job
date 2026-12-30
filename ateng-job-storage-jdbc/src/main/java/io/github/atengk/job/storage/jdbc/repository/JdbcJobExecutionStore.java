@@ -19,6 +19,7 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.LeaseSweepResult;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.ShardingDispatchResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
@@ -67,7 +68,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             attempt, max_retries, failover_attempts, lease_owner, cancel_requested,
             biz_key, params_snapshot, result_summary, output_json, error_code, error_message, error_stack,
             trace_parent, target_node_id, parent_execution_id, root_execution_id,
-            created_at, updated_at, execution_kind
+            created_at, updated_at, execution_kind,
+            shard_index, shard_total, shard_dedup_key, resumed_from_execution_id, workflow_node_id
             """;
 
     private static final String SELECT_COLD_BY_ID_SQL = "SELECT " + COLD_COLUMNS
@@ -168,14 +170,13 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             """;
 
     private static final String SELECT_SETTLABLE_PARENTS_BASE_SQL = """
-            SELECT a.id, a.definition_id
+            SELECT a.id, a.definition_id, a.execution_kind
             FROM ateng_job_execution_active a
-            INNER JOIN ateng_job_execution e ON e.id = a.id
             WHERE a.status = 'RUNNING'
-              AND e.execution_kind = 'BROADCAST_PARENT'
+              AND a.execution_kind IN ('BROADCAST_PARENT', 'SHARD_PARENT')
               AND NOT EXISTS (
-                  SELECT 1 FROM ateng_job_execution c
-                  WHERE c.parent_execution_id = a.id AND c.status IN ('PENDING', 'RUNNING')
+                  SELECT 1 FROM ateng_job_execution_active c
+                  WHERE c.parent_execution_id = a.id
               )
             ORDER BY a.created_at ASC, a.id ASC
             """;
@@ -183,10 +184,18 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     private static final String SELECT_DUE_PENDING_BROADCAST_PARENTS_BASE_SQL = """
             SELECT a.id, a.definition_id
             FROM ateng_job_execution_active a
-            INNER JOIN ateng_job_execution e ON e.id = a.id
             WHERE a.status = 'PENDING'
               AND a.scheduled_at <= ?
-              AND e.execution_kind = 'BROADCAST_PARENT'
+              AND a.execution_kind = 'BROADCAST_PARENT'
+            ORDER BY a.scheduled_at ASC, a.id ASC
+            """;
+
+    private static final String SELECT_DUE_PENDING_SHARD_PARENTS_BASE_SQL = """
+            SELECT a.id, a.definition_id
+            FROM ateng_job_execution_active a
+            WHERE a.status = 'PENDING'
+              AND a.scheduled_at <= ?
+              AND a.execution_kind = 'SHARD_PARENT'
             ORDER BY a.scheduled_at ASC, a.id ASC
             """;
 
@@ -240,6 +249,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     private final String selectOfflineTargetPendingSql;
     private final String selectSettlableParentsSql;
     private final String selectDuePendingBroadcastParentsSql;
+    private final String selectDuePendingShardingParentsSql;
     private final String selectActiveByHashSql;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
@@ -268,6 +278,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         this.selectOfflineTargetPendingSql = dialect.applyLimit(SELECT_OFFLINE_TARGET_PENDING_BASE_SQL);
         this.selectSettlableParentsSql = dialect.applyLimit(SELECT_SETTLABLE_PARENTS_BASE_SQL);
         this.selectDuePendingBroadcastParentsSql = dialect.applyLimit(SELECT_DUE_PENDING_BROADCAST_PARENTS_BASE_SQL);
+        this.selectDuePendingShardingParentsSql = dialect.applyLimit(SELECT_DUE_PENDING_SHARD_PARENTS_BASE_SQL);
         this.selectActiveByHashSql = dialect.supportsSelectForUpdate()
                 ? SELECT_ACTIVE_BY_HASH_SQL + " FOR UPDATE"
                 : SELECT_ACTIVE_BY_HASH_SQL;
@@ -377,6 +388,57 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     }
 
     @Override
+    public EnqueueOutcome enqueueSharding(JobExecution parentTemplate,
+                                          BizKeyConflictPolicy conflictPolicy,
+                                          long nowMs) {
+        Objects.requireNonNull(parentTemplate, "parentTemplate 不能为空");
+        BizKeyConflictPolicy effectivePolicy = conflictPolicy != null
+                ? conflictPolicy
+                : BizKeyConflictPolicy.IGNORE_EXISTING;
+        String activeBizKeyHash = BizKeyHasher.hashOrNull(
+                parentTemplate.tenantId(), parentTemplate.definitionKey(), parentTemplate.bizKey());
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态，无法安全创建保存点");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try {
+                EnqueueOutcome outcome = doEnqueueSharding(
+                        conn, parentTemplate, activeBizKeyHash, effectivePolicy, nowMs);
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return outcome;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("动态切片入队 JobExecution 失败: " + parentTemplate.id(), e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
     public CancelResult cancelByBizKey(String tenantId, String definitionKey, String bizKey, long nowMs) {
         return cancelByBizKeyWithEvents(tenantId, definitionKey, bizKey, nowMs).result();
     }
@@ -427,7 +489,22 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                                   String label,
                                                   String errorMessage,
                                                   long nowMs) {
+        if (connectionProvider.isTransactionActive()) {
+            return executeCancelWithEventsOnce(metaLookup, rowLookup, label, errorMessage, nowMs);
+        }
+        // 非外部事务下对并发 SKIP LOCKED 认领碰撞导致的瞬时死锁自动做有界退避重试
+        return executeWithTransientRetry(
+                () -> executeCancelWithEventsOnce(metaLookup, rowLookup, label, errorMessage, nowMs));
+    }
+
+    private CancelOutcome executeCancelWithEventsOnce(ActiveMetaLookup metaLookup,
+                                                      ActiveRowLookup rowLookup,
+                                                      String label,
+                                                      String errorMessage,
+                                                      long nowMs) {
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
@@ -435,13 +512,19 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态，无法安全执行原子取消");
             }
             boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
-            // 非外部事务下先在自动提交态预查 ActiveMeta，确保开启写事务后的首条语句即为 lockDefinitionRow，
-            // 彻底规避 MySQL/MariaDB REPEATABLE READ 下锁前普通 SELECT 冻结旧 Read View 导致漏收口
+            // 非外部事务下先在自动提交态预查 ActiveMeta，并针对 MySQL/MariaDB 临时切至 READ COMMITTED，
+            // 彻底规避 InnoDB REPEATABLE READ 下旧 Read View 漏看活跃子分片及二级索引间隙锁死锁
             Optional<ActiveMeta> prefetchedMeta = Optional.empty();
             if (!externalTx) {
                 prefetchedMeta = metaLookup.find(conn);
                 if (prefetchedMeta.isEmpty()) {
                     return CancelOutcome.of(CancelResult.NOT_FOUND);
+                }
+                prevIsolation = conn.getTransactionIsolation();
+                if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                        && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                    conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                    switchedIsolation = true;
                 }
                 conn.setAutoCommit(false);
             }
@@ -480,6 +563,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
         }
     }
@@ -842,6 +928,30 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     }
 
     @Override
+    public ShardingDispatchResult dispatchDueShardingParents(long nowMs, int batchSize) {
+        if (batchSize <= 0) {
+            return ShardingDispatchResult.empty();
+        }
+        List<SettlableParentCandidate> dueParents = fetchDuePendingShardingParents(nowMs, batchSize);
+        if (dueParents.isEmpty()) {
+            return ShardingDispatchResult.empty();
+        }
+        int dispatched = 0;
+        Set<String> wakeupGroups = new LinkedHashSet<>();
+        for (SettlableParentCandidate candidate : dueParents) {
+            JdbcShardingSupport.ActivationOutcome outcome = executeWithTransientRetry(
+                    () -> activatePendingShardingParentTx(candidate, nowMs));
+            if (outcome.type() == JdbcShardingSupport.ActivationType.DISPATCHED) {
+                dispatched++;
+                if (outcome.wakeupWorkerGroup() != null) {
+                    wakeupGroups.add(outcome.wakeupWorkerGroup());
+                }
+            }
+        }
+        return new ShardingDispatchResult(dispatched, wakeupGroups, List.of());
+    }
+
+    @Override
     public LeaseSweepResult sweepExpiredLeases(long nowMs, int batchSize) {
         if (batchSize <= 0) {
             return LeaseSweepResult.empty();
@@ -927,13 +1037,20 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             }
         }
 
-        // 3. 兜底自愈：扫描所有子执行已全部终态但仍滞留热表的孤儿 RUNNING BROADCAST_PARENT 并原子收口
+        // 3. 兜底自愈：扫描所有子执行已全部终态但仍滞留热表的孤儿 RUNNING BROADCAST_PARENT / SHARD_PARENT 并原子推进/收口
         List<SettlableParentCandidate> orphanParents = fetchSettlableParentCandidates(batchSize);
         for (SettlableParentCandidate parent : orphanParents) {
-            JdbcBroadcastSupport.SettlementOutcome settlement = executeWithTransientRetry(
-                    () -> settleOrphanBroadcastParent(parent, nowMs));
-            events.addAll(settlement.events());
-            wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+            if (parent.executionKind() == ExecutionKind.SHARD_PARENT) {
+                JdbcShardingSupport.SettlementOutcome settlement = executeWithTransientRetry(
+                        () -> settleOrphanShardingParent(parent, nowMs));
+                events.addAll(settlement.events());
+                wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+            } else {
+                JdbcBroadcastSupport.SettlementOutcome settlement = executeWithTransientRetry(
+                        () -> settleOrphanBroadcastParent(parent, nowMs));
+                events.addAll(settlement.events());
+                wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+            }
         }
 
         // 4. 每轮巡检末尾按热表非子执行 RUNNING 实况自愈校准漂移的 running_count，防止崩溃泄露或负值
@@ -1028,14 +1145,16 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                     while (rs.next()) {
                         result.add(new SettlableParentCandidate(
                                 rs.getString("id"),
-                                rs.getString("definition_id")
+                                rs.getString("definition_id"),
+                                JdbcSupport.parseEnumOrDefault(
+                                        rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.BROADCAST_PARENT)
                         ));
                     }
                 }
             }
             return result;
         } catch (SQLException e) {
-            throw new AtengJobException("扫描待收口广播父执行失败", e);
+            throw new AtengJobException("扫描待收口父汇总执行失败", e);
         } finally {
             connectionProvider.releaseConnection(conn);
         }
@@ -1053,7 +1172,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                     while (rs.next()) {
                         result.add(new SettlableParentCandidate(
                                 rs.getString("id"),
-                                rs.getString("definition_id")
+                                rs.getString("definition_id"),
+                                ExecutionKind.BROADCAST_PARENT
                         ));
                     }
                 }
@@ -1066,11 +1186,86 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
     }
 
-    private JdbcBroadcastSupport.ActivationOutcome activatePendingBroadcastParentTx(
-            SettlableParentCandidate candidate, long nowMs) {
+    private List<SettlableParentCandidate> fetchDuePendingShardingParents(long nowMs, int batchSize) {
+        List<SettlableParentCandidate> result = new ArrayList<>();
         Connection conn = null;
         try {
             conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(selectDuePendingShardingParentsSql)) {
+                ps.setLong(1, nowMs);
+                ps.setInt(2, batchSize);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(new SettlableParentCandidate(
+                                rs.getString("id"),
+                                rs.getString("definition_id"),
+                                ExecutionKind.SHARD_PARENT
+                        ));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("扫描到期排队 SHARD_PARENT 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private JdbcShardingSupport.ActivationOutcome activatePendingShardingParentTx(
+            SettlableParentCandidate candidate, long nowMs) {
+        Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
+        try {
+            conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, candidate.definitionId(), dialect);
+                JdbcShardingSupport.ActivationOutcome outcome =
+                        JdbcShardingSupport.tryActivatePendingShardingParent(
+                                conn, candidate.id(), nowMs, idGenerator, dialect);
+                conn.commit();
+                return outcome;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("激活到期 SHARD_PARENT 失败: " + candidate.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private JdbcBroadcastSupport.ActivationOutcome activatePendingBroadcastParentTx(
+            SettlableParentCandidate candidate, long nowMs) {
+        Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
+        try {
+            conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -1083,12 +1278,18 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("激活到期 BROADCAST_PARENT 失败: " + candidate.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
         }
     }
@@ -1110,8 +1311,16 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
     private SweepBatchOutcome processExpiredCandidate(ExpiredLeaseCandidate candidate, long nowMs) {
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -1126,6 +1335,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 }
 
                 boolean broadcastChild = candidate.isBroadcastChild();
+                boolean shardingSub = candidate.isShardingSubExecution();
+                boolean quotaExempt = candidate.isQuotaExemptChild();
 
                 if (latestCancelFlag) {
                     int deleted = deleteExpiredActive(conn, candidate, nowMs);
@@ -1148,6 +1359,14 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                         idGenerator, dialect, jsonCodec, scheduleCalculator);
                         followUps.addAll(settlement.events());
                         wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                    } else if (shardingSub) {
+                        JdbcShardingSupport.SettlementOutcome settlement =
+                                JdbcShardingSupport.onSubExecutionTerminal(
+                                        conn, candidate.executionKind(), candidate.parentExecutionId(),
+                                        JobExecutionStatus.CANCELLED, null, nowMs,
+                                        idGenerator, dialect, jsonCodec, scheduleCalculator);
+                        followUps.addAll(settlement.events());
+                        wakeupGroups.addAll(settlement.wakeupWorkerGroups());
                     } else {
                         JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
                         JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, candidate.id(), nowMs);
@@ -1157,6 +1376,10 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                         idGenerator, dialect, jsonCodec, scheduleCalculator);
                         followUps.addAll(activated.events());
                         wakeupGroups.addAll(activated.wakeupWorkerGroups());
+                        JdbcShardingSupport.ActivationBatch shardingActivated =
+                                JdbcShardingSupport.activateDuePendingParentsForDefinition(
+                                        conn, candidate.definitionId(), nowMs, idGenerator, dialect);
+                        wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
                     }
                     conn.commit();
                     return new SweepBatchOutcome(SweepOutcome.CANCELLED, null, null, followUps, wakeupGroups);
@@ -1186,7 +1409,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                         ps.setString(4, candidate.id());
                         ps.executeUpdate();
                     }
-                    if (!broadcastChild) {
+                    if (!quotaExempt) {
                         JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
                     }
                     conn.commit();
@@ -1222,6 +1445,15 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUps.addAll(settlement.events());
                     wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                } else if (shardingSub) {
+                    // 动态切片子执行不减父级槽位、不发子级告警，触发三阶段状态机推进或父汇总收口
+                    JdbcShardingSupport.SettlementOutcome settlement =
+                            JdbcShardingSupport.onSubExecutionTerminal(
+                                    conn, candidate.executionKind(), candidate.parentExecutionId(),
+                                    JobExecutionStatus.FAILED, null, nowMs,
+                                    idGenerator, dialect, jsonCodec, scheduleCalculator);
+                    followUps.addAll(settlement.events());
+                    wakeupGroups.addAll(settlement.wakeupWorkerGroups());
                 } else {
                     JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
                     JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
@@ -1244,26 +1476,44 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUps.addAll(activated.events());
                     wakeupGroups.addAll(activated.wakeupWorkerGroups());
+                    JdbcShardingSupport.ActivationBatch shardingActivated =
+                            JdbcShardingSupport.activateDuePendingParentsForDefinition(
+                                    conn, candidate.definitionId(), nowMs, idGenerator, dialect);
+                    wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
                 }
                 conn.commit();
                 return new SweepBatchOutcome(SweepOutcome.FAILED, errorCode, errorMessage, followUps, wakeupGroups);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("处理过期租约失败: " + candidate.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
         }
     }
 
     private SweepBatchOutcome processOfflineTargetPendingCandidate(OfflinePendingCandidate candidate, long nowMs) {
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -1329,12 +1579,18 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("收口离线节点 PENDING 执行失败: " + candidate.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
         }
     }
@@ -1342,8 +1598,16 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     private JdbcBroadcastSupport.SettlementOutcome settleOrphanBroadcastParent(
             SettlableParentCandidate parent, long nowMs) {
         Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
         try {
             conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -1356,13 +1620,71 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("兜底收口广播父执行失败: " + parent.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
         } catch (SQLException e) {
             throw new AtengJobException("获取数据库连接失败", e);
         } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
             connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private JdbcShardingSupport.SettlementOutcome settleOrphanShardingParent(
+            SettlableParentCandidate parent, long nowMs) {
+        Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
+        try {
+            conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, parent.definitionId(), dialect);
+                JdbcShardingSupport.SettlementOutcome settlement =
+                        JdbcShardingSupport.tryAdvanceOrSettleParent(
+                                conn, parent.id(), nowMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
+                conn.commit();
+                return settlement;
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("兜底收口动态切片父执行失败: " + parent.id(), e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            if (switchedIsolation) {
+                restoreTransactionIsolationQuietly(conn, prevIsolation);
+            }
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private static void restoreTransactionIsolationQuietly(Connection conn, int prevIsolation) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            conn.setTransactionIsolation(prevIsolation);
+        } catch (SQLException ignored) {
+            // 连接可能已断开，忽略隔离级别还原异常交由连接池驱逐
         }
     }
 
@@ -1580,6 +1902,77 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         return new EnqueueOutcome(activeParent.id(), true);
     }
 
+    private EnqueueOutcome doEnqueueSharding(Connection conn,
+                                             JobExecution parentTemplate,
+                                             String activeBizKeyHash,
+                                             BizKeyConflictPolicy conflictPolicy,
+                                             long nowMs) throws SQLException {
+        // 1. 严格遵守单向锁序：先行锁定父定义行
+        JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, parentTemplate.definitionId(), dialect);
+
+        // 2. 延迟触发（scheduledAt > nowMs）：先以 PENDING SHARD_PARENT 驻留热表，不占槽、待到期扫描器自动激活
+        if (parentTemplate.scheduledAt() > nowMs) {
+            JobExecution pendingParent = JdbcShardingSupport.asPendingShardingParent(parentTemplate);
+            EnqueueOutcome outcome = doEnqueue(conn, pendingParent, activeBizKeyHash, conflictPolicy);
+            return new EnqueueOutcome(outcome.executionId(), false);
+        }
+
+        // 3. 立即触发：先核对活跃 bizKey 冲突，防止未获槽位前误扣槽位
+        if (activeBizKeyHash != null) {
+            Optional<ActiveRow> existingOpt = findActiveByHash(conn, activeBizKeyHash);
+            if (existingOpt.isPresent()) {
+                ActiveRow existing = existingOpt.get();
+                if (conflictPolicy == BizKeyConflictPolicy.IGNORE_EXISTING) {
+                    return new EnqueueOutcome(existing.id(), false);
+                }
+                if (existing.status() == JobExecutionStatus.RUNNING) {
+                    throw new ExecutionAlreadyRunningException(
+                            existing.id(), parentTemplate.definitionKey(), parentTemplate.bizKey());
+                }
+                if (tryReschedulePending(conn, existing.id(), parentTemplate)) {
+                    JdbcBroadcastSupport.ExecutionKindRef kindRef =
+                            JdbcBroadcastSupport.loadExecutionKindAndParent(conn, existing.id());
+                    if (kindRef.isShardingParent()) {
+                        JdbcShardingSupport.ActivationOutcome activated =
+                                JdbcShardingSupport.tryActivatePendingShardingParent(
+                                        conn, existing.id(), nowMs, idGenerator, dialect);
+                        boolean wake = activated.type() == JdbcShardingSupport.ActivationType.DISPATCHED;
+                        return new EnqueueOutcome(existing.id(), wake);
+                    }
+                    return new EnqueueOutcome(existing.id(), true);
+                }
+                Optional<ActiveRow> recheckedOpt = findActiveByHash(conn, activeBizKeyHash);
+                if (recheckedOpt.isPresent() && recheckedOpt.get().status() == JobExecutionStatus.RUNNING) {
+                    throw new ExecutionAlreadyRunningException(
+                            recheckedOpt.get().id(), parentTemplate.definitionKey(), parentTemplate.bizKey());
+                }
+            }
+        }
+
+        // 4. 严格经 tryAcquireSlot 裁决定义级配额：满载时转为 PENDING SHARD_PARENT 排队等待前序释放
+        if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, parentTemplate.definitionId())) {
+            JobExecution pendingParent = JdbcShardingSupport.asPendingShardingParent(parentTemplate);
+            EnqueueOutcome outcome = doEnqueue(conn, pendingParent, activeBizKeyHash, conflictPolicy);
+            return new EnqueueOutcome(outcome.executionId(), false);
+        }
+
+        // 5. 写入 RUNNING SHARD_PARENT 并同事务派发 1 条 PENDING SHARD_MAP 子执行
+        JobExecution activeParent = JdbcShardingSupport.asActiveShardingParent(parentTemplate, nowMs);
+        EnqueueOutcome parentOutcome;
+        try {
+            parentOutcome = doEnqueue(conn, activeParent, activeBizKeyHash, conflictPolicy);
+        } catch (ExecutionAlreadyRunningException ex) {
+            JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, parentTemplate.definitionId());
+            throw ex;
+        }
+        if (!parentOutcome.executionId().equals(activeParent.id())) {
+            JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, parentTemplate.definitionId());
+            return parentOutcome;
+        }
+        JdbcShardingSupport.insertShardMapChild(conn, activeParent, nowMs, idGenerator, dialect);
+        return new EnqueueOutcome(activeParent.id(), true);
+    }
+
     private boolean tryReschedulePending(Connection conn,
                                          String existingId,
                                          JobExecution replacement) throws SQLException {
@@ -1644,6 +2037,25 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 JdbcBroadcastSupport.SettlementOutcome settlement =
                         JdbcBroadcastSupport.trySettleParentIfAllChildrenTerminal(
                                 conn, meta.parentExecutionId(), nowMs,
+                                idGenerator, dialect, jsonCodec, scheduleCalculator);
+                return new CancelOutcome(childResult, settlement.events(), settlement.wakeupWorkerGroups());
+            }
+            return CancelOutcome.of(childResult);
+        }
+        if (meta.executionKind() == ExecutionKind.SHARD_PARENT) {
+            JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, meta.definitionId(), dialect);
+            return JdbcShardingSupport.cancelShardingParentCascade(
+                    conn, meta.id(), nowMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
+        }
+        if (meta.executionKind().isShardingSubExecution()) {
+            JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, meta.definitionId(), dialect);
+            CancelResult childResult = doCancelActiveLookup(
+                    conn, c -> findActiveById(c, meta.id()), label, nowMs);
+            if (childResult == CancelResult.CANCELLED_IMMEDIATELY) {
+                JdbcShardingSupport.SettlementOutcome settlement =
+                        JdbcShardingSupport.onSubExecutionTerminal(
+                                conn, meta.executionKind(), meta.parentExecutionId(),
+                                JobExecutionStatus.CANCELLED, null, nowMs,
                                 idGenerator, dialect, jsonCodec, scheduleCalculator);
                 return new CancelOutcome(childResult, settlement.events(), settlement.wakeupWorkerGroups());
             }
@@ -1829,7 +2241,12 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 rs.getLong("created_at"),
                 rs.getLong("updated_at"),
                 JdbcSupport.parseEnumOrDefault(rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD),
-                rs.getString("output_json")
+                rs.getString("output_json"),
+                JdbcSupport.getNullableInt(rs, "shard_index"),
+                JdbcSupport.getNullableInt(rs, "shard_total"),
+                rs.getString("shard_dedup_key"),
+                rs.getString("resumed_from_execution_id"),
+                rs.getString("workflow_node_id")
         );
     }
 
@@ -1865,6 +2282,14 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         boolean isBroadcastChild() {
             return executionKind == ExecutionKind.BROADCAST_CHILD;
         }
+
+        boolean isShardingSubExecution() {
+            return executionKind != null && executionKind.isShardingSubExecution();
+        }
+
+        boolean isQuotaExemptChild() {
+            return executionKind != null && executionKind.isQuotaExemptChild();
+        }
     }
 
     private record OfflinePendingCandidate(
@@ -1883,9 +2308,17 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         boolean isBroadcastChild() {
             return executionKind == ExecutionKind.BROADCAST_CHILD;
         }
+
+        boolean isShardingSubExecution() {
+            return executionKind != null && executionKind.isShardingSubExecution();
+        }
+
+        boolean isQuotaExemptChild() {
+            return executionKind != null && executionKind.isQuotaExemptChild();
+        }
     }
 
-    private record SettlableParentCandidate(String id, String definitionId) {
+    private record SettlableParentCandidate(String id, String definitionId, ExecutionKind executionKind) {
     }
 
     private record SweepBatchOutcome(

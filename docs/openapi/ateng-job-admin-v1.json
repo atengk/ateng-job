@@ -617,6 +617,15 @@
               "retryBackoffMs" : {
                 "type" : "integer"
               },
+              "shardFailFast" : {
+                "type" : "boolean"
+              },
+              "shardMaxConcurrency" : {
+                "type" : "integer"
+              },
+              "shardReduceOnPartialFailure" : {
+                "type" : "boolean"
+              },
               "timeoutMs" : {
                 "type" : "integer"
               },
@@ -2175,6 +2184,15 @@
                   },
                   "retryBackoffMs" : {
                     "type" : "integer"
+                  },
+                  "shardFailFast" : {
+                    "type" : "boolean"
+                  },
+                  "shardMaxConcurrency" : {
+                    "type" : "integer"
+                  },
+                  "shardReduceOnPartialFailure" : {
+                    "type" : "boolean"
                   },
                   "timeoutMs" : {
                     "type" : "integer"

@@ -65,6 +65,12 @@ ateng:
       max-concurrency: ${ATENG_JOB_WORKER_MAX_CONCURRENCY:8}
       shutdown-timeout: ${ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT:20s}
       max-output-bytes: ${ATENG_JOB_WORKER_MAX_OUTPUT_BYTES:65536}
+    sharding:
+      # DynamicSharding 三阶段 Pull 引擎全局规模与分页护栏
+      max-shards: ${ATENG_JOB_SHARDING_MAX_SHARDS:10000}
+      max-shard-payload-bytes: ${ATENG_JOB_SHARDING_MAX_SHARD_PAYLOAD_BYTES:16384}
+      dispatch-batch-size: ${ATENG_JOB_SHARDING_DISPATCH_BATCH_SIZE:500}
+      reduce-page-size: ${ATENG_JOB_SHARDING_REDUCE_PAGE_SIZE:200}
     # ===== M2 官方内置可选中间件插件（默认全部关闭，运维通过标准环境变量按需组合激活） =====
     wakeup:
       postgres-listen-enabled: ${ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED:false}

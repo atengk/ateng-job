@@ -6,7 +6,10 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.handler.JobContext;
+import io.github.atengk.job.core.handler.ShardReduceContext;
+import io.github.atengk.job.core.handler.ShardTaskContext;
 import io.github.atengk.job.core.handler.SimpleJobHandler;
+import io.github.atengk.job.core.handler.SimpleShardingJobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
@@ -34,6 +37,7 @@ import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.RetentionCleanupResult;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
+import io.github.atengk.job.core.model.ShardResultItem;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
@@ -1063,6 +1067,181 @@ abstract class AbstractMultiDatabaseChaosIT {
             assertThat(client.listDefinitionRevisions("rev-chaos-job"))
                     .extracting(DefinitionRevision::revisionNo)
                     .containsExactly(4L, 5L, 6L);
+        }
+    }
+
+    @Test
+    void dynamicShardingMultiNodePullWithConcurrencyCapAndZeroClusterStarvation() throws Exception {
+        Clock clock = Clock.systemUTC();
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        AtomicInteger activeShards = new AtomicInteger();
+        AtomicInteger peakShards = new AtomicInteger();
+        CountDownLatch twoShardsRunning = new CountDownLatch(2);
+        CountDownLatch clusterJobsDone = new CountDownLatch(4);
+        CountDownLatch releaseSlowShards = new CountDownLatch(1);
+        AtomicInteger reducePages = new AtomicInteger();
+
+        SimpleShardingJobHandler<Integer> shardingHandler = new SimpleShardingJobHandler<>() {
+            @Override
+            public String name() {
+                return "chaos-sharding-etl";
+            }
+
+            @Override
+            public String workerGroup() {
+                return "chaos-mixed";
+            }
+
+            @Override
+            public int shardMaxConcurrency() {
+                return 2;
+            }
+
+            @Override
+            public Class<Integer> shardType() {
+                return Integer.class;
+            }
+
+            @Override
+            public boolean reduceEnabled() {
+                return true;
+            }
+
+            @Override
+            public List<Integer> map(JobContext context) {
+                List<Integer> items = new ArrayList<>(12);
+                for (int i = 1; i <= 12; i++) {
+                    items.add(i);
+                }
+                return items;
+            }
+
+            @Override
+            public JobResult process(ShardTaskContext<Integer> context) throws Exception {
+                int current = activeShards.incrementAndGet();
+                peakShards.accumulateAndGet(current, Math::max);
+                try {
+                    twoShardsRunning.countDown();
+                    if (!releaseSlowShards.await(40, TimeUnit.MILLISECONDS)) {
+                        releaseSlowShards.await(10, TimeUnit.SECONDS);
+                    }
+                    Thread.sleep(25L);
+                    return JobResult.ok("shard-" + context.shardIndex(), "{\"v\":" + context.shard() + "}");
+                } finally {
+                    activeShards.decrementAndGet();
+                }
+            }
+
+            @Override
+            public JobResult reduce(ShardReduceContext context) {
+                long[] total = new long[]{0L};
+                int[] pages = new int[]{0};
+                context.forEachPage(items -> {
+                    pages[0]++;
+                    for (ShardResultItem item : items) {
+                        Number v = (Number) context.parseOutput(item, Map.class).get("v");
+                        total[0] += v.longValue();
+                    }
+                });
+                reducePages.set(pages[0]);
+                return JobResult.ok("sum=" + total[0], "{\"sum\":" + total[0] + "}");
+            }
+        };
+
+        SimpleJobHandler clusterHandler = new SimpleJobHandler() {
+            @Override
+            public String name() {
+                return "chaos-fast-cluster";
+            }
+
+            @Override
+            public String workerGroup() {
+                return "chaos-mixed";
+            }
+
+            @Override
+            public OverlappingPolicy overlappingPolicy() {
+                return OverlappingPolicy.CONCURRENT;
+            }
+
+            @Override
+            public JobResult execute(JobContext context) {
+                clusterJobsDone.countDown();
+                return JobResult.ok("cluster-ok");
+            }
+        };
+
+        List<JobEngine> workers = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
+            DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec, clock);
+            JobEngineConfig cfg = JobEngineConfig.builder()
+                    .nodeId("shard-chaos-w" + i)
+                    .workerGroup("chaos-mixed")
+                    .schedulerEnabled(false)
+                    .workerEnabled(true)
+                    .maxConcurrency(4)
+                    .claimBatchSize(4)
+                    .pollMinBackoff(Duration.ofMillis(20))
+                    .pollMaxBackoff(Duration.ofMillis(80))
+                    .leaseDuration(Duration.ofSeconds(15))
+                    .retentionEnabled(false)
+                    .shardingDispatchBatchSize(5)
+                    .shardingReducePageSize(4)
+                    .build();
+            JobEngine worker = JobEngine.builder()
+                    .clock(clock)
+                    .config(cfg)
+                    .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
+                    .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
+                    .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                    .retentionStore(new JdbcRetentionStore(provider, dialect))
+                    .logStore(logStore)
+                    .executionTransport(transport)
+                    .wakeupNotifier(wakeup)
+                    .transactionHookRegistry(provider)
+                    .jsonCodec(jsonCodec)
+                    .registerHandler(shardingHandler)
+                    .registerHandler(clusterHandler)
+                    .build();
+            workers.add(worker);
+        }
+
+        try {
+            for (JobEngine w : workers) {
+                w.start();
+            }
+            JobClient client = workers.get(0).client();
+
+            JobExecution parent = client.triggerDefinition("chaos-sharding-etl");
+            assertThat(parent.executionKind()).isEqualTo(ExecutionKind.SHARD_PARENT);
+            assertThat(twoShardsRunning.await(10, TimeUnit.SECONDS)).isTrue();
+
+            // 同工作组普通 CLUSTER 任务必须在 SHARD_TASK 满并发排队期间立刻得到认领执行，绝不饥饿
+            List<String> clusterIds = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                clusterIds.add(client.enqueue(EnqueueRequest.builder("chaos-fast-cluster").build()));
+            }
+            assertThat(clusterJobsDone.await(10, TimeUnit.SECONDS)).isTrue();
+            for (String cid : clusterIds) {
+                JobExecution done = awaitTerminal(client, cid, Duration.ofSeconds(10));
+                assertThat(done.status()).isEqualTo(JobExecutionStatus.SUCCEEDED);
+            }
+
+            releaseSlowShards.countDown();
+            JobExecution settledParent = awaitTerminal(client, parent.id(), Duration.ofSeconds(20));
+            assertThat(settledParent.status()).isEqualTo(JobExecutionStatus.SUCCEEDED);
+            assertThat(settledParent.shardTotal()).isEqualTo(12);
+            // 1 + 2 + ... + 12 = 78，12 片按 4 条/页共 3 页游标分页
+            assertThat(settledParent.outputJson()).isEqualTo("{\"sum\":78}");
+            assertThat(reducePages.get()).isEqualTo(3);
+            assertThat(peakShards.get()).isBetween(1, 2);
+            assertThat(client.isExecutionActive(parent.id())).isFalse();
+            assertThat(queryRunningCount("chaos-sharding-etl")).isZero();
+            assertThat(workers.get(0).definitionStore().reconcileRunningCounts()).isZero();
+        } finally {
+            releaseSlowShards.countDown();
+            closeQuietly(workers);
         }
     }
 

@@ -256,7 +256,13 @@ public final class JobDefinitionLifecycleCoordinator {
                 expectedVersion + 1L,
                 existing.createdAt(),
                 nowMs,
-                request.executionMode() == null ? existing.executionMode() : request.executionMode()
+                request.executionMode() == null ? existing.executionMode() : request.executionMode(),
+                JobInputValidator.nonNegativeIntOrDefault(
+                        request.shardMaxConcurrency(), existing.shardMaxConcurrency(), "shardMaxConcurrency"),
+                request.shardFailFast() == null ? existing.shardFailFast() : request.shardFailFast(),
+                request.shardReduceOnPartialFailure() == null
+                        ? existing.shardReduceOnPartialFailure()
+                        : request.shardReduceOnPartialFailure()
         );
         DefinitionRevisionDraft draft = DefinitionRevisionDraft.of(
                 idGenerator.generate(),
@@ -349,7 +355,10 @@ public final class JobDefinitionLifecycleCoordinator {
                     expectedVersion + 1L,
                     existing.createdAt(),
                     nowMs,
-                    spec.executionMode()
+                    spec.executionMode(),
+                    spec.shardMaxConcurrency(),
+                    spec.shardFailFast(),
+                    spec.shardReduceOnPartialFailure()
             );
             DefinitionRevisionDraft updateDraft = DefinitionRevisionDraft.of(
                     idGenerator.generate(),
@@ -574,7 +583,10 @@ public final class JobDefinitionLifecycleCoordinator {
                 expectedVersion + 1L,
                 existing.createdAt(),
                 nowMs,
-                snapshot.executionMode()
+                snapshot.executionMode(),
+                Math.max(0, snapshot.shardMaxConcurrency()),
+                snapshot.shardFailFast(),
+                snapshot.shardReduceOnPartialFailure()
         );
 
         DefinitionRevisionDraft rollbackDraft = DefinitionRevisionDraft.of(
@@ -862,7 +874,17 @@ public final class JobDefinitionLifecycleCoordinator {
                 req.source(),
                 req.updatedBy(),
                 req.executionMode() == null ? ExecutionMode.CLUSTER : req.executionMode(),
-                req.reason()
+                req.reason(),
+                JobInputValidator.nonNegativeIntOrDefault(
+                        req.shardMaxConcurrency(),
+                        JobDefinitionDefaults.DEFAULT_SHARD_MAX_CONCURRENCY,
+                        "shardMaxConcurrency"),
+                req.shardFailFast() == null
+                        ? JobDefinitionDefaults.DEFAULT_SHARD_FAIL_FAST
+                        : req.shardFailFast(),
+                req.shardReduceOnPartialFailure() == null
+                        ? JobDefinitionDefaults.DEFAULT_SHARD_REDUCE_ON_PARTIAL_FAILURE
+                        : req.shardReduceOnPartialFailure()
         );
     }
 
@@ -908,7 +930,10 @@ public final class JobDefinitionLifecycleCoordinator {
                 0L,
                 nowMs,
                 nowMs,
-                spec.executionMode()
+                spec.executionMode(),
+                spec.shardMaxConcurrency(),
+                spec.shardFailFast(),
+                spec.shardReduceOnPartialFailure()
         );
     }
 
@@ -1011,7 +1036,10 @@ public final class JobDefinitionLifecycleCoordinator {
                 existing.version() + 1L,
                 existing.createdAt(),
                 nowMs,
-                existing.executionMode()
+                existing.executionMode(),
+                existing.shardMaxConcurrency(),
+                existing.shardFailFast(),
+                existing.shardReduceOnPartialFailure()
         );
     }
 
@@ -1073,7 +1101,10 @@ public final class JobDefinitionLifecycleCoordinator {
             io.github.atengk.job.core.model.DefinitionSource source,
             String updatedBy,
             ExecutionMode executionMode,
-            String reason
+            String reason,
+            int shardMaxConcurrency,
+            boolean shardFailFast,
+            boolean shardReduceOnPartialFailure
     ) {
     }
 }

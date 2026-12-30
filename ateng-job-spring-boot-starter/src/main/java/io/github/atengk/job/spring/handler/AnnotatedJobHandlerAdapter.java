@@ -168,6 +168,12 @@ public final class AnnotatedJobHandlerAdapter implements JobHandler<Object> {
         this.alertCooldownMs = annotation.alertCooldownMs();
         this.enabled = annotation.enabled();
         this.executionMode = annotation.executionMode();
+        if (this.executionMode == ExecutionMode.SHARDING) {
+            throw new IllegalArgumentException(
+                    "@AtengJob 方法注解仅支持 ExecutionMode.CLUSTER 与 ExecutionMode.BROADCAST；"
+                            + "动态切片任务（ExecutionMode.SHARDING）请实现 ShardingJobHandler<P, S> 或 "
+                            + "SimpleShardingJobHandler<S> Bean: " + describeMethod(targetMethod));
+        }
     }
 
     private static void validateSignature(Method method) {
