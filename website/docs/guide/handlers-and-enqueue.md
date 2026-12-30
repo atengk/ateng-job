@@ -339,6 +339,41 @@ RollbackWorkflowResult rolledBack = workflowClient.rollbackWorkflow(
   - `ateng_job_workflow_revision` 以 Append-Only 方式记录 `1..N` 单调递增快照与 `WorkflowRevisionDiff`（同时包含标量字段变更与 `addedNodes`/`removedNodes`/`modifiedNodes`/`addedEdges`/`removedEdges` 拓扑差异）；
   - 尝试删除仍被同租户工作流引用的 `JobDefinition` 返回 `409 DEFINITION_IN_USE_BY_WORKFLOW`，尝试删除仍被工作流引用的 `ExclusionCalendar` 返回 `409 CALENDAR_IN_USE`，解除引用后即可正常删除。
 
+### 6.2 触发 `WorkflowRun`、声明式 `${...}` 传参、条件菱形汇聚与 `DELAY` 挂起
+
+> **场景痛点**：跨多 `WorkerGroup` 微服务编排需要自动传递上游结构化输出、按条件路由且在菱形汇合处防死锁、在等待人工回执或冷却窗口时不占用 Worker 线程，同时保证在线修改工作流定义不会撕裂在途实例。
+
+```java
+// 1. 下游 TASK 节点声明式入参模板（整体单一占位符保留原生数组/对象/数字/布尔类型，内嵌字符串按文本插值）
+WorkflowDagNode mergeNode = WorkflowDagNode.taskBuilder("merge", "order-merge")
+        .joinPolicy(WorkflowJoinPolicy.ALL_ACTIVE_SUCCESS) // 条件菱形汇合专用：忽略被跳过分支，防死锁
+        .paramsTemplate("""
+                {
+                  "ids": "${$.nodes.extract.output.ids}",
+                  "label": "order-${$.workflow.input.orderId}-${nodes.extract.output.region}"
+                }
+                """)
+        .maxRetries(2)          // 可选节点级重试覆写
+        .timeoutMs(30_000L)     // 可选节点级硬超时覆写
+        .build();
+
+// 2. 触发 WorkflowRun（支持活跃 bizKey 幂等去重、全局入参覆写与相对延迟触发，创建瞬间固化 dag_snapshot_json）
+String runId = workflowClient.triggerWorkflow(
+        TriggerWorkflowRequest.builder("daily-settlement-dag")
+                .tenantId("tenant-retail")
+                .input(Map.of("orderId", "ORD-2026-001", "amount", 25000))
+                .bizKey("settlement:2026-12-30")
+                .triggeredBy("ops-alice")
+                .build());
+
+// 3. 查询工作流运行实例与全量节点状态快照（含 CONDITION 路由决策、SKIPPED 传播与 DELAY resume_at）
+WorkflowRunDetail detail = workflowClient.findWorkflowRunDetail(runId).orElseThrow();
+```
+
+- **预期运行态与落库形态**：
+  - `ateng_job_workflow_run` 在创建瞬间固化 `dag_snapshot_json` 并写入唯一约束 `active_biz_key_hash`（进入终态后自动清空以便同 `bizKey` 再次触发）；在途期间修改 `WorkflowDefinition` 拓扑不影响运行中实例；
+  - `ateng_job_workflow_node_run` 记录每个节点的状态流转：`TASK` 节点自动生成标准 `JobExecution`（`execution_kind = WORKFLOW_NODE`，`root_execution_id = runId`，天然兼容 `CLUSTER` / `HttpJob` / `BROADCAST` / `DynamicSharding`）；`CONDITION` 节点实时求值 `RULE_TREE` 并自动将未命中分支的独占下游置为 `SKIPPED`；`DELAY` 节点置为 `WAITING_DELAY` 并仅落盘 `resume_at`，挂起期间零 Worker 线程与零并发槽位占用，到期后由调度器自动唤醒推进下游。
+
 ## 下一步
 
 - 深入了解广播父子轻聚合、排除日历、审计回滚与零代码 `HttpJob` → [广播、日历、审计回滚与 `HttpJob`](./m2-governance-features.md)

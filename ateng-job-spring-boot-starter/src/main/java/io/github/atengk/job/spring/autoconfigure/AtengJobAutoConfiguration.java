@@ -32,6 +32,7 @@ import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
 import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import io.github.atengk.job.core.store.WorkflowRevisionStore;
+import io.github.atengk.job.core.store.WorkflowRunStore;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.spring.handler.AtengJobHandlerRegistrar;
@@ -52,6 +53,7 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRevisionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRunStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import io.github.atengk.job.storage.jdbc.wakeup.PostgresListenWakeupNotifier;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -226,6 +228,15 @@ public class AtengJobAutoConfiguration {
     public WorkflowRevisionStore atengJobWorkflowRevisionStore(ConnectionProvider connectionProvider,
                                                                SqlDialect sqlDialect) {
         return new JdbcWorkflowRevisionStore(connectionProvider, sqlDialect);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public WorkflowRunStore atengJobWorkflowRunStore(ConnectionProvider connectionProvider,
+                                                     SqlDialect sqlDialect,
+                                                     JobJsonCodec jsonCodec,
+                                                     Clock clock) {
+        return new JdbcWorkflowRunStore(connectionProvider, sqlDialect, jsonCodec, clock);
     }
 
     @Bean
@@ -415,6 +426,7 @@ public class AtengJobAutoConfiguration {
                                     DefinitionRevisionStore definitionRevisionStore,
                                     WorkflowDefinitionStore workflowDefinitionStore,
                                     WorkflowRevisionStore workflowRevisionStore,
+                                    WorkflowRunStore workflowRunStore,
                                     ObjectProvider<WorkflowConditionEvaluator> workflowConditionEvaluators,
                                     ExecutionTransport executionTransport,
                                     ScheduleWakeupNotifier wakeupNotifier,
@@ -438,6 +450,7 @@ public class AtengJobAutoConfiguration {
                 .definitionRevisionStore(definitionRevisionStore)
                 .workflowDefinitionStore(workflowDefinitionStore)
                 .workflowRevisionStore(workflowRevisionStore)
+                .workflowRunStore(workflowRunStore)
                 .workflowConditionEvaluators(evaluators)
                 .executionTransport(executionTransport)
                 .wakeupNotifier(wakeupNotifier)

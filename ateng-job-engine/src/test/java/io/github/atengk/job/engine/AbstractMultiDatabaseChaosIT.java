@@ -8,6 +8,7 @@ import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.handler.JobContext;
+import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.handler.ShardReduceContext;
 import io.github.atengk.job.core.handler.ShardTaskContext;
 import io.github.atengk.job.core.handler.SimpleJobHandler;
@@ -15,6 +16,7 @@ import io.github.atengk.job.core.handler.SimpleShardingJobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ClaimedExecution;
+import io.github.atengk.job.core.model.ConditionMatchMode;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
 import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
@@ -49,6 +51,7 @@ import io.github.atengk.job.core.model.ShardResultItem;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.TriggerWorkflowRequest;
 import io.github.atengk.job.core.model.UpdateExclusionCalendarRequest;
 import io.github.atengk.job.core.model.UpdateJobDefinitionRequest;
 import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
@@ -61,8 +64,11 @@ import io.github.atengk.job.core.model.WorkflowDagNode;
 import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.model.WorkflowFailurePolicy;
 import io.github.atengk.job.core.model.WorkflowJoinPolicy;
+import io.github.atengk.job.core.model.WorkflowNodeRunStatus;
 import io.github.atengk.job.core.model.WorkflowRevision;
 import io.github.atengk.job.core.model.WorkflowRevisionAction;
+import io.github.atengk.job.core.model.WorkflowRunDetail;
+import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
@@ -83,6 +89,7 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowDefinitionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRevisionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRunStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1000,6 +1007,7 @@ abstract class AbstractMultiDatabaseChaosIT {
                 .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
                 .workflowDefinitionStore(new JdbcWorkflowDefinitionStore(provider, dialect, jsonCodec))
                 .workflowRevisionStore(new JdbcWorkflowRevisionStore(provider, dialect))
+                .workflowRunStore(new JdbcWorkflowRunStore(provider, dialect, jsonCodec, clock))
                 .executionTransport(transport)
                 .wakeupNotifier(new InMemoryScheduleWakeupNotifier())
                 .transactionHookRegistry(provider)
@@ -1559,6 +1567,156 @@ abstract class AbstractMultiDatabaseChaosIT {
         }
     }
 
+    @Test
+    void workflowRunEndToEndDiamondConditionDelayAndSnapshotFreezeAcrossDialects() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-30T11:00:00Z"));
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        AtomicReference<Map<String, Object>> mergeParamsRef = new AtomicReference<>();
+        AtomicInteger skippedHits = new AtomicInteger(0);
+        AtomicInteger v1FinishHits = new AtomicInteger(0);
+
+        JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
+        DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec, clock);
+        JobEngine engine = JobEngine.builder()
+                .clock(clock)
+                .config(JobEngineConfig.builder()
+                        .nodeId("wf-run-chaos-node")
+                        .schedulerEnabled(true)
+                        .workerEnabled(true)
+                        .maxConcurrency(4)
+                        .pollMinBackoff(Duration.ofMillis(20))
+                        .pollMaxBackoff(Duration.ofMillis(80))
+                        .schedulerScanInterval(Duration.ofMillis(50))
+                        .leaseDuration(Duration.ofSeconds(10))
+                        .build())
+                .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
+                .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
+                .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                .retentionStore(new JdbcRetentionStore(provider, dialect))
+                .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
+                .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
+                .workflowDefinitionStore(new JdbcWorkflowDefinitionStore(provider, dialect, jsonCodec))
+                .workflowRevisionStore(new JdbcWorkflowRevisionStore(provider, dialect))
+                .workflowRunStore(new JdbcWorkflowRunStore(provider, dialect, jsonCodec, clock))
+                .executionTransport(transport)
+                .wakeupNotifier(wakeup)
+                .logStore(logStore)
+                .jsonCodec(jsonCodec)
+                .registerHandler(mapHandler("m3-wf-start", (ctx, p) -> JobResult.ok("s", "{\"score\":90,\"ids\":[1,2]}")))
+                .registerHandler(mapHandler("m3-wf-high", (ctx, p) -> JobResult.ok("h", "{\"tag\":\"fast\"}")))
+                .registerHandler(mapHandler("m3-wf-low", (ctx, p) -> {
+                    skippedHits.incrementAndGet();
+                    return JobResult.ok();
+                }))
+                .registerHandler(mapHandler("m3-wf-merge", (ctx, p) -> {
+                    mergeParamsRef.set(p);
+                    return JobResult.ok("m", "{\"ok\":true}");
+                }))
+                .registerHandler(mapHandler("m3-wf-finish", (ctx, p) -> {
+                    v1FinishHits.incrementAndGet();
+                    return JobResult.ok("done");
+                }))
+                .build();
+
+        try (engine) {
+            engine.start();
+            WorkflowClient wfClient = engine.workflowClient();
+            WorkflowDag v1Dag = WorkflowDag.builder()
+                    .addNode(WorkflowDagNode.task("start", "m3-wf-start"))
+                    .addNode(WorkflowDagNode.conditionBuilder("cond")
+                            .matchMode(ConditionMatchMode.FIRST_MATCH)
+                            .addBranch(WorkflowConditionBranch.ruleTree(
+                                    "high", "{\"path\":\"$.nodes.start.output.score\",\"op\":\">=\",\"value\":80}", "high"))
+                            .defaultTargetNodeId("low")
+                            .build())
+                    .addNode(WorkflowDagNode.task("high", "m3-wf-high"))
+                    .addNode(WorkflowDagNode.task("low", "m3-wf-low"))
+                    .addNode(WorkflowDagNode.taskBuilder("merge", "m3-wf-merge")
+                            .joinPolicy(WorkflowJoinPolicy.ALL_ACTIVE_SUCCESS)
+                            .paramsTemplate("{\"ids\":\"${$.nodes.start.output.ids}\",\"msg\":\"${workflow.input.k}-${nodes.high.output.tag}\"}")
+                            .build())
+                    .addNode(WorkflowDagNode.delay("pause", 5_000L))
+                    .addNode(WorkflowDagNode.task("finish", "m3-wf-finish"))
+                    .addEdge("start", "cond")
+                    .addEdge("cond", "high")
+                    .addEdge("cond", "low")
+                    .addEdge("high", "merge")
+                    .addEdge("low", "merge")
+                    .addEdge("merge", "pause")
+                    .addEdge("pause", "finish")
+                    .build();
+
+            WorkflowDefinition wf = wfClient.createWorkflow(
+                    CreateWorkflowDefinitionRequest.builder("chaos-run-wf").dag(v1Dag).build());
+            String runId = wfClient.triggerWorkflow(TriggerWorkflowRequest.builder("chaos-run-wf")
+                    .input(Map.of("k", "db"))
+                    .bizKey("chaos-biz-1")
+                    .build());
+
+            // 等待流转至 DELAY 挂起态
+            long deadline = System.currentTimeMillis() + 15_000L;
+            while (System.currentTimeMillis() < deadline) {
+                var pause = wfClient.findWorkflowRunDetail(runId).flatMap(d -> d.findNode("pause"));
+                if (pause.isPresent() && pause.get().status() == WorkflowNodeRunStatus.WAITING_DELAY) {
+                    break;
+                }
+                Thread.sleep(30);
+            }
+            WorkflowRunDetail waiting = wfClient.findWorkflowRunDetail(runId).orElseThrow();
+            assertThat(waiting.findNode("pause").orElseThrow().status()).isEqualTo(WorkflowNodeRunStatus.WAITING_DELAY);
+            assertThat(waiting.findNode("low").orElseThrow().status()).isEqualTo(WorkflowNodeRunStatus.SKIPPED);
+            assertThat(skippedHits.get()).isZero();
+            assertThat(mergeParamsRef.get().get("ids")).isInstanceOf(List.class);
+            assertThat(mergeParamsRef.get().get("msg")).isEqualTo("db-fast");
+
+            // 在途修改 WorkflowDefinition 删除 finish 分支，验证在途 Run 严格按固化快照完成 finish
+            wfClient.updateWorkflow(UpdateWorkflowDefinitionRequest.builder("chaos-run-wf", wf.version())
+                    .dag(WorkflowDag.builder().addNode(WorkflowDagNode.task("onlyStart", "m3-wf-start")).build())
+                    .build());
+
+            clock.advance(Duration.ofSeconds(6));
+            engine.advanceWorkflowsOnce();
+            long endDeadline = System.currentTimeMillis() + 15_000L;
+            while (System.currentTimeMillis() < endDeadline) {
+                if (wfClient.findWorkflowRun(runId).map(r -> r.status() == WorkflowRunStatus.SUCCEEDED).orElse(false)) {
+                    break;
+                }
+                Thread.sleep(30);
+            }
+            assertThat(wfClient.findWorkflowRun(runId).orElseThrow().status()).isEqualTo(WorkflowRunStatus.SUCCEEDED);
+            assertThat(v1FinishHits.get()).isEqualTo(1);
+
+            // 终态后 active_biz_key_hash 已清空，同 bizKey 可重新触发新 Run（按更新后的单节点快照执行）
+            String run2Id = wfClient.triggerWorkflow(TriggerWorkflowRequest.builder("chaos-run-wf")
+                    .bizKey("chaos-biz-1")
+                    .build());
+            assertThat(run2Id).isNotEqualTo(runId);
+        }
+    }
+
+    private static JobHandler<Map<String, Object>> mapHandler(
+            String name,
+            java.util.function.BiFunction<JobContext, Map<String, Object>, JobResult> fn) {
+        return new JobHandler<>() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public Class<Map<String, Object>> parameterType() {
+                @SuppressWarnings("unchecked")
+                Class<Map<String, Object>> type = (Class<Map<String, Object>>) (Class<?>) Map.class;
+                return type;
+            }
+
+            @Override
+            public JobResult execute(JobContext context, Map<String, Object> params) {
+                return fn.apply(context, params);
+            }
+        };
+    }
+
     protected JobEngine buildEngine(String nodeId,
                                     Clock clock,
                                     InMemoryScheduleWakeupNotifier wakeup,
@@ -1588,6 +1746,7 @@ abstract class AbstractMultiDatabaseChaosIT {
                 .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
                 .workflowDefinitionStore(new JdbcWorkflowDefinitionStore(provider, dialect, jsonCodec))
                 .workflowRevisionStore(new JdbcWorkflowRevisionStore(provider, dialect))
+                .workflowRunStore(new JdbcWorkflowRunStore(provider, dialect, jsonCodec, clock))
                 .executionTransport(transport)
                 .wakeupNotifier(wakeup)
                 .logStore(logStore)

@@ -2,17 +2,23 @@ package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.exception.JobValidationException;
+import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.WorkflowDag;
 import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.model.WorkflowDefinitionQuery;
 import io.github.atengk.job.core.model.WorkflowFailurePolicy;
+import io.github.atengk.job.core.model.WorkflowNodeRun;
 import io.github.atengk.job.core.model.WorkflowRevision;
 import io.github.atengk.job.core.model.WorkflowRevisionDraft;
+import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowRunStatus;
+import io.github.atengk.job.core.model.WorkflowScheduleAdvanceResult;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.DefaultJobJsonCodec;
 import io.github.atengk.job.core.spi.JobJsonCodec;
@@ -154,10 +160,48 @@ public final class JdbcWorkflowDefinitionStore implements WorkflowDefinitionStor
             + "SELECT 1 FROM ateng_job_calendar tc WHERE tc.tenant_id = w.tenant_id AND tc.calendar_key = w.calendar_key"
             + ")) ORDER BY w.tenant_id ASC, w.workflow_key ASC";
 
+    private static final String SELECT_DUE_BASE_SQL = "SELECT " + SELECT_COLUMNS
+            + " FROM ateng_job_workflow WHERE enabled = 1 AND next_fire_at IS NOT NULL AND next_fire_at <= ? "
+            + "ORDER BY next_fire_at ASC, id ASC";
+
+    private static final String ADVANCE_SCHEDULE_CAS_SQL = """
+            UPDATE ateng_job_workflow
+            SET next_fire_at = ?, last_fire_at = ?, version = version + 1, updated_at = ?
+            WHERE id = ? AND version = ? AND enabled = 1
+            """;
+
+    private static final String SELECT_SCHEDULE_POLICY_SQL = """
+            SELECT overlapping_policy, max_queue_size, failure_policy, dag_json, default_input
+            FROM ateng_job_workflow
+            WHERE id = ?
+            """;
+
+    private static final String COUNT_PENDING_RUNS_SQL = """
+            SELECT COUNT(*) FROM ateng_job_workflow_run
+            WHERE workflow_id = ? AND status = 'PENDING'
+            """;
+
+    private static final String CANCEL_PENDING_RUNS_SQL = """
+            UPDATE ateng_job_workflow_run
+            SET status = 'CANCELLED', cancel_requested = 1, active_biz_key_hash = NULL,
+                finished_at = ?, error_code = 'CANCEL_PREVIOUS',
+                error_message = '被新一轮周期触发按 CANCEL_PREVIOUS 策略取消',
+                version = version + 1, updated_at = ?
+            WHERE workflow_id = ? AND status = 'PENDING'
+            """;
+
+    private static final String REQUEST_CANCEL_RUNNING_RUNS_SQL = """
+            UPDATE ateng_job_workflow_run
+            SET cancel_requested = 1, version = version + 1, updated_at = ?
+            WHERE workflow_id = ? AND status = 'RUNNING' AND cancel_requested = 0
+            """;
+
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
     private final JobJsonCodec jsonCodec;
+    private final UuidV7Generator idGenerator;
     private final String lockReferencedDefSql;
+    private final String selectDueSql;
 
     public JdbcWorkflowDefinitionStore(ConnectionProvider connectionProvider) {
         this(connectionProvider, DialectDetector.detect(connectionProvider), new DefaultJobJsonCodec());
@@ -173,9 +217,11 @@ public final class JdbcWorkflowDefinitionStore implements WorkflowDefinitionStor
         this.connectionProvider = Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
         this.dialect = Objects.requireNonNull(dialect, "dialect 不能为空");
         this.jsonCodec = jsonCodec != null ? jsonCodec : new DefaultJobJsonCodec();
+        this.idGenerator = new UuidV7Generator();
         this.lockReferencedDefSql = dialect.supportsSelectForUpdate()
                 ? LOCK_REFERENCED_DEF_BASE_SQL + " FOR UPDATE"
                 : LOCK_REFERENCED_DEF_BASE_SQL;
+        this.selectDueSql = dialect.applyLimit(SELECT_DUE_BASE_SQL);
     }
 
     @Override
@@ -595,6 +641,148 @@ public final class JdbcWorkflowDefinitionStore implements WorkflowDefinitionStor
             }
         }
         return matched;
+    }
+
+    @Override
+    public List<WorkflowDefinition> findDueWorkflows(long nowMs, int batchSize) {
+        if (batchSize <= 0) {
+            return List.of();
+        }
+        List<WorkflowDefinition> result = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(selectDueSql)) {
+                ps.setLong(1, nowMs);
+                ps.setInt(2, batchSize);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(mapWorkflow(rs));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("扫描到期 WorkflowDefinition 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public WorkflowScheduleAdvanceResult advanceScheduleWithPolicy(WorkflowDefinition workflow,
+                                                                   Long nextFireAt,
+                                                                   Long lastFireAt,
+                                                                   long updatedAt,
+                                                                   WorkflowRun runTemplate,
+                                                                   List<WorkflowNodeRun> initialNodes) {
+        Objects.requireNonNull(workflow, "workflow 不能为空");
+        return executeWriteTransaction("推进 WorkflowDefinition 周期计划失败: " + workflow.workflowKey(), (conn, externalTx) -> {
+            // 1. 先按乐观锁版本抢占并推进周期指针
+            int updated;
+            try (PreparedStatement ps = conn.prepareStatement(ADVANCE_SCHEDULE_CAS_SQL)) {
+                JdbcSupport.setNullableLong(ps, 1, nextFireAt);
+                JdbcSupport.setNullableLong(ps, 2, lastFireAt);
+                ps.setLong(3, updatedAt);
+                ps.setString(4, workflow.id());
+                ps.setLong(5, workflow.version());
+                updated = ps.executeUpdate();
+            }
+            if (updated != 1) {
+                return WorkflowScheduleAdvanceResult.notAdvanced();
+            }
+            if (runTemplate == null) {
+                return WorkflowScheduleAdvanceResult.advancedNoDispatch();
+            }
+
+            // 2. 同事务回读 DB-Wins 最新策略、固化最新 dag_snapshot_json 与默认入参
+            OverlappingPolicy policy = workflow.overlappingPolicy();
+            int maxQueueSize = workflow.maxQueueSize();
+            WorkflowFailurePolicy failurePolicy = workflow.failurePolicy();
+            String latestDagJson = runTemplate.dagSnapshotJson();
+            String latestDefaultInput = runTemplate.inputJson();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_SCHEDULE_POLICY_SQL)) {
+                ps.setString(1, workflow.id());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        policy = OverlappingPolicy.valueOf(rs.getString("overlapping_policy"));
+                        maxQueueSize = rs.getInt("max_queue_size");
+                        failurePolicy = WorkflowFailurePolicy.valueOf(rs.getString("failure_policy"));
+                        latestDagJson = rs.getString("dag_json");
+                        latestDefaultInput = rs.getString("default_input");
+                    }
+                }
+            }
+
+            WorkflowRun effectiveRun = new WorkflowRun(
+                    runTemplate.id(), runTemplate.tenantId(), runTemplate.workflowId(), runTemplate.workflowKey(),
+                    runTemplate.triggerSource(), runTemplate.triggeredBy(), WorkflowRunStatus.PENDING,
+                    failurePolicy, runTemplate.scheduledAt(), null, null, false,
+                    null, latestDefaultInput, latestDagJson, null,
+                    null, null, null, 0L, updatedAt, updatedAt
+            );
+
+            // 3. 按 OverlappingPolicy 裁决：SKIP / QUEUE 丢弃写 DISCARDED；CANCEL_PREVIOUS 取消前序
+            if (policy == OverlappingPolicy.SKIP) {
+                if (countSingleLong(conn, COUNT_ACTIVE_RUNS_SQL, workflow.id()) > 0L) {
+                    WorkflowRun discarded = asDiscardedRun(
+                            effectiveRun, updatedAt, "OVERLAP_SKIPPED", "前序 WorkflowRun 仍活跃，按 SKIP 策略丢弃");
+                    JdbcWorkflowRunStore.insertRunOnly(conn, discarded, null, dialect);
+                    return WorkflowScheduleAdvanceResult.discarded(discarded.id(), List.of());
+                }
+            } else if (policy == OverlappingPolicy.QUEUE) {
+                if (maxQueueSize > 0 && countSingleLong(conn, COUNT_PENDING_RUNS_SQL, workflow.id()) >= maxQueueSize) {
+                    WorkflowRun discarded = asDiscardedRun(
+                            effectiveRun, updatedAt, "QUEUE_FULL",
+                            "待运行 WorkflowRun 队列已达上限 " + maxQueueSize + "，按 QUEUE 策略丢弃");
+                    JdbcWorkflowRunStore.insertRunOnly(conn, discarded, null, dialect);
+                    return WorkflowScheduleAdvanceResult.discarded(discarded.id(), List.of());
+                }
+            } else if (policy == OverlappingPolicy.CANCEL_PREVIOUS) {
+                try (PreparedStatement ps = conn.prepareStatement(CANCEL_PENDING_RUNS_SQL)) {
+                    ps.setLong(1, updatedAt);
+                    ps.setLong(2, updatedAt);
+                    ps.setString(3, workflow.id());
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement ps = conn.prepareStatement(REQUEST_CANCEL_RUNNING_RUNS_SQL)) {
+                    ps.setLong(1, updatedAt);
+                    ps.setString(2, workflow.id());
+                    ps.executeUpdate();
+                }
+            }
+
+            List<WorkflowNodeRun> nodesToInsert = initialNodes;
+            if (nodesToInsert == null || !Objects.equals(latestDagJson, runTemplate.dagSnapshotJson())) {
+                WorkflowDag latestDag = new WorkflowDagValidator(jsonCodec, Integer.MAX_VALUE, List.of())
+                        .parseAndValidate(null, latestDagJson, null).dag();
+                nodesToInsert = JdbcWorkflowRunStore.buildInitialNodeRuns(effectiveRun, latestDag, idGenerator, updatedAt);
+            }
+            JdbcWorkflowRunStore.insertRunAndNodes(conn, effectiveRun, null, nodesToInsert, dialect);
+            return WorkflowScheduleAdvanceResult.dispatched(effectiveRun.id(), List.of());
+        });
+    }
+
+    private static long countSingleLong(Connection conn, String sql, String param) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, param);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
+            }
+        }
+    }
+
+    private static WorkflowRun asDiscardedRun(WorkflowRun template,
+                                              long nowMs,
+                                              String errorCode,
+                                              String errorMessage) {
+        return new WorkflowRun(
+                template.id(), template.tenantId(), template.workflowId(), template.workflowKey(),
+                template.triggerSource(), template.triggeredBy(), WorkflowRunStatus.DISCARDED,
+                template.failurePolicy(), template.scheduledAt(), null, nowMs, false,
+                null, template.inputJson(), template.dagSnapshotJson(), null,
+                null, errorCode, errorMessage, 0L, nowMs, nowMs
+        );
     }
 
     // ===== 内部辅助与映射 =====

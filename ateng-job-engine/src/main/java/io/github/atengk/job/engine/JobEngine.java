@@ -45,6 +45,15 @@ import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.ShardingDispatchResult;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.model.WorkflowAdvanceResult;
+import io.github.atengk.job.core.model.WorkflowDag;
+import io.github.atengk.job.core.model.WorkflowDagNode;
+import io.github.atengk.job.core.model.WorkflowDefinition;
+import io.github.atengk.job.core.model.WorkflowNodeRun;
+import io.github.atengk.job.core.model.WorkflowNodeRunStatus;
+import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowRunStatus;
+import io.github.atengk.job.core.model.WorkflowScheduleAdvanceResult;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.schedule.RetryBackoffCalculator;
 import io.github.atengk.job.core.schedule.TriggerScheduleCalculator;
@@ -67,6 +76,8 @@ import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.core.store.WorkerNodeStore;
 import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import io.github.atengk.job.core.store.WorkflowRevisionStore;
+import io.github.atengk.job.core.store.WorkflowRunStore;
+import io.github.atengk.job.core.workflow.WorkflowDagExecutionPlanner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -127,6 +138,8 @@ public final class JobEngine implements AutoCloseable {
     private final DefinitionRevisionStore definitionRevisionStore;
     private final WorkflowDefinitionStore workflowDefinitionStore;
     private final WorkflowRevisionStore workflowRevisionStore;
+    private final WorkflowRunStore workflowRunStore;
+    private final List<WorkflowConditionEvaluator> workflowConditionEvaluators;
     private final ExecutionTransport executionTransport;
     private final ScheduleWakeupNotifier wakeupNotifier;
     private final ExecutionEventSink eventSink;
@@ -197,6 +210,10 @@ public final class JobEngine implements AutoCloseable {
         this.workflowRevisionStore = builder.workflowRevisionStore != null
                 ? builder.workflowRevisionStore
                 : WorkflowRevisionStore.noop();
+        this.workflowRunStore = builder.workflowRunStore != null
+                ? builder.workflowRunStore
+                : WorkflowRunStore.noop();
+        this.workflowConditionEvaluators = List.copyOf(builder.workflowConditionEvaluators);
         this.executionTransport = Objects.requireNonNull(builder.executionTransport, "executionTransport 不能为空");
         this.wakeupNotifier = Objects.requireNonNull(builder.wakeupNotifier, "wakeupNotifier 不能为空");
         this.eventSink = builder.eventSink != null ? builder.eventSink : ExecutionEventSink.noop();
@@ -220,12 +237,12 @@ public final class JobEngine implements AutoCloseable {
         String[] localHost = resolveLocalHost();
         this.hostName = localHost[0];
         this.ipAddress = localHost[1];
+        TransactionHookRegistry effectiveTxHooks = builder.transactionHookRegistry != null
+                ? builder.transactionHookRegistry
+                : TransactionHookRegistry.immediate();
         if (builder.jobClient != null) {
             this.jobClient = builder.jobClient;
         } else if (!this.pureRemoteWorkerMode) {
-            TransactionHookRegistry transactionHookRegistry = builder.transactionHookRegistry != null
-                    ? builder.transactionHookRegistry
-                    : TransactionHookRegistry.immediate();
             this.jobClient = new DefaultJobClient(
                     clock,
                     idGenerator,
@@ -233,7 +250,7 @@ public final class JobEngine implements AutoCloseable {
                     executionStore,
                     logStore,
                     wakeupNotifier,
-                    transactionHookRegistry,
+                    effectiveTxHooks,
                     workerNodeStore,
                     calendarStore,
                     definitionRevisionStore,
@@ -253,11 +270,15 @@ public final class JobEngine implements AutoCloseable {
                     idGenerator,
                     workflowDefinitionStore,
                     workflowRevisionStore,
+                    workflowRunStore,
                     definitionStore,
                     calendarStore,
+                    wakeupNotifier,
+                    effectiveTxHooks,
+                    eventSink,
                     jsonCodec,
                     config.workflowMaxNodes(),
-                    builder.workflowConditionEvaluators);
+                    this.workflowConditionEvaluators);
         } else {
             this.workflowClient = null;
         }
@@ -634,8 +655,177 @@ public final class JobEngine implements AutoCloseable {
         } catch (Exception e) {
             log.error("ateng-job 推进到期排队动态切片父实例失败，下轮重试: nodeId={}", config.nodeId(), e);
         }
+        // 同步推进到期周期 WorkflowDefinition、到期 PENDING WorkflowRun、到期 WAITING_DELAY 节点与已终态任务节点
+        try {
+            advancedCount += advanceWorkflowsOnce();
+        } catch (Exception e) {
+            log.error("ateng-job 推进工作流周期计划与状态机失败，下轮重试: nodeId={}", config.nodeId(), e);
+        }
         notifyScheduleScanQuietly(advancedCount);
         return advancedCount;
+    }
+
+    /**
+     * 立即执行一轮到期 {@link WorkflowDefinition} 周期调度扫描，并推进所有到期 {@code PENDING} 运行实例、
+     * 到期 {@code WAITING_DELAY} 定时挂起节点及关联 {@code JobExecution} 已进入终态的在途 {@link WorkflowRun}。
+     *
+     * @return 本轮成功推进的周期工作流数量（另含状态机活跃推进）
+     */
+    public int advanceWorkflowsOnce() {
+        requireLocalStorage("执行工作流调度与状态机推进");
+        long nowMs = clock.millis();
+        int advancedWorkflows = 0;
+
+        List<WorkflowDefinition> dueWorkflows = workflowDefinitionStore.findDueWorkflows(
+                nowMs, config.schedulerBatchSize());
+        WorkflowDagExecutionPlanner dagParser = dueWorkflows.isEmpty()
+                ? null
+                : new WorkflowDagExecutionPlanner(jsonCodec, workflowConditionEvaluators);
+        for (WorkflowDefinition workflow : dueWorkflows) {
+            if (workflow.nextFireAt() == null) {
+                continue;
+            }
+            try {
+                ExclusionCalendarEvaluator calendarEvaluator = resolveWorkflowCalendarEvaluator(workflow);
+                TriggerScheduleCalculator.ScheduleDecision decision = scheduleCalculator.evaluateDue(
+                        workflow.triggerType(),
+                        workflow.triggerConfig(),
+                        workflow.misfirePolicy(),
+                        workflow.misfireThresholdMs(),
+                        workflow.nextFireAt(),
+                        nowMs,
+                        calendarEvaluator
+                );
+                if (decision.calendarLimitExceeded()) {
+                    log.warn("ateng-job 周期工作流推进命中排除日历 366 天 / 1000 次探查上限，已暂停自动推进: "
+                                    + "tenantId={}, workflowKey={}, calendarKey={}",
+                            workflow.tenantId(), workflow.workflowKey(), workflow.calendarKey());
+                }
+                WorkflowRun runTemplate = null;
+                List<WorkflowNodeRun> initialNodes = null;
+                if (decision.dispatch()) {
+                    String runId = idGenerator.generate();
+                    runTemplate = new WorkflowRun(
+                            runId,
+                            workflow.tenantId(),
+                            workflow.id(),
+                            workflow.workflowKey(),
+                            TriggerSource.SCHEDULED,
+                            null,
+                            WorkflowRunStatus.PENDING,
+                            workflow.failurePolicy(),
+                            decision.scheduledAt(),
+                            null,
+                            null,
+                            false,
+                            null,
+                            workflow.defaultInput(),
+                            workflow.dagJson(),
+                            null,
+                            null,
+                            null,
+                            null,
+                            0L,
+                            nowMs,
+                            nowMs
+                    );
+                    WorkflowDag frozenDag = dagParser.parseFrozenDag(workflow.dagJson());
+                    initialNodes = new ArrayList<>(frozenDag.nodes().size());
+                    for (WorkflowDagNode node : frozenDag.nodes()) {
+                        initialNodes.add(new WorkflowNodeRun(
+                                idGenerator.generate(),
+                                runId,
+                                workflow.tenantId(),
+                                node.id(),
+                                node.type(),
+                                WorkflowNodeRunStatus.PENDING,
+                                node.definitionKey(),
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                0L,
+                                nowMs,
+                                nowMs
+                        ));
+                    }
+                }
+                Long nextLastFireAt = decision.dispatch()
+                        ? Long.valueOf(decision.scheduledAt())
+                        : workflow.lastFireAt();
+                WorkflowScheduleAdvanceResult schedRes = workflowDefinitionStore.advanceScheduleWithPolicy(
+                        workflow, decision.nextFireAt(), nextLastFireAt, nowMs, runTemplate, initialNodes);
+                if (schedRes.advanced()) {
+                    advancedWorkflows++;
+                    for (ExecutionEvent event : schedRes.events()) {
+                        emitEvent(event);
+                    }
+                    if (schedRes.dispatched() && schedRes.runId() != null) {
+                        advanceWorkflowRun(schedRes.runId());
+                    }
+                }
+            } catch (Exception e) {
+                log.error("ateng-job 推进到期周期工作流失败，已跳过避免队头阻塞: workflowKey={}, tenantId={}",
+                        workflow.workflowKey(), workflow.tenantId(), e);
+            }
+        }
+
+        WorkflowAdvanceResult actionableResult = workflowRunStore.advanceActionableRuns(
+                nowMs, config.schedulerBatchSize(), workflowConditionEvaluators);
+        applyWorkflowAdvanceSideEffects(actionableResult);
+        return advancedWorkflows;
+    }
+
+    /**
+     * 立即推进单个 {@link WorkflowRun} 状态机，并在提交后发布工作流领域事件与唤醒下游工作组。
+     */
+    public WorkflowAdvanceResult advanceWorkflowRun(String runId) {
+        requireLocalStorage("推进单个 WorkflowRun");
+        WorkflowAdvanceResult result = workflowRunStore.advanceRun(
+                runId, clock.millis(), workflowConditionEvaluators);
+        applyWorkflowAdvanceSideEffects(result);
+        return result;
+    }
+
+    private void advanceWorkflowRunQuietly(String runId) {
+        if (runId == null || runId.isBlank() || pureRemoteWorkerMode) {
+            return;
+        }
+        try {
+            advanceWorkflowRun(runId);
+        } catch (Exception e) {
+            log.warn("ateng-job 子执行终态后即时推进 WorkflowRun 异常（将由调度循环兜底推进）: runId={}", runId, e);
+        }
+    }
+
+    private void applyWorkflowAdvanceSideEffects(WorkflowAdvanceResult result) {
+        if (result == null) {
+            return;
+        }
+        for (ExecutionEvent event : result.events()) {
+            emitEvent(event);
+        }
+        for (String group : result.wakeupWorkerGroups()) {
+            wakeupNotifier.notifyDue(group);
+        }
+    }
+
+    private ExclusionCalendarEvaluator resolveWorkflowCalendarEvaluator(WorkflowDefinition workflow) {
+        String calendarKey = workflow.calendarKey();
+        if (calendarKey == null || calendarKey.isBlank() || calendarStore.isNoop()) {
+            return null;
+        }
+        Optional<ExclusionCalendar> resolved = calendarStore.resolveForTenant(workflow.tenantId(), calendarKey);
+        if (resolved.isEmpty()) {
+            log.warn("ateng-job 工作流绑定的排除日历不存在，按未排除放行本次调度: tenantId={}, workflowKey={}, calendarKey={}",
+                    workflow.tenantId(), workflow.workflowKey(), calendarKey);
+            return null;
+        }
+        return ExclusionCalendarEvaluator.fromCalendar(resolved.get(), jsonCodec);
     }
 
     /**
@@ -785,6 +975,13 @@ public final class JobEngine implements AutoCloseable {
      */
     public WorkflowRevisionStore workflowRevisionStore() {
         return workflowRevisionStore;
+    }
+
+    /**
+     * 获取引擎绑定的 {@link WorkflowRunStore} 运行态存储 SPI。
+     */
+    public WorkflowRunStore workflowRunStore() {
+        return workflowRunStore;
     }
 
     private void requireLocalStorage(String operation) {
@@ -1673,6 +1870,9 @@ public final class JobEngine implements AutoCloseable {
             }
             notifyCompletedQuietly(execution, JobExecutionStatus.SUCCEEDED, finishedAt);
             notifyWakeupGroups(execution.workerGroup(), result.wakeupWorkerGroups());
+            if (result.affectedWorkflowRunId() != null) {
+                advanceWorkflowRunQuietly(result.affectedWorkflowRunId());
+            }
         }
     }
 
@@ -1714,6 +1914,9 @@ public final class JobEngine implements AutoCloseable {
             }
             notifyCompletedQuietly(execution, JobExecutionStatus.FAILED, finishedAt);
             notifyWakeupGroups(execution.workerGroup(), result.wakeupWorkerGroups());
+            if (result.affectedWorkflowRunId() != null) {
+                advanceWorkflowRunQuietly(result.affectedWorkflowRunId());
+            }
         }
     }
 
@@ -1754,6 +1957,9 @@ public final class JobEngine implements AutoCloseable {
             }
             notifyCompletedQuietly(execution, JobExecutionStatus.CANCELLED, finishedAt);
             notifyWakeupGroups(execution.workerGroup(), result.wakeupWorkerGroups());
+            if (result.affectedWorkflowRunId() != null) {
+                advanceWorkflowRunQuietly(result.affectedWorkflowRunId());
+            }
         }
     }
 
@@ -2323,6 +2529,7 @@ public final class JobEngine implements AutoCloseable {
         private DefinitionRevisionStore definitionRevisionStore = DefinitionRevisionStore.noop();
         private WorkflowDefinitionStore workflowDefinitionStore = WorkflowDefinitionStore.noop();
         private WorkflowRevisionStore workflowRevisionStore = WorkflowRevisionStore.noop();
+        private WorkflowRunStore workflowRunStore = WorkflowRunStore.noop();
         private final List<WorkflowConditionEvaluator> workflowConditionEvaluators = new ArrayList<>();
         private ExecutionTransport executionTransport;
         private ScheduleWakeupNotifier wakeupNotifier = new InMemoryScheduleWakeupNotifier();
@@ -2388,6 +2595,11 @@ public final class JobEngine implements AutoCloseable {
 
         public Builder workflowRevisionStore(WorkflowRevisionStore workflowRevisionStore) {
             this.workflowRevisionStore = workflowRevisionStore;
+            return this;
+        }
+
+        public Builder workflowRunStore(WorkflowRunStore workflowRunStore) {
+            this.workflowRunStore = workflowRunStore;
             return this;
         }
 

@@ -60,7 +60,7 @@ public final class JdbcBroadcastSupport {
             """;
 
     private static final String SELECT_EXECUTION_KIND_AND_PARENT_SQL = """
-            SELECT execution_kind, parent_execution_id
+            SELECT execution_kind, parent_execution_id, root_execution_id, workflow_node_id
             FROM ateng_job_execution
             WHERE id = ?
             """;
@@ -68,7 +68,7 @@ public final class JdbcBroadcastSupport {
     private static final String SELECT_PARENT_SNAPSHOT_BASE_SQL = """
             SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
                    trigger_source, triggered_by, status, scheduled_at, attempt, max_retries,
-                   biz_key, params_snapshot, trace_parent, created_at
+                   biz_key, params_snapshot, trace_parent, root_execution_id, workflow_node_id, created_at
             FROM ateng_job_execution
             WHERE id = ?
             """;
@@ -254,11 +254,16 @@ public final class JdbcBroadcastSupport {
             ps.setString(1, executionId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return new ExecutionKindRef(ExecutionKind.STANDARD, null);
+                    return new ExecutionKindRef(ExecutionKind.STANDARD, null, null, null);
                 }
                 ExecutionKind kind = JdbcSupport.parseEnumOrDefault(
                         rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD);
-                return new ExecutionKindRef(kind, rs.getString("parent_execution_id"));
+                return new ExecutionKindRef(
+                        kind,
+                        rs.getString("parent_execution_id"),
+                        rs.getString("root_execution_id"),
+                        rs.getString("workflow_node_id")
+                );
             }
         }
     }
@@ -296,11 +301,17 @@ public final class JdbcBroadcastSupport {
                 null,
                 template.traceParent(),
                 null,
-                null,
-                null,
+                template.parentExecutionId(),
+                template.rootExecutionId(),
                 template.createdAt(),
                 startedAtMs,
-                ExecutionKind.BROADCAST_PARENT
+                ExecutionKind.BROADCAST_PARENT,
+                null,
+                null,
+                null,
+                null,
+                template.resumedFromExecutionId(),
+                template.workflowNodeId()
         );
     }
 
@@ -335,11 +346,17 @@ public final class JdbcBroadcastSupport {
                 null,
                 template.traceParent(),
                 null,
-                null,
-                null,
+                template.parentExecutionId(),
+                template.rootExecutionId(),
                 template.createdAt(),
                 template.updatedAt(),
-                ExecutionKind.BROADCAST_PARENT
+                ExecutionKind.BROADCAST_PARENT,
+                null,
+                null,
+                null,
+                null,
+                template.resumedFromExecutionId(),
+                template.workflowNodeId()
         );
     }
 
@@ -374,11 +391,17 @@ public final class JdbcBroadcastSupport {
                 null,
                 template.traceParent(),
                 null,
-                null,
-                null,
+                template.parentExecutionId(),
+                template.rootExecutionId(),
                 template.createdAt(),
                 failedAtMs,
-                ExecutionKind.BROADCAST_PARENT
+                ExecutionKind.BROADCAST_PARENT,
+                null,
+                null,
+                null,
+                null,
+                template.resumedFromExecutionId(),
+                template.workflowNodeId()
         );
     }
 
@@ -386,6 +409,7 @@ public final class JdbcBroadcastSupport {
      * 基于父汇总实例与目标节点 ID 构造定向子执行（不携带 {@code bizKey} 避免与父热表唯一键冲突）。
      */
     public static JobExecution buildBroadcastChild(JobExecution parent, String childId, String targetNodeId) {
+        String rootId = parent.rootExecutionId() != null ? parent.rootExecutionId() : parent.id();
         return new JobExecution(
                 childId,
                 parent.tenantId(),
@@ -413,7 +437,7 @@ public final class JdbcBroadcastSupport {
                 parent.traceParent(),
                 targetNodeId,
                 parent.id(),
-                parent.id(),
+                rootId,
                 parent.createdAt(),
                 parent.updatedAt(),
                 ExecutionKind.BROADCAST_CHILD
@@ -997,6 +1021,8 @@ public final class JdbcBroadcastSupport {
                         rs.getString("biz_key"),
                         rs.getString("params_snapshot"),
                         rs.getString("trace_parent"),
+                        rs.getString("root_execution_id"),
+                        rs.getString("workflow_node_id"),
                         rs.getLong("created_at")
                 );
             }
@@ -1020,7 +1046,16 @@ public final class JdbcBroadcastSupport {
         return handlers;
     }
 
-    public record ExecutionKindRef(ExecutionKind executionKind, String parentExecutionId) {
+    public record ExecutionKindRef(
+            ExecutionKind executionKind,
+            String parentExecutionId,
+            String rootExecutionId,
+            String workflowNodeId
+    ) {
+        public ExecutionKindRef(ExecutionKind executionKind, String parentExecutionId) {
+            this(executionKind, parentExecutionId, null, null);
+        }
+
         public boolean isBroadcastChild() {
             return executionKind == ExecutionKind.BROADCAST_CHILD;
         }
@@ -1039,6 +1074,11 @@ public final class JdbcBroadcastSupport {
 
         public boolean isQuotaExemptChild() {
             return executionKind != null && executionKind.isQuotaExemptChild();
+        }
+
+        public boolean isWorkflowNode() {
+            return executionKind == ExecutionKind.WORKFLOW_NODE
+                    || (workflowNodeId != null && !workflowNodeId.isBlank());
         }
     }
 
@@ -1108,6 +1148,8 @@ public final class JdbcBroadcastSupport {
             String bizKey,
             String paramsSnapshot,
             String traceParent,
+            String rootExecutionId,
+            String workflowNodeId,
             long createdAt
     ) {
         JobExecution asRunningExecution(long startedAtMs) {
@@ -1116,7 +1158,8 @@ public final class JdbcBroadcastSupport {
                     triggerSource, triggeredBy, JobExecutionStatus.RUNNING, scheduledAt,
                     startedAtMs, null, attempt, maxRetries, 0, null, false, bizKey,
                     paramsSnapshot, null, null, null, null, traceParent,
-                    null, null, null, createdAt, startedAtMs, ExecutionKind.BROADCAST_PARENT
+                    null, null, rootExecutionId, createdAt, startedAtMs, ExecutionKind.BROADCAST_PARENT,
+                    null, null, null, null, null, workflowNodeId
             );
         }
     }

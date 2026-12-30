@@ -37,6 +37,7 @@
 | `400` | `WORKFLOW_INVALID_EDGE` | 有向边引用不存在节点、重复边，或 `CONDITION` 节点分支目标与声明出边不一致（悬空边） | 核对 `edges` 与 `CONDITION` 节点的 `branches` / `defaultTargetNodeId` 双向一致 |
 | `400` | `WORKFLOW_INVALID_CONDITION` | `CONDITION` 节点分支为空或 `RULE_TREE` 条件树语法/算子非法 | 核对 `all`/`any`/`not` 与支持算子及路径格式 |
 | `400` | `EXPRESSION_ENGINE_UNAVAILABLE` | `CONDITION` 节点使用了 `CEL` 表达式但运行时未装配 `ateng-job-plugin-expr-cel` 插件 | 改用内核自带 `RULE_TREE` 条件树，或启用 `ateng-job-plugin-expr-cel` 插件 |
+| `400` | `WORKFLOW_PARAM_TEMPLATE_ERROR` | `TASK` 节点声明式 `${...}` 入参模板存在非法 JSON、未闭合占位符或非法确定性 JSONPath 语法 | 检查 `${...}` 占位符闭合与路径语法（禁止 `..` 深度扫描等非确定性表达式） |
 | `400` | `INVALID_TIME_RANGE` | 查询起止时间倒挂或大盘时间窗超过 31 天 | 确保 `from <= to` 且指标查询区间 `<= 31d` |
 | `400` | `VALIDATION_FAILED` | Jakarta Bean Validation 校验失败 | 根据 `detail` 提示修正字段取值 |
 | `400` | `VERSION_REQUIRED` | `PUT /definitions/{key}` 缺失乐观锁 `version` | 先 `GET` 最新定义携带当前 `version` 提交 |

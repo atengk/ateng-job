@@ -28,6 +28,7 @@ public class JobValidationException extends IllegalArgumentException {
     public static final String CODE_WORKFLOW_INVALID_EDGE = "WORKFLOW_INVALID_EDGE";
     public static final String CODE_WORKFLOW_INVALID_CONDITION = "WORKFLOW_INVALID_CONDITION";
     public static final String CODE_EXPRESSION_ENGINE_UNAVAILABLE = "EXPRESSION_ENGINE_UNAVAILABLE";
+    public static final String CODE_WORKFLOW_PARAM_TEMPLATE_ERROR = "WORKFLOW_PARAM_TEMPLATE_ERROR";
 
     private final String errorCode;
 
