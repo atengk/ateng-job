@@ -60,7 +60,7 @@ AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型�
 ```bash
 # 打包内置 React 19 控制台静态资源并启动（默认 Maven 构建零 Node 依赖）
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-embedded-quickstart -am package -DskipTests
-java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.2.0-SNAPSHOT.jar
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.3.0-SNAPSHOT.jar
 ```
 
 启动后浏览器访问 `http://localhost:8080/ateng-job/`，或执行：
