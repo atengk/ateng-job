@@ -1,5 +1,6 @@
 package io.github.atengk.job.core.workflow;
 
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.model.ConditionExpressionType;
 import io.github.atengk.job.core.model.ConditionMatchMode;
 import io.github.atengk.job.core.model.TriggerSource;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * {@link WorkflowDagExecutionPlanner} 纯内核状态机单元测试：
@@ -231,13 +233,311 @@ class WorkflowDagExecutionPlannerTest {
         assertThat(p2.runTerminalStatus()).isEqualTo(WorkflowRunStatus.SUCCEEDED);
     }
 
+    @Test
+    void failFastCancelsWaitingDelayMarksCascadeAndPreservesFailureErrorCode() {
+        // 并行三分支：slow(RUNNING) / wait(WAITING_DELAY) / fail(刚 FAILED)，后继 afterWait 依赖 wait
+        WorkflowDag dag = new WorkflowDag(
+                List.of(
+                        WorkflowDagNode.task("slow", "def-slow"),
+                        WorkflowDagNode.delay("wait", 5_000L),
+                        WorkflowDagNode.task("afterWait", "def-after-wait"),
+                        WorkflowDagNode.task("fail", "def-fail")
+                ),
+                List.of(new WorkflowDagEdge("wait", "afterWait"))
+        );
+        WorkflowRun run = runningRun("run-ff", "{}", dag, WorkflowFailurePolicy.FAIL_FAST, false);
+        Map<String, WorkflowNodeRun> nodes = initNodes(run, dag);
+
+        // 1. 首步派发 slow、fail，wait 进入 WAITING_DELAY(resumeAt = 6000)
+        WorkflowDagExecutionPlanner.StepPlan p1 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 1_000L);
+        markDispatched(nodes, p1, 1_000L);
+        assertThat(nodes.get("wait").status()).isEqualTo(WorkflowNodeRunStatus.WAITING_DELAY);
+
+        // 2. fail 硬失败且时钟已过 6000ms：FAIL_FAST 必须立即取消 wait（绝不能唤醒为 SUCCEEDED），且不派发 afterWait
+        failNode(nodes, "fail", "BIZ_FAIL", "核心计算失败", 7_000L);
+        WorkflowDagExecutionPlanner.StepPlan p2 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 7_000L);
+        applyDirectUpdates(nodes, p2);
+        assertThat(nodes.get("wait").status()).isEqualTo(WorkflowNodeRunStatus.CANCELLED);
+        assertThat(p2.tasksToDispatch()).isEmpty();
+        assertThat(p2.cascadeCancelActiveTasks()).isTrue();
+        assertThat(p2.runTerminalStatus()).isNull();
+
+        // 3. slow 经级联取消变为 CANCELLED（注意节点顺序里 slow 排在 fail 之前）：收敛终态仍为 FAILED 且错误码保留 BIZ_FAIL
+        cancelNode(nodes, "slow", 7_100L);
+        WorkflowDagExecutionPlanner.StepPlan p3 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 7_100L);
+        assertThat(p3.runTerminalStatus()).isEqualTo(WorkflowRunStatus.FAILED);
+        assertThat(p3.errorCode()).isEqualTo("BIZ_FAIL");
+        assertThat(p3.errorMessage()).isEqualTo("核心计算失败");
+    }
+
+    @Test
+    void waitActiveAllowsIndependentParallelBranchAndDelayToFinishBeforeFailing() {
+        WorkflowDag dag = new WorkflowDag(
+                List.of(
+                        WorkflowDagNode.task("fail", "def-fail"),
+                        WorkflowDagNode.task("blocked", "def-blocked"),
+                        WorkflowDagNode.delay("wait", 3_000L),
+                        WorkflowDagNode.task("indep", "def-indep")
+                ),
+                List.of(
+                        new WorkflowDagEdge("fail", "blocked"),
+                        new WorkflowDagEdge("wait", "indep")
+                )
+        );
+        WorkflowRun run = runningRun("run-wait-active", "{}", dag, WorkflowFailurePolicy.WAIT_ACTIVE, false);
+        Map<String, WorkflowNodeRun> nodes = initNodes(run, dag);
+
+        WorkflowDagExecutionPlanner.StepPlan p1 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 1_000L);
+        markDispatched(nodes, p1, 1_000L);
+        assertThat(nodes.get("wait").status()).isEqualTo(WorkflowNodeRunStatus.WAITING_DELAY);
+
+        // fail 失败，但 WAIT_ACTIVE 不取消无依赖的 wait 节点，也不立即结束 Run
+        failNode(nodes, "fail", "UPSTREAM_ERR", "上游失败", 2_000L);
+        WorkflowDagExecutionPlanner.StepPlan p2 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 2_000L);
+        applyDirectUpdates(nodes, p2);
+        assertThat(nodes.get("wait").status()).isEqualTo(WorkflowNodeRunStatus.WAITING_DELAY);
+        assertThat(p2.cascadeCancelActiveTasks()).isFalse();
+        assertThat(p2.runTerminalStatus()).isNull();
+
+        // wait 到期后唤醒并继续派发无依赖的 indep，blocked 保持 PENDING
+        WorkflowDagExecutionPlanner.StepPlan p3 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 4_000L);
+        applyDirectUpdates(nodes, p3);
+        assertThat(nodes.get("wait").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(p3.tasksToDispatch()).extracting(c -> c.node().id()).containsExactly("indep");
+
+        applyPlanAndCompleteTasks(nodes, p3, Map.of("indep", "{\"ok\":true}"), 4_500L);
+        WorkflowDagExecutionPlanner.StepPlan p4 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 4_500L);
+        assertThat(p4.runTerminalStatus()).isEqualTo(WorkflowRunStatus.FAILED);
+        assertThat(p4.errorCode()).isEqualTo("UPSTREAM_ERR");
+        assertThat(nodes.get("blocked").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+    }
+
+    @Test
+    void continueOnFailureToleratesNodeFailureAndSucceedsWorkflow() {
+        WorkflowDag dag = new WorkflowDag(
+                List.of(
+                        WorkflowDagNode.taskBuilder("optionalStep", "def-opt").continueOnFailure(true).build(),
+                        WorkflowDagNode.task("finalStep", "def-final")
+                ),
+                List.of(new WorkflowDagEdge("optionalStep", "finalStep"))
+        );
+        WorkflowRun run = runningRun("run-cof", "{}", dag, WorkflowFailurePolicy.FAIL_FAST, false);
+        Map<String, WorkflowNodeRun> nodes = initNodes(run, dag);
+
+        WorkflowDagExecutionPlanner.StepPlan p1 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 1_000L);
+        markDispatched(nodes, p1, 1_000L);
+        failNode(nodes, "optionalStep", "SOFT_FAIL", "可容忍异常", 1_200L);
+
+        WorkflowDagExecutionPlanner.StepPlan p2 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 1_200L);
+        assertThat(p2.cascadeCancelActiveTasks()).isFalse();
+        assertThat(p2.tasksToDispatch()).extracting(c -> c.node().id()).containsExactly("finalStep");
+
+        applyPlanAndCompleteTasks(nodes, p2, Map.of("finalStep", "{\"ok\":true}"), 1_500L);
+        WorkflowDagExecutionPlanner.StepPlan p3 = planner.planStep(run, dag, new ArrayList<>(nodes.values()), 1_500L);
+        assertThat(p3.runTerminalStatus()).isEqualTo(WorkflowRunStatus.SUCCEEDED);
+    }
+
+    @Test
+    void computesResumeNodePlanForDefaultFailurePointAndExplicitSubgraphAndChainedReuse() {
+        // 拓扑：a -> b -> c -> d，另有一条旁路 a -> e
+        WorkflowDag dag = new WorkflowDag(
+                List.of(
+                        WorkflowDagNode.task("a", "def-a"),
+                        WorkflowDagNode.task("b", "def-b"),
+                        WorkflowDagNode.task("c", "def-c"),
+                        WorkflowDagNode.task("d", "def-d"),
+                        WorkflowDagNode.task("e", "def-e")
+                ),
+                List.of(
+                        new WorkflowDagEdge("a", "b"),
+                        new WorkflowDagEdge("b", "c"),
+                        new WorkflowDagEdge("c", "d"),
+                        new WorkflowDagEdge("a", "e")
+                )
+        );
+        // R1：a(已二级复用 orig-exec-a)、b(exec-b)、e(exec-e) SUCCEEDED；c FAILED；d PENDING
+        List<WorkflowNodeRun> sourceNodes = List.of(
+                new WorkflowNodeRun("nr-a", "r1", "default", "a", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SUCCEEDED, "def-a", null, "orig-exec-a", null,
+                        "{\"a\":1}", null, null, 1_000L, 1_100L, 1L, 1_000L, 1_100L),
+                new WorkflowNodeRun("nr-b", "r1", "default", "b", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SUCCEEDED, "def-b", "exec-b", null, null,
+                        "{\"b\":2}", null, null, 1_100L, 1_200L, 1L, 1_000L, 1_200L),
+                new WorkflowNodeRun("nr-c", "r1", "default", "c", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.FAILED, "def-c", "exec-c", null, null,
+                        null, "BOOM", "c 失败", 1_200L, 1_300L, 1L, 1_000L, 1_300L),
+                new WorkflowNodeRun("nr-d", "r1", "default", "d", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.PENDING, "def-d", null, null, null,
+                        null, null, null, null, null, 0L, 1_000L, 1_000L),
+                new WorkflowNodeRun("nr-e", "r1", "default", "e", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SUCCEEDED, "def-e", "exec-e", null, null,
+                        "{\"e\":5}", null, null, 1_100L, 1_250L, 1L, 1_000L, 1_250L)
+        );
+
+        // 1. 默认失败点续跑（fromNodeIds 为空）：a/b/e 全部复用，c/d 重置 PENDING
+        List<WorkflowNodeRun> defaultPlan = WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                "r2", "default", dag, sourceNodes, List.of(), () -> "id-" + java.util.UUID.randomUUID(), 2_000L);
+        Map<String, WorkflowNodeRun> defaultById = new LinkedHashMap<>();
+        defaultPlan.forEach(n -> defaultById.put(n.nodeId(), n));
+        assertThat(defaultById.get("a").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(defaultById.get("a").executionId()).isNull();
+        assertThat(defaultById.get("a").reusedFromExecutionId()).isEqualTo("orig-exec-a");
+        assertThat(defaultById.get("a").outputJson()).isEqualTo("{\"a\":1}");
+        assertThat(defaultById.get("b").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(defaultById.get("b").reusedFromExecutionId()).isEqualTo("exec-b");
+        assertThat(defaultById.get("e").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(defaultById.get("e").reusedFromExecutionId()).isEqualTo("exec-e");
+        assertThat(defaultById.get("c").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+        assertThat(defaultById.get("c").executionId()).isNull();
+        assertThat(defaultById.get("c").errorCode()).isNull();
+        assertThat(defaultById.get("d").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+
+        // 2. 显式指定从上游成功节点 b 重跑：a/e 仍复用，b 及其全部下游 c/d 均重置 PENDING
+        List<WorkflowNodeRun> subPlan = WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                "r3", "default", dag, sourceNodes, List.of("b"), () -> "id-" + java.util.UUID.randomUUID(), 2_000L);
+        Map<String, WorkflowNodeRun> subById = new LinkedHashMap<>();
+        subPlan.forEach(n -> subById.put(n.nodeId(), n));
+        assertThat(subById.get("a").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(subById.get("e").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(subById.get("b").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+        assertThat(subById.get("b").reusedFromExecutionId()).isNull();
+        assertThat(subById.get("b").outputJson()).isNull();
+        assertThat(subById.get("c").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+        assertThat(subById.get("d").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+
+        // 3. 显式指定不存在的节点 ID：立即抛出 WORKFLOW_NODE_NOT_FOUND
+        assertThatThrownBy(() -> WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                "r4", "default", dag, sourceNodes, List.of("ghost"), () -> "id-x", 2_000L))
+                .isInstanceOf(JobValidationException.class)
+                .satisfies(ex -> assertThat(((JobValidationException) ex).errorCode())
+                        .isEqualTo(JobValidationException.CODE_WORKFLOW_NODE_NOT_FOUND));
+    }
+
+    @Test
+    void resumePreservesCausalOrderForContinueOnFailureAndReusesSkippedDiamondBranch() {
+        // 1. continueOnFailure 链：a(FAILED, continueOnFailure=true) -> b(SUCCEEDED) -> c(FAILED)
+        //    默认续跑时 a 需重算，必须级联重置 b 与 c，杜绝 c 在 a 完成前抢跑
+        WorkflowDag cofDag = new WorkflowDag(
+                List.of(
+                        WorkflowDagNode.taskBuilder("a", "def-a").continueOnFailure(true).build(),
+                        WorkflowDagNode.task("b", "def-b"),
+                        WorkflowDagNode.task("c", "def-c")
+                ),
+                List.of(new WorkflowDagEdge("a", "b"), new WorkflowDagEdge("b", "c"))
+        );
+        List<WorkflowNodeRun> cofSrc = List.of(
+                new WorkflowNodeRun("nr-a", "r1", "default", "a", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.FAILED, "def-a", "ea", null, null,
+                        null, "SOFT", "soft fail", 100L, 200L, 1L, 100L, 200L),
+                new WorkflowNodeRun("nr-b", "r1", "default", "b", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SUCCEEDED, "def-b", "eb", null, null,
+                        "{\"v\":1}", null, null, 200L, 300L, 1L, 100L, 300L),
+                new WorkflowNodeRun("nr-c", "r1", "default", "c", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.FAILED, "def-c", "ec", null, null,
+                        null, "HARD", "hard fail", 300L, 400L, 1L, 100L, 400L)
+        );
+        List<WorkflowNodeRun> cofResumed = WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                "r2", "default", cofDag, cofSrc, List.of(), () -> "id-" + java.util.UUID.randomUUID(), 500L);
+        assertThat(cofResumed).extracting(WorkflowNodeRun::status)
+                .containsOnly(WorkflowNodeRunStatus.PENDING);
+
+        // 2. 菱形条件分支：route(S) -> high(S) -> merge(S) -> final(F)，且 route -> low(SKIPPED) -> merge
+        WorkflowDag diamondDag = new WorkflowDag(
+                List.of(
+                        WorkflowDagNode.conditionBuilder("route")
+                                .addBranch(WorkflowConditionBranch.cel("cel-high", "workflow.input.flag == true", "high"))
+                                .defaultTargetNodeId("low")
+                                .build(),
+                        WorkflowDagNode.task("high", "def-high"),
+                        WorkflowDagNode.task("low", "def-low"),
+                        WorkflowDagNode.taskBuilder("merge", "def-merge")
+                                .joinPolicy(WorkflowJoinPolicy.ALL_ACTIVE_SUCCESS).build(),
+                        WorkflowDagNode.task("finalStep", "def-final")
+                ),
+                List.of(
+                        new WorkflowDagEdge("route", "high"),
+                        new WorkflowDagEdge("route", "low"),
+                        new WorkflowDagEdge("high", "merge"),
+                        new WorkflowDagEdge("low", "merge"),
+                        new WorkflowDagEdge("merge", "finalStep")
+                )
+        );
+        // 即使未装配 CEL 插件，parseFrozenDag 仍可安全解析固化快照结构供取消/断点续跑使用
+        WorkflowDag parsedCelDag = planner.parseFrozenDag(jsonCodec.toJson(diamondDag));
+        assertThat(parsedCelDag.nodes()).hasSize(5);
+
+        List<WorkflowNodeRun> diamondSrc = List.of(
+                new WorkflowNodeRun("nr-r", "r1", "default", "route", WorkflowNodeType.CONDITION,
+                        WorkflowNodeRunStatus.SUCCEEDED, null, null, null, null,
+                        "{\"selectedTargets\":[\"high\"]}", null, null, 100L, 100L, 1L, 100L, 100L),
+                new WorkflowNodeRun("nr-h", "r1", "default", "high", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SUCCEEDED, "def-high", "eh", null, null,
+                        "{\"h\":1}", null, null, 100L, 200L, 1L, 100L, 200L),
+                new WorkflowNodeRun("nr-l", "r1", "default", "low", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SKIPPED, "def-low", null, null, null,
+                        null, null, null, null, 100L, 1L, 100L, 100L),
+                new WorkflowNodeRun("nr-m", "r1", "default", "merge", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.SUCCEEDED, "def-merge", "em", null, null,
+                        "{\"m\":2}", null, null, 200L, 300L, 1L, 100L, 300L),
+                new WorkflowNodeRun("nr-f", "r1", "default", "finalStep", WorkflowNodeType.TASK,
+                        WorkflowNodeRunStatus.FAILED, "def-final", "ef", null, null,
+                        null, "ERR", "final fail", 300L, 400L, 1L, 100L, 400L)
+        );
+        // 默认续跑：route/high/merge 复用 SUCCEEDED，low 保持 SKIPPED 复用，仅 finalStep 重置 PENDING
+        List<WorkflowNodeRun> diamondDefault = WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                "r2", "default", parsedCelDag, diamondSrc, List.of(), () -> "id-" + java.util.UUID.randomUUID(), 500L);
+        Map<String, WorkflowNodeRun> byIdDefault = new LinkedHashMap<>();
+        diamondDefault.forEach(n -> byIdDefault.put(n.nodeId(), n));
+        assertThat(byIdDefault.get("route").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(byIdDefault.get("high").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(byIdDefault.get("low").status()).isEqualTo(WorkflowNodeRunStatus.SKIPPED);
+        assertThat(byIdDefault.get("merge").status()).isEqualTo(WorkflowNodeRunStatus.SUCCEEDED);
+        assertThat(byIdDefault.get("finalStep").status()).isEqualTo(WorkflowNodeRunStatus.PENDING);
+
+        // 显式从 route 重跑：下游含原 SKIPPED 的 low 与 merge 均须级联重置为 PENDING
+        List<WorkflowNodeRun> diamondFromRoute = WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                "r3", "default", parsedCelDag, diamondSrc, List.of("route"), () -> "id-" + java.util.UUID.randomUUID(), 500L);
+        assertThat(diamondFromRoute).extracting(WorkflowNodeRun::status)
+                .containsOnly(WorkflowNodeRunStatus.PENDING);
+    }
+
     private WorkflowRun runningRun(String id, String inputJson, WorkflowDag dag) {
+        return runningRun(id, inputJson, dag, WorkflowFailurePolicy.FAIL_FAST, false);
+    }
+
+    private WorkflowRun runningRun(String id,
+                                   String inputJson,
+                                   WorkflowDag dag,
+                                   WorkflowFailurePolicy failurePolicy,
+                                   boolean cancelRequested) {
         return new WorkflowRun(
                 id, "default", "wf-1", "demo-wf", TriggerSource.MANUAL, "tester",
-                WorkflowRunStatus.RUNNING, WorkflowFailurePolicy.FAIL_FAST,
-                1_000L, 1_000L, null, false, null, inputJson, jsonCodec.toJson(dag),
+                WorkflowRunStatus.RUNNING, failurePolicy,
+                1_000L, 1_000L, null, cancelRequested, null, inputJson, jsonCodec.toJson(dag),
                 null, null, null, null, 1L, 1_000L, 1_000L
         );
+    }
+
+    private static void failNode(Map<String, WorkflowNodeRun> nodes,
+                                 String nodeId,
+                                 String errorCode,
+                                 String errorMessage,
+                                 long nowMs) {
+        WorkflowNodeRun prev = nodes.get(nodeId);
+        nodes.put(nodeId, new WorkflowNodeRun(
+                prev.id(), prev.runId(), prev.tenantId(), prev.nodeId(), prev.nodeType(),
+                WorkflowNodeRunStatus.FAILED, prev.definitionKey(), prev.executionId(), null, null,
+                null, errorCode, errorMessage, prev.startedAt(), nowMs, prev.version() + 1L, prev.createdAt(), nowMs
+        ));
+    }
+
+    private static void cancelNode(Map<String, WorkflowNodeRun> nodes, String nodeId, long nowMs) {
+        WorkflowNodeRun prev = nodes.get(nodeId);
+        nodes.put(nodeId, new WorkflowNodeRun(
+                prev.id(), prev.runId(), prev.tenantId(), prev.nodeId(), prev.nodeType(),
+                WorkflowNodeRunStatus.CANCELLED, prev.definitionKey(), prev.executionId(), null, null,
+                null, "CANCELLED", "级联取消", prev.startedAt(), nowMs, prev.version() + 1L, prev.createdAt(), nowMs
+        ));
     }
 
     private static Map<String, WorkflowNodeRun> initNodes(WorkflowRun run, WorkflowDag dag) {

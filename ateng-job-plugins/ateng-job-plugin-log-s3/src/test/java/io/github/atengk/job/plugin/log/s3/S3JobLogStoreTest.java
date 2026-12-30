@@ -290,6 +290,51 @@ class S3JobLogStoreTest {
                     assertThat(stub.objects)
                             .containsKey("tenants/default/2026/12/29/exec-backlog-" + k + "/attempt-1.jsonl.gz");
                 }
+
+                // 5. 验证 S3ArchivingRetentionStore 正确委派工作流运行记录与工作流修订裁剪清理
+                long expiredWfAt = fixedNow.toEpochMilli() - 120_000L;
+                try (Connection c = ds.getConnection()) {
+                    try (PreparedStatement ps = c.prepareStatement("""
+                            INSERT INTO ateng_job_workflow_run (
+                                id, tenant_id, workflow_id, workflow_key, trigger_source, status,
+                                failure_policy, scheduled_at, finished_at, cancel_requested,
+                                dag_snapshot_json, version, created_at, updated_at
+                            ) VALUES ('s3-wf-run-1', 'default', 'wf-s3', 'wf-s3-key', 'MANUAL', 'SUCCEEDED',
+                                      'FAIL_FAST', ?, ?, 0, '{"nodes":[],"edges":[]}', 0, ?, ?)
+                            """)) {
+                        ps.setLong(1, expiredWfAt);
+                        ps.setLong(2, expiredWfAt);
+                        ps.setLong(3, expiredWfAt);
+                        ps.setLong(4, expiredWfAt);
+                        ps.executeUpdate();
+                    }
+                    try (PreparedStatement ps = c.prepareStatement("""
+                            INSERT INTO ateng_job_workflow_node_run (
+                                id, run_id, tenant_id, node_id, node_type, status, version, created_at, updated_at
+                            ) VALUES ('s3-wf-nr-1', 's3-wf-run-1', 'default', 'n1', 'TASK', 'SUCCEEDED', 0, ?, ?)
+                            """)) {
+                        ps.setLong(1, expiredWfAt);
+                        ps.setLong(2, expiredWfAt);
+                        ps.executeUpdate();
+                    }
+                    for (long rev = 1; rev <= 3; rev++) {
+                        try (PreparedStatement ps = c.prepareStatement("""
+                                INSERT INTO ateng_job_workflow_revision (
+                                    id, tenant_id, workflow_id, workflow_key, revision_no, action,
+                                    snapshot_json, diff_summary, created_at
+                                ) VALUES (?, 'default', 'wf-s3', 'wf-s3-key', ?, 'UPDATE', '{}', '{}', ?)
+                                """)) {
+                            ps.setString(1, "s3-wf-rev-" + rev);
+                            ps.setLong(2, rev);
+                            ps.setLong(3, expiredWfAt + rev);
+                            ps.executeUpdate();
+                        }
+                    }
+                }
+                var wfBatch = retention.deleteExpiredTerminalWorkflowRuns(fixedNow.toEpochMilli() - 30_000L, 10);
+                assertThat(wfBatch.deletedRuns()).isEqualTo(1);
+                assertThat(wfBatch.deletedNodeRuns()).isEqualTo(1);
+                assertThat(retention.deleteExcessWorkflowRevisions(1, 10)).isEqualTo(2);
             }
         }
     }

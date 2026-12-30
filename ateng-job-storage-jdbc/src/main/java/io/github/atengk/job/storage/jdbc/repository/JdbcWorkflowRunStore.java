@@ -3,10 +3,13 @@ package io.github.atengk.job.storage.jdbc.repository;
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import io.github.atengk.job.core.exception.JobConflictException;
+import io.github.atengk.job.core.exception.JobResourceNotFoundException;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.BizKeyHasher;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
+import io.github.atengk.job.core.model.CancelOutcome;
+import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionKind;
@@ -14,8 +17,10 @@ import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerSource;
 import io.github.atengk.job.core.model.WorkflowAdvanceResult;
+import io.github.atengk.job.core.model.WorkflowCancelOutcome;
 import io.github.atengk.job.core.model.WorkflowDag;
 import io.github.atengk.job.core.model.WorkflowDagNode;
 import io.github.atengk.job.core.model.WorkflowFailurePolicy;
@@ -224,6 +229,78 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             ORDER BY n.run_id ASC
             """;
 
+    private static final String SELECT_CANCELLING_RUN_IDS_BASE_SQL = """
+            SELECT r.id
+            FROM ateng_job_workflow_run r
+            WHERE r.status = 'RUNNING'
+              AND r.cancel_requested = 1
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM ateng_job_workflow_node_run n
+                      WHERE n.run_id = r.id AND n.status = 'WAITING_DELAY'
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM ateng_job_workflow_node_run n
+                      INNER JOIN ateng_job_execution_active a ON a.id = n.execution_id
+                      WHERE n.run_id = r.id AND n.status = 'RUNNING' AND a.cancel_requested = 0
+                  )
+                  OR NOT EXISTS (
+                      SELECT 1 FROM ateng_job_workflow_node_run n
+                      WHERE n.run_id = r.id AND n.status IN ('RUNNING', 'WAITING_DELAY')
+                  )
+              )
+            ORDER BY r.id ASC
+            """;
+
+    private static final String MARK_RUN_CANCEL_REQUESTED_SQL = """
+            UPDATE ateng_job_workflow_run
+            SET cancel_requested = 1, version = version + 1, updated_at = ?
+            WHERE id = ? AND status = 'RUNNING'
+            """;
+
+    private static final String CANCEL_PENDING_RUN_TERMINAL_SQL = """
+            UPDATE ateng_job_workflow_run
+            SET status = 'CANCELLED', cancel_requested = 1, finished_at = ?,
+                active_biz_key_hash = NULL, result_summary = ?,
+                error_code = 'CANCELLED', error_message = ?,
+                version = version + 1, updated_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String SELECT_EXEC_CANCEL_META_SQL = """
+            SELECT id, tenant_id, definition_id, definition_key, worker_group, handler_name,
+                   attempt, execution_kind
+            FROM ateng_job_execution
+            WHERE id = ?
+            """;
+
+    private static final String SELECT_ACTIVE_EXEC_STATUS_BASE_SQL = """
+            SELECT status FROM ateng_job_execution_active WHERE id = ?
+            """;
+
+    private static final String DELETE_PENDING_EXEC_ACTIVE_SQL = """
+            DELETE FROM ateng_job_execution_active WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String CANCEL_PENDING_EXEC_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET status = 'CANCELLED', cancel_requested = 1, finished_at = ?,
+                error_code = 'CANCELLED', error_message = ?, updated_at = ?
+            WHERE id = ? AND status = 'PENDING'
+            """;
+
+    private static final String MARK_RUNNING_EXEC_CANCEL_ACTIVE_SQL = """
+            UPDATE ateng_job_execution_active
+            SET cancel_requested = 1, version = version + 1
+            WHERE id = ? AND status = 'RUNNING'
+            """;
+
+    private static final String MARK_RUNNING_EXEC_CANCEL_COLD_SQL = """
+            UPDATE ateng_job_execution
+            SET cancel_requested = 1, updated_at = ?
+            WHERE id = ? AND status = 'RUNNING'
+            """;
+
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
     private final JobJsonCodec jsonCodec;
@@ -234,6 +311,8 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
     private final String selectNextPendingRunForWfSql;
     private final String selectDueDelayRunIdsSql;
     private final String selectTerminalTaskRunIdsSql;
+    private final String selectCancellingRunIdsSql;
+    private final String selectActiveExecStatusSql;
 
     public JdbcWorkflowRunStore(ConnectionProvider connectionProvider) {
         this(connectionProvider, DialectDetector.detect(connectionProvider), new DefaultJobJsonCodec(), Clock.systemUTC());
@@ -267,6 +346,10 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
         this.selectNextPendingRunForWfSql = dialect.applyLimit(SELECT_NEXT_PENDING_RUN_FOR_WF_BASE_SQL);
         this.selectDueDelayRunIdsSql = dialect.applyLimit(SELECT_DUE_DELAY_RUN_IDS_BASE_SQL);
         this.selectTerminalTaskRunIdsSql = dialect.applyLimit(SELECT_TERMINAL_TASK_RUN_IDS_BASE_SQL);
+        this.selectCancellingRunIdsSql = dialect.applyLimit(SELECT_CANCELLING_RUN_IDS_BASE_SQL);
+        this.selectActiveExecStatusSql = dialect.supportsSelectForUpdate()
+                ? SELECT_ACTIVE_EXEC_STATUS_BASE_SQL + " FOR UPDATE"
+                : SELECT_ACTIVE_EXEC_STATUS_BASE_SQL;
     }
 
     // ===== 1. 创建运行实例（含活跃 bizKey 幂等与外层事务 Savepoint 保护） =====
@@ -404,7 +487,7 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
         for (int chain = 0; chain < MAX_FOLLOWUP_CHAIN && currentRunId != null; chain++) {
             final String targetId = currentRunId;
             AdvanceTxOutcome txOutcome = executeWithTransientRetry(() -> advanceRunSingleTx(targetId, nowMs, planner));
-            if (chain == 0) {
+            if (chain == 0 || targetId.equals(runId)) {
                 primaryTerminal = txOutcome.terminal();
             }
             if (txOutcome.advanced()) {
@@ -412,8 +495,9 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             }
             allWakeups.addAll(txOutcome.wakeupWorkerGroups());
             allEvents.addAll(txOutcome.events());
-            // 若当前 Run 刚终态并归还了 WorkflowDefinition 并发槽位，顺带立即激活排队中的下一个到期 PENDING Run
-            currentRunId = txOutcome.nextPendingRunId();
+            // 若同事务内派发瞬间失败需要换新短事务按单向锁序继续收敛/级联取消，立即零延迟重入；
+            // 否则若当前 Run 刚终态并归还槽位，顺带激活排队中的下一个到期 PENDING Run
+            currentRunId = txOutcome.reAdvanceSameRun() ? targetId : txOutcome.nextPendingRunId();
         }
         return new WorkflowAdvanceResult(anyAdvanced, primaryTerminal, allWakeups, allEvents);
     }
@@ -516,11 +600,13 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
                     advanced = true;
                 }
 
-                // 4. 基于冻结 dag_snapshot_json 循环执行规划与派发（若 BROADCAST 无在线节点等导致派发瞬间失败，
-                //    支持同事务立即收敛或对 continueOnFailure=true 节点继续派发下游）
+                // 4. 基于冻结 dag_snapshot_json 执行规划、级联取消或派发：
+                //    若派发阶段（如 BROADCAST 无在线节点）产生瞬间失败，先提交当前短事务释放 definition 锁，
+                //    再由外层立即开启新短事务按 definitionId ASC 单向锁序执行后续收敛/级联取消，根绝跨轮倒序死锁
                 WorkflowDag frozenDag = planner.parseFrozenDag(run.dagSnapshotJson());
                 WorkflowDagExecutionPlanner.StepPlan finalPlan;
-                int maxDispatchRounds = Math.max(1, frozenDag.nodes().size());
+                boolean reAdvanceSameRun = false;
+                int maxCancelRounds = 2;
                 int round = 0;
                 do {
                     finalPlan = planner.planStep(run, frozenDag, nodes, nowMs);
@@ -528,18 +614,31 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
                         advanced = true;
                     }
                     applyNodeUpdates(conn, nodes, finalPlan.directNodeUpdates());
-                    boolean immediateTaskFailure = dispatchPlannedTasks(
-                            conn, run, nodes, finalPlan.tasksToDispatch(), nowMs, wakeupGroups, events);
-                    if (!immediateTaskFailure) {
+                    if (finalPlan.cascadeCancelActiveTasks()) {
+                        String cancelReason = run.cancelRequested()
+                                ? "所属工作流运行实例已取消"
+                                : "所属工作流触发 FAIL_FAST 止损级联取消";
+                        boolean immediatelyTerminated = cascadeCancelRunningNodes(
+                                conn, nodes, nowMs, cancelReason, wakeupGroups, events);
+                        if (immediatelyTerminated) {
+                            syncTerminalTaskExecutions(conn, nodes, nowMs);
+                            round++;
+                            continue;
+                        }
                         break;
                     }
-                    round++;
-                } while (round < maxDispatchRounds);
+                    boolean immediateTaskFailure = dispatchPlannedTasks(
+                            conn, run, nodes, finalPlan.tasksToDispatch(), nowMs, wakeupGroups, events);
+                    if (immediateTaskFailure) {
+                        reAdvanceSameRun = true;
+                    }
+                    break;
+                } while (round < maxCancelRounds);
 
-                // 7. 若全部节点已收敛，原子结算 WorkflowRun 终态、清空 active_biz_key_hash 并归还定义槽位
+                // 7. 若全部节点已收敛，原子结算 WorkflowRun 终态、清空 active_biz_key_hash、归还定义槽位并评估工作流三阶防风暴告警
                 boolean terminal = false;
                 String nextPendingRunId = null;
-                if (finalPlan.runTerminalStatus() != null) {
+                if (!reAdvanceSameRun && finalPlan.runTerminalStatus() != null) {
                     WorkflowRunStatus terminalStatus = finalPlan.runTerminalStatus();
                     int settledRows = settleRunTerminal(
                             conn, run.id(), terminalStatus, nowMs,
@@ -551,12 +650,24 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
                         events.add(workflowEvent(
                                 terminalEventType(terminalStatus), run, nowMs,
                                 finalPlan.resultSummary(), finalPlan.errorCode(), finalPlan.errorMessage()));
+                        JdbcWorkflowQuotaAndAlertSupport.evaluateWorkflowTerminalAlert(
+                                conn,
+                                new JdbcWorkflowQuotaAndAlertSupport.WorkflowAlertContext(
+                                        run.workflowId(),
+                                        run.id(),
+                                        terminalStatus,
+                                        nowMs,
+                                        finalPlan.errorCode(),
+                                        finalPlan.errorMessage()
+                                ),
+                                dialect
+                        ).ifPresent(events::add);
                         nextPendingRunId = findNextDuePendingRunId(conn, run.workflowId(), nowMs);
                     }
                 }
 
                 conn.commit();
-                return new AdvanceTxOutcome(advanced, terminal, wakeupGroups, events, nextPendingRunId);
+                return new AdvanceTxOutcome(advanced, terminal, wakeupGroups, events, nextPendingRunId, reAdvanceSameRun);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("推进 WorkflowRun 状态机失败: " + runId, e);
@@ -639,26 +750,24 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
         if (commands.isEmpty()) {
             return false;
         }
-        // 按 definitionKey ASC 固定排序，确保多任务并行扇出涉及 BROADCAST/SHARDING 锁定义行时绝不发生跨定义死锁
-        List<WorkflowDagExecutionPlanner.TaskDispatchCommand> sorted = new ArrayList<>(commands);
-        sorted.sort(Comparator.comparing(
-                c -> c.node().definitionKey() == null ? "" : c.node().definitionKey()));
-
         Map<String, Integer> indexByNodeId = new LinkedHashMap<>(nodes.size() * 2);
         for (int i = 0; i < nodes.size(); i++) {
             indexByNodeId.put(nodes.get(i).nodeId(), i);
         }
 
+        // 先加载目标 JobDefinition 元数据，按 (definitionId ASC, nodeId ASC) 严格排序后再加锁落盘，
+        // 与 cascadeCancelRunningNodes 的 (definitionId ASC, executionId ASC) 保持全局单调锁序，彻底消除跨定义 AB-BA 死锁
         boolean anyImmediateFailure = false;
-        for (WorkflowDagExecutionPlanner.TaskDispatchCommand cmd : sorted) {
+        List<ResolvedTaskDispatch> resolved = new ArrayList<>(commands.size());
+        for (WorkflowDagExecutionPlanner.TaskDispatchCommand cmd : commands) {
             WorkflowDagNode nodeDef = cmd.node();
             Integer idx = indexByNodeId.get(nodeDef.id());
             if (idx == null) {
                 continue;
             }
-            WorkflowNodeRun current = nodes.get(idx);
             TargetDefinition targetDef = loadTargetDefinition(conn, run.tenantId(), nodeDef.definitionKey());
             if (targetDef == null) {
+                WorkflowNodeRun current = nodes.get(idx);
                 WorkflowNodeRun failed = new WorkflowNodeRun(
                         current.id(), current.runId(), current.tenantId(), current.nodeId(), current.nodeType(),
                         WorkflowNodeRunStatus.FAILED, current.definitionKey(), null, current.reusedFromExecutionId(),
@@ -671,6 +780,18 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
                 anyImmediateFailure = true;
                 continue;
             }
+            resolved.add(new ResolvedTaskDispatch(cmd, idx, targetDef));
+        }
+        resolved.sort(Comparator.comparing((ResolvedTaskDispatch r) -> r.targetDef().id())
+                .thenComparing(r -> r.command().node().id()));
+
+        String lastLockedDefId = null;
+        for (ResolvedTaskDispatch item : resolved) {
+            WorkflowDagExecutionPlanner.TaskDispatchCommand cmd = item.command();
+            WorkflowDagNode nodeDef = cmd.node();
+            int idx = item.nodeIndex();
+            WorkflowNodeRun current = nodes.get(idx);
+            TargetDefinition targetDef = item.targetDef();
 
             String paramsSnapshot = cmd.renderedParamsJson() != null
                     ? cmd.renderedParamsJson()
@@ -731,7 +852,10 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
                 persistNodeUpdate(conn, running);
                 nodes.set(idx, running);
             } else if (targetDef.executionMode() == ExecutionMode.BROADCAST) {
-                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, targetDef.id(), dialect);
+                if (!targetDef.id().equals(lastLockedDefId)) {
+                    JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, targetDef.id(), dialect);
+                    lastLockedDefId = targetDef.id();
+                }
                 if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, targetDef.id())) {
                     JobExecution pendingParent = JdbcBroadcastSupport.asPendingBroadcastParent(template);
                     JdbcExecutionWriter.insertActiveAndCold(conn, pendingParent, dialect);
@@ -769,7 +893,10 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
                 }
             } else {
                 // ExecutionMode.SHARDING
-                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, targetDef.id(), dialect);
+                if (!targetDef.id().equals(lastLockedDefId)) {
+                    JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, targetDef.id(), dialect);
+                    lastLockedDefId = targetDef.id();
+                }
                 if (!JdbcDefinitionQuotaAndAlertSupport.tryAcquireSlot(conn, targetDef.id())) {
                     JobExecution pendingParent = JdbcShardingSupport.asPendingShardingParent(template);
                     JdbcExecutionWriter.insertActiveAndCold(conn, pendingParent, dialect);
@@ -785,6 +912,503 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             }
         }
         return anyImmediateFailure;
+    }
+
+    // ===== 2.5 人工取消、不可变断点续跑与并发计数自愈 =====
+
+    @Override
+    public WorkflowCancelOutcome cancelRun(String runId,
+                                           long nowMs,
+                                           Collection<WorkflowConditionEvaluator> evaluators) {
+        if (runId == null || runId.isBlank()) {
+            return WorkflowCancelOutcome.notFound();
+        }
+        CancelTxOutcome txOutcome = executeWithTransientRetry(() -> cancelRunSingleTx(runId.trim(), nowMs));
+        if (txOutcome.nextPendingRunId() == null) {
+            return txOutcome.outcome();
+        }
+        // 归还工作流槽位后立刻尝试激活排队的下一个到期 PENDING Run，合并唤醒与旁路事件
+        WorkflowAdvanceResult followUp = advanceRun(txOutcome.nextPendingRunId(), nowMs, evaluators);
+        Set<String> mergedWakeups = new LinkedHashSet<>(txOutcome.outcome().wakeupWorkerGroups());
+        mergedWakeups.addAll(followUp.wakeupWorkerGroups());
+        List<ExecutionEvent> mergedEvents = new ArrayList<>(txOutcome.outcome().events());
+        mergedEvents.addAll(followUp.events());
+        return WorkflowCancelOutcome.of(txOutcome.outcome().result(), mergedWakeups, mergedEvents);
+    }
+
+    @Override
+    public WorkflowCancelOutcome cancelRunByBizKey(String tenantId,
+                                                   String workflowKey,
+                                                   String bizKey,
+                                                   long nowMs,
+                                                   Collection<WorkflowConditionEvaluator> evaluators) {
+        if (workflowKey == null || workflowKey.isBlank() || bizKey == null || bizKey.isBlank()) {
+            return WorkflowCancelOutcome.notFound();
+        }
+        String effectiveTenant = (tenantId == null || tenantId.isBlank()) ? TenantScope.DEFAULT_ID : tenantId.trim();
+        String hash = BizKeyHasher.hashOrNull(effectiveTenant, workflowKey.trim(), bizKey.trim());
+        if (hash == null) {
+            return WorkflowCancelOutcome.notFound();
+        }
+        String targetRunId = findActiveRunIdByBizHash(hash);
+        if (targetRunId == null) {
+            return WorkflowCancelOutcome.notFound();
+        }
+        return cancelRun(targetRunId, nowMs, evaluators);
+    }
+
+    @Override
+    public WorkflowRun resumeRun(String sourceRunId,
+                                 String newRunId,
+                                 List<String> fromNodeIds,
+                                 String inputJson,
+                                 boolean inputOverridden,
+                                 long scheduledAt,
+                                 String bizKey,
+                                 String triggeredBy,
+                                 long nowMs) {
+        Objects.requireNonNull(sourceRunId, "sourceRunId 不能为空");
+        Objects.requireNonNull(newRunId, "newRunId 不能为空");
+        WorkflowDagExecutionPlanner parser = new WorkflowDagExecutionPlanner(jsonCodec, List.of());
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            if (connectionProvider.isTransactionActive() && prevAutoCommit) {
+                throw new AtengJobException("外部事务标记为活跃但连接仍处于 autoCommit=true 状态");
+            }
+            boolean externalTx = connectionProvider.isTransactionActive() || !prevAutoCommit;
+            if (!externalTx) {
+                conn.setAutoCommit(false);
+            }
+            try {
+                WorkflowRun created = doResumeRun(
+                        conn, sourceRunId.trim(), newRunId, fromNodeIds, inputJson, inputOverridden,
+                        scheduledAt, bizKey, triggeredBy, nowMs, parser, externalTx);
+                if (!externalTx) {
+                    conn.commit();
+                }
+                return created;
+            } catch (SQLException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw new AtengJobException("断点续跑派生 WorkflowRun 失败: sourceRunId=" + sourceRunId, e);
+            } catch (RuntimeException e) {
+                if (!externalTx) {
+                    JdbcSupport.rollbackQuietly(conn);
+                }
+                throw e;
+            } finally {
+                if (!externalTx) {
+                    JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public int reconcileRunningCounts() {
+        return JdbcWorkflowQuotaAndAlertSupport.reconcileWorkflowRunningCounts(connectionProvider, dialect);
+    }
+
+    private WorkflowRun doResumeRun(Connection conn,
+                                    String sourceRunId,
+                                    String newRunId,
+                                    List<String> fromNodeIds,
+                                    String inputJson,
+                                    boolean inputOverridden,
+                                    long scheduledAt,
+                                    String bizKey,
+                                    String triggeredBy,
+                                    long nowMs,
+                                    WorkflowDagExecutionPlanner parser,
+                                    boolean externalTx) throws SQLException {
+        // 1. 读取来源 Run 并严格校验终态为 FAILED 或 CANCELLED（原实例 100% 不可变，严禁写原行）
+        WorkflowRun sourceRun;
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_RUN_BY_ID_SQL)) {
+            ps.setString(1, sourceRunId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new JobResourceNotFoundException("未找到来源 WorkflowRun: " + sourceRunId);
+                }
+                sourceRun = mapRun(rs);
+            }
+        }
+        if (sourceRun.status() != WorkflowRunStatus.FAILED && sourceRun.status() != WorkflowRunStatus.CANCELLED) {
+            throw new JobConflictException(
+                    JobConflictException.CODE_WORKFLOW_NOT_RESUMABLE,
+                    "仅允许对终态为 FAILED 或 CANCELLED 的 WorkflowRun 执行断点续跑，当前状态: " + sourceRun.status()
+            );
+        }
+        // 2. 校验所属 WorkflowDefinition 仍存在，避免孤儿 Run 脱离配额与告警归属
+        try (PreparedStatement ps = conn.prepareStatement(EXISTS_WORKFLOW_SQL)) {
+            ps.setString(1, sourceRun.workflowId());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new JobResourceNotFoundException(
+                            "来源 WorkflowRun 所属 WorkflowDefinition 已被删除，无法续跑: workflowId="
+                                    + sourceRun.workflowId());
+                }
+            }
+        }
+
+        // 3. 基于来源固化 dag_snapshot_json 与原节点快照构建新节点集合（复用 SUCCEEDED，重置失败/未达或指定子图）
+        List<WorkflowNodeRun> sourceNodes = loadNodesByRunId(conn, sourceRun.id());
+        WorkflowDag frozenDag = parser.parseFrozenDag(sourceRun.dagSnapshotJson());
+        List<WorkflowNodeRun> resumedNodes = WorkflowDagExecutionPlanner.buildResumedNodeRuns(
+                newRunId, sourceRun.tenantId(), frozenDag, sourceNodes, fromNodeIds, idGenerator::generate, nowMs);
+
+        String effectiveInputJson = inputOverridden ? inputJson : sourceRun.inputJson();
+        WorkflowRun newRun = new WorkflowRun(
+                newRunId,
+                sourceRun.tenantId(),
+                sourceRun.workflowId(),
+                sourceRun.workflowKey(),
+                TriggerSource.RERUN,
+                triggeredBy,
+                WorkflowRunStatus.PENDING,
+                sourceRun.failurePolicy(),
+                scheduledAt,
+                null,
+                null,
+                false,
+                bizKey,
+                effectiveInputJson,
+                sourceRun.dagSnapshotJson(),
+                sourceRun.id(),
+                null,
+                null,
+                null,
+                0L,
+                nowMs,
+                nowMs
+        );
+        String activeBizKeyHash = BizKeyHasher.hashOrNull(newRun.tenantId(), newRun.workflowKey(), newRun.bizKey());
+
+        // 4. 原子写入新 Run 与新节点集合；若显式 bizKey 命中活跃唯一键冲突，回滚保存点并抛 BIZ_KEY_CONFLICT
+        Savepoint sp = externalTx || activeBizKeyHash != null ? setSavepointQuietly(conn) : null;
+        try {
+            insertRunAndNodes(conn, newRun, activeBizKeyHash, resumedNodes, dialect);
+            if (sp != null) {
+                JdbcSupport.releaseSavepointQuietly(conn, sp);
+            }
+            return newRun;
+        } catch (SQLException ex) {
+            if (sp != null) {
+                JdbcSupport.rollbackToSavepointQuietly(conn, sp);
+            }
+            if (activeBizKeyHash != null && dialect.isUniqueConstraintViolation(ex)) {
+                throw new JobConflictException(
+                        JobConflictException.CODE_BIZ_KEY_CONFLICT,
+                        "断点续跑指定的 bizKey 与当前活跃 WorkflowRun 冲突: " + bizKey,
+                        ex
+                );
+            }
+            throw ex;
+        }
+    }
+
+    private CancelTxOutcome cancelRunSingleTx(String runId, long nowMs) {
+        RunMeta meta = loadRunMeta(runId);
+        if (meta == null || meta.status().isTerminal()) {
+            return new CancelTxOutcome(WorkflowCancelOutcome.notFound(), null);
+        }
+        Connection conn = null;
+        int prevIsolation = Connection.TRANSACTION_NONE;
+        boolean switchedIsolation = false;
+        try {
+            conn = connectionProvider.getConnection();
+            prevIsolation = conn.getTransactionIsolation();
+            if (dialect.claimStrategy() == SqlDialect.ClaimStrategy.MYSQL_SKIP_LOCKED
+                    && prevIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+                switchedIsolation = true;
+            }
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                // 严格遵守单向锁序：workflow -> workflow_run -> workflow_node_run -> definition -> active -> cold
+                lockWorkflowRow(conn, meta.workflowId(), dialect);
+                WorkflowRun run = loadLockedRun(conn, runId);
+                if (run == null || run.status().isTerminal()) {
+                    conn.rollback();
+                    return new CancelTxOutcome(WorkflowCancelOutcome.notFound(), null);
+                }
+
+                List<ExecutionEvent> events = new ArrayList<>();
+                Set<String> wakeupGroups = new LinkedHashSet<>();
+
+                // 1. 排队/延迟态 PENDING：尚未占用 running_count 且无派发子执行，直接原子置 CANCELLED
+                if (run.status() == WorkflowRunStatus.PENDING) {
+                    List<WorkflowNodeRun> nodes = loadNodesByRunId(conn, run.id());
+                    String summary = "total=" + nodes.size() + ", succeeded=0, skipped=0, failed=0, cancelled=0";
+                    String reason = "工作流运行实例在排队期间已取消";
+                    int updated;
+                    try (PreparedStatement ps = conn.prepareStatement(CANCEL_PENDING_RUN_TERMINAL_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setString(2, summary);
+                        ps.setString(3, reason);
+                        ps.setLong(4, nowMs);
+                        ps.setString(5, run.id());
+                        updated = ps.executeUpdate();
+                    }
+                    if (updated != 1) {
+                        conn.rollback();
+                        return new CancelTxOutcome(WorkflowCancelOutcome.notFound(), null);
+                    }
+                    events.add(workflowEvent(
+                            ExecutionEventType.WORKFLOW_CANCELLED, run, nowMs, summary, "CANCELLED", reason));
+                    conn.commit();
+                    return new CancelTxOutcome(
+                            WorkflowCancelOutcome.of(CancelResult.CANCELLED_IMMEDIATELY, wakeupGroups, events),
+                            null);
+                }
+
+                // 2. 运行态 RUNNING：先置位 cancel_requested = 1，同步已终态子执行并取消所有 WAITING_DELAY 节点
+                if (!run.cancelRequested()) {
+                    try (PreparedStatement ps = conn.prepareStatement(MARK_RUN_CANCEL_REQUESTED_SQL)) {
+                        ps.setLong(1, nowMs);
+                        ps.setString(2, run.id());
+                        ps.executeUpdate();
+                    }
+                    run = withCancelRequested(run, nowMs);
+                }
+
+                List<WorkflowNodeRun> nodes = loadNodesByRunId(conn, run.id());
+                syncTerminalTaskExecutions(conn, nodes, nowMs);
+
+                WorkflowDagExecutionPlanner planner = new WorkflowDagExecutionPlanner(jsonCodec, List.of());
+                WorkflowDag frozenDag = planner.parseFrozenDag(run.dagSnapshotJson());
+                WorkflowDagExecutionPlanner.StepPlan plan = planner.planStep(run, frozenDag, nodes, nowMs);
+                applyNodeUpdates(conn, nodes, plan.directNodeUpdates());
+
+                // 3. 按 (definition_id ASC, execution_id ASC) 级联取消全部活跃子 JobExecution
+                if (plan.cascadeCancelActiveTasks()) {
+                    boolean immediatelyTerminated = cascadeCancelRunningNodes(
+                            conn, nodes, nowMs, "所属工作流运行实例被人工取消", wakeupGroups, events);
+                    if (immediatelyTerminated) {
+                        syncTerminalTaskExecutions(conn, nodes, nowMs);
+                        plan = planner.planStep(run, frozenDag, nodes, nowMs);
+                        applyNodeUpdates(conn, nodes, plan.directNodeUpdates());
+                    }
+                }
+
+                // 4. 若全部节点已在本次级联中收敛终态，同事务结算 CANCELLED、归还槽位并准备激活排队后继
+                String nextPendingRunId = null;
+                if (plan.runTerminalStatus() != null) {
+                    int settled = settleRunTerminal(
+                            conn, run.id(), WorkflowRunStatus.CANCELLED, nowMs,
+                            plan.resultSummary(), "CANCELLED",
+                            plan.errorMessage() != null ? plan.errorMessage() : "工作流运行实例已取消");
+                    if (settled == 1) {
+                        decrementWorkflowRunningCount(conn, run.workflowId());
+                        events.add(workflowEvent(
+                                ExecutionEventType.WORKFLOW_CANCELLED, run, nowMs,
+                                plan.resultSummary(), "CANCELLED",
+                                plan.errorMessage() != null ? plan.errorMessage() : "工作流运行实例已取消"));
+                        nextPendingRunId = findNextDuePendingRunId(conn, run.workflowId(), nowMs);
+                        conn.commit();
+                        return new CancelTxOutcome(
+                                WorkflowCancelOutcome.of(CancelResult.CANCELLED_IMMEDIATELY, wakeupGroups, events),
+                                nextPendingRunId);
+                    }
+                }
+
+                conn.commit();
+                return new CancelTxOutcome(
+                        WorkflowCancelOutcome.of(CancelResult.CANCEL_REQUESTED, wakeupGroups, events),
+                        null);
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("取消 WorkflowRun 失败: " + runId, e);
+            } catch (RuntimeException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw e;
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            if (switchedIsolation) {
+                restoreIsolationQuietly(conn, prevIsolation);
+            }
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    /**
+     * 在已持有 {@code workflow -> workflow_run -> workflow_node_run} 锁序的事务内，
+     * 按 {@code (definition_id ASC, execution_id ASC)} 固定顺序级联取消全部在途 {@code RUNNING} 节点关联的
+     * {@code JobExecution}（支持 {@code WORKFLOW_NODE} / {@code BROADCAST_PARENT} / {@code SHARD_PARENT}）。
+     *
+     * @return 若至少 1 条关联 {@code JobExecution} 在本次级联取消中立刻进入终态返回 {@code true}
+     */
+    private boolean cascadeCancelRunningNodes(Connection conn,
+                                              List<WorkflowNodeRun> nodes,
+                                              long nowMs,
+                                              String cancelReason,
+                                              Set<String> wakeupGroups,
+                                              List<ExecutionEvent> events) throws SQLException {
+        List<ExecCancelTarget> targets = new ArrayList<>();
+        for (WorkflowNodeRun nr : nodes) {
+            if (nr.status() == WorkflowNodeRunStatus.RUNNING && nr.executionId() != null) {
+                ExecCancelTarget target = loadExecCancelTarget(conn, nr.executionId());
+                if (target != null) {
+                    targets.add(target);
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return false;
+        }
+        // 按 (definitionId ASC, executionId ASC) 严格排序加锁，杜绝多工作流并发级联取消跨定义死锁
+        targets.sort(Comparator.comparing(ExecCancelTarget::definitionId)
+                .thenComparing(ExecCancelTarget::executionId));
+
+        boolean anyImmediatelyTerminal = false;
+        String lastLockedDefId = null;
+        for (ExecCancelTarget target : targets) {
+            if (!target.definitionId().equals(lastLockedDefId)) {
+                JdbcDefinitionQuotaAndAlertSupport.lockDefinitionRow(conn, target.definitionId(), dialect);
+                lastLockedDefId = target.definitionId();
+            }
+            if (target.executionKind() == ExecutionKind.BROADCAST_PARENT) {
+                CancelOutcome outcome = JdbcBroadcastSupport.cancelBroadcastParentCascade(
+                        conn, target.executionId(), nowMs, idGenerator, dialect, jsonCodec, null);
+                events.addAll(outcome.events());
+                wakeupGroups.addAll(outcome.wakeupWorkerGroups());
+                if (outcome.result() == CancelResult.CANCELLED_IMMEDIATELY
+                        || outcome.result() == CancelResult.NOT_FOUND) {
+                    anyImmediatelyTerminal = true;
+                }
+            } else if (target.executionKind() == ExecutionKind.SHARD_PARENT) {
+                CancelOutcome outcome = JdbcShardingSupport.cancelShardingParentCascade(
+                        conn, target.executionId(), nowMs, idGenerator, dialect, jsonCodec, null);
+                events.addAll(outcome.events());
+                wakeupGroups.addAll(outcome.wakeupWorkerGroups());
+                if (outcome.result() == CancelResult.CANCELLED_IMMEDIATELY
+                        || outcome.result() == CancelResult.NOT_FOUND) {
+                    anyImmediatelyTerminal = true;
+                }
+            } else {
+                CancelResult res = cancelSingleExecutionInTx(conn, target, nowMs, cancelReason, events);
+                if (res == CancelResult.CANCELLED_IMMEDIATELY || res == CancelResult.NOT_FOUND) {
+                    anyImmediatelyTerminal = true;
+                }
+            }
+        }
+        return anyImmediatelyTerminal;
+    }
+
+    private CancelResult cancelSingleExecutionInTx(Connection conn,
+                                                   ExecCancelTarget target,
+                                                   long nowMs,
+                                                   String cancelReason,
+                                                   List<ExecutionEvent> events) throws SQLException {
+        JobExecutionStatus activeStatus = loadActiveExecutionStatus(conn, target.executionId());
+        if (activeStatus == null) {
+            return CancelResult.NOT_FOUND;
+        }
+        if (activeStatus == JobExecutionStatus.PENDING) {
+            int deleted;
+            try (PreparedStatement ps = conn.prepareStatement(DELETE_PENDING_EXEC_ACTIVE_SQL)) {
+                ps.setString(1, target.executionId());
+                deleted = ps.executeUpdate();
+            }
+            if (deleted == 1) {
+                try (PreparedStatement ps = conn.prepareStatement(CANCEL_PENDING_EXEC_COLD_SQL)) {
+                    ps.setLong(1, nowMs);
+                    ps.setString(2, cancelReason);
+                    ps.setLong(3, nowMs);
+                    ps.setString(4, target.executionId());
+                    ps.executeUpdate();
+                }
+                events.add(new ExecutionEvent(
+                        ExecutionEventType.EXECUTION_CANCELLED,
+                        target.executionId(),
+                        target.tenantId(),
+                        target.definitionKey(),
+                        target.workerGroup(),
+                        target.handlerName(),
+                        target.attempt(),
+                        nowMs,
+                        null,
+                        "CANCELLED",
+                        cancelReason
+                ));
+                return CancelResult.CANCELLED_IMMEDIATELY;
+            }
+        }
+        // 已为 RUNNING 或刚刚被 Worker 认领：双表置位 cancel_requested = 1，等待下次心跳协作退出
+        int marked;
+        try (PreparedStatement ps = conn.prepareStatement(MARK_RUNNING_EXEC_CANCEL_ACTIVE_SQL)) {
+            ps.setString(1, target.executionId());
+            marked = ps.executeUpdate();
+        }
+        if (marked == 1) {
+            try (PreparedStatement ps = conn.prepareStatement(MARK_RUNNING_EXEC_CANCEL_COLD_SQL)) {
+                ps.setLong(1, nowMs);
+                ps.setString(2, target.executionId());
+                ps.executeUpdate();
+            }
+            return CancelResult.CANCEL_REQUESTED;
+        }
+        return CancelResult.NOT_FOUND;
+    }
+
+    private ExecCancelTarget loadExecCancelTarget(Connection conn, String executionId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_EXEC_CANCEL_META_SQL)) {
+            ps.setString(1, executionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                return new ExecCancelTarget(
+                        rs.getString("id"),
+                        rs.getString("tenant_id"),
+                        rs.getString("definition_id"),
+                        rs.getString("definition_key"),
+                        rs.getString("worker_group"),
+                        rs.getString("handler_name"),
+                        rs.getInt("attempt"),
+                        JdbcSupport.parseEnumOrDefault(
+                                rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD)
+                );
+            }
+        }
+    }
+
+    private JobExecutionStatus loadActiveExecutionStatus(Connection conn, String executionId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(selectActiveExecStatusSql)) {
+            ps.setString(1, executionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? JobExecutionStatus.valueOf(rs.getString("status")) : null;
+            }
+        }
+    }
+
+    private String findActiveRunIdByBizHash(String hash) {
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(SELECT_ACTIVE_BY_BIZ_HASH_BASE_SQL)) {
+                ps.setString(1, hash);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getString("id") : null;
+                }
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("按活跃 bizKey 查询 WorkflowRun 失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
     }
 
     // ===== 3. 查询接口实现 =====
@@ -977,11 +1601,15 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             conn = connectionProvider.getConnection();
             // 1. 已终态关联 JobExecution 待回传推进的工作流 Run
             collectIds(conn, selectTerminalTaskRunIdsSql, null, batchSize, runIds);
-            // 2. 已到期（resume_at <= nowMs）的 WAITING_DELAY 节点所属 Run
+            // 2. 已置位 cancel_requested=1 且尚有待级联取消节点或已可收敛的 RUNNING Run（含 CANCEL_PREVIOUS 触发）
+            if (runIds.size() < batchSize) {
+                collectIds(conn, selectCancellingRunIdsSql, null, batchSize - runIds.size(), runIds);
+            }
+            // 3. 已到期（resume_at <= nowMs）的 WAITING_DELAY 节点所属 Run
             if (runIds.size() < batchSize) {
                 collectIds(conn, selectDueDelayRunIdsSql, nowMs, batchSize - runIds.size(), runIds);
             }
-            // 3. 已到期（scheduled_at <= nowMs）的 PENDING 排队/延迟 Run
+            // 4. 已到期（scheduled_at <= nowMs）的 PENDING 排队/延迟 Run
             if (runIds.size() < batchSize) {
                 collectIds(conn, selectDuePendingRunsSql, nowMs, batchSize - runIds.size(), runIds);
             }
@@ -1228,6 +1856,17 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
         );
     }
 
+    private static WorkflowRun withCancelRequested(WorkflowRun prev, long nowMs) {
+        return new WorkflowRun(
+                prev.id(), prev.tenantId(), prev.workflowId(), prev.workflowKey(),
+                prev.triggerSource(), prev.triggeredBy(), prev.status(), prev.failurePolicy(),
+                prev.scheduledAt(), prev.startedAt(), prev.finishedAt(), true,
+                prev.bizKey(), prev.inputJson(), prev.dagSnapshotJson(), prev.resumedFromRunId(),
+                prev.resultSummary(), prev.errorCode(), prev.errorMessage(),
+                prev.version() + 1L, prev.createdAt(), nowMs
+        );
+    }
+
     private static ExecutionEventType terminalEventType(WorkflowRunStatus status) {
         return switch (status) {
             case SUCCEEDED -> ExecutionEventType.WORKFLOW_SUCCEEDED;
@@ -1397,10 +2036,44 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             boolean terminal,
             Set<String> wakeupWorkerGroups,
             List<ExecutionEvent> events,
+            String nextPendingRunId,
+            boolean reAdvanceSameRun
+    ) {
+        AdvanceTxOutcome(boolean advanced,
+                         boolean terminal,
+                         Set<String> wakeupWorkerGroups,
+                         List<ExecutionEvent> events,
+                         String nextPendingRunId) {
+            this(advanced, terminal, wakeupWorkerGroups, events, nextPendingRunId, false);
+        }
+
+        static AdvanceTxOutcome idle() {
+            return new AdvanceTxOutcome(false, false, Set.of(), List.of(), null, false);
+        }
+    }
+
+    private record ResolvedTaskDispatch(
+            WorkflowDagExecutionPlanner.TaskDispatchCommand command,
+            int nodeIndex,
+            TargetDefinition targetDef
+    ) {
+    }
+
+    private record CancelTxOutcome(
+            WorkflowCancelOutcome outcome,
             String nextPendingRunId
     ) {
-        static AdvanceTxOutcome idle() {
-            return new AdvanceTxOutcome(false, false, Set.of(), List.of(), null);
-        }
+    }
+
+    private record ExecCancelTarget(
+            String executionId,
+            String tenantId,
+            String definitionId,
+            String definitionKey,
+            String workerGroup,
+            String handlerName,
+            int attempt,
+            ExecutionKind executionKind
+    ) {
     }
 }

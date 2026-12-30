@@ -1210,19 +1210,22 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                     }
                 } else {
                     JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, definitionId);
-                    JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                            conn,
-                            new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                                    definitionId,
-                                    completion.executionId(),
-                                    completion.attempt(),
-                                    completion.terminalStatus(),
-                                    completion.finishedAt(),
-                                    completion.errorCode(),
-                                    completion.errorMessage()
-                            ),
-                            dialect
-                    ).ifPresent(followUpEvents::add);
+                    // 作为工作流节点（WORKFLOW_NODE）派发的子执行默认不累加底层 JobDefinition 告警，改由所属 WorkflowDefinition 统一聚合告警
+                    if (!kindRef.isWorkflowNode()) {
+                        JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                                conn,
+                                new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                        definitionId,
+                                        completion.executionId(),
+                                        completion.attempt(),
+                                        completion.terminalStatus(),
+                                        completion.finishedAt(),
+                                        completion.errorCode(),
+                                        completion.errorMessage()
+                                ),
+                                dialect
+                        ).ifPresent(followUpEvents::add);
+                    }
 
                     // 仅对 SCHEDULED 来源且 next_fire_at 为空的 FIXED_DELAY 定义按 finishedAt + delayMs 原子回填
                     JdbcFixedDelaySupport.rearmIfNeeded(

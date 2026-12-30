@@ -4,17 +4,20 @@ import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.exception.JobResourceNotFoundException;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
+import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
+import io.github.atengk.job.core.model.ResumeWorkflowRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerWorkflowRequest;
 import io.github.atengk.job.core.model.UpdateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.WorkflowAdvanceResult;
+import io.github.atengk.job.core.model.WorkflowCancelOutcome;
 import io.github.atengk.job.core.model.WorkflowDag;
 import io.github.atengk.job.core.model.WorkflowDagNode;
 import io.github.atengk.job.core.model.WorkflowDefaults;
@@ -345,6 +348,88 @@ final class DefaultWorkflowClient implements WorkflowClient {
     public PageResult<WorkflowRun> queryWorkflowRuns(WorkflowRunQuery query) {
         Objects.requireNonNull(query, "query 不能为空");
         return runStore.query(query);
+    }
+
+    @Override
+    public CancelResult cancelWorkflowRun(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return CancelResult.NOT_FOUND;
+        }
+        WorkflowCancelOutcome outcome = runStore.cancelRun(runId.trim(), clock.millis(), conditionEvaluators);
+        emitCancelSideEffects(outcome);
+        return outcome.result();
+    }
+
+    @Override
+    public CancelResult cancelWorkflowRunByBizKey(String tenantId, String workflowKey, String bizKey) {
+        String effectiveTenant = JobInputValidator.defaultOrWithinLength(
+                tenantId, TenantScope.DEFAULT_ID, "tenantId", JobInputValidator.MAX_TENANT_ID_LENGTH);
+        if (workflowKey == null || workflowKey.isBlank() || bizKey == null || bizKey.isBlank()) {
+            return CancelResult.NOT_FOUND;
+        }
+        WorkflowCancelOutcome outcome = runStore.cancelRunByBizKey(
+                effectiveTenant, workflowKey.trim(), bizKey.trim(), clock.millis(), conditionEvaluators);
+        emitCancelSideEffects(outcome);
+        return outcome.result();
+    }
+
+    @Override
+    public WorkflowRun resumeWorkflowRun(ResumeWorkflowRequest request) {
+        Objects.requireNonNull(request, "request 不能为空");
+        long nowMs = clock.millis();
+        long scheduledAt = resolveResumeScheduledAt(request, nowMs);
+        String overrideInputJson = request.inputOverridden()
+                ? resolveInputJson(request.input(), null)
+                : null;
+        String newRunId = idGenerator.generate();
+        WorkflowRun created = runStore.resumeRun(
+                request.runId(),
+                newRunId,
+                request.fromNodeIds(),
+                overrideInputJson,
+                request.inputOverridden(),
+                scheduledAt,
+                request.bizKey(),
+                request.triggeredBy(),
+                nowMs
+        );
+        if (scheduledAt <= nowMs) {
+            transactionHookRegistry.afterCommit(() -> {
+                try {
+                    WorkflowAdvanceResult adv = runStore.advanceRun(newRunId, clock.millis(), conditionEvaluators);
+                    emitEventsAndWakeup(adv);
+                } catch (Exception ex) {
+                    log.warn("断点续跑提交后即时推进异常（将由调度循环自动兜底继续推进）: runId={}", newRunId, ex);
+                }
+            });
+        }
+        return created;
+    }
+
+    private long resolveResumeScheduledAt(ResumeWorkflowRequest request, long nowMs) {
+        if (request.scheduledAt() != null) {
+            return request.scheduledAt();
+        }
+        if (request.delay() != null) {
+            return nowMs + request.delay().toMillis();
+        }
+        return nowMs;
+    }
+
+    private void emitCancelSideEffects(WorkflowCancelOutcome outcome) {
+        if (outcome == null) {
+            return;
+        }
+        for (ExecutionEvent event : outcome.events()) {
+            try {
+                eventSink.onEvent(event);
+            } catch (Exception ex) {
+                log.warn("旁路发布工作流取消事件异常: type={}, runId={}", event.type(), event.executionId(), ex);
+            }
+        }
+        for (String group : outcome.wakeupWorkerGroups()) {
+            wakeupNotifier.notifyDue(group);
+        }
     }
 
     private long resolveScheduledAt(TriggerWorkflowRequest request, long nowMs) {

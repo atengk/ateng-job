@@ -98,6 +98,8 @@ ateng:
       log-retention: 7d
       offline-node-retention: 24h
       definition-revision-max-count: 100
+      workflow-run-retention: 30d
+      workflow-revision-max-count: 100
     alert:
       log-enabled: true
     metrics:
@@ -382,6 +384,8 @@ ateng:
 | `ateng.job.retention.log-retention` | `7d` | 终态执行日志保留时长（跳过活跃任务旧日志） |
 | `ateng.job.retention.offline-node-retention` | `24h` | `OFFLINE` 节点记录保留时长 |
 | `ateng.job.retention.definition-revision-max-count` | `100` | 单个 `JobDefinition` 保留的最新 `DefinitionRevision` 审计修订条数上限 |
+| `ateng.job.retention.workflow-run-retention` | `30d` | 终态 `WorkflowRun` 及关联 `WorkflowNodeRun` 保留时长（跳过 `PENDING`/`RUNNING` 活跃运行实例） |
+| `ateng.job.retention.workflow-revision-max-count` | `100` | 单个 `WorkflowDefinition` 保留的最新 `WorkflowRevision` 审计修订条数上限 |
 | `ateng.job.retention.batch-size` | `500` | 单批删除上限 |
 | `ateng.job.retention.batch-pause` | `100ms` | 批间休眠间隔 |
 | `ateng.job.metrics.enabled` | `true` | 类路径含 Micrometer 时自动注册 9 项 `ateng.job.*` 指标 |

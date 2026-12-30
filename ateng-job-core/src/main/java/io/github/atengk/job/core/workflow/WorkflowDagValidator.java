@@ -105,6 +105,25 @@ public final class WorkflowDagValidator {
     public ValidatedWorkflowDag parseAndValidate(String tenantId,
                                                  String rawDagJson,
                                                  JobDefinitionStore definitionStore) {
+        return parseAndValidateInternal(tenantId, rawDagJson, definitionStore, true);
+    }
+
+    /**
+     * 仅解析已持久化或固化的 {@code dagSnapshotJson} 拓扑结构（节点、边与无环校验），
+     * 不强要求当前节点已装配 {@code CEL} 等可选表达式引擎插件；供取消、断点续跑、运行态节点初始化与
+     * 推进引擎加载快照使用（真正求值 {@code CONDITION} 节点时由规划器按需校验表达式引擎可用性）。
+     *
+     * @param dagSnapshotJson 已固化的规范化 DAG JSON 文本
+     * @return 强类型 {@link WorkflowDag}
+     */
+    public WorkflowDag parseFrozenStructure(String dagSnapshotJson) {
+        return parseAndValidateInternal(null, dagSnapshotJson, null, false).dag();
+    }
+
+    private ValidatedWorkflowDag parseAndValidateInternal(String tenantId,
+                                                          String rawDagJson,
+                                                          JobDefinitionStore definitionStore,
+                                                          boolean validateConditionEngines) {
         String trimmed = JobInputValidator.trimToNull(rawDagJson);
         if (trimmed == null) {
             throw new JobValidationException(JobValidationException.CODE_INVALID_WORKFLOW_DAG, "dagJson 不能为空");
@@ -154,7 +173,7 @@ public final class WorkflowDagValidator {
             }
         }
 
-        return validate(tenantId, new WorkflowDag(nodes, edges), definitionStore);
+        return validateInternal(tenantId, new WorkflowDag(nodes, edges), definitionStore, validateConditionEngines);
     }
 
     /**
@@ -163,6 +182,13 @@ public final class WorkflowDagValidator {
     public ValidatedWorkflowDag validate(String tenantId,
                                          WorkflowDag dag,
                                          JobDefinitionStore definitionStore) {
+        return validateInternal(tenantId, dag, definitionStore, true);
+    }
+
+    private ValidatedWorkflowDag validateInternal(String tenantId,
+                                                  WorkflowDag dag,
+                                                  JobDefinitionStore definitionStore,
+                                                  boolean validateConditionEngines) {
         if (dag == null) {
             throw new JobValidationException(JobValidationException.CODE_INVALID_WORKFLOW_DAG, "WorkflowDag 不能为空");
         }
@@ -181,7 +207,7 @@ public final class WorkflowDagValidator {
         Map<String, WorkflowDagNode> nodeMap = new LinkedHashMap<>(rawNodes.size() * 2);
         List<WorkflowDagNode> normalizedNodes = new ArrayList<>(rawNodes.size());
         for (WorkflowDagNode rawNode : rawNodes) {
-            WorkflowDagNode normalized = validateAndNormalizeNode(rawNode);
+            WorkflowDagNode normalized = validateAndNormalizeNode(rawNode, validateConditionEngines);
             if (nodeMap.putIfAbsent(normalized.id(), normalized) != null) {
                 throw new JobValidationException(
                         JobValidationException.CODE_INVALID_WORKFLOW_DAG,
@@ -367,7 +393,7 @@ public final class WorkflowDagValidator {
         );
     }
 
-    private WorkflowDagNode validateAndNormalizeNode(WorkflowDagNode node) {
+    private WorkflowDagNode validateAndNormalizeNode(WorkflowDagNode node, boolean validateConditionEngines) {
         if (node == null) {
             throw new JobValidationException(JobValidationException.CODE_INVALID_WORKFLOW_DAG, "节点对象不能为空");
         }
@@ -392,7 +418,7 @@ public final class WorkflowDagValidator {
 
         return switch (node.type()) {
             case TASK -> validateTaskNode(id, name, joinPolicy, node);
-            case CONDITION -> validateConditionNode(id, name, joinPolicy, node);
+            case CONDITION -> validateConditionNode(id, name, joinPolicy, node, validateConditionEngines);
             case DELAY -> validateDelayNode(id, name, joinPolicy, node);
         };
     }
@@ -441,7 +467,8 @@ public final class WorkflowDagValidator {
     private WorkflowDagNode validateConditionNode(String id,
                                                   String name,
                                                   WorkflowJoinPolicy joinPolicy,
-                                                  WorkflowDagNode node) {
+                                                  WorkflowDagNode node,
+                                                  boolean validateConditionEngines) {
         if (JobInputValidator.trimToNull(node.definitionKey()) != null || node.delayMs() != null) {
             throw new JobValidationException(
                     JobValidationException.CODE_INVALID_WORKFLOW_DAG,
@@ -469,14 +496,6 @@ public final class WorkflowDagValidator {
             ConditionExpressionType exprType = branch.expressionType() != null
                     ? branch.expressionType()
                     : ConditionExpressionType.RULE_TREE;
-            WorkflowConditionEvaluator evaluator = evaluators.get(exprType);
-            if (evaluator == null) {
-                throw new JobValidationException(
-                        JobValidationException.CODE_EXPRESSION_ENGINE_UNAVAILABLE,
-                        "CONDITION 节点 [" + id + "] 使用了表达式引擎 [" + exprType
-                                + "]，但当前运行时未装配对应插件（如 ateng-job-plugin-expr-cel）"
-                );
-            }
             String expr = JobInputValidator.trimToNull(branch.expression());
             if (expr == null) {
                 throw new JobValidationException(
@@ -484,7 +503,17 @@ public final class WorkflowDagValidator {
                         "CONDITION 节点 [" + id + "] 第 " + i + " 条分支 expression 不能为空"
                 );
             }
-            evaluator.validate(expr);
+            if (validateConditionEngines) {
+                WorkflowConditionEvaluator evaluator = evaluators.get(exprType);
+                if (evaluator == null) {
+                    throw new JobValidationException(
+                            JobValidationException.CODE_EXPRESSION_ENGINE_UNAVAILABLE,
+                            "CONDITION 节点 [" + id + "] 使用了表达式引擎 [" + exprType
+                                    + "]，但当前运行时未装配对应插件（如 ateng-job-plugin-expr-cel）"
+                    );
+                }
+                evaluator.validate(expr);
+            }
             String target = JobInputValidator.trimToNull(branch.targetNodeId());
             if (target == null) {
                 throw new JobValidationException(

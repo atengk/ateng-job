@@ -4,6 +4,8 @@ import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.ExecutionEvent;
+import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.PageResult;
@@ -178,6 +180,11 @@ public final class JdbcWorkflowDefinitionStore implements WorkflowDefinitionStor
 
     private static final String COUNT_PENDING_RUNS_SQL = """
             SELECT COUNT(*) FROM ateng_job_workflow_run
+            WHERE workflow_id = ? AND status = 'PENDING'
+            """;
+
+    private static final String SELECT_PENDING_RUN_IDS_SQL = """
+            SELECT id FROM ateng_job_workflow_run
             WHERE workflow_id = ? AND status = 'PENDING'
             """;
 
@@ -723,6 +730,7 @@ public final class JdbcWorkflowDefinitionStore implements WorkflowDefinitionStor
             );
 
             // 3. 按 OverlappingPolicy 裁决：SKIP / QUEUE 丢弃写 DISCARDED；CANCEL_PREVIOUS 取消前序
+            List<ExecutionEvent> policyEvents = List.of();
             if (policy == OverlappingPolicy.SKIP) {
                 if (countSingleLong(conn, COUNT_ACTIVE_RUNS_SQL, workflow.id()) > 0L) {
                     WorkflowRun discarded = asDiscardedRun(
@@ -739,27 +747,56 @@ public final class JdbcWorkflowDefinitionStore implements WorkflowDefinitionStor
                     return WorkflowScheduleAdvanceResult.discarded(discarded.id(), List.of());
                 }
             } else if (policy == OverlappingPolicy.CANCEL_PREVIOUS) {
+                List<String> pendingRunIds = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(SELECT_PENDING_RUN_IDS_SQL)) {
+                    ps.setString(1, workflow.id());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            pendingRunIds.add(rs.getString(1));
+                        }
+                    }
+                }
+                int cancelledPending;
                 try (PreparedStatement ps = conn.prepareStatement(CANCEL_PENDING_RUNS_SQL)) {
                     ps.setLong(1, updatedAt);
                     ps.setLong(2, updatedAt);
                     ps.setString(3, workflow.id());
-                    ps.executeUpdate();
+                    cancelledPending = ps.executeUpdate();
                 }
                 try (PreparedStatement ps = conn.prepareStatement(REQUEST_CANCEL_RUNNING_RUNS_SQL)) {
                     ps.setLong(1, updatedAt);
                     ps.setString(2, workflow.id());
                     ps.executeUpdate();
                 }
+                if (cancelledPending > 0 && !pendingRunIds.isEmpty()) {
+                    List<ExecutionEvent> cancelEvents = new ArrayList<>(pendingRunIds.size());
+                    for (String cancelledId : pendingRunIds) {
+                        cancelEvents.add(new ExecutionEvent(
+                                ExecutionEventType.WORKFLOW_CANCELLED,
+                                cancelledId,
+                                workflow.tenantId(),
+                                workflow.workflowKey(),
+                                "workflow",
+                                workflow.workflowKey(),
+                                1,
+                                updatedAt,
+                                "被新一轮周期触发按 CANCEL_PREVIOUS 策略取消",
+                                "CANCEL_PREVIOUS",
+                                "被新一轮周期触发按 CANCEL_PREVIOUS 策略取消"
+                        ));
+                    }
+                    policyEvents = cancelEvents;
+                }
             }
 
             List<WorkflowNodeRun> nodesToInsert = initialNodes;
             if (nodesToInsert == null || !Objects.equals(latestDagJson, runTemplate.dagSnapshotJson())) {
                 WorkflowDag latestDag = new WorkflowDagValidator(jsonCodec, Integer.MAX_VALUE, List.of())
-                        .parseAndValidate(null, latestDagJson, null).dag();
+                        .parseFrozenStructure(latestDagJson);
                 nodesToInsert = JdbcWorkflowRunStore.buildInitialNodeRuns(effectiveRun, latestDag, idGenerator, updatedAt);
             }
             JdbcWorkflowRunStore.insertRunAndNodes(conn, effectiveRun, null, nodesToInsert, dialect);
-            return WorkflowScheduleAdvanceResult.dispatched(effectiveRun.id(), List.of());
+            return WorkflowScheduleAdvanceResult.dispatched(effectiveRun.id(), policyEvents);
         });
     }
 

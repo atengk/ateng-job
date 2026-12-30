@@ -18,12 +18,14 @@ import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.store.WorkflowDefinitionStore;
 import io.github.atengk.job.core.store.WorkflowRevisionStore;
 import io.github.atengk.job.core.store.WorkflowRunStore;
+import io.github.atengk.job.engine.JobEngineConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import java.time.Duration;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,8 +56,13 @@ class AtengJobWorkflowAutoConfigurationTest {
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.console.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.retention.workflow-run-retention=14d",
+                "--ateng.job.retention.workflow-revision-max-count=50",
                 "--ateng.job.workflow.max-nodes=3"
         )) {
+            JobEngineConfig engineConfig = ctx.getBean(JobEngineConfig.class);
+            assertThat(engineConfig.workflowRunRetention()).isEqualTo(Duration.ofDays(14));
+            assertThat(engineConfig.workflowRevisionRetentionCount()).isEqualTo(50);
             assertThat(ctx.getBean(WorkflowDefinitionStore.class)).isNotNull();
             assertThat(ctx.getBean(WorkflowRevisionStore.class)).isNotNull();
             assertThat(ctx.getBean(WorkflowRunStore.class)).isNotNull();

@@ -1,7 +1,9 @@
 package io.github.atengk.job.core.client;
 
+import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.PageResult;
+import io.github.atengk.job.core.model.ResumeWorkflowRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowResult;
 import io.github.atengk.job.core.model.TenantScope;
@@ -260,4 +262,49 @@ public interface WorkflowClient {
      * 多条件倒序分页查询 {@link WorkflowRun} 历史列表。
      */
     PageResult<WorkflowRun> queryWorkflowRuns(WorkflowRunQuery query);
+
+    /**
+     * 人工中止指定 {@link WorkflowRun}：排队态立即取消并置 {@code CANCELLED}；运行态置位协作取消标记、
+     * 立即取消挂起 {@code DELAY} 与未认领子执行并级联通知全部在途子 {@code JobExecution}（含广播/动态切片父实例），
+     * 全部收敛后自动收口为 {@code CANCELLED} 并归还并发槽位。
+     *
+     * @param runId 目标运行实例 ID
+     * @return 取消结果分类（不存在或已终态返回 {@link CancelResult#NOT_FOUND}）
+     */
+    default CancelResult cancelWorkflowRun(String runId) {
+        throw new UnsupportedOperationException("当前 WorkflowClient 未实现 cancelWorkflowRun");
+    }
+
+    /**
+     * 在默认租户域下按活跃态 {@code bizKey} 原子取消 {@link WorkflowRun}。
+     */
+    default CancelResult cancelWorkflowRunByBizKey(String workflowKey, String bizKey) {
+        return cancelWorkflowRunByBizKey(TenantScope.DEFAULT_ID, workflowKey, bizKey);
+    }
+
+    /**
+     * 在指定租户域下按工作流键与活跃态 {@code bizKey} 原子取消 {@link WorkflowRun}。
+     */
+    default CancelResult cancelWorkflowRunByBizKey(String tenantId, String workflowKey, String bizKey) {
+        throw new UnsupportedOperationException("当前 WorkflowClient 未实现 cancelWorkflowRunByBizKey");
+    }
+
+    /**
+     * 对终态为 {@code FAILED} 或 {@code CANCELLED} 的历史 {@link WorkflowRun} 执行不可变派生式「断点续跑（Resume）」：
+     * 派生全新 {@link WorkflowRun}（记录 {@code resumedFromRunId}），自动复用已 {@code SUCCEEDED} 节点快照
+     * 跳过重算，仅推进原失败/取消/未达节点（或显式指定起始节点及其全部下游子图），并支持本次续跑覆写全局入参。
+     *
+     * @param request 断点续跑请求
+     * @return 新派生的不可变 {@link WorkflowRun} 快照
+     */
+    default WorkflowRun resumeWorkflowRun(ResumeWorkflowRequest request) {
+        throw new UnsupportedOperationException("当前 WorkflowClient 未实现 resumeWorkflowRun");
+    }
+
+    /**
+     * 对指定终态（{@code FAILED}/{@code CANCELLED}）{@link WorkflowRun} 执行默认失败点立即断点续跑。
+     */
+    default WorkflowRun resumeWorkflowRun(String runId) {
+        return resumeWorkflowRun(ResumeWorkflowRequest.builder(runId).build());
+    }
 }

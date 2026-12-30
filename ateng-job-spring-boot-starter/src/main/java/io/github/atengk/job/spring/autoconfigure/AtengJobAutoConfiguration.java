@@ -401,6 +401,8 @@ public class AtengJobAutoConfiguration {
                 .logRetention(ret.getLogRetention())
                 .offlineNodeRetention(ret.getOfflineNodeRetention())
                 .definitionRevisionRetentionCount(ret.getDefinitionRevisionMaxCount())
+                .workflowRunRetention(ret.getWorkflowRunRetention())
+                .workflowRevisionRetentionCount(ret.getWorkflowRevisionMaxCount())
                 .retentionBatchSize(ret.getBatchSize())
                 .retentionBatchPause(ret.getBatchPause())
                 .logBatchSize(logProps.getBatchSize())

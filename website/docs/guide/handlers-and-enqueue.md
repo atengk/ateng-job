@@ -374,6 +374,35 @@ WorkflowRunDetail detail = workflowClient.findWorkflowRunDetail(runId).orElseThr
   - `ateng_job_workflow_run` 在创建瞬间固化 `dag_snapshot_json` 并写入唯一约束 `active_biz_key_hash`（进入终态后自动清空以便同 `bizKey` 再次触发）；在途期间修改 `WorkflowDefinition` 拓扑不影响运行中实例；
   - `ateng_job_workflow_node_run` 记录每个节点的状态流转：`TASK` 节点自动生成标准 `JobExecution`（`execution_kind = WORKFLOW_NODE`，`root_execution_id = runId`，天然兼容 `CLUSTER` / `HttpJob` / `BROADCAST` / `DynamicSharding`）；`CONDITION` 节点实时求值 `RULE_TREE` 并自动将未命中分支的独占下游置为 `SKIPPED`；`DELAY` 节点置为 `WAITING_DELAY` 并仅落盘 `resume_at`，挂起期间零 Worker 线程与零并发槽位占用，到期后由调度器自动唤醒推进下游。
 
+### 6.3 失败收敛、人工中止、不可变断点续跑与工作流级聚合告警
+
+> **场景痛点**：复杂编排链路在中途失败时，研发运维既希望第一时间止损（取消其余在途并行分支与定时挂起节点）或允许独立分支跑完，又希望修复下游故障后跳过已成功的耗时上游节点直接续跑且保留原失败审计现场，同时避免单个工作流失败触发多条底层任务告警炸群。
+
+```java
+// 1. 人工中止活跃 WorkflowRun（排队态立即 CANCELLED；运行态级联取消 WAITING_DELAY 与全部活跃子 JobExecution）
+CancelResult cancelResult = workflowClient.cancelWorkflowRun(runId);
+// 也支持按活跃态 bizKey 取消：
+// CancelResult byBiz = workflowClient.cancelWorkflowRunByBizKey("tenant-retail", "daily-settlement-dag", "settlement:2026-12-30");
+
+// 2. 不可变「断点续跑（Resume）」：面向终态 FAILED / CANCELLED 的历史 Run 派生全新 WorkflowRun（resumedFromRunId = runId）
+// 2a. 默认失败点续跑：自动复用原 Run 中全部已 SUCCEEDED 节点的 output_json 与 reusedFromExecutionId，跳过重算
+WorkflowRun resumedDefault = workflowClient.resumeWorkflowRun(runId);
+
+// 2b. 显式指定上游起始节点子图重跑 + 覆写本次全局 input（子图外已成功节点仍自动复用）
+WorkflowRun resumedFromSubgraph = workflowClient.resumeWorkflowRun(
+        ResumeWorkflowRequest.builder(runId)
+                .fromNodeId("audit")
+                .input(Map.of("orderId", "ORD-2026-001", "amount", 25000, "retryMode", "strict"))
+                .triggeredBy("ops-alice")
+                .build());
+```
+
+- **预期行为、告警聚合与 Retention 清理形态**：
+  - **失败收敛策略**：`WorkflowFailurePolicy.FAIL_FAST`（默认）在任一未标记 `continueOnFailure` 的节点终态失败后立即停止派发新下游、将所有 `WAITING_DELAY` 置为 `CANCELLED` 并按固定锁序级联取消其他在途子 `JobExecution`（含 `BROADCAST_PARENT` / `SHARD_PARENT`）；`WAIT_ACTIVE` 允许无依赖并行分支自然跑完后再统一收口 `FAILED`；节点级 `continueOnFailure = true` 容错继续推进下游；
+  - **不可变断点续跑**：原历史 `WorkflowRun` 与原 `WorkflowNodeRun` 保持 100% 不可变；新派生实例记录 `trigger_source = RERUN` 与 `resumed_from_run_id`，复用节点直接置 `SUCCEEDED`、携带 `reused_from_execution_id`（支持多级连续续跑追溯最初执行）与克隆的 `output_json` 供下游 `${...}` 模板消费；对非 `FAILED`/`CANCELLED` 实例调用续跑返回 `409 WORKFLOW_NOT_RESUMABLE`；
+  - **告警去重与旁路事件**：作为工作流节点派发的子 `JobExecution` 失败时不累加底层 `JobDefinition` 连续失败计数，改由 `WorkflowDefinition` 统一维护三阶防风暴告警（阈值滤波 + 冷却抑制 + 恢复通知），并经 `ExecutionEventSink` 发出全部 6 项工作流事件（`WORKFLOW_STARTED` / `WORKFLOW_SUCCEEDED` / `WORKFLOW_FAILED` / `WORKFLOW_CANCELLED` / `WORKFLOW_ALERT_TRIGGERED` / `WORKFLOW_ALERT_RECOVERED`）；
+  - **防膨胀自动清理**：内置小批量 Retention 同步按 `ateng.job.retention.workflow-run-retention`（默认 `30d`）回收超期终态 `ateng_job_workflow_run` 及关联 `ateng_job_workflow_node_run`（绝不触碰 `PENDING`/`RUNNING` 运行实例），并按 `ateng.job.retention.workflow-revision-max-count`（默认 `100`）裁剪最旧超限 `ateng_job_workflow_revision`。
+
 ## 下一步
 
 - 深入了解广播父子轻聚合、排除日历、审计回滚与零代码 `HttpJob` → [广播、日历、审计回滚与 `HttpJob`](./m2-governance-features.md)

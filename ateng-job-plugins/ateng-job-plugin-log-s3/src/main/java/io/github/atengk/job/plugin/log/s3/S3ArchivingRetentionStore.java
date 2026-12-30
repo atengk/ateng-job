@@ -1,5 +1,6 @@
 package io.github.atengk.job.plugin.log.s3;
 
+import io.github.atengk.job.core.model.WorkflowRunCleanupBatch;
 import io.github.atengk.job.core.store.RetentionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,6 +83,16 @@ public final class S3ArchivingRetentionStore implements RetentionStore {
     @Override
     public int deleteExcessDefinitionRevisions(int maxRevisionsPerDefinition, int batchSize) {
         return delegate().deleteExcessDefinitionRevisions(maxRevisionsPerDefinition, batchSize);
+    }
+
+    @Override
+    public WorkflowRunCleanupBatch deleteExpiredTerminalWorkflowRuns(long finishedBeforeMs, int batchSize) {
+        return delegate().deleteExpiredTerminalWorkflowRuns(finishedBeforeMs, batchSize);
+    }
+
+    @Override
+    public int deleteExcessWorkflowRevisions(int maxRevisionsPerWorkflow, int batchSize) {
+        return delegate().deleteExcessWorkflowRevisions(maxRevisionsPerWorkflow, batchSize);
     }
 
     /**

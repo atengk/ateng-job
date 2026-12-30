@@ -469,19 +469,22 @@ public final class JdbcBroadcastSupport {
                 failedParent.errorCode(),
                 failedParent.errorMessage()
         ));
-        JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                conn,
-                new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                        failedParent.definitionId(),
-                        failedParent.id(),
-                        failedParent.attempt(),
-                        JobExecutionStatus.FAILED,
-                        nowMs,
-                        failedParent.errorCode(),
-                        failedParent.errorMessage()
-                ),
-                dialect
-        ).ifPresent(events::add);
+        // 作为工作流节点派发的广播父实例不触发底层 JobDefinition 告警，由所属 WorkflowDefinition 聚合告警
+        if (failedParent.workflowNodeId() == null || failedParent.workflowNodeId().isBlank()) {
+            JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                    conn,
+                    new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                            failedParent.definitionId(),
+                            failedParent.id(),
+                            failedParent.attempt(),
+                            JobExecutionStatus.FAILED,
+                            nowMs,
+                            failedParent.errorCode(),
+                            failedParent.errorMessage()
+                    ),
+                    dialect
+            ).ifPresent(events::add);
+        }
         return events;
     }
 
@@ -559,19 +562,21 @@ public final class JdbcBroadcastSupport {
                     ERROR_CODE_NO_ONLINE_WORKERS,
                     message
             ));
-            JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                    conn,
-                    new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                            parent.definitionId(),
-                            parent.id(),
-                            parent.attempt(),
-                            JobExecutionStatus.FAILED,
-                            nowMs,
-                            ERROR_CODE_NO_ONLINE_WORKERS,
-                            message
-                    ),
-                    dialect
-            ).ifPresent(events::add);
+            if (!parent.isWorkflowNode()) {
+                JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                        conn,
+                        new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                parent.definitionId(),
+                                parent.id(),
+                                parent.attempt(),
+                                JobExecutionStatus.FAILED,
+                                nowMs,
+                                ERROR_CODE_NO_ONLINE_WORKERS,
+                                message
+                        ),
+                        dialect
+                ).ifPresent(events::add);
+            }
             if (scheduleCalculator != null) {
                 JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parent.id(), nowMs);
             }
@@ -781,19 +786,21 @@ public final class JdbcBroadcastSupport {
                 errorCode,
                 errorMessage
         ));
-        JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                conn,
-                new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                        parent.definitionId(),
-                        parent.id(),
-                        parent.attempt(),
-                        terminalStatus,
-                        settledAtMs,
-                        errorCode,
-                        errorMessage
-                ),
-                dialect
-        ).ifPresent(events::add);
+        if (!parent.isWorkflowNode()) {
+            JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                    conn,
+                    new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                            parent.definitionId(),
+                            parent.id(),
+                            parent.attempt(),
+                            terminalStatus,
+                            settledAtMs,
+                            errorCode,
+                            errorMessage
+                    ),
+                    dialect
+            ).ifPresent(events::add);
+        }
 
         if (scheduleCalculator != null) {
             JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parent.id(), settledAtMs);
@@ -1152,6 +1159,10 @@ public final class JdbcBroadcastSupport {
             String workflowNodeId,
             long createdAt
     ) {
+        boolean isWorkflowNode() {
+            return workflowNodeId != null && !workflowNodeId.isBlank();
+        }
+
         JobExecution asRunningExecution(long startedAtMs) {
             return new JobExecution(
                     id, tenantId, definitionId, definitionKey, workerGroup, handlerName,

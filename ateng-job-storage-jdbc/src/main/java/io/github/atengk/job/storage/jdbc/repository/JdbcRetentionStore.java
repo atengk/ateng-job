@@ -1,6 +1,7 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
 import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.model.WorkflowRunCleanupBatch;
 import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.storage.jdbc.dialect.DialectDetector;
@@ -109,6 +110,62 @@ public final class JdbcRetentionStore implements RetentionStore {
             WHERE id = ? AND definition_id = ? AND revision_no < ?
             """;
 
+    private static final String SELECT_EXPIRED_WORKFLOW_RUNS_BASE_SQL = """
+            SELECT id
+            FROM ateng_job_workflow_run
+            WHERE status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
+              AND finished_at IS NOT NULL
+              AND finished_at < ?
+            ORDER BY finished_at ASC, id ASC
+            """;
+
+    private static final String DELETE_WORKFLOW_NODE_RUNS_BY_RUN_ID_SQL = """
+            DELETE FROM ateng_job_workflow_node_run
+            WHERE run_id = ?
+              AND EXISTS (
+                  SELECT 1 FROM ateng_job_workflow_run r
+                  WHERE r.id = ateng_job_workflow_node_run.run_id
+                    AND r.status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
+                    AND r.finished_at IS NOT NULL
+                    AND r.finished_at < ?
+              )
+            """;
+
+    private static final String DELETE_WORKFLOW_RUN_BY_ID_SQL = """
+            DELETE FROM ateng_job_workflow_run
+            WHERE id = ?
+              AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'DISCARDED')
+              AND finished_at IS NOT NULL
+              AND finished_at < ?
+            """;
+
+    private static final String SELECT_OVERFLOW_WORKFLOW_REV_IDS_BASE_SQL = """
+            SELECT workflow_id
+            FROM ateng_job_workflow_revision
+            GROUP BY workflow_id
+            HAVING COUNT(*) > ?
+            ORDER BY workflow_id ASC
+            """;
+
+    private static final String SELECT_WORKFLOW_REV_CUTOFF_BASE_SQL = """
+            SELECT revision_no
+            FROM ateng_job_workflow_revision
+            WHERE workflow_id = ?
+            ORDER BY revision_no DESC
+            """;
+
+    private static final String SELECT_EXCESS_WORKFLOW_REV_IDS_BASE_SQL = """
+            SELECT id
+            FROM ateng_job_workflow_revision
+            WHERE workflow_id = ? AND revision_no < ?
+            ORDER BY revision_no ASC, id ASC
+            """;
+
+    private static final String DELETE_EXCESS_WORKFLOW_REV_BY_ID_SQL = """
+            DELETE FROM ateng_job_workflow_revision
+            WHERE id = ? AND workflow_id = ? AND revision_no < ?
+            """;
+
     private final ConnectionProvider connectionProvider;
     private final SqlDialect dialect;
     private final String selectExpiredExecutionsSql;
@@ -117,6 +174,10 @@ public final class JdbcRetentionStore implements RetentionStore {
     private final String selectOverflowRevisionDefsSql;
     private final String selectRevisionCutoffSql;
     private final String selectExcessRevisionIdsSql;
+    private final String selectExpiredWorkflowRunsSql;
+    private final String selectOverflowWorkflowRevIdsSql;
+    private final String selectWorkflowRevCutoffSql;
+    private final String selectExcessWorkflowRevIdsSql;
 
     public JdbcRetentionStore(ConnectionProvider connectionProvider) {
         this(connectionProvider, DialectDetector.detect(connectionProvider));
@@ -132,6 +193,10 @@ public final class JdbcRetentionStore implements RetentionStore {
         this.selectOverflowRevisionDefsSql = effectiveDialect.applyLimit(SELECT_OVERFLOW_REVISION_DEFS_BASE_SQL);
         this.selectRevisionCutoffSql = effectiveDialect.applyPage(SELECT_REVISION_CUTOFF_BASE_SQL);
         this.selectExcessRevisionIdsSql = effectiveDialect.applyLimit(SELECT_EXCESS_REVISION_IDS_BASE_SQL);
+        this.selectExpiredWorkflowRunsSql = effectiveDialect.applyLimit(SELECT_EXPIRED_WORKFLOW_RUNS_BASE_SQL);
+        this.selectOverflowWorkflowRevIdsSql = effectiveDialect.applyLimit(SELECT_OVERFLOW_WORKFLOW_REV_IDS_BASE_SQL);
+        this.selectWorkflowRevCutoffSql = effectiveDialect.applyPage(SELECT_WORKFLOW_REV_CUTOFF_BASE_SQL);
+        this.selectExcessWorkflowRevIdsSql = effectiveDialect.applyLimit(SELECT_EXCESS_WORKFLOW_REV_IDS_BASE_SQL);
     }
 
     @Override
@@ -219,7 +284,98 @@ public final class JdbcRetentionStore implements RetentionStore {
 
     @Override
     public int deleteExcessDefinitionRevisions(int maxRevisionsPerDefinition, int batchSize) {
-        if (maxRevisionsPerDefinition <= 0 || batchSize <= 0) {
+        return deleteExcessRevisions(
+                selectOverflowRevisionDefsSql,
+                selectRevisionCutoffSql,
+                selectExcessRevisionIdsSql,
+                DELETE_EXCESS_REVISION_BY_ID_SQL,
+                maxRevisionsPerDefinition,
+                batchSize,
+                "裁剪超额 DefinitionRevision 失败"
+        );
+    }
+
+    @Override
+    public WorkflowRunCleanupBatch deleteExpiredTerminalWorkflowRuns(long finishedBeforeMs, int batchSize) {
+        if (batchSize <= 0) {
+            return WorkflowRunCleanupBatch.empty();
+        }
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                // 1. 先按 batchSize 捞取超期终态 WorkflowRun 主键（严禁触碰 PENDING / RUNNING）
+                List<String> runIds = new ArrayList<>();
+                try (PreparedStatement selectPs = conn.prepareStatement(selectExpiredWorkflowRunsSql)) {
+                    selectPs.setLong(1, finishedBeforeMs);
+                    selectPs.setInt(2, batchSize);
+                    try (ResultSet rs = selectPs.executeQuery()) {
+                        while (rs.next()) {
+                            runIds.add(rs.getString(1));
+                        }
+                    }
+                }
+                if (runIds.isEmpty()) {
+                    conn.rollback();
+                    return WorkflowRunCleanupBatch.empty();
+                }
+
+                // 2. 同事务先删子表 ateng_job_workflow_node_run，再删主表 ateng_job_workflow_run，双层二次安全谓词防并发误删
+                int deletedNodes = 0;
+                try (PreparedStatement nodePs = conn.prepareStatement(DELETE_WORKFLOW_NODE_RUNS_BY_RUN_ID_SQL)) {
+                    for (String runId : runIds) {
+                        nodePs.setString(1, runId);
+                        nodePs.setLong(2, finishedBeforeMs);
+                        deletedNodes += Math.max(0, nodePs.executeUpdate());
+                    }
+                }
+                int deletedRuns;
+                try (PreparedStatement runPs = conn.prepareStatement(DELETE_WORKFLOW_RUN_BY_ID_SQL)) {
+                    for (String runId : runIds) {
+                        runPs.setString(1, runId);
+                        runPs.setLong(2, finishedBeforeMs);
+                        runPs.addBatch();
+                    }
+                    deletedRuns = sumBatchCounts(runPs.executeBatch());
+                }
+                conn.commit();
+                return new WorkflowRunCleanupBatch(deletedRuns, deletedNodes);
+            } catch (SQLException e) {
+                JdbcSupport.rollbackQuietly(conn);
+                throw new AtengJobException("清理超期终态 WorkflowRun 失败", e);
+            } finally {
+                JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
+            }
+        } catch (SQLException e) {
+            throw new AtengJobException("获取数据库连接失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public int deleteExcessWorkflowRevisions(int maxRevisionsPerWorkflow, int batchSize) {
+        return deleteExcessRevisions(
+                selectOverflowWorkflowRevIdsSql,
+                selectWorkflowRevCutoffSql,
+                selectExcessWorkflowRevIdsSql,
+                DELETE_EXCESS_WORKFLOW_REV_BY_ID_SQL,
+                maxRevisionsPerWorkflow,
+                batchSize,
+                "裁剪超额 WorkflowRevision 失败"
+        );
+    }
+
+    private int deleteExcessRevisions(String selectOverflowOwnersSql,
+                                      String selectCutoffSql,
+                                      String selectExcessIdsSql,
+                                      String deleteByIdSql,
+                                      int maxRevisionsPerOwner,
+                                      int batchSize,
+                                      String errorMsg) {
+        if (maxRevisionsPerOwner <= 0 || batchSize <= 0) {
             return 0;
         }
         Connection conn = null;
@@ -228,41 +384,41 @@ public final class JdbcRetentionStore implements RetentionStore {
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                // 1. 找出版本数超出保留上限的 definition_id（纯 ANSI SQL，零窗口函数方言差异）
-                List<String> overflowDefIds = new ArrayList<>();
-                try (PreparedStatement ps = conn.prepareStatement(selectOverflowRevisionDefsSql)) {
-                    ps.setInt(1, maxRevisionsPerDefinition);
+                // 1. 纯 ANSI SQL 找出版本条数超出保留上限的归属聚合 ID（零窗口函数方言差异）
+                List<String> overflowOwnerIds = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(selectOverflowOwnersSql)) {
+                    ps.setInt(1, maxRevisionsPerOwner);
                     ps.setInt(2, batchSize);
                     try (ResultSet rs = ps.executeQuery()) {
                         while (rs.next()) {
-                            overflowDefIds.add(rs.getString(1));
+                            overflowOwnerIds.add(rs.getString(1));
                         }
                     }
                 }
-                if (overflowDefIds.isEmpty()) {
+                if (overflowOwnerIds.isEmpty()) {
                     conn.rollback();
                     return 0;
                 }
 
-                // 2. 逐定义定位保留边界 cutoffRevisionNo，按最旧 revision_no ASC 收集不超过 batchSize 条待删主键
+                // 2. 逐聚合定位保留边界 cutoffRevisionNo，按最旧 revision_no ASC 收集不超过 batchSize 条待删主键
                 List<ExcessRevisionTarget> targets = new ArrayList<>(batchSize);
-                long offset = maxRevisionsPerDefinition - 1L;
-                for (String definitionId : overflowDefIds) {
+                long offset = maxRevisionsPerOwner - 1L;
+                for (String ownerId : overflowOwnerIds) {
                     int remaining = batchSize - targets.size();
                     if (remaining <= 0) {
                         break;
                     }
-                    Long cutoffRevisionNo = findRevisionRetentionCutoff(conn, definitionId, offset);
+                    Long cutoffRevisionNo = findRevisionCutoff(conn, selectCutoffSql, ownerId, offset);
                     if (cutoffRevisionNo == null) {
                         continue;
                     }
-                    try (PreparedStatement ps = conn.prepareStatement(selectExcessRevisionIdsSql)) {
-                        ps.setString(1, definitionId);
+                    try (PreparedStatement ps = conn.prepareStatement(selectExcessIdsSql)) {
+                        ps.setString(1, ownerId);
                         ps.setLong(2, cutoffRevisionNo);
                         ps.setInt(3, remaining);
                         try (ResultSet rs = ps.executeQuery()) {
                             while (rs.next()) {
-                                targets.add(new ExcessRevisionTarget(rs.getString(1), definitionId, cutoffRevisionNo));
+                                targets.add(new ExcessRevisionTarget(rs.getString(1), ownerId, cutoffRevisionNo));
                             }
                         }
                     }
@@ -274,10 +430,10 @@ public final class JdbcRetentionStore implements RetentionStore {
 
                 // 3. 按主键批量删除并二次附加 revision_no < cutoff 安全谓词，彻底规避 MySQL/MariaDB 1093 与并发误删
                 int deleted;
-                try (PreparedStatement deletePs = conn.prepareStatement(DELETE_EXCESS_REVISION_BY_ID_SQL)) {
+                try (PreparedStatement deletePs = conn.prepareStatement(deleteByIdSql)) {
                     for (ExcessRevisionTarget target : targets) {
                         deletePs.setString(1, target.id());
-                        deletePs.setString(2, target.definitionId());
+                        deletePs.setString(2, target.ownerId());
                         deletePs.setLong(3, target.cutoffRevisionNo());
                         deletePs.addBatch();
                     }
@@ -287,7 +443,7 @@ public final class JdbcRetentionStore implements RetentionStore {
                 return deleted;
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
-                throw new AtengJobException("裁剪超额 DefinitionRevision 失败", e);
+                throw new AtengJobException(errorMsg, e);
             } finally {
                 JdbcSupport.restoreAutoCommit(conn, prevAutoCommit);
             }
@@ -298,9 +454,10 @@ public final class JdbcRetentionStore implements RetentionStore {
         }
     }
 
-    private Long findRevisionRetentionCutoff(Connection conn, String definitionId, long offset) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(selectRevisionCutoffSql)) {
-            ps.setString(1, definitionId);
+    private Long findRevisionCutoff(Connection conn, String selectCutoffSql, String ownerId, long offset)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(selectCutoffSql)) {
+            ps.setString(1, ownerId);
             JdbcSupport.bindPageParams(ps, 2, dialect, 1, offset);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getLong(1) : null;
@@ -372,6 +529,6 @@ public final class JdbcRetentionStore implements RetentionStore {
     private record LogPk(String executionId, int attempt, long seq) {
     }
 
-    private record ExcessRevisionTarget(String id, String definitionId, long cutoffRevisionNo) {
+    private record ExcessRevisionTarget(String id, String ownerId, long cutoffRevisionNo) {
     }
 }
