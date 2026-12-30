@@ -23,7 +23,7 @@ import java.util.Objects;
  *       返回强绑定 {@code WorkerGroup} 的 {@link AuthenticatedWorker}。</li>
  * </ol>
  *
- * <p>并发安全全程基于 {@link ReentrantLock}，零 {@code synchronized}，原生兼容 JDK 21/25 虚拟线程。</p>
+ * <p>并发安全全程基于 {@link java.util.concurrent.locks.ReentrantLock}，零 {@code synchronized}，原生兼容 JDK 21/25 虚拟线程。</p>
  *
  * @author Ateng
  * @since 2026-12-29

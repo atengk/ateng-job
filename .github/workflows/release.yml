@@ -169,16 +169,20 @@ jobs:
           bash scripts/verify-release-manifest.sh --skip-benchmarks-version
           ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true verify
 
-      - name: 校验 SHA-256 checksums.txt 并对 Fat Jar 执行探针/鉴权/优雅停机冒烟
+      - name: 校验 SHA-256 checksums.txt 并对 Fat Jar 执行 M1/M2 全路径探针、鉴权、互斥守卫与优雅停机冒烟
         env:
           RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
         run: |
           JAR_NAME="ateng-job-server-${RAW_VERSION}.jar"
           (cd ateng-job-server/target && sha256sum -c checksums.txt)
           SMOKE_TOKEN="$(openssl rand -hex 24)"
+          WORKER_SMOKE_TOKEN="$(openssl rand -hex 24)"
           SERVER_PORT=18080 \
           ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
           ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
+          ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED=true \
+          ATENG_JOB_SERVER_WORKER_AUTH_MODE=STATIC_TOKEN \
+          ATENG_JOB_SERVER_WORKER_AUTH_STATIC_TOKEN="$WORKER_SMOKE_TOKEN" \
           java -Xms128m -Xmx512m -jar "ateng-job-server/target/${JAR_NAME}" > /tmp/server-smoke.log 2>&1 &
           SERVER_PID=$!
           cleanup() {
@@ -211,12 +215,41 @@ jobs:
           test "$UNAUTH_CODE" = "401"
           printf '%s' "$BOOTSTRAP_BODY" | grep -Fq "\"version\":\"${RAW_VERSION}\""
 
+          # M2 跨库 /internal/worker/* 机器鉴权、人机令牌隔离与 V002 transportMode 落库回查冒烟
+          WORKER_PAYLOAD='{"nodeId":"release-smoke-worker","workerGroup":"default","hostName":"smoke-host","ipAddress":"127.0.0.1","rolesMask":2,"registeredHandlers":[],"maxConcurrency":4,"activeCount":0}'
+          WORKER_UNAUTH_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d "$WORKER_PAYLOAD" http://127.0.0.1:18080/internal/worker/node/heartbeat)
+          test "$WORKER_UNAUTH_CODE" = "401"
+          WORKER_WRONG_TOKEN_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -H "Authorization: Bearer ${SMOKE_TOKEN}" -d "$WORKER_PAYLOAD" http://127.0.0.1:18080/internal/worker/node/heartbeat)
+          test "$WORKER_WRONG_TOKEN_CODE" = "401"
+          WORKER_OK_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -H "Authorization: Bearer ${WORKER_SMOKE_TOKEN}" -d "$WORKER_PAYLOAD" http://127.0.0.1:18080/internal/worker/node/heartbeat)
+          test "$WORKER_OK_CODE" = "204"
+          NODES_BODY=$(curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/nodes)
+          printf '%s' "$NODES_BODY" | grep -Fq '"nodeId":"release-smoke-worker"'
+          printf '%s' "$NODES_BODY" | grep -Fq '"transportMode":"HTTP_PULL"'
+
           kill -TERM "$SERVER_PID"
           WAIT_RC=0
           wait "$SERVER_PID" || WAIT_RC=$?
           test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
           trap - EXIT
-          echo "✅ Fat Jar 探针、内置控制台、STATIC_TOKEN 鉴权与优雅停机冒烟通过！"
+
+          # M2 接缝三 Loki/S3 日志插件互斥快失败守卫冒烟
+          set +e
+          timeout 30 env \
+            SERVER_PORT=18082 \
+            ATENG_JOB_LOG_LOKI_ENABLED=true \
+            ATENG_JOB_LOG_S3_ENABLED=true \
+            java -Xms128m -Xmx256m -jar "ateng-job-server/target/${JAR_NAME}" > /tmp/server-conflict.log 2>&1
+          CONFLICT_RC=$?
+          set -e
+          if [ "$CONFLICT_RC" -eq 0 ] || [ "$CONFLICT_RC" -eq 124 ]; then
+            echo "::error::同时开启 Loki 与 S3 日志插件应立即快失败，实际退出码=${CONFLICT_RC}！"
+            cat /tmp/server-conflict.log
+            exit 1
+          fi
+          grep -Fq "ATENG_JOB_LOG_LOKI_ENABLED" /tmp/server-conflict.log
+          grep -Fq "ATENG_JOB_LOG_S3_ENABLED" /tmp/server-conflict.log
+          echo "✅ Fat Jar 探针、内置控制台、人机/机器双鉴权、Loki/S3 互斥快失败与优雅停机冒烟全部通过！"
 
       - name: 安装 Helm 并执行 Chart 静态校验与模板渲染
         uses: azure/setup-helm@v4
@@ -314,11 +347,26 @@ jobs:
           ls -la dist
           (cd dist && sha256sum -c checksums.txt)
 
+      - name: 准备 git-cliff 变更日志配置（正式版聚合忽略预发 RC 标签）
+        id: cliff-config
+        env:
+          IS_PRERELEASE: ${{ needs.gate-test.outputs.is_prerelease }}
+        run: |
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            echo "config_path=.cliff.toml" >> "$GITHUB_OUTPUT"
+            echo "预发版模式：保留既有标签分段口径，展示相对上一标签的增量变更。"
+          else
+            cp .cliff.toml /tmp/cliff-stable.toml
+            printf '\nignore_tags = "-(alpha|beta|rc)"\n' >> /tmp/cliff-stable.toml
+            echo "config_path=/tmp/cliff-stable.toml" >> "$GITHUB_OUTPUT"
+            echo "正式版模式：自动忽略 -(alpha|beta|rc) 预发标签，从上一正式稳定版完整聚合变更。"
+          fi
+
       - name: 生成发布日志 (基于 Conventional Commits)
         uses: orhun/git-cliff-action@v4
         id: git-cliff
         with:
-          config: ${{ hashFiles('.cliff.toml') != '' && '.cliff.toml' || '' }}
+          config: ${{ steps.cliff-config.outputs.config_path }}
           args: --tag ${{ needs.gate-test.outputs.tag_name }} --latest --strip header --github-repo ${{ github.repository }}
         env:
           OUTPUT: CHANGELOG_RELEASE.md

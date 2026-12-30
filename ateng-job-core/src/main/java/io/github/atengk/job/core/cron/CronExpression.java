@@ -253,7 +253,7 @@ public final class CronExpression {
      * 预演未来 {@code count} 次触发时刻（带显式时区）。
      *
      * @param after 起始参考时刻
-     * @param count 期望预演次数，<= 0 时返回空列表
+     * @param count 期望预演次数，{@code <= 0} 时返回空列表
      * @return 按时间升序排列的触发时刻列表
      */
     public List<ZonedDateTime> preview(ZonedDateTime after, int count) {
