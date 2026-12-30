@@ -13,15 +13,17 @@
 
   <artifactId>ateng-job-server</artifactId>
   <name>ateng-job Server</name>
-  <description>共享库多副本独立调度控制台服务端发行壳（M1 共享库多副本 → M2 原位升维跨库中心）</description>
+  <description>独立多副本云原生分布式调度中心发行壳（全量 M2 官方插件内置且默认关闭，环境变量按需激活 + 相对路径 loader.path 外挂扩展）</description>
 
   <properties>
     <exe.suffix></exe.suffix>
     <!-- 独立可执行 Fat Jar 通过 GitHub Release / GHCR / Helm OCI 分发，不推送至 Maven Central -->
     <maven.deploy.skip>true</maven.deploy.skip>
     <ateng.job.publish.skip>true</ateng.job.publish.skip>
-    <!-- 终端发行壳原位挂载 /internal/worker/* 并复用纯 JDK ateng-job-transport-http 协议与签名基座（ADR-0010） -->
+    <!-- 终端发行壳按 ADR-0010 批准内置全部 M2 官方插件（含 Lettuce Redis 唤醒所需 Netty）与 /internal/worker/* 传输基座，绝不传递至任何业务宿主 Starter -->
     <ateng.job.enforcer.allow-remote-transport>true</ateng.job.enforcer.allow-remote-transport>
+    <ateng.job.enforcer.allow-plugins>true</ateng.job.enforcer.allow-plugins>
+    <ateng.job.enforcer.allow-netty>true</ateng.job.enforcer.allow-netty>
   </properties>
 
   <dependencies>
@@ -32,6 +34,35 @@
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-transport-http</artifactId>
+    </dependency>
+    <!-- 内置全量 M2 官方可选中间件插件（默认全部关闭，运维通过标准 ATENG_JOB_* 环境变量按需激活，零手工拼装依赖 JAR） -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-wakeup-redis</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-log-loki</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-log-s3</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-event-webhook</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-event-kafka</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-event-rabbitmq</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-plugin-event-rocketmq</artifactId>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -70,10 +101,20 @@
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- 仅测试期引入零 DB Worker Starter，验证真实双应用上下文对接与同 JVM 自动装配零冲突 -->
+    <!-- 仅测试期引入零 DB Worker Starter 与 Testcontainers，验证真实双中心 Redis 长轮询跨节点实时唤醒与零冲突自动装配 -->
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -110,6 +151,14 @@
             </goals>
           </execution>
         </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <!-- spring-boot:repackage 将主产物封装为 BOOT-INF/classes 嵌套布局，failsafe 须显式指向 target/classes -->
+          <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.codehaus.mojo</groupId>

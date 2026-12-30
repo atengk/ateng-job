@@ -2,10 +2,16 @@ package io.github.atengk.job.server;
 
 import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
+import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.engine.JobEngine;
+import io.github.atengk.job.server.worker.WorkerTransportService;
 import io.github.atengk.job.spring.autoconfigure.AtengJobLifecycle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -13,6 +19,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+
+import java.util.Map;
 
 /**
  * {@code ateng-job-server} 安全鉴权、可选多租户、健康探针与启动安全守卫装配类。
@@ -48,8 +56,20 @@ public class ServerSecurityConfiguration {
     public AtengJobEngineHealthIndicator atengJobEngineHealthIndicator(
             AtengJobLifecycle lifecycle,
             JobEngine jobEngine,
-            AtengJobAuthProvider authProvider) {
-        return new AtengJobEngineHealthIndicator(lifecycle, jobEngine, authProvider.mode());
+            AtengJobAuthProvider authProvider,
+            ListableBeanFactory beanFactory,
+            ObjectProvider<ScheduleWakeupNotifier> wakeupNotifierProvider,
+            ObjectProvider<JobLogStore> logStoreProvider,
+            ObjectProvider<HttpJobHandler> httpJobHandlerProvider,
+            ObjectProvider<WorkerTransportService> workerTransportServiceProvider) {
+        Map<String, Object> plugins = ServerPluginSummaryResolver.resolve(
+                beanFactory,
+                wakeupNotifierProvider,
+                logStoreProvider,
+                httpJobHandlerProvider,
+                workerTransportServiceProvider
+        );
+        return new AtengJobEngineHealthIndicator(lifecycle, jobEngine, authProvider.mode(), plugins);
     }
 
     @Bean

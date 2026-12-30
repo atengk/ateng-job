@@ -139,11 +139,11 @@ AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对�
 | :--- | :--- |
 | `ateng-job-core` / `storage-jdbc` / `engine` | 纯 Java 17 零污染内核层（仅 JDK 17 + `slf4j-api`） |
 | `ateng-job-admin-api` / `ui` / `spring-boot-starter` | Spring Boot 3.5 适配层、REST/SSE、静态资源壳与 `victools` Schema |
-| `ateng-job-server` | 现成可执行独立服务端（M1 共享库多副本壳 → M2 跨库中心） |
+| `ateng-job-server` | 现成可执行独立云原生分布式中心（内置全量 M2 官方插件默认关闭、环境变量按需激活 + 相对路径 `loader.path` 外挂） |
 | `ateng-job-console` | React 19 + TS + Vite + Tailwind v4 + `shadcn/ui` 管理控制台 |
 | `ateng-job-embed-sdk` | 零依赖免登 `iframe` 桥接 SDK（npm `@atengk/job-embed` 与单 Jar `/ateng-job/embed-sdk.js` 单一真源） |
 | `website` | 独立 `VitePress` 官方文档站（自动同步 OpenAPI 3.1.0 并发布 GitHub Pages） |
-| `samples/` | `sample-embedded-quickstart` / `sample-embedded-cluster` / `sample-host-integration` |
+| `samples/` | `sample-embedded-quickstart` / `sample-embedded-cluster` / `sample-host-integration` / `sample-distributed-cluster` |
 | `deploy/` | Docker 多架构镜像、单机/集群 Compose、Helm Chart 与原生 K8s YAML |
 | [**docs/ROADMAP.md**](./docs/ROADMAP.md) | M1 / M2 / M3 演进路线总览与零返工契约 |
 | [**CONTEXT.md**](./CONTEXT.md) | 领域术语表（单一真源） |

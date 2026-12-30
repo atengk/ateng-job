@@ -55,14 +55,113 @@ config:
   multiTenantEnabled: "false"
   loaderPath: "./drivers,./plugins"
   javaOpts: "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
+  # M2 跨库远程执行节点 /internal/worker/* 独立机器传输与鉴权（默认关闭，开启时推荐配套 HMAC_SHA256）
+  workerTransportEnabled: "false"
+  workerTransportDefaultLongPollWait: "20s"
+  workerTransportMaxLongPollWait: "30s"
+  workerTransportMaxActiveLongPolls: "1000"
+  # 支持 NONE（仅开发体验）/ STATIC_TOKEN / HMAC_SHA256（生产推荐；按 WorkerGroup 隔离密钥可通过 extraEnv 注入）
+  workerAuthMode: "NONE"
+  # M2 内置零代码 HttpJob（ateng.http，默认关闭）
+  httpJob:
+    enabled: "false"
+    workerGroup: ""
+    ssrfAllowCidrs: ""
+    ssrfAllowHosts: ""
+    ssrfBlockCloudMetadata: "true"
+  # M2 全量内置可选中间件插件（默认全部关闭，零外部中间件依赖；按需开启任意组合，lokiLog 与 s3Log 二选一）
+  plugins:
+    redisWakeup:
+      enabled: "false"
+      mode: "STANDALONE"
+      uri: ""
+      nodes: ""
+      channelPrefix: "ateng:job:wakeup:"
+      shardedPubSub: "false"
+      sentinelMaster: ""
+      username: ""
+    lokiLog:
+      enabled: "false"
+      endpoint: "http://loki:3100"
+      scopeOrgId: ""
+      authMode: "NONE"
+      username: ""
+      serviceLabel: "ateng-job"
+      defaultWorkerGroup: "default"
+      gzipEnabled: "true"
+      websocketTailEnabled: "true"
+    s3Log:
+      enabled: "false"
+      endpoint: "http://minio:9000"
+      region: "us-east-1"
+      bucket: ""
+      keyPrefix: ""
+      addressingStyle: "PATH_STYLE"
+      asyncArchiveEnabled: "true"
+      segmentArchiveThreshold: "10000"
+      archiveGracePeriod: "2s"
+      autoCreateBucket: "false"
+    webhookEvent:
+      enabled: "false"
+      url: ""
+      method: "POST"
+      signatureHeader: "X-Ateng-Job-Signature"
+      maxRedirects: "0"
+      ssrfAllowCidrs: ""
+      ssrfAllowHosts: ""
+      ssrfBlockCloudMetadata: "true"
+    kafkaEvent:
+      enabled: "false"
+      bootstrapServers: ""
+      topic: "ateng.job.events"
+      partitionKeyStrategy: "DEFINITION_KEY"
+      clientId: "ateng-job-event-producer"
+      acks: "1"
+      compressionType: "none"
+    rabbitMqEvent:
+      enabled: "false"
+      uri: ""
+      host: ""
+      port: ""
+      virtualHost: ""
+      username: ""
+      sslEnabled: ""
+      exchange: "ateng.job.events"
+      exchangeType: "topic"
+      declareExchange: "true"
+      routingKeyTemplate: "ateng.job.{tenantId}.{workerGroup}.{eventType}"
+      persistent: "true"
+      publisherConfirms: "true"
+    rocketMqEvent:
+      enabled: "false"
+      endpoints: ""
+      topic: "ateng-job-events"
+      namespace: ""
+      sslEnabled: "false"
+      accessKey: ""
+      tagPrefix: ""
   extraEnv: []
 
 secret:
-  # 生产环境推荐通过 existingSecret 引用外部 Secret（键名: datasource-password, static-token, trusted-secret）
+  # 生产环境推荐通过 existingSecret 引用外部 Secret（均按 optional: true 挂载，100% 兼容既有 M1 三键 Secret）
+  # 基础键名: datasource-password, static-token, trusted-secret
+  # M2 可选键名: worker-static-token, worker-hmac-global-secret, redis-password,
+  #              loki-password, loki-bearer-token, s3-access-key, s3-secret-key,
+  #              webhook-signing-secret, rabbitmq-password, rocketmq-secret-key
   existingSecret: ""
   datasourcePassword: ""
   staticToken: ""
   trustedSecret: ""
+  workerStaticToken: ""
+  workerHmacGlobalSecret: ""
+  redisPassword: ""
+  lokiPassword: ""
+  lokiBearerToken: ""
+  s3AccessKey: ""
+  s3SecretKey: ""
+  webhookSigningSecret: ""
+  rabbitMqPassword: ""
+  rocketMqSecretKey: ""
 
 terminationGracePeriodSeconds: 45
 

@@ -136,6 +136,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.log.tail-poll-interval=30ms",
                 "--ateng.job.server.auth.mode=STATIC_TOKEN",
                 "--ateng.job.server.auth.static-token=" + consoleToken,
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + ordersSecret
         )) {
@@ -353,6 +354,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=NONE"
         )) {
             assertThat(output.getAll())
@@ -365,6 +367,7 @@ class WorkerHttpPullIntegrationTest {
         assertThatThrownBy(() -> new SpringApplication(AtengJobServerApplication.class).run(
                 "--server.port=0",
                 "--spring.datasource.url=" + dbStatic,
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=STATIC_TOKEN",
                 "--ateng.job.server.worker-auth.static-token="
         )).hasRootCauseInstanceOf(IllegalStateException.class);
@@ -379,6 +382,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.retention.enabled=false",
                 "--ateng.job.server.auth.mode=STATIC_TOKEN",
                 "--ateng.job.server.auth.static-token=" + consoleTok,
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=STATIC_TOKEN",
                 "--ateng.job.server.worker-auth.static-token=" + machineTok
         )) {
@@ -408,6 +412,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.max-clock-skew=30s",
                 "--ateng.job.server.worker-auth.hmac.group-secrets.group-a=" + secretA,
@@ -539,6 +544,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=NONE"
         )) {
             int port = localPort(serverCtx);
@@ -723,6 +729,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.global-secret=" + secret
         );
@@ -733,6 +740,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
                 "--ateng.job.server.worker-auth.hmac.global-secret=" + secret
         );
@@ -832,6 +840,7 @@ class WorkerHttpPullIntegrationTest {
                 "--ateng.job.scheduler.enabled=false",
                 "--ateng.job.worker.enabled=false",
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
                 "--ateng.job.server.worker-auth.mode=NONE"
         )) {
             int port = localPort(serverCtx);

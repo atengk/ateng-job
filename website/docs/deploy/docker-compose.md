@@ -67,7 +67,7 @@ ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS
 ATENG_JOB_SERVER_HOST_PORT=8080
 ```
 
-> 双副本集群内置 [`deploy/docker/nginx.cluster.conf`](https://github.com/atengk/ateng-job/blob/main/deploy/docker/nginx.cluster.conf)，已为 `/ateng-job/api/v1/` 关闭响应缓冲（`proxy_buffering off` / `proxy_cache off`）并将读超时设为 `3600s` 以护航 SSE 实时日志流。如需覆写方言、关闭自动建表、切换为 `TRUSTED_HEADER` 鉴权或调整任意引擎/日志/清理参数，请在 Compose 服务的 `environment:` 中按 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表) 追加对应环境变量。
+> 双副本集群内置 [`deploy/docker/nginx.cluster.conf`](https://github.com/atengk/ateng-job/blob/main/deploy/docker/nginx.cluster.conf)，已为 `/api/v1/executions/*/logs/stream` 关闭响应缓冲（`proxy_buffering off` / `proxy_cache off`、`proxy_read_timeout 3600s`）护航 SSE 实时日志流，同时为 `/internal/worker/` 跨库长轮询预置 `proxy_read_timeout 90s`、`client_max_body_size 10m` 与上游故障自动摘除切流。`deploy/docker/.env.example` 与两套 Compose 编排保持对 M1 变量 100% 向后兼容，并增量预置 `/internal/worker/*` 独立机器鉴权、Redis 唤醒、Loki/S3 日志与 4 类旁路事件插件环境变量（默认全关，按需开启）；如需一键拉起含 Redis + Loki + MinIO + 双组零 DB 微服务的完整分布式演示环境，请参阅 [跨库云原生分布式集群实战](./distributed-cluster.md)。
 
 ### 挂载外置 JDBC 驱动或自定义方言 JAR
 

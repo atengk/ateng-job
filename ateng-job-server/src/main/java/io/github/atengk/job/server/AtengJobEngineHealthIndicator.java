@@ -19,13 +19,22 @@ public final class AtengJobEngineHealthIndicator implements HealthIndicator {
     private final AtengJobLifecycle lifecycle;
     private final JobEngine jobEngine;
     private final String authMode;
+    private final Map<String, Object> activePlugins;
 
     public AtengJobEngineHealthIndicator(AtengJobLifecycle lifecycle,
                                          JobEngine jobEngine,
                                          String authMode) {
+        this(lifecycle, jobEngine, authMode, Map.of());
+    }
+
+    public AtengJobEngineHealthIndicator(AtengJobLifecycle lifecycle,
+                                         JobEngine jobEngine,
+                                         String authMode,
+                                         Map<String, Object> activePlugins) {
         this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle 不能为空");
         this.jobEngine = Objects.requireNonNull(jobEngine, "jobEngine 不能为空");
         this.authMode = authMode;
+        this.activePlugins = activePlugins == null ? Map.of() : Map.copyOf(activePlugins);
     }
 
     @Override
@@ -37,13 +46,15 @@ public final class AtengJobEngineHealthIndicator implements HealthIndicator {
                 "console", jobEngine.config().consoleEnabled()
         );
         Health.Builder builder = healthy ? Health.up() : Health.outOfService();
-        return builder
-                .withDetail("nodeId", jobEngine.config().nodeId())
+        builder.withDetail("nodeId", jobEngine.config().nodeId())
                 .withDetail("workerGroup", jobEngine.config().workerGroup())
                 .withDetail("roles", roles)
                 .withDetail("activeExecutions", jobEngine.activeExecutionCount())
                 .withDetail("maxConcurrency", jobEngine.maxConcurrency())
-                .withDetail("authMode", authMode)
-                .build();
+                .withDetail("authMode", authMode);
+        if (!activePlugins.isEmpty()) {
+            builder.withDetail("plugins", activePlugins);
+        }
+        return builder.build();
     }
 }

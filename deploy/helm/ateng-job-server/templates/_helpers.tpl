@@ -46,3 +46,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- include "ateng-job-server.fullname" . -}}
 {{- end -}}
 {{- end -}}
+
+{{- /* 仅当值为 nil 或空字符串时回退默认值，严格保留布尔 false 与数字 0 */ -}}
+{{- define "ateng-job-server.strDefault" -}}
+{{- $val := index . 0 -}}
+{{- $fallback := index . 1 -}}
+{{- if or (kindIs "invalid" $val) (eq (toString $val) "") -}}
+{{- $fallback -}}
+{{- else -}}
+{{- toString $val -}}
+{{- end -}}
+{{- end -}}

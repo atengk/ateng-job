@@ -346,7 +346,7 @@ ateng:
 
 ### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
-独立服务端 `ateng-job-server` 在 `application.yml` 中预置了 **53 项显式环境变量绑定**（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker-transport.enabled=true`、`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` 与按工作组隔离 HMAC 密钥前缀：
+独立服务端 `ateng-job-server` 在 `application.yml` 中预置了全量核心与 M2 内置插件环境变量绑定（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker-transport.enabled=false` 以及 Redis / Loki / S3 / 四类旁路事件插件全部默认 `false`，`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` 与按工作组隔离 HMAC 密钥前缀：
 
 | 环境变量 | 映射配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -397,10 +397,10 @@ ateng:
 | `ATENG_JOB_SERVER_WORKER_AUTH_MODE` | `ateng.job.server.worker-auth.mode` | `NONE` | `/internal/worker/*` 独立机器鉴权模式：`NONE`（启动告警）、`STATIC_TOKEN`、`HMAC_SHA256`（生产推荐） |
 | `ATENG_JOB_SERVER_WORKER_AUTH_STATIC_TOKEN` | `ateng.job.server.worker-auth.static-token` | `""` | 机器 `STATIC_TOKEN` 模式下必填，与人机控制台令牌完全隔离 |
 | `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GLOBAL_SECRET` | `ateng.job.server.worker-auth.hmac.global-secret` | `""` | `HMAC_SHA256` 全局回退密钥（已配置组专属密钥的 `WorkerGroup` 严禁回退） |
-| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>` | `ateng.job.server.worker-auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 独立配置 HMAC 密钥（走 Spring Boot Relaxed Binding，强校验防跨组越权） |
+| `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_<GROUP>` | `ateng.job.server.worker-auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 独立配置 HMAC 密钥（服务端自动将环境变量 `<GROUP>` 后缀转小写映射，强校验防跨组越权；含连字符的工作组名建议使用 YAML 或 `SPRING_APPLICATION_JSON` 配置） |
 | `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CLOCK_SKEW` | `ateng.job.server.worker-auth.hmac.max-clock-skew` | `5m` | `X-Ateng-Worker-Timestamp` 允许的最大时间偏移防重放窗口 |
 | `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_MAX_CACHED_NONCES` | `ateng.job.server.worker-auth.hmac.max-cached-nonces` | `100000` | 时间窗内有界 Nonce 防重放缓存容量上限 |
-| `ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED` | `ateng.job.server.worker-transport.enabled` | `true` | 是否挂载 `/internal/worker/*` 跨库长轮询机器传输端点 |
+| `ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED` | `ateng.job.server.worker-transport.enabled` | `false` | 是否挂载 `/internal/worker/*` 跨库长轮询机器传输端点（默认关闭，开启时强烈建议配套 `HMAC_SHA256`） |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT` | `ateng.job.server.worker-transport.default-long-poll-wait` | `20s` | `/internal/worker/claim` 未显式传参时的默认非阻塞挂起时长 |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT` | `ateng.job.server.worker-transport.max-long-poll-wait` | `30s` | `/internal/worker/claim` 单次长轮询挂起时长硬上限 |
 | `ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_ACTIVE_LONG_POLLS` | `ateng.job.server.worker-transport.max-active-long-polls` | `1000` | 单台中心节点同时挂起的长轮询连接上限（超限自动退化为立即返回） |
