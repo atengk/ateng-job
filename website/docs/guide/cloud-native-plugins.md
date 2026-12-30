@@ -36,7 +36,7 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 | **主库压力** | 全量写主库（受 Retention 周期清理） | **零主库写入**（全部外置至 Loki） | 运行期短命热缓，**终态归档即清空热行** |
 | **实时尾看能力** | 原生 SSE 毫秒级轮询 | 纯 JDK WebSocket `/loki/api/v1/tail`（反代受阻自动降级短轮询） | 运行期直读 JDBC 热表实时 SSE，终态透明流式解压 `.jsonl.gz` |
 | **适用生态** | 零额外中间件极简起步 | 已有 Grafana/Loki 3.0+ 可观测体系（要求开启 `allow_structured_metadata: true`） | 已有 AWS S3 / 阿里云 OSS / 腾讯云 COS / 华为云 OBS / MinIO，追求极低长期归档存储成本 |
-| **互斥约束** | 默认兜底 | **严禁与 `log-s3` 同时启用**（`ateng-job-server` 启动期快速失败拦截） | **严禁与 `log-loki` 同时启用**（`ateng-job-server` 启动期快速失败拦截） |
+| **互斥约束** | 默认兜底 | **严禁与 `log-s3` 同时启用**（嵌入式宿主与 `ateng-job-server` 均在启动期快速失败拦截） | **严禁与 `log-loki` 同时启用**（嵌入式宿主与 `ateng-job-server` 均在启动期快速失败拦截） |
 
 ### 2.3 旁路事件总线：4 类插件可任意多路叠加
 
@@ -136,7 +136,7 @@ ateng:
 ```
 
 - 切换为 S3/MinIO 热缓冷归模式后，`logStore` 变为 `"s3"`，`eventSinks` 自动追加 `"s3-archive"` 终态归档监听器；
-- 若误将 `ATENG_JOB_LOG_LOKI_ENABLED=true` 与 `ATENG_JOB_LOG_S3_ENABLED=true` 同时设为 `true`，服务端将在容器刷新阶段抛出清晰的中文 `IllegalStateException` 快速失败，绝不产生依赖类路径加载顺序的隐式覆盖。
+- 无论运行在嵌入式 Spring Boot 宿主还是独立 `ateng-job-server` 中，若误将 `ateng.job.log.loki.enabled=true`（`ATENG_JOB_LOG_LOKI_ENABLED=true`）与 `ateng.job.log.s3.enabled=true`（`ATENG_JOB_LOG_S3_ENABLED=true`）同时开启，插件自动装配层均会在容器刷新阶段直接抛出清晰的中文 `IllegalStateException` 快速失败，绝不产生依赖类路径加载顺序的隐式覆盖。
 
 ---
 
