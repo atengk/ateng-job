@@ -52,6 +52,7 @@ import io.github.atengk.job.core.model.WorkflowDefinition;
 import io.github.atengk.job.core.model.WorkflowNodeRun;
 import io.github.atengk.job.core.model.WorkflowNodeRunStatus;
 import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowRunCleanupBatch;
 import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.model.WorkflowScheduleAdvanceResult;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
@@ -452,6 +453,14 @@ public final class JobEngine implements AutoCloseable {
         for (ExecutionEvent event : result.terminalEvents()) {
             emitEvent(event);
         }
+        for (String affectedRunId : result.affectedWorkflowRunIds()) {
+            advanceWorkflowRunQuietly(affectedRunId);
+        }
+        try {
+            workflowRunStore.reconcileRunningCounts();
+        } catch (Exception e) {
+            log.warn("ateng-job 自愈校准工作流 running_count 异常，下轮重试: nodeId={}", config.nodeId(), e);
+        }
         notifyLeaseSweepQuietly(result.recoveredCount(), result.failedCount(), result.cancelledCount());
         return result.recoveredCount() + result.failedCount() + result.cancelledCount();
     }
@@ -513,14 +522,49 @@ public final class JobEngine implements AutoCloseable {
                         config.definitionRevisionRetentionCount(), batchSize),
                 batchSize,
                 pauseMs);
+        int[] wfRunStats = cleanupWorkflowRunsInBatches(
+                nowMs - config.workflowRunRetention().toMillis(),
+                batchSize,
+                pauseMs);
+        int[] wfRevisionStats = cleanupInBatches(
+                () -> retentionStore.deleteExcessWorkflowRevisions(
+                        config.workflowRevisionRetentionCount(), batchSize),
+                batchSize,
+                pauseMs);
 
         return new RetentionCleanupResult(
                 execStats[0],
                 logStats[0],
                 nodeStats[0],
                 revisionStats[0],
-                execStats[1] + logStats[1] + nodeStats[1] + revisionStats[1]
+                wfRunStats[0],
+                wfRunStats[1],
+                wfRevisionStats[0],
+                execStats[1] + logStats[1] + nodeStats[1] + revisionStats[1] + wfRunStats[2] + wfRevisionStats[1]
         );
+    }
+
+    private int[] cleanupWorkflowRunsInBatches(long finishedBeforeMs, int batchSize, long pauseMs) {
+        int totalDeletedRuns = 0;
+        int totalDeletedNodes = 0;
+        int batches = 0;
+        while (!started.get() || running.get()) {
+            WorkflowRunCleanupBatch batch = retentionStore.deleteExpiredTerminalWorkflowRuns(
+                    finishedBeforeMs, batchSize);
+            if (batch == null || batch.deletedRuns() <= 0) {
+                break;
+            }
+            totalDeletedRuns += batch.deletedRuns();
+            totalDeletedNodes += batch.deletedNodeRuns();
+            batches++;
+            if (batch.deletedRuns() < batchSize) {
+                break;
+            }
+            if (pauseMs > 0L && !awaitRetentionPause(pauseMs)) {
+                break;
+            }
+        }
+        return new int[]{totalDeletedRuns, totalDeletedNodes, batches};
     }
 
     private int[] cleanupInBatches(java.util.function.IntSupplier batchAction, int batchSize, long pauseMs) {

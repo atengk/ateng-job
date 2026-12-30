@@ -17,6 +17,7 @@ public class JobConflictException extends AtengJobException {
     public static final String CODE_CALENDAR_ALREADY_EXISTS = "CALENDAR_ALREADY_EXISTS";
     public static final String CODE_CALENDAR_IN_USE = "CALENDAR_IN_USE";
     public static final String CODE_SHARDING_NOT_RESUMABLE = "SHARDING_NOT_RESUMABLE";
+    public static final String CODE_WORKFLOW_NOT_RESUMABLE = "WORKFLOW_NOT_RESUMABLE";
     public static final String CODE_WORKFLOW_ALREADY_EXISTS = "WORKFLOW_ALREADY_EXISTS";
     public static final String CODE_ACTIVE_WORKFLOW_RUNS_EXIST = "ACTIVE_WORKFLOW_RUNS_EXIST";
     public static final String CODE_DEFINITION_IN_USE_BY_WORKFLOW = "DEFINITION_IN_USE_BY_WORKFLOW";

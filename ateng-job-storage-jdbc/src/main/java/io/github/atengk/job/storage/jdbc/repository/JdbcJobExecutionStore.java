@@ -149,10 +149,17 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             WHERE id = ? AND status = 'RUNNING'
             """;
 
+    private static final String SELECT_WORKFLOW_RUN_OWNER_SQL = """
+            SELECT root_execution_id, workflow_node_id
+            FROM ateng_job_execution
+            WHERE id = ?
+            """;
+
     private static final String SELECT_EXPIRED_LEASES_BASE_SQL = """
             SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name,
                    a.attempt, a.lease_owner, a.cancel_requested, a.version, a.target_node_id,
-                   e.failover_attempts, e.execution_kind, e.parent_execution_id, d.failover_max_retries
+                   e.failover_attempts, e.execution_kind, e.parent_execution_id,
+                   e.root_execution_id, e.workflow_node_id, d.failover_max_retries
             FROM ateng_job_execution_active a
             INNER JOIN ateng_job_execution e ON e.id = a.id
             LEFT JOIN ateng_job_definition d ON d.id = a.definition_id
@@ -162,7 +169,8 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
     private static final String SELECT_OFFLINE_TARGET_PENDING_BASE_SQL = """
             SELECT a.id, a.tenant_id, a.definition_id, a.definition_key, a.worker_group, a.handler_name,
-                   a.attempt, a.version, a.target_node_id, e.execution_kind, e.parent_execution_id
+                   a.attempt, a.version, a.target_node_id, e.execution_kind, e.parent_execution_id,
+                   e.root_execution_id, e.workflow_node_id
             FROM ateng_job_execution_active a
             INNER JOIN ateng_job_execution e ON e.id = a.id
             LEFT JOIN ateng_job_worker_node n ON n.node_id = a.target_node_id
@@ -1087,12 +1095,16 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         int cancelled = 0;
         Set<String> wakeupGroups = new LinkedHashSet<>();
         List<ExecutionEvent> events = new ArrayList<>();
+        Set<String> affectedWorkflowRunIds = new LinkedHashSet<>();
 
         // 1. 扫描并裁决过期 RUNNING 租约（含定向/广播子执行离线防漂移判定与父汇总收口）
         List<ExpiredLeaseCandidate> candidates = fetchExpiredCandidates(nowMs, batchSize);
         for (ExpiredLeaseCandidate candidate : candidates) {
             SweepBatchOutcome outcome = executeWithTransientRetry(() -> processExpiredCandidate(candidate, nowMs));
             wakeupGroups.addAll(outcome.wakeupWorkerGroups());
+            if (outcome.affectedWorkflowRunId() != null) {
+                affectedWorkflowRunIds.add(outcome.affectedWorkflowRunId());
+            }
             switch (outcome.type()) {
                 case RECOVERED -> {
                     recovered++;
@@ -1144,6 +1156,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             SweepBatchOutcome outcome = executeWithTransientRetry(
                     () -> processOfflineTargetPendingCandidate(candidate, nowMs));
             wakeupGroups.addAll(outcome.wakeupWorkerGroups());
+            if (outcome.affectedWorkflowRunId() != null) {
+                affectedWorkflowRunIds.add(outcome.affectedWorkflowRunId());
+            }
             if (outcome.type() == SweepOutcome.FAILED) {
                 failed++;
                 events.add(new ExecutionEvent(
@@ -1167,21 +1182,29 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         List<SettlableParentCandidate> orphanParents = fetchSettlableParentCandidates(batchSize);
         for (SettlableParentCandidate parent : orphanParents) {
             if (parent.executionKind() == ExecutionKind.SHARD_PARENT) {
-                JdbcShardingSupport.SettlementOutcome settlement = executeWithTransientRetry(
+                OrphanParentSettlement settlement = executeWithTransientRetry(
                         () -> settleOrphanShardingParent(parent, nowMs));
                 events.addAll(settlement.events());
                 wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                if (settlement.affectedWorkflowRunId() != null) {
+                    affectedWorkflowRunIds.add(settlement.affectedWorkflowRunId());
+                }
             } else {
-                JdbcBroadcastSupport.SettlementOutcome settlement = executeWithTransientRetry(
+                OrphanParentSettlement settlement = executeWithTransientRetry(
                         () -> settleOrphanBroadcastParent(parent, nowMs));
                 events.addAll(settlement.events());
                 wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                if (settlement.affectedWorkflowRunId() != null) {
+                    affectedWorkflowRunIds.add(settlement.affectedWorkflowRunId());
+                }
             }
         }
 
         // 4. 每轮巡检末尾按热表非子执行 RUNNING 实况自愈校准漂移的 running_count，防止崩溃泄露或负值
         JdbcDefinitionQuotaAndAlertSupport.reconcileRunningCounts(connectionProvider, dialect);
-        return new LeaseSweepResult(recovered, failed, cancelled, Set.copyOf(wakeupGroups), List.copyOf(events));
+        return new LeaseSweepResult(
+                recovered, failed, cancelled,
+                Set.copyOf(wakeupGroups), List.copyOf(events), Set.copyOf(affectedWorkflowRunIds));
     }
 
     private List<ExpiredLeaseCandidate> fetchExpiredCandidates(long nowMs, int batchSize) {
@@ -1213,7 +1236,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                 rs.getString("target_node_id"),
                                 JdbcSupport.parseEnumOrDefault(
                                         rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD),
-                                rs.getString("parent_execution_id")
+                                rs.getString("parent_execution_id"),
+                                rs.getString("root_execution_id"),
+                                rs.getString("workflow_node_id")
                         ));
                     }
                 }
@@ -1247,7 +1272,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                 rs.getString("target_node_id"),
                                 JdbcSupport.parseEnumOrDefault(
                                         rs.getString("execution_kind"), ExecutionKind.class, ExecutionKind.STANDARD),
-                                rs.getString("parent_execution_id")
+                                rs.getString("parent_execution_id"),
+                                rs.getString("root_execution_id"),
+                                rs.getString("workflow_node_id")
                         ));
                     }
                 }
@@ -1478,6 +1505,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                     }
                     List<ExecutionEvent> followUps = new ArrayList<>();
                     Set<String> wakeupGroups = new LinkedHashSet<>();
+                    String affectedWfRunId = null;
                     if (broadcastChild) {
                         JdbcBroadcastSupport.SettlementOutcome settlement =
                                 JdbcBroadcastSupport.trySettleParentIfAllChildrenTerminal(
@@ -1485,6 +1513,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                         idGenerator, dialect, jsonCodec, scheduleCalculator);
                         followUps.addAll(settlement.events());
                         wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                        if (settlement.settled()) {
+                            affectedWfRunId = resolveWorkflowRunIdIfOwned(conn, candidate.parentExecutionId());
+                        }
                     } else if (shardingSub) {
                         JdbcShardingSupport.SettlementOutcome settlement =
                                 JdbcShardingSupport.onSubExecutionTerminal(
@@ -1493,6 +1524,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                         idGenerator, dialect, jsonCodec, scheduleCalculator);
                         followUps.addAll(settlement.events());
                         wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                        if (settlement.settled()) {
+                            affectedWfRunId = resolveWorkflowRunIdIfOwned(conn, candidate.parentExecutionId());
+                        }
                     } else {
                         JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
                         JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, candidate.id(), nowMs);
@@ -1506,9 +1540,13 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                 JdbcShardingSupport.activateDuePendingParentsForDefinition(
                                         conn, candidate.definitionId(), nowMs, idGenerator, dialect);
                         wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
+                        if (candidate.isWorkflowNode() && candidate.rootExecutionId() != null) {
+                            affectedWfRunId = candidate.rootExecutionId();
+                        }
                     }
                     conn.commit();
-                    return new SweepBatchOutcome(SweepOutcome.CANCELLED, null, null, followUps, wakeupGroups);
+                    return new SweepBatchOutcome(
+                            SweepOutcome.CANCELLED, null, null, followUps, wakeupGroups, affectedWfRunId);
                 }
 
                 // 定向执行（广播子执行 / 单子定向重跑）严禁跨节点漂移：目标节点离线、不存在或不再具备执行资格时直接收口 TARGET_NODE_OFFLINE
@@ -1563,6 +1601,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 }
                 List<ExecutionEvent> followUps = new ArrayList<>();
                 Set<String> wakeupGroups = new LinkedHashSet<>();
+                String affectedWfRunId = null;
                 if (broadcastChild) {
                     // 广播子执行不减父级槽位、不发子级告警，触发父汇总收口检查
                     JdbcBroadcastSupport.SettlementOutcome settlement =
@@ -1571,6 +1610,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUps.addAll(settlement.events());
                     wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                    if (settlement.settled()) {
+                        affectedWfRunId = resolveWorkflowRunIdIfOwned(conn, candidate.parentExecutionId());
+                    }
                 } else if (shardingSub) {
                     // 动态切片子执行不减父级槽位、不发子级告警，触发三阶段状态机推进或父汇总收口
                     JdbcShardingSupport.SettlementOutcome settlement =
@@ -1580,21 +1622,26 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUps.addAll(settlement.events());
                     wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                    if (settlement.settled()) {
+                        affectedWfRunId = resolveWorkflowRunIdIfOwned(conn, candidate.parentExecutionId());
+                    }
                 } else {
                     JdbcDefinitionQuotaAndAlertSupport.decrementRunningCount(conn, candidate.definitionId());
-                    JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                            conn,
-                            new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                                    candidate.definitionId(),
-                                    candidate.id(),
-                                    candidate.attempt(),
-                                    JobExecutionStatus.FAILED,
-                                    nowMs,
-                                    errorCode,
-                                    errorMessage
-                            ),
-                            dialect
-                    ).ifPresent(followUps::add);
+                    if (!candidate.isWorkflowNode()) {
+                        JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                                conn,
+                                new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                        candidate.definitionId(),
+                                        candidate.id(),
+                                        candidate.attempt(),
+                                        JobExecutionStatus.FAILED,
+                                        nowMs,
+                                        errorCode,
+                                        errorMessage
+                                ),
+                                dialect
+                        ).ifPresent(followUps::add);
+                    }
                     JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, candidate.id(), nowMs);
                     JdbcBroadcastSupport.ActivationBatch activated =
                             JdbcBroadcastSupport.activateDuePendingParentsForDefinition(
@@ -1606,9 +1653,13 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                             JdbcShardingSupport.activateDuePendingParentsForDefinition(
                                     conn, candidate.definitionId(), nowMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
                     wakeupGroups.addAll(shardingActivated.wakeupWorkerGroups());
+                    if (candidate.isWorkflowNode() && candidate.rootExecutionId() != null) {
+                        affectedWfRunId = candidate.rootExecutionId();
+                    }
                 }
                 conn.commit();
-                return new SweepBatchOutcome(SweepOutcome.FAILED, errorCode, errorMessage, followUps, wakeupGroups);
+                return new SweepBatchOutcome(
+                        SweepOutcome.FAILED, errorCode, errorMessage, followUps, wakeupGroups, affectedWfRunId);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("处理过期租约失败: " + candidate.id(), e);
@@ -1678,6 +1729,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
                 List<ExecutionEvent> followUps = new ArrayList<>();
                 Set<String> wakeupGroups = new LinkedHashSet<>();
+                String affectedWfRunId = null;
                 if (candidate.isBroadcastChild()) {
                     JdbcBroadcastSupport.SettlementOutcome settlement =
                             JdbcBroadcastSupport.trySettleParentIfAllChildrenTerminal(
@@ -1685,23 +1737,32 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                                     idGenerator, dialect, jsonCodec, scheduleCalculator);
                     followUps.addAll(settlement.events());
                     wakeupGroups.addAll(settlement.wakeupWorkerGroups());
+                    if (settlement.settled()) {
+                        affectedWfRunId = resolveWorkflowRunIdIfOwned(conn, candidate.parentExecutionId());
+                    }
                 } else {
-                    JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                            conn,
-                            new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                                    candidate.definitionId(),
-                                    candidate.id(),
-                                    candidate.attempt(),
-                                    JobExecutionStatus.FAILED,
-                                    nowMs,
-                                    errorCode,
-                                    errorMessage
-                            ),
-                            dialect
-                    ).ifPresent(followUps::add);
+                    if (!candidate.isWorkflowNode()) {
+                        JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                                conn,
+                                new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                                        candidate.definitionId(),
+                                        candidate.id(),
+                                        candidate.attempt(),
+                                        JobExecutionStatus.FAILED,
+                                        nowMs,
+                                        errorCode,
+                                        errorMessage
+                                ),
+                                dialect
+                        ).ifPresent(followUps::add);
+                    }
+                    if (candidate.isWorkflowNode() && candidate.rootExecutionId() != null) {
+                        affectedWfRunId = candidate.rootExecutionId();
+                    }
                 }
                 conn.commit();
-                return new SweepBatchOutcome(SweepOutcome.FAILED, errorCode, errorMessage, followUps, wakeupGroups);
+                return new SweepBatchOutcome(
+                        SweepOutcome.FAILED, errorCode, errorMessage, followUps, wakeupGroups, affectedWfRunId);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("收口离线节点 PENDING 执行失败: " + candidate.id(), e);
@@ -1721,7 +1782,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
     }
 
-    private JdbcBroadcastSupport.SettlementOutcome settleOrphanBroadcastParent(
+    private OrphanParentSettlement settleOrphanBroadcastParent(
             SettlableParentCandidate parent, long nowMs) {
         Connection conn = null;
         int prevIsolation = Connection.TRANSACTION_NONE;
@@ -1741,8 +1802,12 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 JdbcBroadcastSupport.SettlementOutcome settlement =
                         JdbcBroadcastSupport.trySettleParentIfAllChildrenTerminal(
                                 conn, parent.id(), nowMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
+                String affectedWfRunId = settlement.settled()
+                        ? resolveWorkflowRunIdIfOwned(conn, parent.id())
+                        : null;
                 conn.commit();
-                return settlement;
+                return new OrphanParentSettlement(
+                        settlement.events(), settlement.wakeupWorkerGroups(), affectedWfRunId);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("兜底收口广播父执行失败: " + parent.id(), e);
@@ -1762,7 +1827,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         }
     }
 
-    private JdbcShardingSupport.SettlementOutcome settleOrphanShardingParent(
+    private OrphanParentSettlement settleOrphanShardingParent(
             SettlableParentCandidate parent, long nowMs) {
         Connection conn = null;
         int prevIsolation = Connection.TRANSACTION_NONE;
@@ -1782,8 +1847,12 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 JdbcShardingSupport.SettlementOutcome settlement =
                         JdbcShardingSupport.tryAdvanceOrSettleParent(
                                 conn, parent.id(), nowMs, idGenerator, dialect, jsonCodec, scheduleCalculator);
+                String affectedWfRunId = settlement.settled()
+                        ? resolveWorkflowRunIdIfOwned(conn, parent.id())
+                        : null;
                 conn.commit();
-                return settlement;
+                return new OrphanParentSettlement(
+                        settlement.events(), settlement.wakeupWorkerGroups(), affectedWfRunId);
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
                 throw new AtengJobException("兜底收口动态切片父执行失败: " + parent.id(), e);
@@ -1800,6 +1869,26 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
                 restoreTransactionIsolationQuietly(conn, prevIsolation);
             }
             connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    private static String resolveWorkflowRunIdIfOwned(Connection conn, String executionId) throws SQLException {
+        if (executionId == null || executionId.isBlank()) {
+            return null;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(SELECT_WORKFLOW_RUN_OWNER_SQL)) {
+            ps.setString(1, executionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                String wfNodeId = rs.getString("workflow_node_id");
+                String rootExecId = rs.getString("root_execution_id");
+                return (wfNodeId != null && !wfNodeId.isBlank()
+                        && rootExecId != null && !rootExecId.isBlank())
+                        ? rootExecId
+                        : null;
+            }
         }
     }
 
@@ -2486,7 +2575,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             int failoverMaxRetries,
             String targetNodeId,
             ExecutionKind executionKind,
-            String parentExecutionId
+            String parentExecutionId,
+            String rootExecutionId,
+            String workflowNodeId
     ) {
         boolean isBroadcastChild() {
             return executionKind == ExecutionKind.BROADCAST_CHILD;
@@ -2498,6 +2589,11 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
 
         boolean isQuotaExemptChild() {
             return executionKind != null && executionKind.isQuotaExemptChild();
+        }
+
+        boolean isWorkflowNode() {
+            return executionKind == ExecutionKind.WORKFLOW_NODE
+                    || (workflowNodeId != null && !workflowNodeId.isBlank());
         }
     }
 
@@ -2512,7 +2608,9 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             long version,
             String targetNodeId,
             ExecutionKind executionKind,
-            String parentExecutionId
+            String parentExecutionId,
+            String rootExecutionId,
+            String workflowNodeId
     ) {
         boolean isBroadcastChild() {
             return executionKind == ExecutionKind.BROADCAST_CHILD;
@@ -2525,9 +2623,21 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         boolean isQuotaExemptChild() {
             return executionKind != null && executionKind.isQuotaExemptChild();
         }
+
+        boolean isWorkflowNode() {
+            return executionKind == ExecutionKind.WORKFLOW_NODE
+                    || (workflowNodeId != null && !workflowNodeId.isBlank());
+        }
     }
 
     private record SettlableParentCandidate(String id, String definitionId, ExecutionKind executionKind) {
+    }
+
+    private record OrphanParentSettlement(
+            List<ExecutionEvent> events,
+            Set<String> wakeupWorkerGroups,
+            String affectedWorkflowRunId
+    ) {
     }
 
     private record SweepBatchOutcome(
@@ -2535,10 +2645,19 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             String errorCode,
             String errorMessage,
             List<ExecutionEvent> followUpEvents,
-            Set<String> wakeupWorkerGroups
+            Set<String> wakeupWorkerGroups,
+            String affectedWorkflowRunId
     ) {
+        SweepBatchOutcome(SweepOutcome type,
+                          String errorCode,
+                          String errorMessage,
+                          List<ExecutionEvent> followUpEvents,
+                          Set<String> wakeupWorkerGroups) {
+            this(type, errorCode, errorMessage, followUpEvents, wakeupWorkerGroups, null);
+        }
+
         static SweepBatchOutcome skipped() {
-            return new SweepBatchOutcome(SweepOutcome.SKIPPED, null, null, List.of(), Set.of());
+            return new SweepBatchOutcome(SweepOutcome.SKIPPED, null, null, List.of(), Set.of(), null);
         }
     }
 

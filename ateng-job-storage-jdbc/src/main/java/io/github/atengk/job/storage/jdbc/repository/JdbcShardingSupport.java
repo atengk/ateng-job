@@ -1425,19 +1425,22 @@ public final class JdbcShardingSupport {
                 errorCode,
                 safeErrorMessage
         ));
-        JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
-                conn,
-                new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
-                        parent.definitionId(),
-                        parent.id(),
-                        parent.attempt(),
-                        terminalStatus,
-                        settledAtMs,
-                        errorCode,
-                        safeErrorMessage
-                ),
-                dialect
-        ).ifPresent(events::add);
+        // 作为工作流节点派发的动态切片父实例不触发底层 JobDefinition 告警，由所属 WorkflowDefinition 统一聚合告警
+        if (!parent.isWorkflowNode()) {
+            JdbcDefinitionQuotaAndAlertSupport.evaluateTerminalAlert(
+                    conn,
+                    new JdbcDefinitionQuotaAndAlertSupport.ExecutionAlertContext(
+                            parent.definitionId(),
+                            parent.id(),
+                            parent.attempt(),
+                            terminalStatus,
+                            settledAtMs,
+                            errorCode,
+                            safeErrorMessage
+                    ),
+                    dialect
+            ).ifPresent(events::add);
+        }
 
         if (scheduleCalculator != null) {
             JdbcFixedDelaySupport.rearmIfNeeded(conn, scheduleCalculator, jsonCodec, parent.id(), settledAtMs);
@@ -2055,6 +2058,10 @@ public final class JdbcShardingSupport {
             String workflowNodeId,
             long createdAt
     ) {
+        boolean isWorkflowNode() {
+            return workflowNodeId != null && !workflowNodeId.isBlank();
+        }
+
         JobExecution asRunningExecution(long startedAtMs) {
             return new JobExecution(
                     id, tenantId, definitionId, definitionKey, workerGroup, handlerName,

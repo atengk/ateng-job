@@ -19,9 +19,11 @@ import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.WorkflowConditionEvaluator;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * 纯内核、无状态、确定性的 {@link WorkflowRun} DAG 状态机步进规划器。
@@ -72,12 +75,13 @@ public final class WorkflowDagExecutionPlanner {
     }
 
     /**
-     * 解析 {@link WorkflowRun#dagSnapshotJson()} 为强类型 {@link WorkflowDag}（仅使用固化快照，绝不读取在线定义）。
+     * 解析 {@link WorkflowRun#dagSnapshotJson()} 为强类型 {@link WorkflowDag}（仅使用固化快照结构，绝不读取在线定义，
+     * 且不因可选表达式插件未装配阻断取消与断点续跑等管理操作；求值 {@code CONDITION} 节点时再按需校验表达式引擎）。
      */
     public WorkflowDag parseFrozenDag(String dagSnapshotJson) {
         WorkflowDagValidator validator = new WorkflowDagValidator(
                 jsonCodec, Integer.MAX_VALUE, evaluators.values());
-        return validator.parseAndValidate(null, dagSnapshotJson, null).dag();
+        return validator.parseFrozenStructure(dagSnapshotJson);
     }
 
     /**
@@ -120,21 +124,25 @@ public final class WorkflowDagExecutionPlanner {
         Object parsedRunInput = parseJsonQuietly(run.inputJson());
         List<TaskDispatchCommand> tasksToDispatch = new ArrayList<>();
 
-        // 2. 唤醒已到期（resume_at <= nowMs）的 WAITING_DELAY 定时节点
-        for (MutableNodeState state : states.values()) {
-            if (state.status == WorkflowNodeRunStatus.WAITING_DELAY
-                    && state.resumeAt != null
-                    && state.resumeAt <= nowMs) {
-                state.status = WorkflowNodeRunStatus.SUCCEEDED;
-                state.finishedAt = nowMs;
-                state.dirty = true;
-            }
-        }
-
-        // 3. 判定当前是否处于失败止损或取消中止态（FAIL_FAST 或 cancelRequested 禁止派发任何新节点）
+        // 2. 先判定当前是否处于失败止损或取消中止态（FAIL_FAST 或 cancelRequested 禁止派发新节点且须取消 WAITING_DELAY）
         boolean hasHardFailure = detectHardFailure(nodeDefs, states);
         boolean stopNewDispatch = run.cancelRequested()
                 || (hasHardFailure && run.failurePolicy() == WorkflowFailurePolicy.FAIL_FAST);
+
+        // 3. 处理 WAITING_DELAY 定时挂起节点：止损/取消态立即置为 CANCELLED，正常或 WAIT_ACTIVE 态到期唤醒为 SUCCEEDED
+        if (stopNewDispatch) {
+            cancelWaitingDelayNodes(states, run.cancelRequested(), nowMs);
+        } else {
+            for (MutableNodeState state : states.values()) {
+                if (state.status == WorkflowNodeRunStatus.WAITING_DELAY
+                        && state.resumeAt != null
+                        && state.resumeAt <= nowMs) {
+                    state.status = WorkflowNodeRunStatus.SUCCEEDED;
+                    state.finishedAt = nowMs;
+                    state.dirty = true;
+                }
+            }
+        }
 
         // 4. 不动点循环推进：依次传播 SKIPPED、求值 CONDITION、激活 DELAY、规划 TASK 派发
         boolean changed = true;
@@ -204,19 +212,40 @@ public final class WorkflowDagExecutionPlanner {
             }
         }
 
+        // 若本轮不动点循环内新触发 FAIL_FAST，立即撤销本轮未落盘的新 TASK 派发指令并取消所有 WAITING_DELAY 挂起节点
+        if (stopNewDispatch) {
+            if (!tasksToDispatch.isEmpty()) {
+                for (TaskDispatchCommand cmd : tasksToDispatch) {
+                    MutableNodeState st = states.get(cmd.node().id());
+                    if (st != null && st.original.status() == WorkflowNodeRunStatus.PENDING) {
+                        st.status = WorkflowNodeRunStatus.PENDING;
+                        st.startedAt = null;
+                        st.dirty = false;
+                    }
+                }
+                tasksToDispatch.clear();
+            }
+            cancelWaitingDelayNodes(states, run.cancelRequested(), nowMs);
+        }
+
         // 5. 收集变更节点快照（TASK 派发节点交由调用方落库 JobExecution 后同步更新 executionId，其余直接落盘）
         Set<String> dispatchedTaskNodeIds = new LinkedHashSet<>(tasksToDispatch.size() * 2);
         for (TaskDispatchCommand cmd : tasksToDispatch) {
             dispatchedTaskNodeIds.add(cmd.node().id());
         }
         List<WorkflowNodeRun> directNodeUpdates = new ArrayList<>();
+        boolean hasExistingRunningTasks = false;
         for (MutableNodeState state : states.values()) {
+            if (state.status == WorkflowNodeRunStatus.RUNNING && !dispatchedTaskNodeIds.contains(state.original.nodeId())) {
+                hasExistingRunningTasks = true;
+            }
             if (state.dirty && !dispatchedTaskNodeIds.contains(state.original.nodeId())) {
                 directNodeUpdates.add(state.toNodeRun(nowMs));
             }
         }
 
-        // 6. 评估工作流运行实例终态收敛
+        // 6. 评估工作流运行实例终态收敛（处于止损/取消态且存在在途 RUNNING 任务时通知存储层级联取消）
+        boolean cascadeCancelActiveTasks = stopNewDispatch && hasExistingRunningTasks;
         Convergence convergence = evaluateConvergence(run, nodeDefs, states);
         return new StepPlan(
                 directNodeUpdates,
@@ -224,8 +253,191 @@ public final class WorkflowDagExecutionPlanner {
                 convergence.terminalStatus(),
                 convergence.resultSummary(),
                 convergence.errorCode(),
-                convergence.errorMessage()
+                convergence.errorMessage(),
+                cascadeCancelActiveTasks
         );
+    }
+
+    /**
+     * 基于来源终态运行实例的固化 {@link WorkflowDag} 与节点快照，计算不可变「断点续跑」新运行实例的初始节点列表。
+     *
+     * <p>规则：若 {@code fromNodeIds} 为空，则自动复用全部原 {@code SUCCEEDED} 节点并重置其余节点为 {@code PENDING}；
+     * 若 {@code fromNodeIds} 非空，则校验每个节点均存在于固化拓扑中（缺失抛出 {@code WORKFLOW_NODE_NOT_FOUND}），
+     * 沿有向边 BFS 求出起始节点及其全部可达下游子图并重置为 {@code PENDING}，子图外已 {@code SUCCEEDED} 节点自动复用。
+     * 复用节点保留 {@code output_json}、{@code startedAt}/{@code finishedAt}，并透传原始执行 ID 至
+     * {@code reusedFromExecutionId}（支持多级连续断点续跑追溯最初实际执行的 {@code JobExecution}）。</p>
+     *
+     * @param newRunId    新派生的 {@link WorkflowRun} ID
+     * @param tenantId    所属租户域 ID
+     * @param frozenDag   来源运行实例固化的 {@link WorkflowDag} 拓扑
+     * @param sourceNodes 来源运行实例的全量 {@link WorkflowNodeRun} 快照
+     * @param fromNodeIds 可选显式起始重跑节点 ID 列表（可为空）
+     * @param idSupplier  新 {@link WorkflowNodeRun} 主键生成器
+     * @param nowMs       当前校准 UTC 毫秒时间戳
+     * @return 新运行实例的初始 {@link WorkflowNodeRun} 列表（按拓扑节点顺序排列）
+     */
+    public static List<WorkflowNodeRun> buildResumedNodeRuns(String newRunId,
+                                                             String tenantId,
+                                                             WorkflowDag frozenDag,
+                                                             List<WorkflowNodeRun> sourceNodes,
+                                                             Collection<String> fromNodeIds,
+                                                             Supplier<String> idSupplier,
+                                                             long nowMs) {
+        Objects.requireNonNull(newRunId, "newRunId 不能为空");
+        Objects.requireNonNull(tenantId, "tenantId 不能为空");
+        Objects.requireNonNull(frozenDag, "frozenDag 不能为空");
+        Objects.requireNonNull(sourceNodes, "sourceNodes 不能为空");
+        Objects.requireNonNull(idSupplier, "idSupplier 不能为空");
+
+        Map<String, List<String>> outgoingMap = new LinkedHashMap<>(frozenDag.nodes().size() * 2);
+        for (WorkflowDagNode node : frozenDag.nodes()) {
+            outgoingMap.put(node.id(), new ArrayList<>());
+        }
+        for (WorkflowDagEdge edge : frozenDag.edges()) {
+            List<String> targets = outgoingMap.get(edge.from());
+            if (targets != null) {
+                targets.add(edge.to());
+            }
+        }
+
+        Map<String, WorkflowNodeRun> sourceByNodeId = new LinkedHashMap<>(sourceNodes.size() * 2);
+        for (WorkflowNodeRun nr : sourceNodes) {
+            sourceByNodeId.put(nr.nodeId(), nr);
+        }
+
+        // 1. 收集所有需要重置重跑的种子节点：
+        //    (a) 调用方显式指定的 fromNodeIds（须存在于固化拓扑，否则抛 WORKFLOW_NODE_NOT_FOUND）；
+        //    (b) 原状态既非 SUCCEEDED 也非 SKIPPED 的节点（FAILED / CANCELLED / PENDING / RUNNING / WAITING_DELAY 或缺失）。
+        //    随后沿有向边 BFS 展开至全部可达下游，保证 DAG 因果序绝不撕裂（如 continueOnFailure 上游重算时下游必同步重算，
+        //    而未受影响的菱形条件未命中 SKIPPED 分支与已 SUCCEEDED 节点保持复用零重算）。
+        Set<String> nodesToReset = new LinkedHashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        if (fromNodeIds != null && !fromNodeIds.isEmpty()) {
+            for (String rawNodeId : fromNodeIds) {
+                String nodeId = rawNodeId == null ? "" : rawNodeId.trim();
+                if (!outgoingMap.containsKey(nodeId)) {
+                    throw new JobValidationException(
+                            JobValidationException.CODE_WORKFLOW_NODE_NOT_FOUND,
+                            "断点续跑指定的起始节点不存在于工作流固化拓扑中: " + rawNodeId
+                    );
+                }
+                if (nodesToReset.add(nodeId)) {
+                    queue.add(nodeId);
+                }
+            }
+        }
+        for (WorkflowDagNode node : frozenDag.nodes()) {
+            WorkflowNodeRun src = sourceByNodeId.get(node.id());
+            if (src == null
+                    || (src.status() != WorkflowNodeRunStatus.SUCCEEDED
+                        && src.status() != WorkflowNodeRunStatus.SKIPPED)) {
+                if (nodesToReset.add(node.id())) {
+                    queue.add(node.id());
+                }
+            }
+        }
+        while (!queue.isEmpty()) {
+            String current = queue.poll();
+            for (String next : outgoingMap.getOrDefault(current, List.of())) {
+                if (nodesToReset.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+
+        // 2. 逐节点判定：不在重置子图内的原 SUCCEEDED / SKIPPED 节点直接克隆复用，其余重置为 PENDING
+        List<WorkflowNodeRun> result = new ArrayList<>(frozenDag.nodes().size());
+        for (WorkflowDagNode node : frozenDag.nodes()) {
+            WorkflowNodeRun src = sourceByNodeId.get(node.id());
+            if (!nodesToReset.contains(node.id()) && src != null) {
+                if (src.status() == WorkflowNodeRunStatus.SUCCEEDED) {
+                    String reusedExecId = src.executionId() != null
+                            ? src.executionId()
+                            : src.reusedFromExecutionId();
+                    result.add(new WorkflowNodeRun(
+                            idSupplier.get(),
+                            newRunId,
+                            tenantId,
+                            node.id(),
+                            node.type(),
+                            WorkflowNodeRunStatus.SUCCEEDED,
+                            node.definitionKey(),
+                            null,
+                            reusedExecId,
+                            null,
+                            src.outputJson(),
+                            null,
+                            null,
+                            src.startedAt(),
+                            src.finishedAt(),
+                            0L,
+                            nowMs,
+                            nowMs
+                    ));
+                } else {
+                    // 未受重置子图影响的原 SKIPPED 分支节点直接保持 SKIPPED 复用
+                    result.add(new WorkflowNodeRun(
+                            idSupplier.get(),
+                            newRunId,
+                            tenantId,
+                            node.id(),
+                            node.type(),
+                            WorkflowNodeRunStatus.SKIPPED,
+                            node.definitionKey(),
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            src.finishedAt(),
+                            0L,
+                            nowMs,
+                            nowMs
+                    ));
+                }
+            } else {
+                result.add(new WorkflowNodeRun(
+                        idSupplier.get(),
+                        newRunId,
+                        tenantId,
+                        node.id(),
+                        node.type(),
+                        WorkflowNodeRunStatus.PENDING,
+                        node.definitionKey(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        0L,
+                        nowMs,
+                        nowMs
+                ));
+            }
+        }
+        return result;
+    }
+
+    private static void cancelWaitingDelayNodes(Map<String, MutableNodeState> states,
+                                                boolean runCancelled,
+                                                long nowMs) {
+        String reason = runCancelled
+                ? "工作流运行实例已取消，中止定时挂起节点"
+                : "工作流触发 FAIL_FAST 止损，取消定时挂起节点";
+        for (MutableNodeState state : states.values()) {
+            if (state.status == WorkflowNodeRunStatus.WAITING_DELAY) {
+                state.status = WorkflowNodeRunStatus.CANCELLED;
+                state.finishedAt = nowMs;
+                state.errorCode = "CANCELLED";
+                state.errorMessage = reason;
+                state.dirty = true;
+            }
+        }
     }
 
     // ===== 1. 入度汇聚与有向边结果判定 =====
@@ -431,8 +643,10 @@ public final class WorkflowDagExecutionPlanner {
         int failed = 0;
         int cancelled = 0;
         int hardFailed = 0;
-        String firstFailCode = null;
-        String firstFailMessage = null;
+        String firstHardFailCode = null;
+        String firstHardFailMessage = null;
+        String firstCancelCode = null;
+        String firstCancelMessage = null;
 
         for (Map.Entry<String, MutableNodeState> entry : states.entrySet()) {
             MutableNodeState st = entry.getValue();
@@ -445,9 +659,9 @@ public final class WorkflowDagExecutionPlanner {
                 case SKIPPED -> skipped++;
                 case CANCELLED -> {
                     cancelled++;
-                    if (firstFailCode == null) {
-                        firstFailCode = st.errorCode != null ? st.errorCode : "CANCELLED";
-                        firstFailMessage = st.errorMessage != null ? st.errorMessage : "工作流节点已取消: " + entry.getKey();
+                    if (firstCancelCode == null) {
+                        firstCancelCode = st.errorCode != null ? st.errorCode : "CANCELLED";
+                        firstCancelMessage = st.errorMessage != null ? st.errorMessage : "工作流节点已取消: " + entry.getKey();
                     }
                 }
                 case FAILED -> {
@@ -455,9 +669,9 @@ public final class WorkflowDagExecutionPlanner {
                     boolean tolerated = def != null && def.continueOnFailure();
                     if (!tolerated) {
                         hardFailed++;
-                        if (firstFailCode == null) {
-                            firstFailCode = st.errorCode != null ? st.errorCode : "WORKFLOW_NODE_FAILED";
-                            firstFailMessage = st.errorMessage != null
+                        if (firstHardFailCode == null) {
+                            firstHardFailCode = st.errorCode != null ? st.errorCode : "WORKFLOW_NODE_FAILED";
+                            firstHardFailMessage = st.errorMessage != null
                                     ? st.errorMessage
                                     : "工作流节点执行失败: " + entry.getKey();
                         }
@@ -480,16 +694,16 @@ public final class WorkflowDagExecutionPlanner {
             return new Convergence(
                     WorkflowRunStatus.CANCELLED,
                     summary,
-                    firstFailCode != null ? firstFailCode : "CANCELLED",
-                    firstFailMessage != null ? firstFailMessage : "工作流运行实例已取消"
+                    firstCancelCode != null ? firstCancelCode : "CANCELLED",
+                    firstCancelMessage != null ? firstCancelMessage : "工作流运行实例已取消"
             );
         }
         if (hardFailed > 0 || pending > 0) {
             return new Convergence(
                     WorkflowRunStatus.FAILED,
                     summary,
-                    firstFailCode != null ? firstFailCode : "WORKFLOW_NODE_FAILED",
-                    firstFailMessage != null ? firstFailMessage : "存在未收敛节点，工作流以失败终止"
+                    firstHardFailCode != null ? firstHardFailCode : "WORKFLOW_NODE_FAILED",
+                    firstHardFailMessage != null ? firstHardFailMessage : "存在未收敛节点，工作流以失败终止"
             );
         }
         return new Convergence(WorkflowRunStatus.SUCCEEDED, summary, null, null);
@@ -564,6 +778,14 @@ public final class WorkflowDagExecutionPlanner {
 
     /**
      * 单轮步进规划完整输出。
+     *
+     * @param directNodeUpdates       可直接落盘的节点状态变更（含 {@code CONDITION}/{@code DELAY}/{@code SKIPPED}/模板失败）
+     * @param tasksToDispatch         待由存储层落库 {@code JobExecution} 的 {@code TASK} 节点派发指令
+     * @param runTerminalStatus       全部节点收敛后的工作流终态，未收敛时为空
+     * @param resultSummary           收敛摘要，未收敛时为空
+     * @param errorCode               收敛错误码，成功或未收敛时为空
+     * @param errorMessage            收敛错误说明，成功或未收敛时为空
+     * @param cascadeCancelActiveTasks 当前是否处于 {@code FAIL_FAST} 止损或人工取消态且存在待级联取消的在途 {@code RUNNING} 任务节点
      */
     public record StepPlan(
             List<WorkflowNodeRun> directNodeUpdates,
@@ -571,15 +793,28 @@ public final class WorkflowDagExecutionPlanner {
             WorkflowRunStatus runTerminalStatus,
             String resultSummary,
             String errorCode,
-            String errorMessage
+            String errorMessage,
+            boolean cascadeCancelActiveTasks
     ) {
+        public StepPlan(List<WorkflowNodeRun> directNodeUpdates,
+                        List<TaskDispatchCommand> tasksToDispatch,
+                        WorkflowRunStatus runTerminalStatus,
+                        String resultSummary,
+                        String errorCode,
+                        String errorMessage) {
+            this(directNodeUpdates, tasksToDispatch, runTerminalStatus, resultSummary, errorCode, errorMessage, false);
+        }
+
         public StepPlan {
             directNodeUpdates = directNodeUpdates == null ? List.of() : List.copyOf(directNodeUpdates);
             tasksToDispatch = tasksToDispatch == null ? List.of() : List.copyOf(tasksToDispatch);
         }
 
         public boolean hasChanges() {
-            return !directNodeUpdates.isEmpty() || !tasksToDispatch.isEmpty() || runTerminalStatus != null;
+            return !directNodeUpdates.isEmpty()
+                    || !tasksToDispatch.isEmpty()
+                    || runTerminalStatus != null
+                    || cascadeCancelActiveTasks;
         }
     }
 

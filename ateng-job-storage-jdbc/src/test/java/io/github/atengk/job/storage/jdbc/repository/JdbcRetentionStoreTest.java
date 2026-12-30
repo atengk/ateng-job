@@ -1,5 +1,6 @@
 package io.github.atengk.job.storage.jdbc.repository;
 
+import io.github.atengk.job.core.model.WorkflowRunCleanupBatch;
 import io.github.atengk.job.core.spi.DataSourceConnectionProvider;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import org.h2.jdbcx.JdbcDataSource;
@@ -120,6 +121,148 @@ class JdbcRetentionStoreTest {
         assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-b' AND revision_no IN (2, 3, 4)"))
                 .isEqualTo(3);
         assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE definition_id = 'def-c'")).isEqualTo(2);
+    }
+
+    @Test
+    void deletesExpiredTerminalWorkflowRunsNodesAndExcessWorkflowRevisionsWithoutTouchingActive() throws SQLException {
+        Instant now = Instant.parse("2026-12-30T10:00:00Z");
+        long nowMs = now.toEpochMilli();
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:ateng_job_ret_wf_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        DataSourceConnectionProvider provider = new DataSourceConnectionProvider(ds);
+        new JdbcSchemaMigrator(provider, Clock.fixed(now, ZoneOffset.UTC)).migrate();
+        JdbcRetentionStore store = new JdbcRetentionStore(provider);
+
+        long oldAt = nowMs - 31L * 86_400_000L;
+        long freshAt = nowMs - 5L * 86_400_000L;
+
+        // 1. 写入 3 条过期终态 WorkflowRun（各带 2 个节点）、1 条未过期终态、1 条旧 PENDING 与 1 条旧 RUNNING（各带 1 个节点）
+        insertWorkflowRun(ds, "wf-old-succ", "SUCCEEDED", oldAt, oldAt);
+        insertWorkflowNodeRun(ds, "nr-old-1a", "wf-old-succ", "n1", "SUCCEEDED", oldAt);
+        insertWorkflowNodeRun(ds, "nr-old-1b", "wf-old-succ", "n2", "SUCCEEDED", oldAt);
+
+        insertWorkflowRun(ds, "wf-old-fail", "FAILED", oldAt + 1, oldAt + 1);
+        insertWorkflowNodeRun(ds, "nr-old-2a", "wf-old-fail", "n1", "FAILED", oldAt + 1);
+        insertWorkflowNodeRun(ds, "nr-old-2b", "wf-old-fail", "n2", "PENDING", oldAt + 1);
+
+        insertWorkflowRun(ds, "wf-old-cancel", "CANCELLED", oldAt + 2, oldAt + 2);
+        insertWorkflowNodeRun(ds, "nr-old-3a", "wf-old-cancel", "n1", "CANCELLED", oldAt + 2);
+
+        insertWorkflowRun(ds, "wf-fresh-succ", "SUCCEEDED", freshAt, freshAt);
+        insertWorkflowNodeRun(ds, "nr-fresh-1", "wf-fresh-succ", "n1", "SUCCEEDED", freshAt);
+
+        insertWorkflowRun(ds, "wf-active-pend", "PENDING", null, oldAt);
+        insertWorkflowNodeRun(ds, "nr-pend-1", "wf-active-pend", "n1", "PENDING", oldAt);
+
+        insertWorkflowRun(ds, "wf-active-run", "RUNNING", null, oldAt);
+        insertWorkflowNodeRun(ds, "nr-run-1", "wf-active-run", "n1", "WAITING_DELAY", oldAt);
+
+        // 2. 分批清理（batchSize = 2）：首批删 2 条 Run + 4 条 NodeRun，次批删 1 条 Run + 1 条 NodeRun，三批 0 条
+        long cutoff = nowMs - 30L * 86_400_000L;
+        WorkflowRunCleanupBatch b1 = store.deleteExpiredTerminalWorkflowRuns(cutoff, 2);
+        assertThat(b1.deletedRuns()).isEqualTo(2);
+        assertThat(b1.deletedNodeRuns()).isEqualTo(4);
+
+        WorkflowRunCleanupBatch b2 = store.deleteExpiredTerminalWorkflowRuns(cutoff, 2);
+        assertThat(b2.deletedRuns()).isEqualTo(1);
+        assertThat(b2.deletedNodeRuns()).isEqualTo(1);
+
+        WorkflowRunCleanupBatch b3 = store.deleteExpiredTerminalWorkflowRuns(cutoff, 2);
+        assertThat(b3.deletedRuns()).isZero();
+        assertThat(b3.deletedNodeRuns()).isZero();
+
+        // 验证未过期终态、PENDING 与 RUNNING 及其节点快照 100% 保留
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_run")).isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_node_run")).isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_run WHERE id = 'wf-active-run'")).isEqualTo(1);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_node_run WHERE run_id = 'wf-active-run'")).isEqualTo(1);
+
+        // 3. 写入 WorkflowRevision：wf-1 有 6 条（1..6）、wf-2 有 2 条（不超限）
+        for (long r = 1; r <= 6; r++) {
+            insertWorkflowRevision(ds, "wf-rev-1-" + r, "wf-1", "dag-1", r, nowMs + r);
+        }
+        for (long r = 1; r <= 2; r++) {
+            insertWorkflowRevision(ds, "wf-rev-2-" + r, "wf-2", "dag-2", r, nowMs + r);
+        }
+        // 每工作流保留最新 3 条，单批 2 条：首批删 2 条(1,2)，次批删 1 条(3)，三批 0 条
+        assertThat(store.deleteExcessWorkflowRevisions(3, 2)).isEqualTo(2);
+        assertThat(store.deleteExcessWorkflowRevisions(3, 2)).isEqualTo(1);
+        assertThat(store.deleteExcessWorkflowRevisions(3, 2)).isZero();
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_revision WHERE workflow_id = 'wf-1' AND revision_no IN (4, 5, 6)"))
+                .isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_revision WHERE workflow_id = 'wf-1'")).isEqualTo(3);
+        assertThat(count(ds, "SELECT COUNT(*) FROM ateng_job_workflow_revision WHERE workflow_id = 'wf-2'")).isEqualTo(2);
+    }
+
+    private void insertWorkflowRun(JdbcDataSource ds, String id, String status, Long finishedAt, long createdAt)
+            throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_workflow_run (
+                         id, tenant_id, workflow_id, workflow_key, trigger_source, status,
+                         failure_policy, scheduled_at, finished_at, cancel_requested,
+                         dag_snapshot_json, version, created_at, updated_at
+                     ) VALUES (?, 'default', 'wf-1', 'dag-1', 'MANUAL', ?, 'FAIL_FAST', ?, ?, 0, '{"nodes":[],"edges":[]}', 0, ?, ?)
+                     """)) {
+            ps.setString(1, id);
+            ps.setString(2, status);
+            ps.setLong(3, createdAt);
+            if (finishedAt == null) {
+                ps.setNull(4, java.sql.Types.BIGINT);
+            } else {
+                ps.setLong(4, finishedAt);
+            }
+            ps.setLong(5, createdAt);
+            ps.setLong(6, finishedAt != null ? finishedAt : createdAt);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertWorkflowNodeRun(JdbcDataSource ds,
+                                       String id,
+                                       String runId,
+                                       String nodeId,
+                                       String status,
+                                       long createdAt) throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_workflow_node_run (
+                         id, run_id, tenant_id, node_id, node_type, status,
+                         version, created_at, updated_at
+                     ) VALUES (?, ?, 'default', ?, 'TASK', ?, 0, ?, ?)
+                     """)) {
+            ps.setString(1, id);
+            ps.setString(2, runId);
+            ps.setString(3, nodeId);
+            ps.setString(4, status);
+            ps.setLong(5, createdAt);
+            ps.setLong(6, createdAt);
+            ps.executeUpdate();
+        }
+    }
+
+    private void insertWorkflowRevision(JdbcDataSource ds,
+                                        String id,
+                                        String workflowId,
+                                        String workflowKey,
+                                        long revisionNo,
+                                        long createdAt) throws SQLException {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     INSERT INTO ateng_job_workflow_revision (
+                         id, tenant_id, workflow_id, workflow_key, revision_no, action,
+                         snapshot_json, diff_summary, created_at
+                     ) VALUES (?, 'default', ?, ?, ?, 'UPDATE', '{}', '{"changes":[]}', ?)
+                     """)) {
+            ps.setString(1, id);
+            ps.setString(2, workflowId);
+            ps.setString(3, workflowKey);
+            ps.setLong(4, revisionNo);
+            ps.setLong(5, createdAt);
+            ps.executeUpdate();
+        }
     }
 
     private void insertColdExec(JdbcDataSource ds, String id, String status, long finishedAt, long createdAt)

@@ -54,6 +54,9 @@ import java.util.UUID;
  * @param shardingMaxShardPayloadBytes     单个分片载荷 JSON 最大 UTF-8 字节上限，默认 {@code 16,384}（16 KiB），必须 > 0
  * @param shardingDispatchBatchSize        {@code SHARD_MAP} 分批幂等落盘子分片的单批数量，默认 {@code 500}，必须 > 0
  * @param shardingReducePageSize           {@code SHARD_REDUCE} 游标分页流式读取单页条数，默认 {@code 200}，范围 {@code 1..1000}
+ * @param workflowMaxNodes                 单张 {@code WorkflowDag} 允许的最大节点数上限，默认 {@code 200}，必须 > 0
+ * @param workflowRunRetention             终态 {@code WorkflowRun} 及关联 {@code WorkflowNodeRun} 保留时长，默认 {@code 30d}，必须为正数
+ * @param workflowRevisionRetentionCount   单个工作流保留的最新 {@code WorkflowRevision} 修订条数上限，默认 {@code 100}，必须 > 0
  * @author Ateng
  * @since 2026-12-27
  */
@@ -96,8 +99,20 @@ public record JobEngineConfig(
         int shardingMaxShardPayloadBytes,
         int shardingDispatchBatchSize,
         int shardingReducePageSize,
-        int workflowMaxNodes
+        int workflowMaxNodes,
+        Duration workflowRunRetention,
+        int workflowRevisionRetentionCount
 ) {
+
+    /**
+     * 终态 {@code WorkflowRun} 默认保留时长（30 天）。
+     */
+    public static final Duration DEFAULT_WORKFLOW_RUN_RETENTION = Duration.ofDays(30);
+
+    /**
+     * 单个 {@code WorkflowDefinition} 默认保留的最新审计修订版本数上限（100 条）。
+     */
+    public static final int DEFAULT_WORKFLOW_REVISION_RETENTION_COUNT = 100;
 
     /**
      * 单张 {@code WorkflowDag} 默认最大节点数上限（200）。
@@ -133,6 +148,62 @@ public record JobEngineConfig(
      * {@code SHARD_REDUCE} 默认游标分页单页条数（200）。
      */
     public static final int DEFAULT_SHARDING_REDUCE_PAGE_SIZE = ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+
+    /**
+     * 兼容 M3-04/M3-05 39 参构造器（缺省 {@code workflowRunRetention = 30d}、{@code workflowRevisionRetentionCount = 100}）。
+     */
+    public JobEngineConfig(String nodeId,
+                           String workerGroup,
+                           boolean schedulerEnabled,
+                           boolean workerEnabled,
+                           boolean consoleEnabled,
+                           Duration schedulerScanInterval,
+                           int schedulerBatchSize,
+                           int maxConcurrency,
+                           int claimBatchSize,
+                           Duration leaseDuration,
+                           Duration heartbeatInterval,
+                           Duration leaseSweepInterval,
+                           int leaseSweepBatchSize,
+                           Duration timeoutGracePeriod,
+                           Duration workerOfflineThreshold,
+                           Duration pollMinBackoff,
+                           Duration pollMaxBackoff,
+                           Duration shutdownTimeout,
+                           boolean virtualThreads,
+                           Set<Class<? extends Throwable>> fatalExceptions,
+                           boolean retentionEnabled,
+                           Duration retentionInterval,
+                           Duration executionRetention,
+                           Duration logRetention,
+                           Duration offlineNodeRetention,
+                           int retentionBatchSize,
+                           Duration retentionBatchPause,
+                           int logBatchSize,
+                           Duration logFlushInterval,
+                           int logMaxLinesPerExecution,
+                           boolean mirrorLogToSlf4j,
+                           Duration claimLongPollWait,
+                           int definitionRevisionRetentionCount,
+                           int maxOutputBytes,
+                           int shardingMaxShards,
+                           int shardingMaxShardPayloadBytes,
+                           int shardingDispatchBatchSize,
+                           int shardingReducePageSize,
+                           int workflowMaxNodes) {
+        this(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
+                schedulerScanInterval, schedulerBatchSize, maxConcurrency, claimBatchSize,
+                leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                definitionRevisionRetentionCount, maxOutputBytes,
+                shardingMaxShards, shardingMaxShardPayloadBytes,
+                shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes,
+                DEFAULT_WORKFLOW_RUN_RETENTION, DEFAULT_WORKFLOW_REVISION_RETENTION_COUNT);
+    }
 
     /**
      * 兼容 M3-02/M3-03 38 参构造器（缺省 {@code workflowMaxNodes = 200}）。
@@ -457,6 +528,10 @@ public record JobEngineConfig(
         if (workflowMaxNodes <= 0) {
             throw new IllegalArgumentException("workflowMaxNodes 必须大于 0");
         }
+        requirePositive(workflowRunRetention, "workflowRunRetention");
+        if (workflowRevisionRetentionCount <= 0) {
+            throw new IllegalArgumentException("workflowRevisionRetentionCount 必须大于 0");
+        }
     }
 
     private static void requirePositive(Duration value, String name) {
@@ -510,6 +585,8 @@ public record JobEngineConfig(
         private int shardingDispatchBatchSize = DEFAULT_SHARDING_DISPATCH_BATCH_SIZE;
         private int shardingReducePageSize = DEFAULT_SHARDING_REDUCE_PAGE_SIZE;
         private int workflowMaxNodes = DEFAULT_WORKFLOW_MAX_NODES;
+        private Duration workflowRunRetention = DEFAULT_WORKFLOW_RUN_RETENTION;
+        private int workflowRevisionRetentionCount = DEFAULT_WORKFLOW_REVISION_RETENTION_COUNT;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -714,6 +791,16 @@ public record JobEngineConfig(
             return this;
         }
 
+        public Builder workflowRunRetention(Duration workflowRunRetention) {
+            this.workflowRunRetention = workflowRunRetention;
+            return this;
+        }
+
+        public Builder workflowRevisionRetentionCount(int workflowRevisionRetentionCount) {
+            this.workflowRevisionRetentionCount = workflowRevisionRetentionCount;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -726,7 +813,8 @@ public record JobEngineConfig(
                     logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
                     definitionRevisionRetentionCount, maxOutputBytes,
                     shardingMaxShards, shardingMaxShardPayloadBytes,
-                    shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes);
+                    shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes,
+                    workflowRunRetention, workflowRevisionRetentionCount);
         }
     }
 }

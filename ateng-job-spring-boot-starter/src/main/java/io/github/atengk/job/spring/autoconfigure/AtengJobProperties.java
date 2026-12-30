@@ -582,6 +582,14 @@ public class AtengJobProperties {
          * 单个 {@code JobDefinition} 保留的最新 {@code DefinitionRevision} 审计条数上限（默认 100）。
          */
         private int definitionRevisionMaxCount = 100;
+        /**
+         * 终态 {@code WorkflowRun} 及关联 {@code WorkflowNodeRun} 保留时长（默认 30 天）。
+         */
+        private Duration workflowRunRetention = Duration.ofDays(30);
+        /**
+         * 单个 {@code WorkflowDefinition} 保留的最新 {@code WorkflowRevision} 审计条数上限（默认 100）。
+         */
+        private int workflowRevisionMaxCount = 100;
         private int batchSize = 500;
         private Duration batchPause = Duration.ofMillis(100);
 
@@ -631,6 +639,22 @@ public class AtengJobProperties {
 
         public void setDefinitionRevisionMaxCount(int definitionRevisionMaxCount) {
             this.definitionRevisionMaxCount = definitionRevisionMaxCount;
+        }
+
+        public Duration getWorkflowRunRetention() {
+            return workflowRunRetention;
+        }
+
+        public void setWorkflowRunRetention(Duration workflowRunRetention) {
+            this.workflowRunRetention = workflowRunRetention;
+        }
+
+        public int getWorkflowRevisionMaxCount() {
+            return workflowRevisionMaxCount;
+        }
+
+        public void setWorkflowRevisionMaxCount(int workflowRevisionMaxCount) {
+            this.workflowRevisionMaxCount = workflowRevisionMaxCount;
         }
 
         public int getBatchSize() {

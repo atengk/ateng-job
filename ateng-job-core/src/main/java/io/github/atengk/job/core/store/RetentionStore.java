@@ -1,5 +1,7 @@
 package io.github.atengk.job.core.store;
 
+import io.github.atengk.job.core.model.WorkflowRunCleanupBatch;
+
 /**
  * 低冲击小批量 Retention 过期数据清理存储接口。
  *
@@ -46,6 +48,30 @@ public interface RetentionStore {
      * @return 实际删除行数
      */
     default int deleteExcessDefinitionRevisions(int maxRevisionsPerDefinition, int batchSize) {
+        return 0;
+    }
+
+    /**
+     * 单批删除进入终态时间严格早于 {@code finishedBeforeMs} 的 {@code WorkflowRun} 及其关联 {@code WorkflowNodeRun}；
+     * 严禁误删处于 {@code PENDING}/{@code RUNNING} 的活跃工作流运行实例。
+     *
+     * @param finishedBeforeMs 终态时间截止点（UTC 毫秒）
+     * @param batchSize        单批删除的 {@code WorkflowRun} 上限（{@code <= 0} 时不删除）
+     * @return 本批删除的运行实例与节点行数统计
+     */
+    default WorkflowRunCleanupBatch deleteExpiredTerminalWorkflowRuns(long finishedBeforeMs, int batchSize) {
+        return WorkflowRunCleanupBatch.empty();
+    }
+
+    /**
+     * 按单个工作流保留最新 {@code maxRevisionsPerWorkflow} 条修订的策略，小批量优先裁剪最旧超额
+     * {@code WorkflowRevision} 审计记录。
+     *
+     * @param maxRevisionsPerWorkflow 单个工作流保留的最新版本条数上限（{@code <= 0} 时不删除）
+     * @param batchSize               单批删除上限（{@code <= 0} 时不删除）
+     * @return 实际删除行数
+     */
+    default int deleteExcessWorkflowRevisions(int maxRevisionsPerWorkflow, int batchSize) {
         return 0;
     }
 

@@ -33,6 +33,18 @@ public final class LoggingAlertExecutionEventSink implements ExecutionEventSink 
                     event.tenantId(), event.definitionKey(), event.workerGroup(), event.executionId(),
                     event.attempt(), event.consecutiveFailures(), event.suppressedAlertCount(),
                     event.summary());
+        } else if (event.type() == ExecutionEventType.WORKFLOW_ALERT_TRIGGERED) {
+            log.warn("[AtengJob][WORKFLOW_ALERT_TRIGGERED] tenantId={}, workflowKey={}, runId={}, "
+                            + "consecutiveFailures={}, suppressedAlertCount={}, errorCode={}, summary={}",
+                    event.tenantId(), event.definitionKey(), event.executionId(),
+                    event.consecutiveFailures(), event.suppressedAlertCount(),
+                    event.errorCode(), event.summary());
+        } else if (event.type() == ExecutionEventType.WORKFLOW_ALERT_RECOVERED) {
+            log.info("[AtengJob][WORKFLOW_ALERT_RECOVERED] tenantId={}, workflowKey={}, runId={}, "
+                            + "previousConsecutiveFailures={}, suppressedAlertCount={}, summary={}",
+                    event.tenantId(), event.definitionKey(), event.executionId(),
+                    event.consecutiveFailures(), event.suppressedAlertCount(),
+                    event.summary());
         }
     }
 }

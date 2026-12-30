@@ -28,6 +28,8 @@ import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExclusionCalendarRules;
 import io.github.atengk.job.core.model.ExecutionCompletion;
+import io.github.atengk.job.core.model.ExecutionEvent;
+import io.github.atengk.job.core.model.ExecutionEventType;
 import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionMode;
@@ -41,6 +43,7 @@ import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.OverlappingPolicy;
 import io.github.atengk.job.core.model.RetentionCleanupResult;
 import io.github.atengk.job.core.model.ResumeShardingRequest;
+import io.github.atengk.job.core.model.ResumeWorkflowRequest;
 import io.github.atengk.job.core.model.RollbackDefinitionResult;
 import io.github.atengk.job.core.model.RollbackJobDefinitionRequest;
 import io.github.atengk.job.core.model.RollbackWorkflowDefinitionRequest;
@@ -67,6 +70,7 @@ import io.github.atengk.job.core.model.WorkflowJoinPolicy;
 import io.github.atengk.job.core.model.WorkflowNodeRunStatus;
 import io.github.atengk.job.core.model.WorkflowRevision;
 import io.github.atengk.job.core.model.WorkflowRevisionAction;
+import io.github.atengk.job.core.model.WorkflowRun;
 import io.github.atengk.job.core.model.WorkflowRunDetail;
 import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.spi.ConnectionProvider;
@@ -1715,6 +1719,180 @@ abstract class AbstractMultiDatabaseChaosIT {
                 return fn.apply(context, params);
             }
         };
+    }
+
+    @Test
+    void workflowResilienceResumeAggregatedAlertAndRetentionAcrossDialects() throws Exception {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-01T00:00:00Z"));
+        InMemoryScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
+        List<ExecutionEvent> events = new CopyOnWriteArrayList<>();
+
+        AtomicInteger aCalls = new AtomicInteger(0);
+        AtomicInteger bCalls = new AtomicInteger(0);
+        AtomicInteger cCalls = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicBoolean failB = new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicReference<Map<String, Object>> lastCParams = new AtomicReference<>();
+
+        JdbcJobLogStore logStore = new JdbcJobLogStore(provider, dialect);
+        DirectJdbcTransport transport = new DirectJdbcTransport(provider, dialect, logStore, jsonCodec, clock);
+        JobEngine engine = JobEngine.builder()
+                .clock(clock)
+                .config(JobEngineConfig.builder()
+                        .nodeId("wf-m3-06-chaos-node")
+                        .schedulerEnabled(true)
+                        .workerEnabled(true)
+                        .retentionEnabled(false)
+                        .workflowRunRetention(Duration.ofDays(7))
+                        .workflowRevisionRetentionCount(2)
+                        .retentionBatchSize(2)
+                        .retentionBatchPause(Duration.ZERO)
+                        .maxConcurrency(4)
+                        .pollMinBackoff(Duration.ofMillis(20))
+                        .pollMaxBackoff(Duration.ofMillis(80))
+                        .schedulerScanInterval(Duration.ofMillis(50))
+                        .heartbeatInterval(Duration.ofMillis(80))
+                        .leaseDuration(Duration.ofSeconds(10))
+                        .build())
+                .definitionStore(new JdbcJobDefinitionStore(provider, dialect, jsonCodec, clock))
+                .executionStore(new JdbcJobExecutionStore(provider, dialect, jsonCodec, clock))
+                .workerNodeStore(new JdbcWorkerNodeStore(provider, jsonCodec))
+                .retentionStore(new JdbcRetentionStore(provider, dialect))
+                .calendarStore(new JdbcExclusionCalendarStore(provider, dialect))
+                .definitionRevisionStore(new JdbcDefinitionRevisionStore(provider, dialect))
+                .workflowDefinitionStore(new JdbcWorkflowDefinitionStore(provider, dialect, jsonCodec))
+                .workflowRevisionStore(new JdbcWorkflowRevisionStore(provider, dialect))
+                .workflowRunStore(new JdbcWorkflowRunStore(provider, dialect, jsonCodec, clock))
+                .executionTransport(transport)
+                .wakeupNotifier(wakeup)
+                .eventSink(events::add)
+                .logStore(logStore)
+                .jsonCodec(jsonCodec)
+                .registerHandler(mapHandler("chaos-m306-a", (ctx, p) -> {
+                    aCalls.incrementAndGet();
+                    return JobResult.ok("a ok", "{\"seed\":42}");
+                }))
+                .registerHandler(mapHandler("chaos-m306-b", (ctx, p) -> {
+                    bCalls.incrementAndGet();
+                    if (failB.get()) {
+                        return JobResult.failed("CHAOS_B_ERR", "b failed");
+                    }
+                    return JobResult.ok("b ok", "{\"bOk\":true}");
+                }))
+                .registerHandler(mapHandler("chaos-m306-c", (ctx, p) -> {
+                    cCalls.incrementAndGet();
+                    lastCParams.set(p);
+                    return JobResult.ok("c ok", "{\"done\":true}");
+                }))
+                .build();
+
+        try (engine) {
+            engine.start();
+            WorkflowClient wfClient = engine.workflowClient();
+            JobClient jobClient = engine.client();
+
+            WorkflowDag dag = WorkflowDag.builder()
+                    .addNode(WorkflowDagNode.task("a", "chaos-m306-a"))
+                    .addNode(WorkflowDagNode.task("b", "chaos-m306-b"))
+                    .addNode(WorkflowDagNode.delay("pause", 60_000L))
+                    .addNode(WorkflowDagNode.taskBuilder("c", "chaos-m306-c")
+                            .paramsTemplate("{\"seed\":\"${$.nodes.a.output.seed}\",\"env\":\"${$.workflow.input.env}\"}")
+                            .build())
+                    .addEdge("a", "b")
+                    .addEdge("a", "pause")
+                    .addEdge("b", "c")
+                    .build();
+
+            WorkflowDefinition wf = wfClient.createWorkflow(CreateWorkflowDefinitionRequest.builder("chaos-m306-wf")
+                    .displayName("多库 M3-06 工作流 v1")
+                    .dag(dag)
+                    .manual()
+                    .failurePolicy(WorkflowFailurePolicy.FAIL_FAST)
+                    .alertFailureThreshold(1)
+                    .alertCooldownMs(30_000L)
+                    .build());
+            // 追加 3 次更新，共 4 条修订（rev 1..4），验证 Retention 裁剪保留最新 2 条
+            WorkflowDefinition cur = wf;
+            for (int i = 2; i <= 4; i++) {
+                cur = wfClient.updateWorkflow(UpdateWorkflowDefinitionRequest.builder("chaos-m306-wf", cur.version())
+                        .displayName("多库 M3-06 工作流 v" + i)
+                        .build());
+            }
+
+            // 1. R1：b 失败触发 FAIL_FAST，自动取消并行挂起的 pause，且底层 JobDefinition 不累加告警计数，工作流触发 WORKFLOW_ALERT_TRIGGERED
+            String r1Id = wfClient.triggerWorkflow("chaos-m306-wf", Map.of("env", "prod"));
+            awaitWorkflowRunTerminal(wfClient, r1Id, Duration.ofSeconds(10));
+            WorkflowRunDetail r1Detail = wfClient.findWorkflowRunDetail(r1Id).orElseThrow();
+            assertThat(r1Detail.run().status()).isEqualTo(WorkflowRunStatus.FAILED);
+            assertThat(r1Detail.run().errorCode()).isEqualTo("CHAOS_B_ERR");
+            assertThat(r1Detail.nodes()).filteredOn(n -> "pause".equals(n.nodeId()))
+                    .singleElement()
+                    .extracting(n -> n.status())
+                    .isEqualTo(WorkflowNodeRunStatus.CANCELLED);
+            assertThat(jobClient.findDefinition("chaos-m306-b").orElseThrow().consecutiveFailures()).isZero();
+            assertThat(events).noneMatch(e -> e.type() == ExecutionEventType.ALERT_TRIGGERED);
+            assertThat(events).anyMatch(e -> e.type() == ExecutionEventType.WORKFLOW_ALERT_TRIGGERED);
+
+            // 2. 不可变断点续跑 R2（覆写全局 input）：a 零重复执行、b/c 推进成功并触发 WORKFLOW_ALERT_RECOVERED，原 R1 保持不可变
+            failB.set(false);
+            WorkflowRun r2 = wfClient.resumeWorkflowRun(ResumeWorkflowRequest.builder(r1Id)
+                    .input(Map.of("env", "canary"))
+                    .build());
+            // R2 中 pause 被重置待跑，等待进入 WAITING_DELAY 后推进时钟 60s 使其到期
+            long pauseDeadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (System.nanoTime() < pauseDeadline) {
+                boolean waiting = wfClient.listWorkflowNodeRuns(r2.id()).stream()
+                        .anyMatch(n -> "pause".equals(n.nodeId()) && n.status() == WorkflowNodeRunStatus.WAITING_DELAY);
+                if (waiting) {
+                    break;
+                }
+                Thread.sleep(25);
+            }
+            clock.advance(Duration.ofSeconds(65));
+            engine.advanceWorkflowRun(r2.id());
+            awaitWorkflowRunTerminal(wfClient, r2.id(), Duration.ofSeconds(10));
+
+            WorkflowRunDetail r2Detail = wfClient.findWorkflowRunDetail(r2.id()).orElseThrow();
+            assertThat(r2Detail.run().status()).isEqualTo(WorkflowRunStatus.SUCCEEDED);
+            assertThat(r2Detail.run().resumedFromRunId()).isEqualTo(r1Id);
+            assertThat(aCalls.get()).isEqualTo(1);
+            assertThat(bCalls.get()).isEqualTo(2);
+            assertThat(cCalls.get()).isEqualTo(1);
+            assertThat(((Number) lastCParams.get().get("seed")).intValue()).isEqualTo(42);
+            assertThat(lastCParams.get().get("env")).isEqualTo("canary");
+            assertThat(wfClient.findWorkflowRunDetail(r1Id).orElseThrow()).isEqualTo(r1Detail);
+            assertThat(events).anyMatch(e -> e.type() == ExecutionEventType.WORKFLOW_ALERT_RECOVERED);
+            assertThat(engine.workflowRunStore().reconcileRunningCounts()).isZero();
+
+            // 3. 人工取消 1 条延迟排队 Run，随后推进时钟 10 天验证 3 数据库 Retention 分批清理终态 Run/NodeRun 与超限 Revision
+            String cancelId = wfClient.triggerWorkflow(TriggerWorkflowRequest.builder("chaos-m306-wf")
+                    .delay(Duration.ofMinutes(30))
+                    .build());
+            assertThat(wfClient.cancelWorkflowRun(cancelId)).isEqualTo(CancelResult.CANCELLED_IMMEDIATELY);
+
+            clock.advance(Duration.ofDays(10));
+            RetentionCleanupResult cleanup = engine.runRetentionCleanupOnce();
+            assertThat(cleanup.deletedWorkflowRuns()).isEqualTo(3);
+            assertThat(cleanup.deletedWorkflowNodeRuns()).isEqualTo(12);
+            assertThat(cleanup.deletedWorkflowRevisions()).isEqualTo(2);
+            assertThat(wfClient.findWorkflowRun(r1Id)).isEmpty();
+            assertThat(wfClient.findWorkflowRun(r2.id())).isEmpty();
+            assertThat(wfClient.listWorkflowRevisions("chaos-m306-wf"))
+                    .extracting(WorkflowRevision::revisionNo)
+                    .containsExactly(3L, 4L);
+        }
+    }
+
+    private static void awaitWorkflowRunTerminal(WorkflowClient client, String runId, Duration timeout)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            WorkflowRun run = client.findWorkflowRun(runId).orElseThrow();
+            if (run.status().isTerminal()) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("等待 WorkflowRun 进入终态超时: " + runId);
     }
 
     protected JobEngine buildEngine(String nodeId,

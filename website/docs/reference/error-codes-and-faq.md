@@ -38,6 +38,7 @@
 | `400` | `WORKFLOW_INVALID_CONDITION` | `CONDITION` 节点分支为空或 `RULE_TREE` 条件树语法/算子非法 | 核对 `all`/`any`/`not` 与支持算子及路径格式 |
 | `400` | `EXPRESSION_ENGINE_UNAVAILABLE` | `CONDITION` 节点使用了 `CEL` 表达式但运行时未装配 `ateng-job-plugin-expr-cel` 插件 | 改用内核自带 `RULE_TREE` 条件树，或启用 `ateng-job-plugin-expr-cel` 插件 |
 | `400` | `WORKFLOW_PARAM_TEMPLATE_ERROR` | `TASK` 节点声明式 `${...}` 入参模板存在非法 JSON、未闭合占位符或非法确定性 JSONPath 语法 | 检查 `${...}` 占位符闭合与路径语法（禁止 `..` 深度扫描等非确定性表达式） |
+| `400` | `WORKFLOW_NODE_NOT_FOUND` | 断点续跑 `fromNodeIds` 指定了不存在于原运行实例固化拓扑快照中的节点 ID | 核对原 `WorkflowRun` 的固化 DAG 节点列表并传入合法节点 ID |
 | `400` | `INVALID_TIME_RANGE` | 查询起止时间倒挂或大盘时间窗超过 31 天 | 确保 `from <= to` 且指标查询区间 `<= 31d` |
 | `400` | `VALIDATION_FAILED` | Jakarta Bean Validation 校验失败 | 根据 `detail` 提示修正字段取值 |
 | `400` | `VERSION_REQUIRED` | `PUT /definitions/{key}` 缺失乐观锁 `version` | 先 `GET` 最新定义携带当前 `version` 提交 |
@@ -61,6 +62,7 @@
 | `409` | `DEFINITION_IN_USE_BY_WORKFLOW` | 尝试删除仍被同租户下 `WorkflowDefinition` 的 `TASK` 节点引用的 `JobDefinition` | 先修改或删除引用该定义的 `WorkflowDefinition` 后再删除任务定义 |
 | `409` | `WORKFLOW_ALREADY_EXISTS` | 同租户下已存在同名 `workflowKey` 的 `WorkflowDefinition` | 改用乐观锁更新或 `saveOrUpdateWorkflow` |
 | `409` | `ACTIVE_WORKFLOW_RUNS_EXIST` | 尝试删除仍存在活跃 `PENDING`/`RUNNING` 运行实例的 `WorkflowDefinition` | 先取消或等待在途 `WorkflowRun` 进入终态后再删除 |
+| `409` | `WORKFLOW_NOT_RESUMABLE` | 对非终态或终态非 `FAILED`/`CANCELLED`（如 `SUCCEEDED` / `DISCARDED`）的 `WorkflowRun` 调用「断点续跑」 | 仅面向已进入 `FAILED` 或 `CANCELLED` 终态的历史 `WorkflowRun` 触发断点续跑 |
 | `409` | `SHARDING_NOT_RESUMABLE` | 对非终态、已 `SUCCEEDED`、`SHARD_MAP` 未成功或所属定义已切换非 `SHARDING` 模式的动态切片父实例调用「续跑失败分片」 | 仅面向已进入 `FAILED`/`CANCELLED` 终态且拆片成功的 `SHARD_PARENT` 调用续跑；拆片未成功时请改用整批重跑（`rerun`） |
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |
