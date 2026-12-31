@@ -596,6 +596,7 @@ function WorkflowDagCanvasInner({
         nodesDraggable={mode === 'edit'}
         nodesConnectable={mode === 'edit'}
         elementsSelectable
+        elevateEdgesOnSelect={false}
         deleteKeyCode={mode === 'edit' ? ['Backspace', 'Delete'] : null}
         minZoom={0.2}
         maxZoom={1.8}
