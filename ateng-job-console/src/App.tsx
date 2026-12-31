@@ -14,6 +14,7 @@ import { DefinitionsPage } from './pages/DefinitionsPage';
 import { CalendarsPage } from './pages/CalendarsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ExecutionsPage } from './pages/ExecutionsPage';
+import { LogSearchPage } from './pages/LogSearchPage';
 import { NodesPage } from './pages/NodesPage';
 import { Button } from './components/ui/Button';
 
@@ -143,6 +144,7 @@ function ConsoleRoutes() {
         <Route path="/definitions" element={<DefinitionsPage />} />
         <Route path="/calendars" element={<CalendarsPage />} />
         <Route path="/executions" element={<ExecutionsPage />} />
+        <Route path="/log-search" element={<LogSearchPage />} />
         <Route path="/nodes" element={<NodesPage />} />
         <Route path="*" element={<Navigate to="/definitions" replace />} />
       </Routes>

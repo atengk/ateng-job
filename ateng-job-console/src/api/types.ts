@@ -9,6 +9,7 @@ import type { components } from './openapi.generated';
 type Schemas = components['schemas'];
 
 export type BootstrapResponse = Schemas['BootstrapResponse'];
+export type BootstrapCapabilities = NonNullable<BootstrapResponse['capabilities']>;
 export type OverviewMetricsResponse = Schemas['OverviewMetricsResponse'];
 export type ExecutionMetricBucket = NonNullable<OverviewMetricsResponse['trend']>[number];
 export type HandlerSummaryResponse = Schemas['HandlerSummaryResponse'];
@@ -37,15 +38,19 @@ export type ImportCalendarsRequest = Schemas['ImportCalendarsRequest'];
 export type ImportCalendarsResponse = Schemas['ImportCalendarsResponse'];
 export type JobExecutionResponse = Schemas['JobExecutionResponse'];
 export type ExecutionChildrenResponse = Schemas['ExecutionChildrenResponse'];
+export type ExecutionShardsResponse = Schemas['ExecutionShardsResponse'];
 export type CancelExecutionResponse = Schemas['CancelExecutionResponse'];
 export type CancelByBizKeyRequest = Schemas['CancelByBizKeyRequest'];
 export type CancelByBizKeyResponse = Schemas['CancelByBizKeyResponse'];
 export type RerunExecutionRequest = Schemas['RerunExecutionRequest'];
 export type RerunExecutionResponse = Schemas['RerunExecutionResponse'];
+export type ResumeShardingExecutionRequest = Schemas['ResumeShardingExecutionRequest'];
+export type ResumeShardingExecutionResponse = Schemas['ResumeShardingExecutionResponse'];
 export type ExecutionLogItemResponse = Schemas['ExecutionLogItemResponse'];
 export type ExecutionLogPageResponse = Schemas['ExecutionLogPageResponse'];
 export type ExecutionLogHeartbeatEvent = Schemas['ExecutionLogHeartbeatEvent'];
 export type ExecutionLogEndEvent = Schemas['ExecutionLogEndEvent'];
+export type LogSearchHitResponse = Schemas['LogSearchHitResponse'];
 export type WorkerNodeResponse = Schemas['WorkerNodeResponse'];
 export type ProblemDetail = Schemas['ProblemDetail'];
 

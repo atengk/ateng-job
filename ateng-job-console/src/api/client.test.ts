@@ -166,4 +166,69 @@ describe('resolveBootstrapUrl & 同源安全校验', () => {
       { url: '/ateng-job/api/v1/executions/exec-parent-1/children', method: 'GET', body: undefined },
     ]);
   });
+
+  it('正确拼装 M3 动态切片分页、续跑失败分片与全文日志检索请求，并归一化 501 错误', async () => {
+    const seen: Array<{ url: string; method: string; body?: string }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      seen.push({
+        url,
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (url.includes('trigger501')) {
+        return new Response(
+          JSON.stringify({
+            status: 501,
+            code: 'LOG_SEARCH_UNAVAILABLE',
+            detail: '当前未装配支持全文检索的 SearchableJobLogStore 插件',
+          }),
+          {
+            status: 501,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        );
+      }
+      return new Response(JSON.stringify({ page: 1, size: 20, total: 0, items: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    await adminApi.listExecutionShards('shard-parent-1', { status: 'FAILED', page: 2, size: 10 });
+    await adminApi.resumeFailedShards('shard-parent-1', { bizKey: 'resume-001', delayMs: 500 });
+    await adminApi.searchLogs({
+      keyword: 'ORDER_ERR',
+      definitionKey: 'order-reconcile',
+      workerGroup: 'billing',
+      level: 'ERROR',
+      from: 1700000000000,
+      to: 1700003600000,
+      page: 2,
+      size: 25,
+    });
+
+    expect(seen).toEqual([
+      {
+        url: '/ateng-job/api/v1/executions/shard-parent-1/shards?status=FAILED&page=2&size=10',
+        method: 'GET',
+        body: undefined,
+      },
+      {
+        url: '/ateng-job/api/v1/executions/shard-parent-1/resume-failed-shards',
+        method: 'POST',
+        body: JSON.stringify({ bizKey: 'resume-001', delayMs: 500 }),
+      },
+      {
+        url: '/ateng-job/api/v1/logs/search?keyword=ORDER_ERR&definitionKey=order-reconcile&workerGroup=billing&level=ERROR&from=1700000000000&to=1700003600000&page=2&size=25',
+        method: 'GET',
+        body: undefined,
+      },
+    ]);
+
+    await expect(adminApi.searchLogs({ keyword: 'trigger501' })).rejects.toMatchObject({
+      status: 501,
+      code: 'LOG_SEARCH_UNAVAILABLE',
+    });
+  });
 });

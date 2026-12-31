@@ -2,7 +2,7 @@
 
 > **场景痛点**：团队在选型时非常关注控制台到底好不好用——日常如何新建/编辑任务、怎么维护节假日排除日历与零代码 HTTP 任务、怎么审计配置变更并一键回滚、广播任务如何逐节点排障重跑、几万行日志浏览器会不会卡死，以及独立部署开启令牌后浏览器怎么登录。本页全景呈现 React 19 控制台的核心视图与全部交互细节。
 
-## 1. 五大核心视图全景
+## 1. 核心视图全景
 
 ### 1.1 运行大盘（`/#/overview`）
 
@@ -21,9 +21,9 @@
 
 - **多维筛选与孤儿定义告警**：按关键字、工作组、触发类型（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL`）与启停状态筛选；对代码侧已下线处理器的存量定义高亮显示**「处理器未注册」**告警徽标；
 - **多选批量启停**：支持跨行勾选与全选/半选，顶部浮出批量操作栏一键「批量启用」或「批量停用」（对接 `POST /definitions/batch-enable` / `batch-disable`），并清晰呈现逐项成功数与失败原因明细；
-- **新建与乐观锁编辑抽屉**：支持切换 **`CLUSTER` / `BROADCAST` 执行模式**、绑定 **排除日历（`calendarKey`）** 并联动 **6 位 Cron + IANA 时区未来 5 次实时预演**（自动跳过排除窗口），携带 `version` 乐观锁与可选变更原因提交，防止多人同时编辑互相覆盖；
+- **新建与乐观锁编辑抽屉**：支持切换 **`CLUSTER` / `BROADCAST` / `SHARDING` 执行模式**（选择 `SHARDING` 动态切片时可配置 `shardMaxConcurrency` 单父作业并行分片上限、`shardFailFast` 失败快速止损与 `shardReduceOnPartialFailure` 部分失败仍执行汇总）、绑定 **排除日历（`calendarKey`）** 并联动 **6 位 Cron + IANA 时区未来 5 次实时预演**（自动跳过排除窗口），携带 `version` 乐观锁与可选变更原因提交，防止多人同时编辑互相覆盖；
 - **零代码 `HttpJob`（`ateng.http`）专属配置表单**：当处理器选择 `ateng.http` 时，自动切换为结构化 HTTP 请求与确定性 JSONPath 断言表单（支持与原始 JSON 一键无损双向切换），并常驻提醒使用 `${ENV_VAR}` 环境变量占位符替代明文密钥；
-- **变更历史与一键追加式回滚**：每条任务定义均提供「历史」入口，按时间轴展示 `DefinitionRevision` 记录（`CREATE`/`UPDATE`/`ENABLE`/`DISABLE`/`ROLLBACK`）与字段级 Diff 高亮，具备 `ateng-job:definition:write` 权限的操作员可填写原因一键追加式回滚至任意历史版本；
+- **变更历史与一键追加式回滚**：每条任务定义均提供「历史」入口，按时间轴展示 `DefinitionRevision` 记录（`CREATE`/`UPDATE`/`ENABLE`/`DISABLE`/`ROLLBACK`）与中文字段级 Diff 高亮（完整覆盖 `shardMaxConcurrency` / `shardFailFast` / `shardReduceOnPartialFailure` 等动态切片参数），具备 `ateng-job:definition:write` 权限的操作员可填写原因一键追加式回滚至任意历史版本；
 - **DTO JSON Schema 动态表单触发与实时追踪**：点击「手动触发」自动拉取 `GET /definitions/{key}/schema`，按后端 `victools` 推导的 Draft 2020-12 Schema 渲染可视化表单（支持与原始 JSON 双向切换；遇到 `$ref` 深度 > 5、循环引用或 `anyOf`/`oneOf`/`allOf` 自动降级锁定为 JSON 模式并给出原因提示）；提交触发后弹窗内实时轮询新 `executionId` 状态，并支持**一键直达该次执行的实时 SSE 日志抽屉**（深链 `/#/executions?executionId=<id>&tab=logs`）。
 
 <DocShot
@@ -73,7 +73,8 @@
 
 - **精确到秒 `DateTimeRangePicker`**：支持快捷时间窗（近 `15m` / `1h` / `24h` / `7d`）与自定义精确到秒的起止时间，结合定义键、工作组、6 态状态、`triggerSource`、`bizKey` 与 `traceParent` 精准检索；
 - **广播父子聚合进度与单节点定向重跑**：列表内对 `BROADCAST_PARENT` 实时展示节点完成进度条与成功/失败聚合徽标；详情抽屉内嵌各目标节点（`targetNodeId`）子执行明细，支持一键跳转单节点实时 SSE 日志流、对失败或终态子节点发起单节点定向重跑，并在目标节点已下线时给出清晰 `409 TARGET_NODE_OFFLINE` 冲突反馈；
-- **执行详情抽屉与不可变重跑**：查看入参快照、结果摘要、完整错误码/错误堆栈与尝试次数；点击「人工重跑」可覆写入参 JSON、指定新 `bizKey` 与延迟时间 `delayMs`，派生全新不可变 `executionId`；对 `PENDING`/`RUNNING` 实例支持二次确认协作取消；
+- **`DynamicSharding` 分片实时进度、钻取与「续跑失败分片」**：列表内对 `SHARD_PARENT` 实时展示百分比进度条与成功/失败/运行/待执行分片计数；详情抽屉内嵌可按状态筛选与分页（每页 5 / 10 / 20 条）的 `SHARD_TASK` 分片明细表，点击任意分片即可钻取查看其结构化 `output_json` 预览与实时 SSE 日志，并支持「返回父切片实例」与「溯源原父实例」双向导航；对终态 `FAILED` / `CANCELLED` 的父实例提供受 `ateng-job:execution:trigger` 权限控制的一键**「续跑失败分片」**，派生全新不可变父实例仅重跑失败/取消分片并自动收口 `SHARD_REDUCE`；
+- **执行详情抽屉与不可变重跑**：查看入参快照、结构化输出 `outputJson`（一键复制）、结果摘要、完整错误码/错误堆栈与尝试次数；点击「人工重跑」可覆写入参 JSON、指定新 `bizKey` 与延迟时间 `delayMs`，派生全新不可变 `executionId`；对 `PENDING`/`RUNNING` 实例支持二次确认协作取消；
 - **50,000 行原生 SSE 实时日志终端**：
   - 使用原生 `fetch() + ReadableStream + TextDecoderStream` 携带 `Authorization`、`X-Tenant-Id` 与 `Last-Event-ID` 断点续传；
   - 结合前端环形缓冲（`50,000` 行上限）、`requestAnimationFrame` 微批合帧与 `@tanstack/react-virtual` 虚拟滚动，持续接收数万行日志不掉帧；
@@ -98,7 +99,13 @@
   caption="图 10：执行详情抽屉——跨 Attempt #1/#2 原生 SSE 分级着色虚拟滚动日志终端与一键导出 .log 按钮"
 />
 
-### 1.5 集群节点观测（`/#/nodes`）
+### 1.5 条件「日志检索」（`/#/log-search`）
+
+- **按需零侵入挂载**：仅当后端装配支持 `SearchableJobLogStore` 的外部日志存储插件（如 `ateng-job-plugin-log-es` 或 `ateng-job-plugin-log-clickhouse`）且 `GET /api/v1/bootstrap` 返回 `capabilities.logSearch = true` 时，侧边栏才自动展示**「日志检索」**菜单；默认纯数据库部署自动隐藏该入口，直访路由亦给出清晰的降级引导；
+- **多维全文检索与安全关键词高亮**：支持按关键词（空格分词）、`definitionKey`、`workerGroup`、日志级别（`INFO` / `WARN` / `ERROR` / `SYSTEM`）与精确到秒的 `DateTimeRangePicker` 时间窗分页检索（强受 `ateng-job:log:read`、租户域与 `allowedWorkerGroups` 隔离约束），并以纯文本 `<mark>` 高亮命中词段；
+- **点击命中直达执行上下文**：点击任意命中行或「查看上下文」即可携 `executionId`、`attempt` 与 `seq` 深链直达 `/#/executions` 展开该执行实例的实时日志终端并自动滚动高亮定位到目标日志行。
+
+### 1.6 集群节点观测（`/#/nodes`）
 
 - 展示 4 张健康摘要卡（在线节点、离线节点、在线活跃 / 总槽位、集群整体负载率）与工作组/状态/**接入模式（`DIRECT_JDBC` / `HTTP_PULL`）**筛选；
 - 支持一键开启/关闭 **10 秒自动刷新**；

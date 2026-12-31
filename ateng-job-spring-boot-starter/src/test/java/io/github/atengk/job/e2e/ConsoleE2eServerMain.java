@@ -5,7 +5,12 @@ import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.admin.security.JobPrincipal;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.exception.AtengJobException;
+import io.github.atengk.job.core.exception.NonRetryableJobException;
 import io.github.atengk.job.core.handler.JobContext;
+import io.github.atengk.job.core.handler.ShardReduceContext;
+import io.github.atengk.job.core.handler.ShardTaskContext;
+import io.github.atengk.job.core.handler.SimpleShardingJobHandler;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CreateExclusionCalendarRequest;
@@ -19,19 +24,29 @@ import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.LogLevel;
+import io.github.atengk.job.core.model.LogSearchHit;
+import io.github.atengk.job.core.model.LogSearchQuery;
 import io.github.atengk.job.core.model.MisfirePolicy;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.OverlappingPolicy;
+import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerType;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
 import io.github.atengk.job.core.model.WorkerTransportMode;
+import io.github.atengk.job.core.spi.ConnectionProvider;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.LogTailListener;
+import io.github.atengk.job.core.spi.SearchableJobLogStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
+import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.spring.annotation.AtengJob;
+import io.github.atengk.job.spring.autoconfigure.AtengJobProperties;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import jakarta.servlet.http.Cookie;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Max;
@@ -44,13 +59,20 @@ import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 接缝 3 Playwright E2E 专用测试后端启动夹具（仅位于 {@code src/test/java}，绝不进入生产 JAR）。
@@ -88,6 +110,270 @@ public class ConsoleE2eServerMain {
             @JsonPropertyDescription("结果通知邮箱")
             String notifyEmail
     ) {
+    }
+
+    public record E2eShardPayload(String region, int batchNo, boolean failOnFirstRun) {
+    }
+
+    public record E2eShardOutput(int shardIndex, String region, int reconciledCount, boolean resumed) {
+    }
+
+    /**
+     * E2E 专用动态切片处理器：拆出 6 个区域分片，首次运行时分片 #2 与 #4 确定性失败并写入检索关键词，
+     * 触发「续跑失败分片」后仅重跑 #2 与 #4 并全部成功进入 SHARD_REDUCE 产出汇总 output_json。
+     */
+    static final class E2eOrderShardingHandler extends SimpleShardingJobHandler<E2eShardPayload> {
+
+        private static final List<String> REGIONS = List.of(
+                "cn-east", "cn-north", "cn-south", "cn-west", "ap-sg", "eu-de");
+
+        private final JobExecutionStore executionStore;
+
+        E2eOrderShardingHandler(JobExecutionStore executionStore) {
+            this.executionStore = executionStore;
+        }
+
+        @Override
+        public String name() {
+            return "e2e-order-sharding";
+        }
+
+        @Override
+        public String displayName() {
+            return "订单分片对账任务";
+        }
+
+        @Override
+        public String description() {
+            return "用于 E2E 动态切片进度条、分片过滤分页、单分片钻取与续跑失败分片闭环验证";
+        }
+
+        @Override
+        public TriggerType triggerType() {
+            return TriggerType.MANUAL;
+        }
+
+        @Override
+        public int shardMaxConcurrency() {
+            return 2;
+        }
+
+        @Override
+        public boolean reduceEnabled() {
+            return true;
+        }
+
+        @Override
+        public Class<E2eShardPayload> shardType() {
+            return E2eShardPayload.class;
+        }
+
+        @Override
+        protected List<E2eShardPayload> map(JobContext context) {
+            context.log().info("E2E_SHARD_MAP 拆分为 {} 个区域对账分片", REGIONS.size());
+            List<E2eShardPayload> shards = new ArrayList<>(REGIONS.size());
+            for (int i = 0; i < REGIONS.size(); i++) {
+                shards.add(new E2eShardPayload(REGIONS.get(i), i, i == 2 || i == 4));
+            }
+            return shards;
+        }
+
+        @Override
+        public JobResult process(ShardTaskContext<E2eShardPayload> context) throws Exception {
+            Thread.sleep(40L);
+            E2eShardPayload payload = context.shard();
+            int idx = context.shardIndex();
+            String region = payload != null ? payload.region() : "unknown";
+            boolean isInitialParentRun = executionStore.findById(context.parentExecutionId())
+                    .map(parent -> parent.resumedFromExecutionId() == null)
+                    .orElse(true);
+            if (payload != null && payload.failOnFirstRun() && isInitialParentRun) {
+                context.log().error("E2E_SHARD_FAIL_MARKER 分片 #{} 区域 {} 对账上游超时", idx, region);
+                throw new NonRetryableJobException(
+                        "SHARD_UPSTREAM_TIMEOUT",
+                        "分片 #" + idx + " (" + region + ") 上游对账超时"
+                );
+            }
+            boolean resumed = !isInitialParentRun;
+            int reconciled = (idx + 1) * 100;
+            context.log().info("E2E_SHARD_DONE 分片 #{} 区域 {} 对账完成 reconciled={} resumed={}",
+                    idx, region, reconciled, resumed);
+            String outputJson = String.format(
+                    Locale.ROOT,
+                    "{\"shardIndex\":%d,\"region\":\"%s\",\"reconciledCount\":%d,\"resumed\":%s}",
+                    idx, region, reconciled, resumed
+            );
+            return JobResult.ok("reconciled:" + region + ":" + reconciled, outputJson);
+        }
+
+        @Override
+        public JobResult reduce(ShardReduceContext context) {
+            AtomicInteger shardCount = new AtomicInteger();
+            AtomicInteger totalReconciled = new AtomicInteger();
+            context.forEachOutput(E2eShardOutput.class, (item, out) -> {
+                shardCount.incrementAndGet();
+                if (out != null) {
+                    totalReconciled.addAndGet(out.reconciledCount());
+                }
+            });
+            context.log().info("E2E_SHARD_REDUCE_DONE 汇总完成 shards={} totalReconciled={}",
+                    shardCount.get(), totalReconciled.get());
+            String outputJson = String.format(
+                    Locale.ROOT,
+                    "{\"totalShards\":%d,\"totalReconciled\":%d}",
+                    shardCount.get(), totalReconciled.get()
+            );
+            return JobResult.ok("reduced:" + shardCount.get() + ":" + totalReconciled.get(), outputJson);
+        }
+    }
+
+    /**
+     * E2E 测试夹具专用可检索日志存储：复用默认 {@link JdbcJobLogStore} 承载写入/分页/SSE 尾随，
+     * 并直接在 H2 日志表与执行表上实现 {@link SearchableJobLogStore} 以端到端验证条件「日志检索」闭环。
+     */
+    static final class E2eSearchableJobLogStore implements SearchableJobLogStore {
+
+        private final JdbcJobLogStore delegate;
+        private final ConnectionProvider connectionProvider;
+
+        E2eSearchableJobLogStore(JdbcJobLogStore delegate, ConnectionProvider connectionProvider) {
+            this.delegate = delegate;
+            this.connectionProvider = connectionProvider;
+        }
+
+        @Override
+        public void appendBatch(List<ExecutionLogEntry> entries) {
+            delegate.appendBatch(entries);
+        }
+
+        @Override
+        public List<ExecutionLogEntry> query(String executionId, int attempt, long afterSeq, int limit) {
+            return delegate.query(executionId, attempt, afterSeq, limit);
+        }
+
+        @Override
+        public AutoCloseable tail(String executionId, int lastAttempt, long lastSeq, LogTailListener listener) {
+            return delegate.tail(executionId, lastAttempt, lastSeq, listener);
+        }
+
+        @Override
+        public PageResult<LogSearchHit> search(LogSearchQuery query) {
+            if (query.allowedWorkerGroups() != null && query.allowedWorkerGroups().isEmpty()) {
+                return PageResult.empty(query.page(), query.size());
+            }
+            StringBuilder where = new StringBuilder(
+                    " FROM ateng_job_execution_log l INNER JOIN ateng_job_execution e ON l.execution_id = e.id WHERE l.tenant_id = ?");
+            List<Object> params = new ArrayList<>();
+            params.add(query.tenantId());
+
+            if (query.definitionKey() != null) {
+                where.append(" AND e.definition_key = ?");
+                params.add(query.definitionKey());
+            }
+            if (query.workerGroup() != null) {
+                where.append(" AND e.worker_group = ?");
+                params.add(query.workerGroup());
+            }
+            if (query.allowedWorkerGroups() != null) {
+                where.append(" AND e.worker_group IN (");
+                int idx = 0;
+                for (String group : query.allowedWorkerGroups()) {
+                    if (idx++ > 0) {
+                        where.append(", ");
+                    }
+                    where.append("?");
+                    params.add(group);
+                }
+                where.append(")");
+            }
+            if (query.level() != null) {
+                where.append(" AND l.level = ?");
+                params.add(query.level().name());
+            }
+            if (query.fromMs() != null) {
+                where.append(" AND l.logged_at >= ?");
+                params.add(query.fromMs());
+            }
+            if (query.toMs() != null) {
+                where.append(" AND l.logged_at <= ?");
+                params.add(query.toMs());
+            }
+            if (query.keyword() != null) {
+                for (String token : query.keyword().trim().split("\\s+")) {
+                    if (!token.isEmpty()) {
+                        where.append(" AND LOWER(CAST(l.message AS VARCHAR(4000))) LIKE ? ESCAPE '\\'");
+                        params.add("%" + escapeLike(token.toLowerCase(Locale.ROOT)) + "%");
+                    }
+                }
+            }
+
+            String countSql = "SELECT COUNT(*)" + where;
+            String listSql = "SELECT l.execution_id, l.tenant_id, e.definition_key, e.worker_group, "
+                    + "l.attempt, l.seq, l.level, l.logged_at, l.message"
+                    + where
+                    + " ORDER BY l.logged_at DESC, l.execution_id DESC, l.attempt DESC, l.seq DESC LIMIT ? OFFSET ?";
+
+            Connection conn = null;
+            try {
+                conn = connectionProvider.getConnection();
+                long total = 0L;
+                try (PreparedStatement ps = conn.prepareStatement(countSql)) {
+                    bindParams(ps, params);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            total = rs.getLong(1);
+                        }
+                    }
+                }
+                if (total == 0L) {
+                    return PageResult.empty(query.page(), query.size());
+                }
+                List<LogSearchHit> items = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(listSql)) {
+                    int next = bindParams(ps, params);
+                    ps.setInt(next++, query.size());
+                    ps.setLong(next, (long) (query.page() - 1) * query.size());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            items.add(new LogSearchHit(
+                                    rs.getString(1),
+                                    rs.getString(2),
+                                    rs.getString(3),
+                                    rs.getString(4),
+                                    rs.getInt(5),
+                                    rs.getLong(6),
+                                    LogLevel.valueOf(rs.getString(7)),
+                                    rs.getLong(8),
+                                    rs.getString(9)
+                            ));
+                        }
+                    }
+                }
+                return new PageResult<>(query.page(), query.size(), total, items);
+            } catch (SQLException ex) {
+                throw new AtengJobException("E2E 日志检索查询失败", ex);
+            } finally {
+                if (conn != null) {
+                    connectionProvider.releaseConnection(conn);
+                }
+            }
+        }
+
+        private static int bindParams(PreparedStatement ps, List<Object> params) throws SQLException {
+            int idx = 1;
+            for (Object value : params) {
+                if (value instanceof Long l) {
+                    ps.setLong(idx++, l);
+                } else {
+                    ps.setString(idx++, String.valueOf(value));
+                }
+            }
+            return idx;
+        }
+
+        private static String escapeLike(String raw) {
+            return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        }
     }
 
     static class SampleE2eJobs {
@@ -169,6 +455,26 @@ public class ConsoleE2eServerMain {
             ctx.log().info("广播缓存刷新完成: executionId={}", ctx.executionId());
             return JobResult.ok("cache-refreshed");
         }
+    }
+
+    @Bean
+    SearchableJobLogStore e2eSearchableJobLogStore(ConnectionProvider connectionProvider,
+                                                   SqlDialect sqlDialect,
+                                                   AtengJobProperties properties) {
+        Duration tailPollInterval = properties.getLog().getTailPollInterval() != null
+                ? properties.getLog().getTailPollInterval()
+                : JdbcJobLogStore.DEFAULT_TAIL_POLL_INTERVAL;
+        JdbcJobLogStore delegate = JdbcJobLogStore.builder(connectionProvider)
+                .dialect(sqlDialect)
+                .maxLinesPerExecution(properties.getLog().getMaxLinesPerExecution())
+                .tailPollInterval(tailPollInterval)
+                .build();
+        return new E2eSearchableJobLogStore(delegate, connectionProvider);
+    }
+
+    @Bean
+    E2eOrderShardingHandler e2eOrderShardingHandler(JobExecutionStore executionStore) {
+        return new E2eOrderShardingHandler(executionStore);
     }
 
     @Bean
@@ -335,7 +641,7 @@ public class ConsoleE2eServerMain {
                     .triggeredBy("seed")
                     .build());
 
-            long claimNow = now + 100L;
+            long claimNow = clock.millis() + 500L;
             List<ClaimedExecution> node1Claimed = transport.claimBatch(
                     "remote-http-node-1", "remote-broadcast", List.of("broadcast-cache-refresh"),
                     claimNow, claimNow + 60_000L, 4);

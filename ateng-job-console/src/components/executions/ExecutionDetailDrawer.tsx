@@ -7,12 +7,25 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, Check, Copy, Download, Play, Radio, RotateCcw, StopCircle, Terminal } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Braces,
+  Check,
+  Copy,
+  Download,
+  History,
+  LayoutGrid,
+  Play,
+  Radio,
+  RotateCcw,
+  StopCircle,
+  Terminal,
+} from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import {
   JOB_PERMISSIONS,
   type JobExecutionResponse,
-  type JobExecutionStatus,
 } from '../../api/types';
 import { useConsole } from '../../context/ConsoleContext';
 import {
@@ -27,25 +40,22 @@ import {
   fetchAllExecutionLogs,
   triggerTextFileDownload,
 } from '../../utils/logExport';
-import { Badge, type BadgeTone } from '../ui/Badge';
+import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
 import { Dialog } from '../ui/Dialog';
+import { EXECUTION_STATUS_META } from './executionStatusMeta';
 import { ExecutionLogTerminal } from './ExecutionLogTerminal';
 import { BroadcastChildrenPanel } from './BroadcastChildrenPanel';
+import { ShardingShardsPanel } from './ShardingShardsPanel';
 
-export const EXECUTION_STATUS_META: Record<JobExecutionStatus, { label: string; tone: BadgeTone }> = {
-  PENDING: { label: 'PENDING 待执行', tone: 'info' },
-  RUNNING: { label: 'RUNNING 运行中', tone: 'info' },
-  SUCCEEDED: { label: 'SUCCEEDED 成功', tone: 'ok' },
-  FAILED: { label: 'FAILED 失败', tone: 'danger' },
-  CANCELLED: { label: 'CANCELLED 已取消', tone: 'warn' },
-  DISCARDED: { label: 'DISCARDED 已丢弃', tone: 'neutral' },
-};
+export { EXECUTION_STATUS_META };
 
 export interface ExecutionDetailDrawerProps {
   executionId: string | null;
   initialTab?: 'context' | 'logs';
+  initialAttempt?: number | 'ALL';
+  highlightSeq?: number | null;
   onOpenChange: (open: boolean) => void;
   onSelectExecution: (nextExecutionId: string, nextTab?: 'context' | 'logs') => void;
 }
@@ -53,6 +63,8 @@ export interface ExecutionDetailDrawerProps {
 export function ExecutionDetailDrawer({
   executionId,
   initialTab = 'context',
+  initialAttempt = 'ALL',
+  highlightSeq = null,
   onOpenChange,
   onSelectExecution,
 }: ExecutionDetailDrawerProps) {
@@ -65,7 +77,11 @@ export function ExecutionDetailDrawer({
   const canReadLog = hasPermission(JOB_PERMISSIONS.LOG_READ);
 
   const [activeTab, setActiveTab] = useState<'context' | 'logs'>(initialTab);
-  const [logAttemptFilter, setLogAttemptFilter] = useState<number | 'ALL'>('ALL');
+  const [logAttemptFilter, setLogAttemptFilter] = useState<number | 'ALL'>(initialAttempt);
+  const [activeHighlightSeq, setActiveHighlightSeq] = useState<number | null>(highlightSeq);
+  const [activeHighlightAttempt, setActiveHighlightAttempt] = useState<number | null>(
+    typeof initialAttempt === 'number' ? initialAttempt : null,
+  );
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [rerunFormOpen, setRerunFormOpen] = useState(false);
   const [rerunBizKey, setRerunBizKey] = useState('');
@@ -81,7 +97,9 @@ export function ExecutionDetailDrawer({
   useEffect(() => {
     executionIdRef.current = executionId;
     setActiveTab(initialTab);
-    setLogAttemptFilter('ALL');
+    setLogAttemptFilter(initialAttempt);
+    setActiveHighlightSeq(highlightSeq);
+    setActiveHighlightAttempt(typeof initialAttempt === 'number' ? initialAttempt : null);
     setConfirmingCancel(false);
     setRerunFormOpen(false);
     setRerunBizKey('');
@@ -90,7 +108,7 @@ export function ExecutionDetailDrawer({
     setRerunFieldErrors({});
     setActionError(null);
     setExportingLogs(false);
-  }, [executionId, initialTab]);
+  }, [executionId, initialTab, initialAttempt, highlightSeq]);
 
   useEffect(() => {
     return () => {
@@ -115,6 +133,8 @@ export function ExecutionDetailDrawer({
     onSuccess: (res, id) => {
       void queryClient.invalidateQueries({ queryKey: ['execution-detail', id] });
       void queryClient.invalidateQueries({ queryKey: ['execution-children', id] });
+      void queryClient.invalidateQueries({ queryKey: ['execution-shards', id] });
+      void queryClient.invalidateQueries({ queryKey: ['execution-shards-summary', id] });
       void queryClient.invalidateQueries({ queryKey: ['executions'] });
       if (executionIdRef.current !== id) return;
       setConfirmingCancel(false);
@@ -218,6 +238,12 @@ export function ExecutionDetailDrawer({
 
   const exec: JobExecutionResponse | undefined = detailQuery.data;
   const isActive = exec?.status === 'PENDING' || exec?.status === 'RUNNING';
+  // 动态切片内部阶段（Map / 单分片 / Reduce）不允许直接单实例重跑，仅支持对 SHARD_PARENT 续跑或整批重跑
+  const isShardStageChild =
+    exec?.executionKind === 'SHARD_MAP' ||
+    exec?.executionKind === 'SHARD_TASK' ||
+    exec?.executionKind === 'SHARD_REDUCE';
+  const canRerunThisExec = canTrigger && !isShardStageChild;
   const statusMeta = exec?.status ? EXECUTION_STATUS_META[exec.status] : undefined;
   const totalAttempts = Math.max(1, exec?.attempt ?? 1);
 
@@ -305,6 +331,31 @@ export function ExecutionDetailDrawer({
                   BROADCAST_CHILD · {exec.targetNodeId ?? '未指定节点'}
                 </Badge>
               )}
+              {exec.executionKind === 'SHARD_PARENT' && (
+                <Badge tone="info">
+                  <LayoutGrid className="size-3" aria-hidden="true" />
+                  SHARD_PARENT 切片父实例
+                </Badge>
+              )}
+              {exec.executionKind === 'SHARD_MAP' && (
+                <Badge tone="info">
+                  <LayoutGrid className="size-3" aria-hidden="true" />
+                  SHARD_MAP 拆片阶段
+                </Badge>
+              )}
+              {exec.executionKind === 'SHARD_TASK' && (
+                <Badge tone="info" className="font-mono-tabular">
+                  <LayoutGrid className="size-3" aria-hidden="true" />
+                  SHARD_TASK · 分片 #{exec.shardIndex ?? 0}
+                  {exec.shardTotal ? ` / ${exec.shardTotal}` : ''}
+                </Badge>
+              )}
+              {exec.executionKind === 'SHARD_REDUCE' && (
+                <Badge tone="info">
+                  <LayoutGrid className="size-3" aria-hidden="true" />
+                  SHARD_REDUCE 汇总阶段
+                </Badge>
+              )}
               <Badge tone="neutral">{exec.active ? '活跃热表' : '历史冷表'}</Badge>
               {exec.cancelRequested && <Badge tone="warn">已请求取消</Badge>}
               {exec.parentExecutionId && (
@@ -315,7 +366,22 @@ export function ExecutionDetailDrawer({
                   onClick={() => onSelectExecution(exec.parentExecutionId!, 'context')}
                 >
                   <ArrowLeft className="size-3.5" aria-hidden="true" />
-                  {exec.executionKind === 'BROADCAST_CHILD' ? '返回父广播实例' : '返回父执行实例'}
+                  {exec.executionKind === 'BROADCAST_CHILD'
+                    ? '返回父广播实例'
+                    : exec.executionKind?.startsWith('SHARD_')
+                      ? '返回父切片实例'
+                      : '返回父执行实例'}
+                </Button>
+              )}
+              {exec.resumedFromExecutionId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onSelectExecution(exec.resumedFromExecutionId!, 'context')}
+                >
+                  <History className="size-3.5" aria-hidden="true" />
+                  溯源原父实例
                 </Button>
               )}
             </div>
@@ -369,7 +435,7 @@ export function ExecutionDetailDrawer({
                 </div>
               )}
 
-              {canTrigger && (
+              {canRerunThisExec && (
                 <>
                   <Button
                     type="button"
@@ -408,7 +474,7 @@ export function ExecutionDetailDrawer({
             </div>
           )}
 
-          {rerunFormOpen && canTrigger && (
+          {rerunFormOpen && canRerunThisExec && (
             <form
               onSubmit={handleSubmitRerun}
               noValidate
@@ -579,6 +645,23 @@ export function ExecutionDetailDrawer({
                 <MetaItem label="触发来源" value={exec.triggerSource ?? '—'} />
                 <MetaItem label="触发人" value={exec.triggeredBy ?? 'system'} mono />
                 <MetaItem label="执行形态 (executionKind)" value={exec.executionKind ?? 'STANDARD'} mono />
+                {exec.shardIndex !== undefined && exec.shardIndex !== null && (
+                  <MetaItem
+                    label="分片位置 (shardIndex / shardTotal)"
+                    value={`#${exec.shardIndex}${exec.shardTotal ? ` / ${exec.shardTotal}` : ''}`}
+                    mono
+                  />
+                )}
+                {exec.resumedFromExecutionId && (
+                  <MetaItem
+                    label="续跑源实例 (resumedFromExecutionId)"
+                    value={exec.resumedFromExecutionId}
+                    mono
+                    copyable
+                    copied={copiedKey === 'resumedFrom'}
+                    onCopy={() => void handleCopy('resumedFrom', exec.resumedFromExecutionId!)}
+                  />
+                )}
                 {exec.targetNodeId && (
                   <MetaItem label="目标节点 (targetNodeId)" value={exec.targetNodeId} mono />
                 )}
@@ -605,6 +688,19 @@ export function ExecutionDetailDrawer({
                   canTrigger={canTrigger}
                   canReadLog={canReadLog}
                   onSelectChild={(childId, tab) => onSelectExecution(childId, tab)}
+                />
+              )}
+
+              {/* 动态切片父执行内嵌实时进度条、状态筛选分页表格、单分片钻取与续跑失败分片 */}
+              {exec.executionKind === 'SHARD_PARENT' && exec.id && (
+                <ShardingShardsPanel
+                  key={exec.id}
+                  parentExecutionId={exec.id}
+                  parentStatus={exec.status}
+                  canTrigger={canTrigger}
+                  canReadLog={canReadLog}
+                  onSelectExecution={(targetId, tab) => onSelectExecution(targetId, tab)}
+                  onResumedParent={(newParentId) => onSelectExecution(newParentId, 'context')}
                 />
               )}
 
@@ -638,6 +734,8 @@ export function ExecutionDetailDrawer({
                           variant="ghost"
                           onClick={() => {
                             setLogAttemptFilter(attemptNo);
+                            setActiveHighlightSeq(null);
+                            setActiveHighlightAttempt(null);
                             setActiveTab('logs');
                           }}
                         >
@@ -673,6 +771,34 @@ export function ExecutionDetailDrawer({
                   {prettyPrintJson(exec.paramsSnapshot) || '（无入参）'}
                 </pre>
               </section>
+
+              {/* 结构化输出 JSON（分片 output_json / Reduce 汇总结果 / 工作流节点输出） */}
+              {exec.outputJson && (
+                <section data-testid="execution-output-json" className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      <Braces className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
+                      结构化输出 (outputJson)
+                    </h3>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void handleCopy('outputJson', prettyPrintJson(exec.outputJson))}
+                    >
+                      {copiedKey === 'outputJson' ? (
+                        <Check className="size-3.5 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                      ) : (
+                        <Copy className="size-3.5" aria-hidden="true" />
+                      )}
+                      {copiedKey === 'outputJson' ? '已复制' : '复制'}
+                    </Button>
+                  </div>
+                  <pre className="max-h-56 overflow-auto rounded-lg border border-emerald-500/30 bg-[var(--surface-canvas)] p-3 font-mono-tabular text-xs text-[var(--text-primary)]">
+                    {prettyPrintJson(exec.outputJson)}
+                  </pre>
+                </section>
+              )}
 
               {/* 执行结果摘要 */}
               {exec.resultSummary && (
@@ -717,6 +843,8 @@ export function ExecutionDetailDrawer({
                 latestAttempt={totalAttempts}
                 canReadLog={canReadLog}
                 initialAttemptFilter={logAttemptFilter}
+                highlightSeq={activeHighlightSeq}
+                highlightAttempt={activeHighlightAttempt}
               />
             </div>
           )}

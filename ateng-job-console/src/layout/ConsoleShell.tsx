@@ -4,12 +4,13 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import {
   Activity,
   CalendarClock,
   CalendarOff,
+  FileSearch,
   Layers3,
   LogOut,
   Monitor,
@@ -25,22 +26,6 @@ import { cn } from '../components/ui/cn';
 import { Badge } from '../components/ui/Badge';
 import { BrandMark } from '../components/ui/BrandMark';
 import { Button } from '../components/ui/Button';
-
-const NAV_GROUPS = [
-  {
-    label: '调度与观测',
-    items: [
-      { to: '/overview', label: '运行大盘', icon: Activity },
-      { to: '/definitions', label: '任务定义', icon: CalendarClock },
-      { to: '/calendars', label: '排除日历', icon: CalendarOff },
-      { to: '/executions', label: '执行历史', icon: Layers3 },
-    ],
-  },
-  {
-    label: '基础设施',
-    items: [{ to: '/nodes', label: '集群节点', icon: Server }],
-  },
-] as const;
 
 const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   '/overview': {
@@ -58,6 +43,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   '/executions': {
     title: '执行历史',
     subtitle: '不可变实例全链路追踪、Attempt 轨迹与 SSE 实时日志流',
+  },
+  '/log-search': {
+    title: '日志检索',
+    subtitle: '跨执行实例全文日志检索、关键词高亮与一键回溯执行上下文',
   },
   '/nodes': {
     title: '集群节点',
@@ -84,6 +73,27 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const meta = PAGE_META[location.pathname] ?? PAGE_META['/definitions'];
   const tenantScope = bootstrap?.tenantScope;
   const roles = bootstrap?.roles;
+  const logSearchEnabled = Boolean(bootstrap?.capabilities?.logSearch);
+
+  const navGroups = useMemo(
+    () => [
+      {
+        label: '调度与观测',
+        items: [
+          { to: '/overview', label: '运行大盘', icon: Activity },
+          { to: '/definitions', label: '任务定义', icon: CalendarClock },
+          { to: '/calendars', label: '排除日历', icon: CalendarOff },
+          { to: '/executions', label: '执行历史', icon: Layers3 },
+          ...(logSearchEnabled ? [{ to: '/log-search', label: '日志检索', icon: FileSearch }] : []),
+        ],
+      },
+      {
+        label: '基础设施',
+        items: [{ to: '/nodes', label: '集群节点', icon: Server }],
+      },
+    ],
+    [logSearchEnabled],
+  );
 
   const themeOptions: Array<{
     value: ThemePreference;
@@ -159,7 +169,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           aria-label="控制台主导航"
           className="flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-2.5 py-4"
         >
-          {NAV_GROUPS.map((group) => (
+          {navGroups.map((group) => (
             <div key={group.label} className="space-y-1">
               <div
                 className={cn(

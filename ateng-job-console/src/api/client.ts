@@ -22,17 +22,22 @@ import type {
   ExclusionCalendarResponse,
   ExecutionChildrenResponse,
   ExecutionLogPageResponse,
+  ExecutionShardsResponse,
   HandlerSummaryResponse,
   ImportCalendarsRequest,
   ImportCalendarsResponse,
   JobDefinitionResponse,
   JobExecutionResponse,
   JobExecutionStatus,
+  LogLevel,
+  LogSearchHitResponse,
   OverviewMetricsResponse,
   PageResult,
   ProblemDetail,
   RerunExecutionRequest,
   RerunExecutionResponse,
+  ResumeShardingExecutionRequest,
+  ResumeShardingExecutionResponse,
   RollbackDefinitionRequest,
   RollbackDefinitionResponse,
   TriggerDefinitionRequest,
@@ -356,6 +361,23 @@ export interface ExecutionLogListParams {
   limit?: number;
 }
 
+export interface ExecutionShardListParams {
+  status?: JobExecutionStatus | '';
+  page?: number;
+  size?: number;
+}
+
+export interface LogSearchParams {
+  keyword?: string;
+  definitionKey?: string;
+  workerGroup?: string;
+  level?: LogLevel | '';
+  from?: number;
+  to?: number;
+  page?: number;
+  size?: number;
+}
+
 export interface OverviewMetricsParams {
   from?: number;
   to?: number;
@@ -611,6 +633,29 @@ export const adminApi = {
     return requestJson(`/executions/${encodeURIComponent(id)}/children`);
   },
 
+  listExecutionShards(
+    id: string,
+    params: ExecutionShardListParams = {},
+  ): Promise<ExecutionShardsResponse> {
+    return requestJson(
+      `/executions/${encodeURIComponent(id)}/shards${toQueryString({
+        status: params.status === '' ? undefined : params.status,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
+  },
+
+  resumeFailedShards(
+    id: string,
+    body: ResumeShardingExecutionRequest = {},
+  ): Promise<ResumeShardingExecutionResponse> {
+    return requestJson(`/executions/${encodeURIComponent(id)}/resume-failed-shards`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
   cancelExecution(id: string): Promise<CancelExecutionResponse> {
     return requestJson(`/executions/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
@@ -640,6 +685,21 @@ export const adminApi = {
         attempt: params.attempt,
         afterSeq: params.afterSeq,
         limit: params.limit,
+      })}`,
+    );
+  },
+
+  searchLogs(params: LogSearchParams = {}): Promise<PageResult<LogSearchHitResponse>> {
+    return requestJson(
+      `/logs/search${toQueryString({
+        keyword: params.keyword,
+        definitionKey: params.definitionKey,
+        workerGroup: params.workerGroup,
+        level: params.level === '' ? undefined : params.level,
+        from: params.from,
+        to: params.to,
+        page: params.page ?? 1,
+        size: params.size ?? 50,
       })}`,
     );
   },
