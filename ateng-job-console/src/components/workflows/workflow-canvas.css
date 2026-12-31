@@ -1,0 +1,51 @@
+/*
+ * @xyflow/react 画布浅/暗双主题语义变量覆写（仅由懒加载 WorkflowDagCanvas.tsx 引入，不进入首屏 CSS）。
+ */
+.ateng-workflow-flow.react-flow {
+  --xy-background-color: var(--surface-canvas);
+  --xy-node-border-radius: 12px;
+  --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-selected: var(--brand);
+  --xy-connectionline-stroke: var(--brand);
+  --xy-controls-button-background-color: var(--surface-panel);
+  --xy-controls-button-background-color-hover: var(--surface-hover);
+  --xy-controls-button-color: var(--text-primary);
+  --xy-controls-button-border-color: var(--border-subtle);
+  --xy-minimap-background-color: var(--surface-panel);
+  --xy-minimap-mask-background-color: rgba(15, 23, 42, 0.08);
+  font-family: var(--font-sans);
+}
+
+html.dark .ateng-workflow-flow.react-flow {
+  --xy-minimap-mask-background-color: rgba(2, 6, 23, 0.55);
+}
+
+.ateng-workflow-flow .react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.ateng-workflow-flow .react-flow__minimap {
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.ateng-workflow-flow .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface-panel);
+  background: var(--brand);
+}
+
+.ateng-workflow-flow .react-flow__edge-textbg {
+  fill: var(--surface-panel);
+}
+
+.ateng-workflow-flow .react-flow__edge-text {
+  fill: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}

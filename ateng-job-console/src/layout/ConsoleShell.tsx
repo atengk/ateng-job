@@ -20,6 +20,7 @@ import {
   Server,
   ShieldCheck,
   Sun,
+  Workflow,
 } from 'lucide-react';
 import { useConsole, type ThemePreference } from '../context/ConsoleContext';
 import { cn } from '../components/ui/cn';
@@ -35,6 +36,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   '/definitions': {
     title: '任务定义',
     subtitle: 'DB-Wins 运行态编排、6 位 Cron 预演、HttpJob 与版本回滚治理',
+  },
+  '/workflows': {
+    title: '工作流编排',
+    subtitle: '可视化 DAG 条件分支编排、拓扑自动排版、运行态着色与断点续跑',
   },
   '/calendars': {
     title: '排除日历',
@@ -82,6 +87,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
         items: [
           { to: '/overview', label: '运行大盘', icon: Activity },
           { to: '/definitions', label: '任务定义', icon: CalendarClock },
+          { to: '/workflows', label: '工作流编排', icon: Workflow },
           { to: '/calendars', label: '排除日历', icon: CalendarOff },
           { to: '/executions', label: '执行历史', icon: Layers3 },
           ...(logSearchEnabled ? [{ to: '/log-search', label: '日志检索', icon: FileSearch }] : []),

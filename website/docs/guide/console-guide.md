@@ -1,6 +1,6 @@
 # 可视化控制台使用指南
 
-> **场景痛点**：团队在选型时非常关注控制台到底好不好用——日常如何新建/编辑任务、怎么维护节假日排除日历与零代码 HTTP 任务、怎么审计配置变更并一键回滚、广播任务如何逐节点排障重跑、几万行日志浏览器会不会卡死，以及独立部署开启令牌后浏览器怎么登录。本页全景呈现 React 19 控制台的核心视图与全部交互细节。
+> **场景痛点**：团队在选型时非常关注控制台到底好不好用——日常如何新建/编辑任务、怎么维护节假日排除日历与零代码 HTTP 任务、如何编排带条件分支与断点续跑的 DAG 工作流、怎么审计配置变更并一键回滚、广播任务如何逐节点排障重跑、几万行日志浏览器会不会卡死，以及独立部署开启令牌后浏览器怎么登录。本页全景呈现 React 19 控制台的核心视图与全部交互细节。
 
 ## 1. 核心视图全景
 
@@ -99,13 +99,64 @@
   caption="图 10：执行详情抽屉——跨 Attempt #1/#2 原生 SSE 分级着色虚拟滚动日志终端与一键导出 .log 按钮"
 />
 
-### 1.5 条件「日志检索」（`/#/log-search`）
+### 1.5 工作流编排与断点续跑（`/#/workflows`）
+
+> **场景痛点**：跨多步任务的编排流程既需要在控制台可视化拖拽连线、按上游 `output_json` 走条件分支并在失败后从断点续跑，又不能拖慢默认任务定义与执行历史页面的首屏加载体积。
+
+- **按需懒加载 `@xyflow/react` 画布与零依赖自动布局**：仅在打开「工作流编排」画布或运行追踪抽屉时按需加载独立异步 chunk（默认首屏 JS/CSS 零 `@xyflow/react` 代码），并内置纯 TypeScript 分层拓扑自动排版（一键消除节点重叠与交叉）与前端即时 Kahn 环路/条件边校验；
+- **三类节点与条件路由可视化编排**：
+  - **`TASK` 节点**：绑定同租户已有 `JobDefinition`，自动复用 DTO JSON Schema 表单并提示 `${workflow.input.*}` / `${nodes.<id>.output.*}` 模板变量注入，支持配置 `joinPolicy`（`ALL_SUCCESS` / `ALL_ACTIVE_SUCCESS` / `ALL_DONE`）；
+  - **`CONDITION` 节点**：内置可视化 `RULE_TREE` 条件构造器（支持嵌套 `all`/`any`/`not` 与全部 11 种操作符，无需任何脚本引擎），并按 `/bootstrap` 返回的 `capabilities.celExpression` 开关条件解锁 `CEL` 表达式编辑器，且自动维护分支目标与 DAG 出边双向一致；
+  - **`DELAY` 节点**：配置正整数延迟时长（上限 366 天），运行至该节点自动进入 `WAITING_DELAY` 定时挂起；
+- **服务端预检、修订审计与一键回滚**：保存前可调用 `POST /workflows/validate` 做服务端二次强校验；列表提供 `WorkflowRevisionsDrawer` 展示 Append-Only 变更时间轴、字段与 `dagDiff`（增删改节点与边），支持携带乐观锁 `version` 一键追加式回滚至任意历史版本；
+- **运行态 7 态可视化追踪与一键「断点续跑」**：
+  - 点击「手动触发」填写工作流 `input` JSON 与可选 `bizKey` 后自动弹出运行追踪抽屉，画布按节点 7 态（`PENDING` / `RUNNING` / `WAITING_DELAY` / `SUCCEEDED` / `FAILED` / `CANCELLED` / `SKIPPED`）实时着色；
+  - 点击任意 `TASK` 节点即可预览该节点结构化 `output_json` 与错误详情，并一键打开 `ExecutionDetailDrawer` 查看原生 SSE 实时日志流；
+  - 对运行中实例支持受 `ateng-job:execution:cancel` 控制的协作取消；对终态 `FAILED` / `CANCELLED` 实例提供受 `ateng-job:execution:trigger` 控制的一键**「断点续跑」**（默认从失败/未达节点续跑，亦支持多选自定义 `fromNodeIds` 与勾选 `overrideInput` 覆写入参），派生全新不可变 `WorkflowRun`，上游已成功节点直接带「复用快照」徽标跳过重算。
+
+最小可运行 DAG 定义示例（可直接通过控制面 API 或控制台画布编排保存）：
+
+```json
+{
+  "nodes": [
+    { "id": "prepare", "type": "TASK", "definitionKey": "wf-step-prepare" },
+    {
+      "id": "route",
+      "type": "CONDITION",
+      "matchMode": "FIRST_MATCH",
+      "branches": [
+        {
+          "name": "VIP 通道",
+          "expressionType": "RULE_TREE",
+          "expression": "{\"path\":\"$.nodes.prepare.output.tier\",\"op\":\"==\",\"value\":\"VIP\"}",
+          "targetNodeId": "vip_ship"
+        }
+      ],
+      "defaultTargetNodeId": "std_ship"
+    },
+    { "id": "vip_ship", "type": "TASK", "definitionKey": "wf-step-vip-ship" },
+    { "id": "std_ship", "type": "TASK", "definitionKey": "wf-step-standard-ship" },
+    { "id": "notify", "type": "TASK", "definitionKey": "wf-step-notify", "joinPolicy": "ALL_ACTIVE_SUCCESS" }
+  ],
+  "edges": [
+    { "from": "prepare", "to": "route" },
+    { "from": "route", "to": "vip_ship" },
+    { "from": "route", "to": "std_ship" },
+    { "from": "vip_ship", "to": "notify" },
+    { "from": "std_ship", "to": "notify" }
+  ]
+}
+```
+
+预期结果：触发运行后 `prepare` 产出 `{"tier":"VIP"}`，`route` 命中 VIP 通道并将 `std_ship` 标记为 `SKIPPED`；若 `vip_ship` 首次失败，点击「断点续跑」派生新 `WorkflowRun` 时 `prepare` 显示「复用快照」徽标、`route` 沿用历史成功路由结果跳过重算、`vip_ship` 重跑成功并触发 `notify` 经 `ALL_ACTIVE_SUCCESS` 汇聚收口为 `SUCCEEDED`。
+
+### 1.6 条件「日志检索」（`/#/log-search`）
 
 - **按需零侵入挂载**：仅当后端装配支持 `SearchableJobLogStore` 的外部日志存储插件（如 `ateng-job-plugin-log-es` 或 `ateng-job-plugin-log-clickhouse`）且 `GET /api/v1/bootstrap` 返回 `capabilities.logSearch = true` 时，侧边栏才自动展示**「日志检索」**菜单；默认纯数据库部署自动隐藏该入口，直访路由亦给出清晰的降级引导；
 - **多维全文检索与安全关键词高亮**：支持按关键词（空格分词）、`definitionKey`、`workerGroup`、日志级别（`INFO` / `WARN` / `ERROR` / `SYSTEM`）与精确到秒的 `DateTimeRangePicker` 时间窗分页检索（强受 `ateng-job:log:read`、租户域与 `allowedWorkerGroups` 隔离约束），并以纯文本 `<mark>` 高亮命中词段；
 - **点击命中直达执行上下文**：点击任意命中行或「查看上下文」即可携 `executionId`、`attempt` 与 `seq` 深链直达 `/#/executions` 展开该执行实例的实时日志终端并自动滚动高亮定位到目标日志行。
 
-### 1.6 集群节点观测（`/#/nodes`）
+### 1.7 集群节点观测（`/#/nodes`）
 
 - 展示 4 张健康摘要卡（在线节点、离线节点、在线活跃 / 总槽位、集群整体负载率）与工作组/状态/**接入模式（`DIRECT_JDBC` / `HTTP_PULL`）**筛选；
 - 支持一键开启/关闭 **10 秒自动刷新**；

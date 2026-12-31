@@ -11,6 +11,7 @@ import { ConsoleProvider, useConsole } from './context/ConsoleContext';
 import { StandaloneTokenUnlockPage } from './components/auth/StandaloneTokenUnlockPage';
 import { ConsoleShell } from './layout/ConsoleShell';
 import { DefinitionsPage } from './pages/DefinitionsPage';
+import { WorkflowsPage } from './pages/WorkflowsPage';
 import { CalendarsPage } from './pages/CalendarsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ExecutionsPage } from './pages/ExecutionsPage';
@@ -142,6 +143,7 @@ function ConsoleRoutes() {
         <Route path="/" element={<Navigate to="/definitions" replace />} />
         <Route path="/overview" element={<OverviewPage />} />
         <Route path="/definitions" element={<DefinitionsPage />} />
+        <Route path="/workflows" element={<WorkflowsPage />} />
         <Route path="/calendars" element={<CalendarsPage />} />
         <Route path="/executions" element={<ExecutionsPage />} />
         <Route path="/log-search" element={<LogSearchPage />} />

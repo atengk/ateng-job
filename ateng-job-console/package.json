@@ -8,11 +8,12 @@
   "packageManager": "pnpm@11.21.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b --noEmit && vite build && vite build --config vite.sdk.config.ts",
+    "build": "tsc -b --noEmit && vite build && vite build --config vite.sdk.config.ts && node scripts/check-bundle.mjs",
     "typecheck": "tsc -b --noEmit",
     "gen:openapi": "node scripts/gen-openapi.mjs",
     "check:openapi": "node scripts/gen-openapi.mjs --check",
     "check:deps": "node scripts/check-deps.mjs",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },
@@ -21,6 +22,7 @@
     "@tanstack/react-query": "^5.109.0",
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "^3.15.4",
+    "@xyflow/react": "^13.1.0",
     "echarts": "^6.1.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

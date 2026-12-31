@@ -231,4 +231,56 @@ describe('resolveBootstrapUrl & 同源安全校验', () => {
       code: 'LOG_SEARCH_UNAVAILABLE',
     });
   });
+
+  it('正确拼装 M3 工作流定义 CRUD、校验、修订回滚、触发运行与断点续跑请求', async () => {
+    const seen: Array<{ url: string; method: string; body?: string }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if ((init?.method ?? 'GET') === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    await adminApi.listWorkflows({ keyword: 'order', triggerType: 'MANUAL', enabled: true, page: 1, size: 10 });
+    await adminApi.validateWorkflowDag({ dag: { nodes: [], edges: [] } });
+    await adminApi.createWorkflow({ workflowKey: 'wf-1', dag: { nodes: [], edges: [] } });
+    await adminApi.updateWorkflow('wf-1', { version: 0, displayName: '更新后', dag: { nodes: [], edges: [] } });
+    await adminApi.enableWorkflow('wf-1', { reason: '上线' });
+    await adminApi.disableWorkflow('wf-1', { reason: '维护' });
+    await adminApi.listWorkflowRevisions('wf-1', { action: 'UPDATE', page: 1, size: 10 });
+    await adminApi.getWorkflowRevision('wf-1', 2);
+    await adminApi.rollbackWorkflow('wf-1', 1, { version: 2, reason: '回滚演练' });
+    await adminApi.triggerWorkflow('wf-1', { input: { amount: 100 }, bizKey: 'wf-biz-1' });
+    await adminApi.listWorkflowRuns({ workflowKey: 'wf-1', status: 'FAILED', page: 1, size: 20 });
+    await adminApi.getWorkflowRunDetail('run-1');
+    await adminApi.cancelWorkflowRun('run-1');
+    await adminApi.resumeWorkflowRun('run-1', { fromNodeIds: ['step2'], input: { retry: true }, overrideInput: true });
+    await adminApi.deleteWorkflow('wf-1');
+
+    expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'GET /ateng-job/api/v1/workflows?keyword=order&triggerType=MANUAL&enabled=true&page=1&size=10',
+      'POST /ateng-job/api/v1/workflows/validate',
+      'POST /ateng-job/api/v1/workflows',
+      'PUT /ateng-job/api/v1/workflows/wf-1',
+      'POST /ateng-job/api/v1/workflows/wf-1/enable',
+      'POST /ateng-job/api/v1/workflows/wf-1/disable',
+      'GET /ateng-job/api/v1/workflows/wf-1/revisions?action=UPDATE&page=1&size=10',
+      'GET /ateng-job/api/v1/workflows/wf-1/revisions/2',
+      'POST /ateng-job/api/v1/workflows/wf-1/revisions/1/rollback',
+      'POST /ateng-job/api/v1/workflows/wf-1/trigger',
+      'GET /ateng-job/api/v1/workflow-runs?workflowKey=wf-1&status=FAILED&page=1&size=20',
+      'GET /ateng-job/api/v1/workflow-runs/run-1',
+      'POST /ateng-job/api/v1/workflow-runs/run-1/cancel',
+      'POST /ateng-job/api/v1/workflow-runs/run-1/resume',
+      'DELETE /ateng-job/api/v1/workflows/wf-1',
+    ]);
+  });
 });

@@ -99,6 +99,7 @@ const MESSAGE_TYPES = new Set<string>([
 const ALLOWED_ROUTE_PATHS = new Set<string>([
   '/overview',
   '/definitions',
+  '/workflows',
   '/calendars',
   '/executions',
   '/log-search',
