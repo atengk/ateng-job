@@ -10,6 +10,7 @@ import {
   EMBED_VERSION,
   createEmbedMessage,
   parseEmbedMessage,
+  sanitizeCapabilities,
   sanitizeDensity,
   sanitizeExpiresAt,
   sanitizePrimaryColor,
@@ -19,10 +20,11 @@ import {
   sanitizeTheme,
 } from './protocol';
 
-describe('embed/protocol 8 消息封套与净化校验', () => {
-  it('完整解析全部 8 条合法消息并拒绝畸形封套', () => {
+describe('embed/protocol 9 消息封套与净化校验', () => {
+  it('完整解析全部 9 条合法消息并拒绝畸形封套', () => {
     const validMessages = [
       createEmbedMessage('READY', { version: '0.1.0', currentPath: '/definitions', authMode: 'token' }),
+      createEmbedMessage('CAPABILITIES', { logSearch: true, celExpression: false }),
       createEmbedMessage('AUTH_REFRESH_REQUEST', { reason: 'unauthorized', requestId: 'req-1' }),
       createEmbedMessage('ROUTE_CHANGE', { path: '/executions', search: '?status=FAILED' }),
       createEmbedMessage('INIT', {
@@ -103,5 +105,22 @@ describe('embed/protocol 8 消息封套与净化校验', () => {
     expect(sanitizeExpiresAt(-10)).toBeUndefined();
     expect(sanitizeExpiresAt(Number.NaN)).toBeUndefined();
     expect(sanitizeExpiresAt('1800000000000')).toBeUndefined();
+
+    expect(sanitizeCapabilities({ logSearch: true, celExpression: false })).toEqual({
+      logSearch: true,
+      celExpression: false,
+    });
+    expect(sanitizeCapabilities({ logSearch: true })).toEqual({
+      logSearch: true,
+      celExpression: false,
+    });
+    expect(sanitizeCapabilities({ celExpression: true })).toEqual({
+      logSearch: false,
+      celExpression: true,
+    });
+    expect(sanitizeCapabilities({})).toBeUndefined();
+    expect(sanitizeCapabilities({ logSearch: 'yes' })).toBeUndefined();
+    expect(sanitizeCapabilities({ logSearch: true, celExpression: 1 })).toBeUndefined();
+    expect(sanitizeCapabilities(null)).toBeUndefined();
   });
 });

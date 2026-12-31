@@ -252,9 +252,10 @@ public final class AdminControlPlaneService {
 
         ExecutionMetricsSummary summary = executionStore.aggregateMetrics(
                 ctx.effectiveTenantId(), allowedGroups, safeFrom, safeTo, bucketCount);
-        long terminalTotal = summary.succeededInWindow() + summary.failedInWindow()
-                + summary.cancelledInWindow() + summary.discardedInWindow();
-        double successRate = terminalTotal == 0L ? 1.0 : (double) summary.succeededInWindow() / terminalTotal;
+        // 遵循 ADR-0004 非故障终态语义：CANCELLED（业务主动撤单/人工中止/前序取消）与 DISCARDED（SKIP 防重叠）
+        // 不属于执行故障，窗口成功率按有效执行样本 SUCCEEDED / (SUCCEEDED + FAILED) 计算；无样本时保持 1.0 向后兼容
+        long effectiveTotal = summary.succeededInWindow() + summary.failedInWindow();
+        double successRate = effectiveTotal == 0L ? 1.0 : (double) summary.succeededInWindow() / effectiveTotal;
         double avgDurationMs = summary.durationCount() == 0L
                 ? 0.0
                 : (double) summary.durationSumMs() / summary.durationCount();

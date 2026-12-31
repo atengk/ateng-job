@@ -2294,7 +2294,7 @@ curl -X GET \
 | `pendingActive` | integer | 否 | - |
 | `runningActive` | integer | 否 | - |
 | `succeededInWindow` | integer | 否 | - |
-| `successRate` | number | 否 | - |
+| `successRate` | number | 否 | 有效执行成功率（0.0-1.0）：SUCCEEDED / (SUCCEEDED + FAILED)，不含 CANCELLED 与 DISCARDED；无有效执行样本时返回 1.0 |
 | `toMs` | integer | 否 | - |
 | `totalDefinitions` | integer | 否 | - |
 | `totalInWindow` | integer | 否 | - |

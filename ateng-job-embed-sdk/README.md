@@ -30,10 +30,12 @@ const bridge = mount({
     expiresAt: Date.now() + 120_000,
   }),
   onReady: () => console.log('AtengJob 控制台已完成安全握手'),
+  onCapabilities: (caps) => console.log('运行时扩展能力位:', caps), // 如动态显隐「日志检索」菜单
   onRouteChange: (path, search) => console.log('子路由变更:', path, search),
 });
 
-// 动态联动外观、侧栏三态、租户与导航
+// 读取最新能力位快照或动态联动外观、侧栏三态、租户与导航
+console.log(bridge.getCapabilities());
 bridge.setTheme({ theme: 'dark', primaryColor: '#10b981', density: 'default' });
 bridge.setSidebar('collapsed');
 bridge.setToken('YOUR_NEW_TOKEN', Date.now() + 120_000, 'tenant-beta'); // 令牌与租户原子切换

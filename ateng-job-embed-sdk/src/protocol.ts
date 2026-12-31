@@ -1,5 +1,5 @@
 /**
- * 免登 iframe 桥接协议契约与载荷净化校验器（8 条收敛消息，命名空间 ateng-job，版本 1）。
+ * 免登 iframe 桥接协议契约与载荷净化校验器（9 条收敛消息，命名空间 ateng-job，版本 1）。
  *
  * @author Ateng
  * @since 2026-12-28
@@ -18,6 +18,18 @@ export interface ReadyPayload {
   currentPath: string;
   authMode: EmbedAuthMode;
 }
+
+/**
+ * 控制面运行时动态激活的可选扩展能力标志（1:1 映射后端 GET /bootstrap.capabilities）。
+ */
+export interface EmbedCapabilities {
+  /** 当前运行时是否已装配支持跨执行全文检索的 SearchableJobLogStore 插件（ES / ClickHouse）。 */
+  logSearch: boolean;
+  /** 当前运行时是否已装配并激活 CEL 条件表达式沙箱引擎插件。 */
+  celExpression: boolean;
+}
+
+export type CapabilitiesPayload = EmbedCapabilities;
 
 export interface AuthRefreshRequestPayload {
   reason: 'expiring' | 'unauthorized' | 'manual';
@@ -65,6 +77,7 @@ export interface NavigatePayload {
 
 export interface EmbedPayloadMap {
   READY: ReadyPayload;
+  CAPABILITIES: CapabilitiesPayload;
   AUTH_REFRESH_REQUEST: AuthRefreshRequestPayload;
   ROUTE_CHANGE: RouteChangePayload;
   INIT: InitPayload;
@@ -87,6 +100,7 @@ export type EmbedMessage<T extends EmbedMessageType = EmbedMessageType> = {
 
 const MESSAGE_TYPES = new Set<string>([
   'READY',
+  'CAPABILITIES',
   'AUTH_REFRESH_REQUEST',
   'ROUTE_CHANGE',
   'INIT',
@@ -231,4 +245,28 @@ export function sanitizeToken(value: unknown): string | undefined {
     return undefined;
   }
   return trimmed;
+}
+
+/**
+ * 严格净化控制台透出的能力位载荷：要求至少包含一个布尔能力标志，且已知字段若存在必须为严格 boolean。
+ */
+export function sanitizeCapabilities(value: unknown): EmbedCapabilities | undefined {
+  if (!isPlainObject(value)) {
+    return undefined;
+  }
+  const hasLogSearch = value.logSearch !== undefined;
+  const hasCelExpression = value.celExpression !== undefined;
+  if (!hasLogSearch && !hasCelExpression) {
+    return undefined;
+  }
+  if (hasLogSearch && typeof value.logSearch !== 'boolean') {
+    return undefined;
+  }
+  if (hasCelExpression && typeof value.celExpression !== 'boolean') {
+    return undefined;
+  }
+  return {
+    logSearch: hasLogSearch ? (value.logSearch as boolean) : false,
+    celExpression: hasCelExpression ? (value.celExpression as boolean) : false,
+  };
 }

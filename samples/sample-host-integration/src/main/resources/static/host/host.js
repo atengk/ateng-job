@@ -13,12 +13,14 @@ const STORAGE_THEME_KEY = 'ateng-host-theme';
 const STORAGE_COLOR_KEY = 'ateng-host-color';
 const STORAGE_DENSITY_KEY = 'ateng-host-density';
 const STORAGE_SIDEBAR_KEY = 'ateng-host-sidebar';
-const ALLOWED_ROUTES = new Set(['/overview', '/definitions', '/calendars', '/executions', '/nodes']);
+const ALLOWED_ROUTES = new Set(['/overview', '/definitions', '/workflows', '/calendars', '/executions', '/log-search', '/nodes']);
 const ROUTE_LABELS = {
   '/overview': '调度总览',
   '/definitions': '任务定义',
+  '/workflows': '工作流编排',
   '/calendars': '排除日历',
   '/executions': '执行记录',
+  '/log-search': '日志检索',
   '/nodes': '集群节点',
 };
 const HOST_VIEW_LABELS = {
@@ -62,6 +64,7 @@ const eventListEl = document.getElementById('event-log-list');
 const eventEmptyEl = document.getElementById('event-empty');
 const toastRegion = document.getElementById('toast-region');
 const exitFullscreenBtn = document.getElementById('btn-exit-fullscreen');
+const logSearchNavBtn = document.getElementById('nav-job-log-search');
 
 const state = {
   authMode: 'spring-security',
@@ -463,6 +466,9 @@ function renderSnippet() {
     const data = await resp.json();
     return { accessToken: data.accessToken, expiresAt: data.expiresAt };
   },
+  onCapabilities: (caps) => {
+    document.getElementById('nav-job-log-search').hidden = !caps.logSearch;
+  },
   onRouteChange: (path) => console.debug('route:', path),
 });`;
   document.getElementById('snippet-code').textContent = code;
@@ -784,6 +790,14 @@ async function bootstrap() {
       frameLoading.classList.add('is-done');
       window.setTimeout(() => { frameLoading.hidden = true; }, 240);
       setStatus('控制台已就绪', 'ok');
+    },
+    onCapabilities: (caps) => {
+      if (logSearchNavBtn) {
+        logSearchNavBtn.hidden = !caps.logSearch;
+      }
+      if (!caps.logSearch && state.currentRoute === '/log-search') {
+        navigateConsole('/overview');
+      }
     },
     onRouteChange: (path) => {
       const normalized = ALLOWED_ROUTES.has(path) ? path : state.currentRoute;

@@ -1176,6 +1176,138 @@ class WorkerHttpPullIntegrationTest {
         }
     }
 
+    @Test
+    void wakesLongPollingWorkerPromptlyWhenDelayedOneShotAndRetryBecomeDue() throws Exception {
+        String dbUrl = "jdbc:h2:mem:http_pull_delayed_wake_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        String secret = "YOUR_DELAYED_WAKE_HMAC_SECRET_1234";
+
+        try (ConfigurableApplicationContext serverCtx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.scheduler.enabled=true",
+                "--ateng.job.scheduler.scan-interval=100ms",
+                "--ateng.job.worker.enabled=false",
+                "--ateng.job.retention.enabled=false",
+                "--ateng.job.server.worker-transport.enabled=true",
+                "--ateng.job.server.worker-auth.mode=HMAC_SHA256",
+                "--ateng.job.server.worker-auth.hmac.group-secrets.orders=" + secret
+        )) {
+            int port = localPort(serverCtx);
+            JobClient serverClient = serverCtx.getBean(JobClient.class);
+            WorkerLongPollClaimService longPollService = serverCtx.getBean(WorkerLongPollClaimService.class);
+
+            CountDownLatch delayedExecuted = new CountDownLatch(1);
+            AtomicInteger retryAttempts = new AtomicInteger(0);
+            CountDownLatch retrySucceeded = new CountDownLatch(1);
+
+            HttpPullTransportConfig transportConfig = HttpPullTransportConfig.builder("http://127.0.0.1:" + port)
+                    .defaultWorkerGroup("orders")
+                    .authConfig(WorkerAuthConfig.hmacSha256(secret))
+                    .build();
+
+            try (HttpPullTransport remoteTransport = new HttpPullTransport(transportConfig);
+                 JobEngine remoteWorker = JobEngine.builder()
+                         .clock(Clock.systemUTC())
+                         .config(JobEngineConfig.builder()
+                                 .nodeId("remote-delayed-wake-worker")
+                                 .workerGroup("orders")
+                                 .schedulerEnabled(false)
+                                 .workerEnabled(true)
+                                 .consoleEnabled(false)
+                                 .retentionEnabled(false)
+                                 .claimLongPollWait(Duration.ofSeconds(15))
+                                 .pollMinBackoff(Duration.ofMillis(30))
+                                 .pollMaxBackoff(Duration.ofMillis(100))
+                                 .heartbeatInterval(Duration.ofMillis(150))
+                                 .shutdownTimeout(Duration.ofSeconds(5))
+                                 .build())
+                         .executionTransport(remoteTransport)
+                         .jsonCodec(JSON)
+                         .build()) {
+                remoteWorker.registerHandler(new SimpleJobHandler() {
+                    @Override
+                    public String name() {
+                        return "remote-delayed-order-close";
+                    }
+
+                    @Override
+                    public String workerGroup() {
+                        return "orders";
+                    }
+
+                    @Override
+                    public JobResult execute(JobContext context) {
+                        delayedExecuted.countDown();
+                        return JobResult.ok("closed");
+                    }
+                });
+                remoteWorker.registerHandler(new SimpleJobHandler() {
+                    @Override
+                    public String name() {
+                        return "remote-delayed-retry";
+                    }
+
+                    @Override
+                    public String workerGroup() {
+                        return "orders";
+                    }
+
+                    @Override
+                    public int maxRetries() {
+                        return 1;
+                    }
+
+                    @Override
+                    public long retryBackoffMs() {
+                        return 600L;
+                    }
+
+                    @Override
+                    public JobResult execute(JobContext context) {
+                        if (retryAttempts.incrementAndGet() == 1) {
+                            return JobResult.failed("TRANSIENT", "首次模拟失败以触发退避重试");
+                        }
+                        retrySucceeded.countDown();
+                        return JobResult.ok("retried-ok");
+                    }
+                });
+
+                remoteWorker.start();
+                assertEventually(() -> serverClient.findDefinition("remote-delayed-order-close").isPresent(), 5_000L);
+                assertEventually(() -> serverClient.findDefinition("remote-delayed-retry").isPresent(), 5_000L);
+
+                // 1. 等待远程 Worker 挂起在 15s 长轮询窗口内，再投递 800ms 延迟 ONE_SHOT（无任何 Cron 蹭醒）
+                assertEventually(() -> longPollService.activeLongPollCount() >= 1, 5_000L);
+                long delayMs = 800L;
+                long enqueueStartMs = System.currentTimeMillis();
+                String delayedExecId = serverClient.enqueue(EnqueueRequest.builder("remote-delayed-order-close")
+                        .delay(Duration.ofMillis(delayMs))
+                        .bizKey("delayed-ord-1")
+                        .build());
+
+                // 到期后必须在 4 秒内唤醒并完成（绝不能拖满 15s 的 long-poll-wait）
+                assertThat(delayedExecuted.await(4, TimeUnit.SECONDS))
+                        .as("延迟 ONE_SHOT 任务到期后应及时唤醒挂起中的 HTTP_PULL 长轮询，而非卡满 15s long-poll-wait")
+                        .isTrue();
+                long totalElapsedMs = System.currentTimeMillis() - enqueueStartMs;
+                assertThat(totalElapsedMs).isGreaterThanOrEqualTo(delayMs - 100L).isLessThan(4_000L);
+                assertEventually(() -> serverClient.findExecution(delayedExecId)
+                        .map(e -> e.status() == JobExecutionStatus.SUCCEEDED)
+                        .orElse(false), 3_000L);
+
+                // 2. 验证失败退避 RETRY 任务在退避到期后同样主动唤醒长轮询，而非卡满 15s
+                assertEventually(() -> longPollService.activeLongPollCount() >= 1, 5_000L);
+                String retryExecId = serverClient.enqueue(EnqueueRequest.immediate("remote-delayed-retry", null));
+                assertThat(retrySucceeded.await(5, TimeUnit.SECONDS))
+                        .as("失败退避 RETRY 任务到期后应及时唤醒挂起中的 HTTP_PULL 长轮询")
+                        .isTrue();
+                assertEventually(() -> serverClient.findExecution(retryExecId)
+                        .map(e -> e.status() == JobExecutionStatus.SUCCEEDED && e.attempt() == 2)
+                        .orElse(false), 3_000L);
+            }
+        }
+    }
+
     private static int localPort(ConfigurableApplicationContext ctx) {
         return Integer.parseInt(ctx.getBean(Environment.class).getProperty("local.server.port"));
     }

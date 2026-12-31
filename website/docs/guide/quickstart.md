@@ -97,6 +97,17 @@ ateng:
 
 > 上述仅为开发起步最小片段。生产嵌入式集群、多数据源隔离、独立服务端 `STATIC_TOKEN` / `TRUSTED_HEADER`、高并发虚拟线程与跨库云原生分布式集群等 **7 套复制即用完整配置模板**，请查阅 [全量配置参考与场景模板](../reference/configuration.md)。
 
+::: tip 集成避坑：限定宿主全局 `@RestControllerAdvice` 作用域
+AtengJob 内置的 `AdminExceptionHandler` 已通过 `assignableTypes = AdminApiControllerMarker.class` 与高优先级 `@Order(Ordered.HIGHEST_PRECEDENCE + 100)` 保护控制面 RFC 9457 `ProblemDetail` 响应，但若业务工程编写了带最高优先级的无范围 `@RestControllerAdvice`，仍可能拦截并改写控制面错误响应。建议始终按业务包显式限定宿主异常切面作用域：
+
+```java
+@RestControllerAdvice(basePackages = "com.example.biz.web")
+public class BusinessExceptionHandler {
+    // 仅处理业务控制器异常，不介入 AtengJob 控制面响应
+}
+```
+:::
+
 ### 声明第一个 `@AtengJob` 任务
 
 ```java

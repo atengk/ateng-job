@@ -168,6 +168,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     return embedAuthMode === 'cookie' ? 'ready' : 'awaiting_init';
   });
   const [handshakeAttempt, setHandshakeAttempt] = useState(0);
+  const [hostOriginReadySeq, setHostOriginReadySeq] = useState(0);
   const [pendingNavigatePath, setPendingNavigatePath] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   // 独立态初始化阶段同步尝试从当前标签页 sessionStorage 恢复令牌（嵌入态严格短路，零存储触碰）
@@ -179,6 +180,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const toastSeq = useRef(0);
   const refreshSeq = useRef(0);
   const activeHostOriginRef = useRef<string | null>(null);
+  const lastSentCapabilitiesKeyRef = useRef<string | null>(null);
   const hasInitializedRef = useRef(false);
   const expiryTimerRef = useRef<number | null>(null);
   const handshakeTimerRef = useRef<number | null>(null);
@@ -315,6 +317,9 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
 
       if (msg.type === 'INIT') {
         activeHostOriginRef.current = verifiedOrigin;
+        // 每次新 INIT 握手均清空能力位去重缓存，确保宿主重连复用 iframe 时能重新收到最新 CAPABILITIES
+        lastSentCapabilitiesKeyRef.current = null;
+        setHostOriginReadySeq((v) => v + 1);
         clearHandshakeTimer();
         // 同源 auth=cookie 模式严格依赖浏览器同源 Cookie，不混用 Bearer 令牌
         const token = embedAuthMode === 'token' ? sanitizeToken(msg.payload.accessToken) : undefined;
@@ -454,6 +459,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
 
   const retryEmbedHandshake = useCallback(() => {
     activeHostOriginRef.current = null;
+    lastSentCapabilitiesKeyRef.current = null;
     hasInitializedRef.current = false;
     setHandshakeState('awaiting_init');
     setHandshakeAttempt((v) => v + 1);
@@ -480,6 +486,25 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
       return failureCount < 1;
     },
   });
+
+  // 嵌入态完成宿主起源锁定且 /bootstrap 返回能力位后，定向向宿主透出 CAPABILITIES（兼容 cookie 模式先拉取后 INIT 时序，同值去重）
+  useEffect(() => {
+    const targetOrigin = activeHostOriginRef.current;
+    const rawCapabilities = bootstrapQuery.data?.capabilities;
+    if (!embedMode || !targetOrigin || !rawCapabilities || window.parent === window) {
+      return;
+    }
+    const payload = {
+      logSearch: Boolean(rawCapabilities.logSearch),
+      celExpression: Boolean(rawCapabilities.celExpression),
+    };
+    const dedupKey = `${targetOrigin}:${payload.logSearch}:${payload.celExpression}`;
+    if (lastSentCapabilitiesKeyRef.current === dedupKey) {
+      return;
+    }
+    lastSentCapabilitiesKeyRef.current = dedupKey;
+    window.parent.postMessage(createEmbedMessage('CAPABILITIES', payload), targetOrigin);
+  }, [embedMode, hostOriginReadySeq, bootstrapQuery.data]);
 
   const standaloneAuthRequired =
     !embedMode &&

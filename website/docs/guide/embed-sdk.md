@@ -44,11 +44,20 @@ ateng:
       frame-ancestors:
         - "'self'"
         - "https://portal.example.com"
+        # 本地联调提示：Vite 等开发服务器可能监听 127.0.0.1 或 localhost，
+        # 因 CSP 严格按精确 (scheme, host, port) 匹配，本地联调建议同时列出两者
+        - "http://localhost:5173"
+        - "http://127.0.0.1:5173"
 ```
 
 > 若宿主集成了 Spring Security，务必关闭其默认 `X-Frame-Options: DENY`：`http.headers(h -> h.frameOptions(f -> f.disable()));`。
 
-## 2. 8 消息安全握手与内存态静默续期时序
+::: tip 本地联调与跨源 CORS 范围提示
+- **`localhost` 与 `127.0.0.1` 属于不同起源**：`ateng.job.console.frame-ancestors` 严格按 `(scheme, host, port)` 精确比对（安全设计），Vite 等前端开发服务器常默认绑定 `http://127.0.0.1:5173`，仅填 `http://localhost:5173` 会导致 `iframe` 被浏览器 CSP 静默拦截。本地联调时建议同时列出两者，生产环境仅保留正式 HTTPS 门户起源。
+- **控制面 API 无需额外开放 CORS**：跨源 `iframe` 嵌入模式下，子页内的控制台前端与 `/ateng-job/api/v1/**` 始终**同源于控制台后端**，无需为控制面端点配置 CORS；仅当宿主前端页面本身直接调用宿主业务 `/api/**` 接口时才需要配置业务侧 CORS。
+:::
+
+## 2. 9 消息安全握手、能力位透传与内存态静默续期时序
 
 ```mermaid
 sequenceDiagram
@@ -60,16 +69,17 @@ sequenceDiagram
     Frame->>Host: 1. READY（namespace=ateng-job, version=1）
     Host->>Frame: 2. INIT（accessToken、expiresAt、tenantId、theme、primaryColor、density、sidebar、initialPath）
     Note over Frame: 仅驻留内存闭包（绝不写入 localStorage / sessionStorage / Cookie）
-    Frame->>API: 3. 携 Authorization Bearer + X-Tenant-Id 发起请求
-    API-->>Frame: 4. 返回 200 渲染视图
-    Frame->>Host: 5. ROUTE_CHANGE（宿主同步地址栏 ?jobPath=）
+    Frame->>API: 3. 携 Authorization Bearer + X-Tenant-Id 发起 /bootstrap 与业务请求
+    API-->>Frame: 4. 返回 200（含 capabilities.logSearch / celExpression）并渲染视图
+    Frame->>Host: 5. CAPABILITIES（透出 logSearch / celExpression，供 sidebar=hidden 动态裁剪宿主菜单）
+    Frame->>Host: 6. ROUTE_CHANGE（宿主同步地址栏 ?jobPath=）
     Note over Frame: 令牌临期或收到 401 时触发单飞续期
-    Frame->>Host: 6. AUTH_REFRESH_REQUEST（带 requestId）
-    Host->>Frame: 7. AUTH_TOKEN（注入新内存态令牌，可选带 tenantId 原子切租户）
-    Host->>Frame: 8. THEME_CHANGE / TENANT_CHANGE / NAVIGATE（动态联动外观、侧栏三态与子路由）
+    Frame->>Host: 7. AUTH_REFRESH_REQUEST（带 requestId）
+    Host->>Frame: 8. AUTH_TOKEN（注入新内存态令牌，可选带 tenantId 原子切租户）
+    Host->>Frame: 9. THEME_CHANGE / TENANT_CHANGE / NAVIGATE（动态联动外观、侧栏三态与子路由）
 ```
 
-## 3. `EmbedMountOptions` 全部 16 项挂载参数
+## 3. `EmbedMountOptions` 全部 17 项挂载参数
 
 | 参数名 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -87,14 +97,16 @@ sequenceDiagram
 | `syncHostQuery` | `boolean \| string` | `'jobPath'` | 同步控制台路由到宿主地址栏查询参数名；传 `false` 关闭地址栏同步 |
 | `getAccessToken` | `(reason: 'init' \| 'refresh') => ...` | - | 同步或异步返回令牌字符串或 `{ accessToken, expiresAt? }`（仅 `authMode: 'token'` 调用） |
 | `onReady` | `() => void` | - | 收到子页 `READY` 并发送完 `INIT` 后回调 |
+| `onCapabilities` | `(capabilities: EmbedCapabilities) => void` | - | 控制台完成 `/bootstrap` 并透出运行时能力位（`{ logSearch, celExpression }`）或能力变更时回调，便于 `sidebar: 'hidden'` 宿主动态显隐「日志检索」等菜单 |
 | `onRouteChange` | `(path: string, search: string) => void` | - | 子页路由变化时回调，方便宿主高亮自身菜单激活态 |
 | `onAuthRefreshError` | `(error: unknown) => void` | - | `getAccessToken` 抛错时回调（SDK 不下发空 Token，由控制台 5s 超时兜底提示） |
 
-## 4. `EmbedBridgeHandle` 全部 7 项句柄成员
+## 4. `EmbedBridgeHandle` 全部 8 项句柄成员
 
 | 成员 | 签名 | 说明 |
 | :--- | :--- | :--- |
 | `iframe` | `readonly HTMLIFrameElement` | 当前受管 `iframe` DOM 引用 |
+| `getCapabilities` | `() => EmbedCapabilities \| null` | 返回最近一次收到的运行时能力位只读副本（`{ logSearch, celExpression }`）；尚未收到前返回 `null` |
 | `setToken` | `(accessToken: string, expiresAt?: number, tenantId?: string) => void` | 主动推送新内存态令牌；**传入第 3 参数 `tenantId` 可在单条消息内原子切换令牌与租户，彻底消除跨租户切账号瞬态 403** |
 | `setTheme` | `(options: { theme?, primaryColor?, density?, sidebar? }) => void` | 实时联动更新主题、品牌主色、密度与侧栏模式 |
 | `setSidebar` | `(mode: 'expanded' \| 'collapsed' \| 'hidden') => void` | 快捷切换控制台左侧栏三态 |
@@ -136,6 +148,10 @@ export function JobConsoleView({
       tenantId,
       initialPath: activeRoute,
       getAccessToken: fetchToken,
+      onCapabilities: (caps) => {
+        // 按后端运行时装配情况动态显隐宿主侧「日志检索」菜单
+        setShowLogSearchMenu(caps.logSearch);
+      },
     });
     bridgeRef.current = bridge;
     return () => {
@@ -209,15 +225,16 @@ onBeforeUnmount(() => bridge?.destroy());
 </script>
 ```
 
-## 6. URL 直传参数与 8 消息协议契约
+## 6. URL 直传参数与 9 消息协议契约
 
 挂载时 SDK 会自动在 `iframe.src` 上附加首屏防闪烁参数：`?embed=1&auth=cookie&theme=dark&primaryColor=%230369a1&density=compact&sidebar=hidden&parentOrigin=https%3A%2F%2Fportal.example.com#/definitions`。
 
-全部 8 条 `postMessage` 封套统一格式为 `{ namespace: 'ateng-job', version: 1, type, payload }`，双端起源校验优先特性检测浏览器 `Origin.from(event)` 并回退 `new URL(event.origin)` 精确比对 `(scheme, host, port)`，严拒通配符 `*`、不透明 `"null"` 起源与前缀欺骗：
+全部 9 条 `postMessage` 封套统一格式为 `{ namespace: 'ateng-job', version: 1, type, payload }`（保持 `version: 1` 向下兼容），双端起源校验优先特性检测浏览器 `Origin.from(event)` 并回退 `new URL(event.origin)` 精确比对 `(scheme, host, port)`，严拒通配符 `*`、不透明 `"null"` 起源与前缀欺骗：
 
 | 方向 | 消息 `type` | 核心载荷字段 |
 | :--- | :--- | :--- |
 | 控制台 → 宿主 | `READY` | `{ version, currentPath, authMode }` |
+| 控制台 → 宿主 | `CAPABILITIES` | `{ logSearch: boolean, celExpression: boolean }`（`/bootstrap` 完成后按值变化去重推送） |
 | 控制台 → 宿主 | `AUTH_REFRESH_REQUEST` | `{ reason: 'expiring' \| 'unauthorized' \| 'manual', requestId? }` |
 | 控制台 → 宿主 | `ROUTE_CHANGE` | `{ path, search? }` |
 | 宿主 → 控制台 | `INIT` | `{ accessToken?, expiresAt?, tenantId?, theme?, primaryColor?, density?, sidebar?, initialPath? }` |

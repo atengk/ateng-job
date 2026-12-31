@@ -19,5 +19,6 @@ describe('@atengk/job-embed 公共入口契约', () => {
     expect(typeof embedSdk.normalizeTrustedOrigin).toBe('function');
     expect(typeof embedSdk.isOriginAllowed).toBe('function');
     expect(typeof embedSdk.sanitizeSidebarMode).toBe('function');
+    expect(typeof embedSdk.sanitizeCapabilities).toBe('function');
   });
 });

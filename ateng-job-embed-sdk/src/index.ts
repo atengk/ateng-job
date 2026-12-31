@@ -1,5 +1,5 @@
 /**
- * @atengk/job-embed 对外统一导出入口：包含宿主挂载控制器、8 消息协议契约与安全起源校验工具。
+ * @atengk/job-embed 对外统一导出入口：包含宿主挂载控制器、9 消息协议契约与安全起源校验工具。
  *
  * @author Ateng
  * @since 2026-12-28
@@ -18,6 +18,7 @@ export {
   EMBED_VERSION,
   createEmbedMessage,
   parseEmbedMessage,
+  sanitizeCapabilities,
   sanitizeDensity,
   sanitizeExpiresAt,
   sanitizePrimaryColor,
@@ -28,7 +29,9 @@ export {
   sanitizeToken,
   type AuthRefreshRequestPayload,
   type AuthTokenPayload,
+  type CapabilitiesPayload,
   type EmbedAuthMode,
+  type EmbedCapabilities,
   type EmbedDensity,
   type EmbedMessage,
   type EmbedMessageType,

@@ -9,6 +9,7 @@ import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.BroadcastDispatchResult;
 import io.github.atengk.job.core.model.CancelOutcome;
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.DueWorkerGroupSummary;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.ExecutionEvent;
 import io.github.atengk.job.core.model.ExecutionEventType;
@@ -210,6 +211,22 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             ORDER BY a.scheduled_at ASC, a.id ASC
             """;
 
+    private static final String SELECT_DUE_CLAIMABLE_WORKER_GROUPS_BASE_SQL = """
+            SELECT a.worker_group,
+                   COUNT(*) AS pending_count,
+                   MIN(a.id) AS min_id,
+                   MAX(a.id) AS max_id,
+                   MIN(a.scheduled_at) AS min_scheduled_at,
+                   MAX(a.scheduled_at) AS max_scheduled_at,
+                   SUM(a.version) AS version_sum
+            FROM ateng_job_execution_active a
+            WHERE a.status = 'PENDING'
+              AND a.scheduled_at <= ?
+              AND a.execution_kind NOT IN ('BROADCAST_PARENT', 'SHARD_PARENT')
+            GROUP BY a.worker_group
+            ORDER BY MIN(a.scheduled_at) ASC, a.worker_group ASC
+            """;
+
     private static final String SWEEP_DELETE_EXPIRED_ACTIVE_SQL = """
             DELETE FROM ateng_job_execution_active
             WHERE id = ? AND status = 'RUNNING' AND version = ? AND lease_until <= ?
@@ -261,6 +278,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
     private final String selectSettlableParentsSql;
     private final String selectDuePendingBroadcastParentsSql;
     private final String selectDuePendingShardingParentsSql;
+    private final String selectDueClaimableWorkerGroupsSql;
     private final String selectActiveByHashSql;
     private final JobJsonCodec jsonCodec;
     private final TriggerScheduleCalculator scheduleCalculator;
@@ -290,6 +308,7 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         this.selectSettlableParentsSql = dialect.applyLimit(SELECT_SETTLABLE_PARENTS_BASE_SQL);
         this.selectDuePendingBroadcastParentsSql = dialect.applyLimit(SELECT_DUE_PENDING_BROADCAST_PARENTS_BASE_SQL);
         this.selectDuePendingShardingParentsSql = dialect.applyLimit(SELECT_DUE_PENDING_SHARD_PARENTS_BASE_SQL);
+        this.selectDueClaimableWorkerGroupsSql = dialect.applyLimit(SELECT_DUE_CLAIMABLE_WORKER_GROUPS_BASE_SQL);
         this.selectActiveByHashSql = dialect.supportsSelectForUpdate()
                 ? SELECT_ACTIVE_BY_HASH_SQL + " FOR UPDATE"
                 : SELECT_ACTIVE_BY_HASH_SQL;
@@ -1090,6 +1109,40 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             }
         }
         return new ShardingDispatchResult(dispatched, wakeupGroups, List.of());
+    }
+
+    @Override
+    public List<DueWorkerGroupSummary> findDueClaimableWorkerGroups(long nowMs, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        List<DueWorkerGroupSummary> summaries = new ArrayList<>();
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(selectDueClaimableWorkerGroupsSql)) {
+                ps.setLong(1, nowMs);
+                ps.setInt(2, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        summaries.add(new DueWorkerGroupSummary(
+                                rs.getString(1),
+                                rs.getLong(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getLong(5),
+                                rs.getLong(6),
+                                rs.getLong(7)
+                        ));
+                    }
+                }
+            }
+            return summaries;
+        } catch (SQLException e) {
+            throw new AtengJobException("按工作组聚合扫描到期可认领热表执行失败", e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
     }
 
     @Override

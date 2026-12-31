@@ -93,6 +93,15 @@ http.headers(headers -> headers.frameOptions(frame -> frame.disable()));
 ```
 :::
 
+::: tip 集成避坑：宿主全局 `@RestControllerAdvice` 作用域隔离
+`AdminExceptionHandler` 仅作用于 `AdminApiControllerMarker` 控制面端点并以 `@Order(Ordered.HIGHEST_PRECEDENCE + 100)` 压过常规默认优先级切面，但在宿主编写了高优先级无范围全局 `@RestControllerAdvice` 时仍可能改写控制面原生 RFC 9457 `ProblemDetail`（含 `401`/`403` 鉴权与权限码提示），进而影响控制台错误处理。建议统一为业务全局异常切面显式声明 `basePackages`：
+
+```java
+@RestControllerAdvice(basePackages = "com.example.biz.web")
+public class BusinessExceptionHandler { ... }
+```
+:::
+
 ## 4. 嵌入式接入：Sa-Token / Shiro / 自定义 RBAC SPI
 
 非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 55 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
