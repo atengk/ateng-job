@@ -95,7 +95,7 @@ http.headers(headers -> headers.frameOptions(frame -> frame.disable()));
 
 ## 4. 嵌入式接入：Sa-Token / Shiro / 自定义 RBAC SPI
 
-非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部受保护控制面端点（含 `55` 个 OpenAPI 端点中除匿名 `/auth/meta` 外的 54 个业务端点）100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
+非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 55 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
 
 ```java
 import io.github.atengk.job.admin.security.AtengJobAuthProvider;

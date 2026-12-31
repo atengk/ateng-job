@@ -105,7 +105,7 @@ docker exec -i ateng-job-doc-pg16 psql -U YOUR_DEMO_DB_USER -d ateng_job_demo -v
 | 23 | `log-search-dark.png` | `ateng-job-server`（ClickHouse 模式） | `1440×900` `?theme=dark#/logs` 暗色模式跨执行全文日志检索视图 | 暗色 |
 | 24 | `nodes-cluster.png` | `ateng-job-server` | `1440×900` `?theme=light#/nodes` 展示纯控制面节点（`0/0` 槽位）、3 台 `DIRECT_JDBC` 与 6 台 `HTTP_PULL` 混合节点 | 亮色 |
 | 25 | `host-iframe-embed.png` | `sample-host-integration`（直连同库 PG 16） | `1440×900` `/host/index.html` 切换深色主题，展示免登 `iframe` 嵌入导航与 `tenant-alpha` 饱满运行大盘 | 深色 |
-| 26 | `standalone-token-unlock.png` | `ateng-job-server`（`STATIC_TOKEN` 模式） | `1440×900` 直接访问 `/ateng-job/` 展示通过 `/auth/meta` 无 401 噪音自动唤起的独立态访问令牌解锁页 | 亮色 |
+| 26 | `standalone-token-unlock.png` | `ateng-job-server`（`STATIC_TOKEN` 模式） | `1440×900` 直接访问 `/ateng-job/` 展示基于 `ateng-job-auth-mode` 元数据零 401 噪音自动唤起的独立态访问令牌解锁页 | 亮色 |
 
 ---
 

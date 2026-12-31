@@ -83,14 +83,14 @@ java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 
 当独立部署开启 `STATIC_TOKEN` 后，直接在浏览器访问 `https://jobs.example.com/ateng-job/` 时：
 
-1. React 19 控制台初始化阶段先探测匿名元信息端点 `GET /ateng-job/api/v1/auth/meta`（返回 `authMode = "STATIC_TOKEN"` 与 `tokenRequired = true`）；若检测到独立访问且本地尚无令牌，直接展示专用**「访问令牌解锁」**表单，浏览器控制台零 `401` 首屏报错噪音；
+1. 服务端渲染 `/ateng-job/` 入口 HTML 时自动注入 `<meta name="ateng-job-auth-mode" content="server-static-token" />`；React 19 控制台初始化阶段读取该元数据，若识别为独立访问且本地尚无令牌，直接展示专用**「访问令牌解锁」**表单，首屏免发未认证 `/bootstrap` 请求（零 `401` 网络报错噪音）；
 2. 管理员输入 Bearer 令牌并点击解锁后，令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage`、不写入 Cookie、不透传 URL Query）；如希望刷新当前标签页不重复输入，可显式勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
 3. 顶部栏同步提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 凭证并回到锁定页；若后续令牌轮换失效，控制面返回 `401 UNAUTHORIZED` 后自动回落至解锁页提示重新输入。
 
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
   alt="独立部署 STATIC_TOKEN 访问令牌解锁页"
-  caption="图 1：独立服务端开启 STATIC_TOKEN 后，浏览器通过 /auth/meta 探测自动展示的访问令牌解锁页（默认仅存内存闭包，可选当前标签页 sessionStorage）"
+  caption="图 1：独立服务端开启 STATIC_TOKEN 后，控制台读取服务端注入的 ateng-job-auth-mode 元数据直接展示的访问令牌解锁页（默认仅存内存闭包，可选当前标签页 sessionStorage）"
 />
 
 ## 4. 生产推荐：Nginx + OAuth2 Proxy `TRUSTED_HEADER` 完整配置范例
