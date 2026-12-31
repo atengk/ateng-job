@@ -84,6 +84,7 @@ describe('embed/protocol 8 消息封套与净化校验', () => {
     expect(sanitizeRoutePath('/definitions')).toBe('/definitions');
     expect(sanitizeRoutePath('/calendars')).toBe('/calendars');
     expect(sanitizeRoutePath('/executions?status=RUNNING')).toBe('/executions?status=RUNNING');
+    expect(sanitizeRoutePath('/log-search?keyword=timeout')).toBe('/log-search?keyword=timeout');
     expect(sanitizeRoutePath('/nodes')).toBe('/nodes');
     expect(sanitizeRoutePath('/overview/sub')).toBeUndefined();
     expect(sanitizeRoutePath('//evil.example/overview')).toBeUndefined();

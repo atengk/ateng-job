@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Globe,
   History,
+  LayoutGrid,
   Lock,
   PauseCircle,
   Pencil,
@@ -229,6 +230,17 @@ export function DefinitionsPage() {
                   <Badge tone="info">
                     <Radio className="size-3" aria-hidden="true" />
                     BROADCAST
+                  </Badge>
+                )}
+                {def.executionMode === 'SHARDING' && (
+                  <Badge tone="info">
+                    <LayoutGrid className="size-3" aria-hidden="true" />
+                    <span
+                      title={`动态切片 · 并发上限=${def.shardMaxConcurrency ? def.shardMaxConcurrency : '不限'} · FailFast=${def.shardFailFast ? '开' : '关'} · 部分失败Reduce=${def.shardReduceOnPartialFailure ? '开' : '关'}`}
+                    >
+                      SHARDING
+                      {(def.shardMaxConcurrency ?? 0) > 0 ? ` · ≤${def.shardMaxConcurrency}` : ''}
+                    </span>
                   </Badge>
                 )}
                 {def.handlerName === HTTP_JOB_HANDLER_NAME && (

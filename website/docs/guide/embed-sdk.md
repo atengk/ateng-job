@@ -83,7 +83,7 @@ sequenceDiagram
 | `primaryColor` | `string` | - | 初始品牌主色（仅允许安全 Hex 或纯数字 `rgb()`/`hsl()`/`oklch()`，阻断 CSS 注入） |
 | `density` | `'default' \| 'compact'` | - | 初始布局密度（`compact` 适合信息密集型企业管理台） |
 | `sidebar` | `'expanded' \| 'collapsed' \| 'hidden'` | `'expanded'` | 控制台左侧菜单三态；由宿主左侧菜单接管导航时强烈推荐设为 **`'hidden'`** |
-| `initialPath` | `string` | - | 初始子路由（仅放行 `/overview`、`/definitions`、`/calendars`、`/executions`、`/nodes` 及单层查询串） |
+| `initialPath` | `string` | - | 初始子路由（仅放行 `/overview`、`/definitions`、`/calendars`、`/executions`、`/log-search`、`/nodes` 及单层查询串） |
 | `syncHostQuery` | `boolean \| string` | `'jobPath'` | 同步控制台路由到宿主地址栏查询参数名；传 `false` 关闭地址栏同步 |
 | `getAccessToken` | `(reason: 'init' \| 'refresh') => ...` | - | 同步或异步返回令牌字符串或 `{ accessToken, expiresAt? }`（仅 `authMode: 'token'` 调用） |
 | `onReady` | `() => void` | - | 收到子页 `READY` 并发送完 `INIT` 后回调 |

@@ -16,7 +16,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
 import { BroadcastProgressBar } from './BroadcastProgressBar';
-import { EXECUTION_STATUS_META } from './ExecutionDetailDrawer';
+import { EXECUTION_STATUS_META } from './executionStatusMeta';
 
 export interface BroadcastChildrenPanelProps {
   parentExecutionId: string;

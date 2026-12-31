@@ -96,7 +96,14 @@ const MESSAGE_TYPES = new Set<string>([
   'NAVIGATE',
 ]);
 
-const ALLOWED_ROUTE_PATHS = new Set<string>(['/overview', '/definitions', '/calendars', '/executions', '/nodes']);
+const ALLOWED_ROUTE_PATHS = new Set<string>([
+  '/overview',
+  '/definitions',
+  '/calendars',
+  '/executions',
+  '/log-search',
+  '/nodes',
+]);
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const FUNC_COLOR_PATTERN = /^(?:rgb|rgba|hsl|hsla|oklch)\(\s*[0-9.%\s,/-]+\s*\)$/i;

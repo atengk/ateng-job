@@ -89,6 +89,8 @@ export interface ExecutionLogTerminalProps {
   latestAttempt: number;
   canReadLog: boolean;
   initialAttemptFilter?: number | 'ALL';
+  highlightSeq?: number | null;
+  highlightAttempt?: number | null;
   capacity?: number;
 }
 
@@ -97,6 +99,8 @@ export function ExecutionLogTerminal({
   latestAttempt,
   canReadLog,
   initialAttemptFilter = 'ALL',
+  highlightSeq = null,
+  highlightAttempt = null,
   capacity = DEFAULT_LOG_RING_CAPACITY,
 }: ExecutionLogTerminalProps) {
   const ringRef = useRef<LogRingBuffer<ExecutionLogItemResponse> | null>(null);
@@ -116,9 +120,10 @@ export function ExecutionLogTerminal({
   const [attemptFilter, setAttemptFilter] = useState<number | 'ALL'>(initialAttemptFilter);
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'ALL'>('ALL');
   const [keyword, setKeyword] = useState('');
-  const [autoFollow, setAutoFollow] = useState(true);
+  const [autoFollow, setAutoFollow] = useState(() => highlightSeq === null || highlightSeq === undefined);
   const [reconnectToken, setReconnectToken] = useState(0);
   const [lastEventId, setLastEventId] = useState<string | undefined>();
+  const scrolledHighlightKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setAttemptFilter(initialAttemptFilter);
@@ -167,12 +172,17 @@ export function ExecutionLogTerminal({
   useEffect(() => {
     ringRef.current?.clear();
     lastEventIdRef.current = undefined;
-    setAutoFollow(true);
+    scrolledHighlightKeyRef.current = null;
     setSnapshotVersion((v) => v + 1);
     setLastEventId(undefined);
     setLastHeartbeatAt(null);
     setStatusDetail(undefined);
   }, [executionId]);
+
+  useEffect(() => {
+    scrolledHighlightKeyRef.current = null;
+    setAutoFollow(highlightSeq === null || highlightSeq === undefined);
+  }, [executionId, highlightSeq, highlightAttempt]);
 
   useEffect(() => {
     if (!canReadLog) {
@@ -254,6 +264,33 @@ export function ExecutionLogTerminal({
       virtualizer.scrollToIndex(visibleCount - 1, { align: 'end' });
     }
   }, [autoFollow, visibleCount, virtualizer]);
+
+  useEffect(() => {
+    if (highlightSeq === null || highlightSeq === undefined || visibleCount === 0) {
+      return;
+    }
+    const targetKey = `${executionId}:${highlightAttempt ?? 'any'}:${highlightSeq}`;
+    if (scrolledHighlightKeyRef.current === targetKey) {
+      return;
+    }
+    const ring = ringRef.current;
+    if (!ring) {
+      return;
+    }
+    for (let vIdx = 0; vIdx < visibleCount; vIdx++) {
+      const bufferIdx = filteredIndices ? filteredIndices[vIdx] : vIdx;
+      const item = ring.get(bufferIdx);
+      if (!item) continue;
+      if (
+        item.seq === highlightSeq &&
+        (highlightAttempt === null || highlightAttempt === undefined || (item.attempt ?? 1) === highlightAttempt)
+      ) {
+        scrolledHighlightKeyRef.current = targetKey;
+        virtualizer.scrollToIndex(vIdx, { align: 'center' });
+        break;
+      }
+    }
+  }, [executionId, highlightSeq, highlightAttempt, visibleCount, filteredIndices, snapshotVersion, virtualizer]);
 
   const handleManualScroll = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -407,6 +444,19 @@ export function ExecutionLogTerminal({
             <span className="font-mono-tabular text-[11px] text-slate-400">
               缓冲 {bufferedCount.toLocaleString('zh-CN')} / {capacity.toLocaleString('zh-CN')}
             </span>
+            {highlightSeq !== null &&
+              highlightSeq !== undefined &&
+              (attemptFilter === 'ALL' ||
+                highlightAttempt === null ||
+                highlightAttempt === undefined ||
+                attemptFilter === highlightAttempt) && (
+                <span
+                  data-testid="log-highlight-indicator"
+                  className="rounded border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-200"
+                >
+                  定位行 #{highlightSeq}
+                </span>
+              )}
             {lastEventId && (
               <span className="hidden font-mono-tabular text-[11px] text-slate-500 sm:inline">
                 游标 {lastEventId}
@@ -514,10 +564,18 @@ export function ExecutionLogTerminal({
                 const entry = activeRing?.get(bufferIdx);
                 if (!entry) return null;
                 const lv: LogLevel = entry.level ?? 'INFO';
+                const isHighlighted =
+                  highlightSeq !== null &&
+                  highlightSeq !== undefined &&
+                  entry.seq === highlightSeq &&
+                  (highlightAttempt === null ||
+                    highlightAttempt === undefined ||
+                    (entry.attempt ?? 1) === highlightAttempt);
                 return (
                   <div
                     key={`${entry.attempt ?? 1}:${entry.seq ?? vRow.index}`}
                     data-testid="log-virtual-row"
+                    data-highlighted={isHighlighted ? 'true' : undefined}
                     style={{
                       position: 'absolute',
                       top: 0,
@@ -529,6 +587,7 @@ export function ExecutionLogTerminal({
                     className={cn(
                       'flex items-center gap-2.5 overflow-hidden whitespace-pre px-3.5 hover:bg-white/[0.04]',
                       LEVEL_ROW_TINT[lv],
+                      isHighlighted && 'bg-amber-400/20 ring-1 ring-inset ring-amber-400/60',
                     )}
                   >
                     <span className="w-8 shrink-0 text-right text-[11px] text-slate-500 select-none">

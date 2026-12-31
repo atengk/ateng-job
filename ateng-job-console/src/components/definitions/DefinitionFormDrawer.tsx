@@ -95,6 +95,9 @@ export function DefinitionFormDrawer({
   const [workerGroup, setWorkerGroup] = useState('default');
   const [handlerName, setHandlerName] = useState('');
   const [executionMode, setExecutionMode] = useState<ExecutionMode>('CLUSTER');
+  const [shardMaxConcurrency, setShardMaxConcurrency] = useState(0);
+  const [shardFailFast, setShardFailFast] = useState(false);
+  const [shardReduceOnPartialFailure, setShardReduceOnPartialFailure] = useState(false);
   const [triggerType, setTriggerType] = useState<TriggerType>('CRON');
   const [cronExpr, setCronExpr] = useState('0 */10 * * * *');
   const [zoneId, setZoneId] = useState('Asia/Shanghai');
@@ -127,6 +130,9 @@ export function DefinitionFormDrawer({
       setWorkerGroup(editing.workerGroup ?? 'default');
       setHandlerName(editing.handlerName ?? '');
       setExecutionMode(editing.executionMode ?? 'CLUSTER');
+      setShardMaxConcurrency(editing.shardMaxConcurrency ?? 0);
+      setShardFailFast(Boolean(editing.shardFailFast));
+      setShardReduceOnPartialFailure(Boolean(editing.shardReduceOnPartialFailure));
       setTriggerType(editing.triggerType ?? 'MANUAL');
       setCronExpr(cfg.cron ?? '0 */10 * * * *');
       setZoneId(cfg.zoneId ?? 'UTC');
@@ -148,6 +154,9 @@ export function DefinitionFormDrawer({
       setWorkerGroup('default');
       setHandlerName('');
       setExecutionMode('CLUSTER');
+      setShardMaxConcurrency(0);
+      setShardFailFast(false);
+      setShardReduceOnPartialFailure(false);
       setTriggerType('CRON');
       setCronExpr('0 */10 * * * *');
       setZoneId('Asia/Shanghai');
@@ -239,6 +248,12 @@ export function DefinitionFormDrawer({
     if (!Number.isInteger(timeoutMs) || timeoutMs < 0) {
       nextErrors.timeoutMs = '硬超时毫秒数必须为非负整数';
     }
+    if (
+      executionMode === 'SHARDING' &&
+      (!Number.isInteger(shardMaxConcurrency) || shardMaxConcurrency < 0)
+    ) {
+      nextErrors.shardMaxConcurrency = '分片并发上限必须为非负整数';
+    }
     const trimmedParams = defaultParams.trim();
     const isHttpJob = handlerName.trim() === HTTP_JOB_HANDLER_NAME;
     let normalizedParamsToSave = trimmedParams;
@@ -270,6 +285,14 @@ export function DefinitionFormDrawer({
     }
 
     setSubmitting(true);
+    const shardingFields =
+      executionMode === 'SHARDING'
+        ? {
+            shardMaxConcurrency: Number(shardMaxConcurrency),
+            shardFailFast,
+            shardReduceOnPartialFailure,
+          }
+        : {};
     try {
       if (isNew) {
         const body: CreateDefinitionRequest = {
@@ -279,6 +302,7 @@ export function DefinitionFormDrawer({
           workerGroup: workerGroup.trim() || 'default',
           handlerName: handlerName.trim(),
           executionMode,
+          ...shardingFields,
           triggerType,
           triggerConfig: buildTriggerConfig(),
           calendarKey: calendarKey.trim() || undefined,
@@ -301,6 +325,7 @@ export function DefinitionFormDrawer({
           workerGroup: workerGroup.trim() || 'default',
           handlerName: handlerName.trim(),
           executionMode,
+          ...shardingFields,
           triggerType,
           triggerConfig: buildTriggerConfig(),
           calendarKey: calendarKey.trim(),
@@ -483,6 +508,7 @@ export function DefinitionFormDrawer({
             >
               <option value="CLUSTER">CLUSTER（集群抢占，仅单节点执行）</option>
               <option value="BROADCAST">BROADCAST（全节点广播，扇出至所有在线节点）</option>
+              <option value="SHARDING">SHARDING（动态切片，Map → 分片并行 → 可选 Reduce）</option>
             </select>
           </div>
 
@@ -499,6 +525,96 @@ export function DefinitionFormDrawer({
             />
           </div>
         </div>
+
+        {executionMode === 'SHARDING' && (
+          <fieldset
+            data-testid="sharding-config-fieldset"
+            className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-500/[0.04] p-3.5"
+          >
+            <legend className="px-1 text-xs font-semibold text-[var(--text-primary)]">
+              动态切片治理参数 (DynamicSharding)
+            </legend>
+            <div className="space-y-1">
+              <label
+                htmlFor="def-shard-max-concurrency"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                单父作业并行分片上限 (shardMaxConcurrency，0 表示不限)
+              </label>
+              <input
+                id="def-shard-max-concurrency"
+                name="shardMaxConcurrency"
+                type="number"
+                min={0}
+                step={1}
+                value={shardMaxConcurrency}
+                aria-invalid={fieldErrors.shardMaxConcurrency ? 'true' : 'false'}
+                aria-describedby={
+                  fieldErrors.shardMaxConcurrency ? 'def-shard-max-concurrency-err' : 'def-shard-max-concurrency-hint'
+                }
+                onChange={(e) => {
+                  setShardMaxConcurrency(Number(e.target.value));
+                  clearFieldError('shardMaxConcurrency');
+                }}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+              <p id="def-shard-max-concurrency-hint" className="text-[11px] text-[var(--text-muted)]">
+                限制同一父切片作业在整个工作组内同时处于运行态的 SHARD_TASK 数量，保护下游数据库或外部接口。
+              </p>
+              {fieldErrors.shardMaxConcurrency && (
+                <p id="def-shard-max-concurrency-err" role="alert" className="text-xs text-[var(--status-danger)]">
+                  {fieldErrors.shardMaxConcurrency}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label
+                htmlFor="def-shard-fail-fast"
+                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs"
+              >
+                <input
+                  id="def-shard-fail-fast"
+                  name="shardFailFast"
+                  type="checkbox"
+                  checked={shardFailFast}
+                  onChange={(e) => setShardFailFast(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
+                />
+                <span className="space-y-0.5">
+                  <span className="block font-medium text-[var(--text-primary)]">
+                    分片失败快速止损 (shardFailFast)
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    任一分片终态失败后立即级联取消其余待执行分片
+                  </span>
+                </span>
+              </label>
+
+              <label
+                htmlFor="def-shard-reduce-partial"
+                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs"
+              >
+                <input
+                  id="def-shard-reduce-partial"
+                  name="shardReduceOnPartialFailure"
+                  type="checkbox"
+                  checked={shardReduceOnPartialFailure}
+                  onChange={(e) => setShardReduceOnPartialFailure(e.target.checked)}
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
+                />
+                <span className="space-y-0.5">
+                  <span className="block font-medium text-[var(--text-primary)]">
+                    部分失败仍执行汇总 (shardReduceOnPartialFailure)
+                  </span>
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    允许存在失败分片时仍派发 SHARD_REDUCE 容错收口
+                  </span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+        )}
 
         <fieldset className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5">
           <legend className="px-1 text-xs font-semibold text-[var(--text-primary)]">触发计划配置</legend>

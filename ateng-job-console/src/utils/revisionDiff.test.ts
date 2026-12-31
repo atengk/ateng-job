@@ -66,6 +66,19 @@ describe('revisionDiff 修订历史字段级 Diff 格式化', () => {
       beforeDisplay: 'CLUSTER',
       afterDisplay: 'BROADCAST',
     });
+
+    const shardingRows = formatRevisionDiffRows([
+      { field: 'executionMode', before: 'CLUSTER', after: 'SHARDING' },
+      { field: 'shardMaxConcurrency', before: '0', after: '4' },
+      { field: 'shardFailFast', before: 'false', after: 'true' },
+      { field: 'shardReduceOnPartialFailure', before: 'false', after: 'true' },
+    ]);
+    expect(shardingRows.map((row) => row.label)).toEqual([
+      '执行模式 (executionMode)',
+      '分片并发上限 (shardMaxConcurrency)',
+      '分片失败快速止损 (shardFailFast)',
+      '部分失败仍执行汇总 (shardReduceOnPartialFailure)',
+    ]);
   });
 
   it('提供全部 5 种修订动作语义元数据并支持两份完整快照客户端对比', () => {

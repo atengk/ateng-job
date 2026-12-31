@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Eye,
+  LayoutGrid,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -44,6 +45,13 @@ import {
   ExecutionDetailDrawer,
 } from '../components/executions/ExecutionDetailDrawer';
 import { BroadcastRowProgress } from '../components/executions/BroadcastProgressBar';
+import { ShardingRowProgress } from '../components/executions/ShardingProgressBar';
+
+function parsePositiveIntParam(raw: string | null): number | null {
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 const columnHelper = createColumnHelper<JobExecutionResponse>();
 
@@ -80,14 +88,22 @@ export function ExecutionsPage() {
   const [drawerInitialTab, setDrawerInitialTab] = useState<'context' | 'logs'>(() =>
     searchParams.get('tab') === 'logs' ? 'logs' : 'context',
   );
+  const [drawerInitialAttempt, setDrawerInitialAttempt] = useState<number | 'ALL'>(
+    () => parsePositiveIntParam(searchParams.get('attempt')) ?? 'ALL',
+  );
+  const [drawerHighlightSeq, setDrawerHighlightSeq] = useState<number | null>(() =>
+    parsePositiveIntParam(searchParams.get('seq')),
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // 响应外部跳转带入的 ?executionId=...&tab=logs（例如触发弹窗点击「查看实时日志」）
+  // 响应外部跳转带入的 ?executionId=...&tab=logs&attempt=...&seq=...（例如触发弹窗或全文日志检索命中跳转）
   useEffect(() => {
     const queryExecId = searchParams.get('executionId');
     if (queryExecId) {
       setSelectedExecId(queryExecId);
       setDrawerInitialTab(searchParams.get('tab') === 'logs' ? 'logs' : 'context');
+      setDrawerInitialAttempt(parsePositiveIntParam(searchParams.get('attempt')) ?? 'ALL');
+      setDrawerHighlightSeq(parsePositiveIntParam(searchParams.get('seq')));
     }
   }, [searchParams]);
 
@@ -168,6 +184,21 @@ export function ExecutionsPage() {
                     子 · {row.targetNodeId ?? 'node'}
                   </Badge>
                 )}
+                {row.executionKind === 'SHARD_PARENT' && (
+                  <Badge tone="info">
+                    <LayoutGrid className="size-3" aria-hidden="true" />
+                    切片父
+                  </Badge>
+                )}
+                {row.executionKind === 'SHARD_MAP' && <Badge tone="neutral">Map 拆片</Badge>}
+                {row.executionKind === 'SHARD_TASK' && (
+                  <Badge tone="neutral" className="font-mono-tabular">
+                    分片 #{row.shardIndex ?? 0}
+                    {row.shardTotal ? `/${row.shardTotal}` : ''}
+                  </Badge>
+                )}
+                {row.executionKind === 'SHARD_REDUCE' && <Badge tone="neutral">Reduce 汇总</Badge>}
+                {row.resumedFromExecutionId && <Badge tone="warn">续跑</Badge>}
               </div>
               <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                 {row.workerGroup ?? 'default'}
@@ -203,6 +234,9 @@ export function ExecutionsPage() {
               </Badge>
               {row.executionKind === 'BROADCAST_PARENT' && row.id && (
                 <BroadcastRowProgress executionId={row.id} parentStatus={row.status} />
+              )}
+              {row.executionKind === 'SHARD_PARENT' && row.id && (
+                <ShardingRowProgress executionId={row.id} parentStatus={row.status} />
               )}
             </div>
           );
@@ -283,6 +317,8 @@ export function ExecutionsPage() {
                 e.stopPropagation();
                 if (row.id) {
                   setDrawerInitialTab('context');
+                  setDrawerInitialAttempt('ALL');
+                  setDrawerHighlightSeq(null);
                   setSelectedExecId(row.id);
                 }
               }}
@@ -340,10 +376,19 @@ export function ExecutionsPage() {
 
   const handleCloseDrawer = () => {
     setSelectedExecId(null);
-    if (searchParams.has('executionId') || searchParams.has('tab')) {
+    setDrawerInitialAttempt('ALL');
+    setDrawerHighlightSeq(null);
+    if (
+      searchParams.has('executionId') ||
+      searchParams.has('tab') ||
+      searchParams.has('attempt') ||
+      searchParams.has('seq')
+    ) {
       const next = new URLSearchParams(searchParams);
       next.delete('executionId');
       next.delete('tab');
+      next.delete('attempt');
+      next.delete('seq');
       setSearchParams(next, { replace: true });
     }
   };
@@ -519,6 +564,8 @@ export function ExecutionsPage() {
                   onClick={() => {
                     if (row.original.id) {
                       setDrawerInitialTab('context');
+                      setDrawerInitialAttempt('ALL');
+                      setDrawerHighlightSeq(null);
                       setSelectedExecId(row.original.id);
                     }
                   }}
@@ -572,12 +619,30 @@ export function ExecutionsPage() {
       <ExecutionDetailDrawer
         executionId={selectedExecId}
         initialTab={drawerInitialTab}
+        initialAttempt={drawerInitialAttempt}
+        highlightSeq={drawerHighlightSeq}
         onOpenChange={(open) => {
           if (!open) handleCloseDrawer();
         }}
         onSelectExecution={(nextId, nextTab = 'context') => {
           setDrawerInitialTab(nextTab);
+          setDrawerInitialAttempt('ALL');
+          setDrawerHighlightSeq(null);
           setSelectedExecId(nextId);
+          // 抽屉内切换至父实例/分片/续跑新实例时同步清理旧深链查询串，避免旧 seq/attempt 残留
+          if (
+            searchParams.has('executionId') ||
+            searchParams.has('tab') ||
+            searchParams.has('attempt') ||
+            searchParams.has('seq')
+          ) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('executionId');
+            next.delete('tab');
+            next.delete('attempt');
+            next.delete('seq');
+            setSearchParams(next, { replace: true });
+          }
         }}
       />
     </div>
