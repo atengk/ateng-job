@@ -96,6 +96,33 @@ class EmbeddedLogPluginsConflictGuardTest {
                     .hasMessageContaining("Loki")
                     .hasMessageContaining("S3");
         });
+
+        // 4. 覆盖四外置日志插件交叉组合（Loki + ES、S3 + ClickHouse）同样启动期快失败
+        lokiFirstRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+                new SystemEnvironmentPropertySource("testLokiEsEnv", Map.of(
+                        "ATENG_JOB_LOG_LOKI_ENABLED", "true",
+                        "ATENG_JOB_LOG_ES_ENABLED", "true"
+                ))
+        )).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Loki")
+                    .hasMessageContaining("Elasticsearch/OpenSearch");
+        });
+
+        s3FirstRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+                new SystemEnvironmentPropertySource("testS3ClickHouseEnv", Map.of(
+                        "ATENG_JOB_LOG_S3_ENABLED", "true",
+                        "ATENG_JOB_LOG_CLICKHOUSE_ENABLED", "true"
+                ))
+        )).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("S3")
+                    .hasMessageContaining("ClickHouse");
+        });
     }
 
     @Test

@@ -164,7 +164,8 @@ ateng:
 ```
 
 - 切换为 S3/MinIO 热缓冷归模式后，`logStore` 变为 `"s3"`，`eventSinks` 自动追加 `"s3-archive"` 终态归档监听器；
-- 无论运行在嵌入式 Spring Boot 宿主还是独立 `ateng-job-server` 中，接缝三外置日志插件（Loki、S3/MinIO、Elasticsearch/OpenSearch、ClickHouse）均为启动期单选互斥——若误将任意两个外置日志后端开关同时置为 `true`（如 `ateng.job.log.loki.enabled=true` 与 `ateng.job.log.es.enabled=true`），插件自动装配层会在容器刷新阶段直接抛出清晰的中文 `IllegalStateException` 快速失败，绝不产生依赖类路径加载顺序的隐式覆盖。
+- 启用 `ateng-job-plugin-log-es` 或 `ateng-job-plugin-log-clickhouse` 后，访问 `GET /ateng-job/api/v1/bootstrap` 可在 `capabilities.logSearch` 中看到 `true`（默认 JDBC / Loki / S3 模式下为 `false`），此时具备 `ateng-job:log:read` 权限的操作主体可通过 `GET /ateng-job/api/v1/logs/search?keyword=timeout&level=ERROR&page=1&size=20` 执行跨 `JobExecution` 全文检索（自动强收口租户与 `allowedWorkerGroups`，显式传入未授权 `workerGroup` 返回 `403 WORKER_GROUP_FORBIDDEN`；未启用可检索插件时优雅返回 `501 LOG_SEARCH_UNAVAILABLE`）；
+- 无论运行在嵌入式 Spring Boot 宿主还是独立 `ateng-job-server` 中，全部四款接缝三外置日志插件（Loki、S3/MinIO、Elasticsearch/OpenSearch、ClickHouse）均内置启动期单选互斥守卫——若误将任意两个及以上外置日志后端开关同时置为 `true`（如 `ateng.job.log.loki.enabled=true` 与 `ateng.job.log.es.enabled=true`，或对应 `ATENG_JOB_LOG_*_ENABLED=true` 环境变量），容器刷新阶段会直接抛出清晰的中文 `IllegalStateException` 快速失败，绝不产生依赖类路径加载顺序的隐式覆盖。
 
 ---
 

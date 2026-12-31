@@ -75,16 +75,16 @@ public class AtengJobClickHouseLogAutoConfiguration {
             Binder binder = Binder.get(environment);
             List<String> enabledBackends = new ArrayList<>(4);
             if (binder.bind(LOKI_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
-                enabledBackends.add("Grafana Loki (" + LOKI_ENABLED_PROPERTY + "=true)");
+                enabledBackends.add("Grafana Loki (" + LOKI_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_LOKI_ENABLED)");
             }
             if (binder.bind(S3_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
-                enabledBackends.add("S3/MinIO (" + S3_ENABLED_PROPERTY + "=true)");
+                enabledBackends.add("S3/MinIO (" + S3_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_S3_ENABLED)");
             }
             if (binder.bind(ES_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
-                enabledBackends.add("Elasticsearch/OpenSearch (" + ES_ENABLED_PROPERTY + "=true)");
+                enabledBackends.add("Elasticsearch/OpenSearch (" + ES_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_ES_ENABLED)");
             }
             if (binder.bind(CLICKHOUSE_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
-                enabledBackends.add("ClickHouse (" + CLICKHOUSE_ENABLED_PROPERTY + "=true)");
+                enabledBackends.add("ClickHouse (" + CLICKHOUSE_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_CLICKHOUSE_ENABLED)");
             }
             if (enabledBackends.size() > 1) {
                 throw new IllegalStateException(

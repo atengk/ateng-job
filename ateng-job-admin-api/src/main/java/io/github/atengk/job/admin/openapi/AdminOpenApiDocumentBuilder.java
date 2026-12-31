@@ -36,6 +36,7 @@ import io.github.atengk.job.admin.dto.ImportCalendarsRequest;
 import io.github.atengk.job.admin.dto.ImportCalendarsResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
+import io.github.atengk.job.admin.dto.LogSearchHitResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
@@ -64,8 +65,10 @@ import io.github.atengk.job.admin.dto.WorkflowRunDetailResponse;
 import io.github.atengk.job.admin.dto.WorkflowRunResponse;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.admin.security.JobPermission;
+import io.github.atengk.job.core.model.LogLevel;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -409,6 +412,23 @@ public final class AdminOpenApiDocumentBuilder {
                         List.of("400", "401", "403", "404", "501", "503"),
                         Map.of("x-sse-events", buildSseEventsSpec()))
         ));
+        paths.put("/logs/search", Map.of(
+                "get", op("searchLogs",
+                        "跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups）",
+                        JobPermission.LOG_READ.code(),
+                        null, false, pageOf("LogSearchHitResponse"), "200",
+                        withTenantHeader(List.of(
+                                queryParam("keyword", "string", false),
+                                queryParam("definitionKey", "string", false),
+                                queryParam("workerGroup", "string", false),
+                                queryEnumParam("level", false,
+                                        Arrays.stream(LogLevel.values()).map(Enum::name).toList()),
+                                queryParam("from", "string", false),
+                                queryParam("to", "string", false),
+                                queryParam("page", "integer", false),
+                                queryParam("size", "integer", false))),
+                        List.of("400", "401", "403", "501", "503"))
+        ));
 
         Map<String, Object> workflowsOps = new LinkedHashMap<>();
         workflowsOps.put("get", op("listWorkflows", "分页检索 WorkflowDefinition（按 allowedWorkerGroups 全包含过滤）",
@@ -562,6 +582,7 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("ExecutionLogPageResponse", schemaOf(ExecutionLogPageResponse.class));
         schemas.put("ExecutionLogHeartbeatEvent", schemaOf(ExecutionLogHeartbeatEvent.class));
         schemas.put("ExecutionLogEndEvent", schemaOf(ExecutionLogEndEvent.class));
+        schemas.put("LogSearchHitResponse", schemaOf(LogSearchHitResponse.class));
         schemas.put("DefinitionSchemaResponse", schemaOf(DefinitionSchemaResponse.class));
         schemas.put("DefinitionRevisionSummaryResponse", schemaOf(DefinitionRevisionSummaryResponse.class));
         schemas.put("DefinitionRevisionDetailResponse", schemaOf(DefinitionRevisionDetailResponse.class));

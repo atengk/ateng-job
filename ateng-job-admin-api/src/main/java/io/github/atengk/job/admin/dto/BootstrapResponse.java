@@ -72,11 +72,19 @@ public record BootstrapResponse(
      * 运行时可选扩展能力标志快照。
      *
      * @param celExpression 当前运行时是否已装配并激活 {@code CEL} 条件表达式沙箱引擎插件
+     * @param logSearch     当前运行时是否已装配支持跨执行全文检索的 {@code SearchableJobLogStore} 插件（ES / ClickHouse）
      */
-    public record CapabilitiesView(boolean celExpression) {
+    public record CapabilitiesView(boolean celExpression, boolean logSearch) {
+
+        /**
+         * 兼容历史单参构造签名，默认关闭跨执行全文日志检索能力。
+         */
+        public CapabilitiesView(boolean celExpression) {
+            this(celExpression, false);
+        }
 
         public static CapabilitiesView disabled() {
-            return new CapabilitiesView(false);
+            return new CapabilitiesView(false, false);
         }
     }
 }

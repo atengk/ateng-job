@@ -70,6 +70,9 @@
             "properties" : {
               "celExpression" : {
                 "type" : "boolean"
+              },
+              "logSearch" : {
+                "type" : "boolean"
               }
             },
             "type" : "object"
@@ -2137,6 +2140,45 @@
             "type" : "string"
           },
           "workflowNodeId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "LogSearchHitResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "attempt" : {
+            "type" : "integer"
+          },
+          "definitionKey" : {
+            "type" : "string"
+          },
+          "executionId" : {
+            "type" : "string"
+          },
+          "level" : {
+            "enum" : [
+              "INFO",
+              "WARN",
+              "ERROR",
+              "SYSTEM"
+            ],
+            "type" : "string"
+          },
+          "loggedAt" : {
+            "type" : "integer"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "seq" : {
+            "type" : "integer"
+          },
+          "tenantId" : {
+            "type" : "string"
+          },
+          "workerGroup" : {
             "type" : "string"
           }
         },
@@ -8219,6 +8261,173 @@
         },
         "summary" : "列出本地与在线节点注册的 JobHandler",
         "x-required-permission" : "ateng-job:read"
+      }
+    },
+    "/logs/search" : {
+      "get" : {
+        "operationId" : "searchLogs",
+        "parameters" : [
+          {
+            "in" : "query",
+            "name" : "keyword",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "definitionKey",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "workerGroup",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "level",
+            "required" : false,
+            "schema" : {
+              "enum" : [
+                "INFO",
+                "WARN",
+                "ERROR",
+                "SYSTEM"
+              ],
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "from",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "to",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "page",
+            "required" : false,
+            "schema" : {
+              "type" : "integer"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "size",
+            "required" : false,
+            "schema" : {
+              "type" : "integer"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "properties" : {
+                    "items" : {
+                      "items" : {
+                        "$ref" : "#/components/schemas/LogSearchHitResponse"
+                      },
+                      "type" : "array"
+                    },
+                    "page" : {
+                      "type" : "integer"
+                    },
+                    "size" : {
+                      "type" : "integer"
+                    },
+                    "total" : {
+                      "type" : "integer"
+                    }
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "501" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "503" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups）",
+        "x-required-permission" : "ateng-job:log:read"
       }
     },
     "/nodes" : {

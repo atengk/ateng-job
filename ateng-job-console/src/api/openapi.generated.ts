@@ -486,6 +486,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/logs/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups） */
+        get: operations["searchLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes": {
         parameters: {
             query?: never;
@@ -803,6 +820,7 @@ export interface components {
             basePath?: string;
             capabilities?: {
                 celExpression?: boolean;
+                logSearch?: boolean;
             };
             embedMode?: boolean;
             principal?: {
@@ -1418,6 +1436,18 @@ export interface components {
             updatedAt?: number;
             workerGroup?: string;
             workflowNodeId?: string;
+        };
+        LogSearchHitResponse: {
+            attempt?: number;
+            definitionKey?: string;
+            executionId?: string;
+            /** @enum {string} */
+            level?: "INFO" | "WARN" | "ERROR" | "SYSTEM";
+            loggedAt?: number;
+            message?: string;
+            seq?: number;
+            tenantId?: string;
+            workerGroup?: string;
         };
         OverviewMetricsResponse: {
             avgDurationMs?: number;
@@ -4426,6 +4456,88 @@ export interface operations {
             };
             /** @description RFC 9457 Problem Details */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    searchLogs: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                definitionKey?: string;
+                workerGroup?: string;
+                level?: "INFO" | "WARN" | "ERROR" | "SYSTEM";
+                from?: string;
+                to?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["LogSearchHitResponse"][];
+                        page?: number;
+                        size?: number;
+                        total?: number;
+                    };
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

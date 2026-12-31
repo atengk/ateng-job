@@ -19,10 +19,12 @@ import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import javax.net.ssl.SSLContext;
 import javax.sql.DataSource;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -140,6 +142,23 @@ class AtengJobEsLogAutoConfigurationTest {
                                 .hasMessageContaining("不能同时启用多个外置日志存储插件");
                     });
         }
+
+        // 环境变量宽松绑定触发 ES + ClickHouse 启动期冲突
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(AtengJobEsLogAutoConfiguration.class))
+                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+                        new SystemEnvironmentPropertySource("testEsClickHouseEnv", Map.of(
+                                "ATENG_JOB_LOG_ES_ENABLED", "true",
+                                "ATENG_JOB_LOG_CLICKHOUSE_ENABLED", "true"
+                        ))
+                ))
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("ATENG_JOB_LOG_ES_ENABLED")
+                            .hasMessageContaining("ATENG_JOB_LOG_CLICKHOUSE_ENABLED");
+                });
     }
 
     @Test

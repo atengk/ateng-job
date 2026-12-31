@@ -67,6 +67,7 @@ import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.JobObservationListener;
 import io.github.atengk.job.core.spi.JobSchemaGenerator;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.SearchableJobLogStore;
 import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.core.spi.TransactionHookRegistry;
 import io.github.atengk.job.core.spi.WorkflowConditionEvaluator;
@@ -1057,6 +1058,16 @@ public final class JobEngine implements AutoCloseable {
             }
         }
         return false;
+    }
+
+    /**
+     * 判断当前运行时装配的 {@link JobLogStore} 是否支持跨 {@code JobExecution} 全局全文检索
+     * （如 {@code ateng-job-plugin-log-es} 或 {@code ateng-job-plugin-log-clickhouse}）。
+     *
+     * @return 实现 {@link SearchableJobLogStore} 时返回 {@code true}，否则返回 {@code false}
+     */
+    public boolean supportsLogSearch() {
+        return logStore instanceof SearchableJobLogStore;
     }
 
     private void requireLocalStorage(String operation) {

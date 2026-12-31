@@ -27,6 +27,8 @@ import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 接缝三 S3 / MinIO 纯 JDK 零 SDK 热缓冷归日志存储插件 Spring Boot 自动装配入口。
@@ -54,22 +56,34 @@ public class AtengJobS3LogAutoConfiguration {
 
     private static final String LOKI_ENABLED_PROPERTY = "ateng.job.log.loki.enabled";
     private static final String S3_ENABLED_PROPERTY = "ateng.job.log.s3.enabled";
-    private static final String LOG_BACKEND_CONFLICT_MESSAGE =
-            "不能同时启用 Grafana Loki（ateng.job.log.loki.enabled=true）与 S3/MinIO（ateng.job.log.s3.enabled=true）"
-                    + "日志存储插件；接缝三 JobLogStore 仅允许激活单一后端实现，请在 ATENG_JOB_LOG_LOKI_ENABLED 与 "
-                    + "ATENG_JOB_LOG_S3_ENABLED 中二选一。";
+    private static final String ES_ENABLED_PROPERTY = "ateng.job.log.es.enabled";
+    private static final String CLICKHOUSE_ENABLED_PROPERTY = "ateng.job.log.clickhouse.enabled";
 
     /**
-     * 在插件 Bean 实例化之前校验接缝三 {@link JobLogStore} 互斥开关，防止嵌入式宿主或服务端因自动装配顺序发生静默覆盖。
+     * 在插件 Bean 实例化之前校验接缝三四款外置日志插件（Loki / S3 / ES / ClickHouse）互斥开关，
+     * 防止嵌入式宿主或服务端因自动装配顺序发生静默覆盖。
      */
     @Bean
     public static BeanFactoryPostProcessor atengJobS3LogConflictGuard(Environment environment) {
         return beanFactory -> {
             Binder binder = Binder.get(environment);
-            boolean lokiEnabled = binder.bind(LOKI_ENABLED_PROPERTY, Boolean.class).orElse(false);
-            boolean s3Enabled = binder.bind(S3_ENABLED_PROPERTY, Boolean.class).orElse(false);
-            if (lokiEnabled && s3Enabled) {
-                throw new IllegalStateException(LOG_BACKEND_CONFLICT_MESSAGE);
+            List<String> enabledBackends = new ArrayList<>(4);
+            if (binder.bind(LOKI_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
+                enabledBackends.add("Grafana Loki (" + LOKI_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_LOKI_ENABLED)");
+            }
+            if (binder.bind(S3_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
+                enabledBackends.add("S3/MinIO (" + S3_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_S3_ENABLED)");
+            }
+            if (binder.bind(ES_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
+                enabledBackends.add("Elasticsearch/OpenSearch (" + ES_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_ES_ENABLED)");
+            }
+            if (binder.bind(CLICKHOUSE_ENABLED_PROPERTY, Boolean.class).orElse(false)) {
+                enabledBackends.add("ClickHouse (" + CLICKHOUSE_ENABLED_PROPERTY + "=true / ATENG_JOB_LOG_CLICKHOUSE_ENABLED)");
+            }
+            if (enabledBackends.size() > 1) {
+                throw new IllegalStateException(
+                        "不能同时启用多个外置日志存储插件：" + String.join("、", enabledBackends)
+                                + "；接缝三 JobLogStore 仅允许激活单一后端实现，请仅开启其中一项。");
             }
         };
     }
