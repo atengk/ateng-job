@@ -10,6 +10,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -34,11 +36,15 @@ import java.util.Map;
 /**
  * 控制面 RFC 9457 Problem Details（{@code application/problem+json}）统一异常处理器。
  *
- * <p>作用域严格限定在 {@link AdminApiControllerMarker} 实现类上，绝不干扰宿主业务异常响应格式。</p>
+ * <p>作用域严格限定在 {@link AdminApiControllerMarker} 实现类上，绝不干扰宿主业务异常响应格式；
+ * 同时通过 {@link Ordered#HIGHEST_PRECEDENCE}{@code + 100} 高优先级避免被宿主默认优先级或常规
+ * {@code @Order(0)} 无范围全局 {@code @RestControllerAdvice} 劫持，并为显式 {@code HIGHEST_PRECEDENCE}
+ * 的高级宿主保留覆写逃生口。</p>
  *
  * @author Ateng
  * @since 2026-12-27
  */
+@Order(Ordered.HIGHEST_PRECEDENCE + 100)
 @RestControllerAdvice(assignableTypes = AdminApiControllerMarker.class)
 public final class AdminExceptionHandler {
 
