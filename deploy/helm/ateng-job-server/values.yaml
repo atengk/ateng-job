@@ -69,7 +69,15 @@ config:
     ssrfAllowCidrs: ""
     ssrfAllowHosts: ""
     ssrfBlockCloudMetadata: "true"
-  # M2 全量内置可选中间件插件（默认全部关闭，零外部中间件依赖；按需开启任意组合，lokiLog 与 s3Log 二选一）
+  # M3 DynamicSharding 与 WorkflowDag 引擎护栏
+  sharding:
+    maxShards: "10000"
+    maxShardPayloadBytes: "16384"
+    dispatchBatchSize: "500"
+    reducePageSize: "200"
+  workflow:
+    maxNodes: "200"
+  # M2 / M3 全量内置可选中间件与扩展插件（默认全部关闭，零外部中间件依赖；四日志插件 lokiLog/s3Log/esLog/clickHouseLog 四选一互斥）
   plugins:
     redisWakeup:
       enabled: "false"
@@ -101,6 +109,45 @@ config:
       segmentArchiveThreshold: "10000"
       archiveGracePeriod: "2s"
       autoCreateBucket: "false"
+    esLog:
+      enabled: "false"
+      endpoint: "http://elasticsearch:9200"
+      endpoints: ""
+      authMode: "NONE"
+      username: ""
+      indexPrefix: "ateng-job-logs"
+      indexRolloverMode: "DAILY"
+      autoCreateTemplate: "true"
+      templateName: ""
+      numberOfShards: "1"
+      numberOfReplicas: "0"
+      defaultWorkerGroup: "default"
+      gzipEnabled: "true"
+      refreshOnFlush: "true"
+    clickHouseLog:
+      enabled: "false"
+      endpoint: "http://clickhouse:8123"
+      endpoints: ""
+      authMode: "NONE"
+      username: ""
+      database: "default"
+      table: "ateng_job_execution_log"
+      autoCreateTable: "true"
+      ttlDays: "30"
+      tenantPartitionBuckets: "16"
+      defaultWorkerGroup: "default"
+      gzipEnabled: "true"
+    celExpr:
+      enabled: "false"
+      maxExpressionLength: "4096"
+      maxParseRecursionDepth: "32"
+      maxAstDepth: "32"
+      maxAstNodeCount: "256"
+      maxComprehensionNesting: "2"
+      maxComprehensionIterations: "1000"
+      maxEvaluationSteps: "2000"
+      maxRegexProgramSize: "1000"
+      maxCompileCacheSize: "1024"
     webhookEvent:
       enabled: "false"
       url: ""
@@ -148,6 +195,8 @@ secret:
   # M2 可选键名: worker-static-token, worker-hmac-global-secret, redis-password,
   #              loki-password, loki-bearer-token, s3-access-key, s3-secret-key,
   #              webhook-signing-secret, rabbitmq-password, rocketmq-secret-key
+  # M3 可选键名: es-password, es-api-key, es-api-key-id, es-api-key-secret, es-bearer-token,
+  #              clickhouse-password, clickhouse-key
   existingSecret: ""
   datasourcePassword: ""
   staticToken: ""
@@ -159,6 +208,13 @@ secret:
   lokiBearerToken: ""
   s3AccessKey: ""
   s3SecretKey: ""
+  esPassword: ""
+  esApiKey: ""
+  esApiKeyId: ""
+  esApiKeySecret: ""
+  esBearerToken: ""
+  clickHousePassword: ""
+  clickHouseKey: ""
   webhookSigningSecret: ""
   rabbitMqPassword: ""
   rocketMqSecretKey: ""

@@ -1,9 +1,9 @@
 apiVersion: v2
 name: ateng-job-server
-description: AtengJob 现代 Java 任务调度平台 ateng-job-server Helm Chart（Active-Active 多副本）
+description: AtengJob 现代 Java 任务调度平台 ateng-job-server Helm Chart（Active-Active 多副本，内置全量 M2/M3 官方插件）
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.0
+appVersion: "0.3.0"
 home: https://github.com/atengk/ateng-job
 sources:
   - https://github.com/atengk/ateng-job
@@ -11,6 +11,8 @@ keywords:
   - scheduler
   - job
   - cron
+  - sharding
+  - workflow
   - ateng-job
 maintainers:
   - name: Ateng

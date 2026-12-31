@@ -1,8 +1,15 @@
 {{- $plugins := .Values.config.plugins | default dict -}}
 {{- $loki := $plugins.lokiLog | default dict -}}
 {{- $s3 := $plugins.s3Log | default dict -}}
-{{- if and (eq (toString $loki.enabled) "true") (eq (toString $s3.enabled) "true") -}}
-{{- fail "不能同时启用 config.plugins.lokiLog.enabled 与 config.plugins.s3Log.enabled，请在 Loki 与 S3/MinIO 之间二选一" -}}
+{{- $es := $plugins.esLog | default dict -}}
+{{- $clickhouse := $plugins.clickHouseLog | default dict -}}
+{{- $enabledLogs := list -}}
+{{- if eq (toString $loki.enabled) "true" -}}{{- $enabledLogs = append $enabledLogs "config.plugins.lokiLog.enabled" -}}{{- end -}}
+{{- if eq (toString $s3.enabled) "true" -}}{{- $enabledLogs = append $enabledLogs "config.plugins.s3Log.enabled" -}}{{- end -}}
+{{- if eq (toString $es.enabled) "true" -}}{{- $enabledLogs = append $enabledLogs "config.plugins.esLog.enabled" -}}{{- end -}}
+{{- if eq (toString $clickhouse.enabled) "true" -}}{{- $enabledLogs = append $enabledLogs "config.plugins.clickHouseLog.enabled" -}}{{- end -}}
+{{- if gt (len $enabledLogs) 1 -}}
+{{- fail (printf "不能同时启用多个外置日志插件（%s），请在 lokiLog / s3Log / esLog / clickHouseLog 之间至多启用一项" (join ", " $enabledLogs)) -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap
@@ -47,6 +54,15 @@ data:
   ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS: {{ .ssrfAllowHosts | quote }}
   {{- end }}
   ATENG_JOB_HTTP_JOB_SSRF_BLOCK_CLOUD_METADATA: {{ include "ateng-job-server.strDefault" (list .ssrfBlockCloudMetadata "true") | quote }}
+  {{- end }}
+  {{- with .Values.config.sharding }}
+  ATENG_JOB_SHARDING_MAX_SHARDS: {{ include "ateng-job-server.strDefault" (list .maxShards "10000") | quote }}
+  ATENG_JOB_SHARDING_MAX_SHARD_PAYLOAD_BYTES: {{ include "ateng-job-server.strDefault" (list .maxShardPayloadBytes "16384") | quote }}
+  ATENG_JOB_SHARDING_DISPATCH_BATCH_SIZE: {{ include "ateng-job-server.strDefault" (list .dispatchBatchSize "500") | quote }}
+  ATENG_JOB_SHARDING_REDUCE_PAGE_SIZE: {{ include "ateng-job-server.strDefault" (list .reducePageSize "200") | quote }}
+  {{- end }}
+  {{- with .Values.config.workflow }}
+  ATENG_JOB_WORKFLOW_MAX_NODES: {{ include "ateng-job-server.strDefault" (list .maxNodes "200") | quote }}
   {{- end }}
   {{- with $plugins.redisWakeup }}
   ATENG_JOB_WAKEUP_REDIS_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
@@ -101,6 +117,64 @@ data:
   ATENG_JOB_LOG_S3_SEGMENT_ARCHIVE_THRESHOLD: {{ include "ateng-job-server.strDefault" (list .segmentArchiveThreshold "10000") | quote }}
   ATENG_JOB_LOG_S3_ARCHIVE_GRACE_PERIOD: {{ include "ateng-job-server.strDefault" (list .archiveGracePeriod "2s") | quote }}
   ATENG_JOB_LOG_S3_AUTO_CREATE_BUCKET: {{ include "ateng-job-server.strDefault" (list .autoCreateBucket "false") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $es }}
+  ATENG_JOB_LOG_ES_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  ATENG_JOB_LOG_ES_ENDPOINT: {{ include "ateng-job-server.strDefault" (list .endpoint "http://elasticsearch:9200") | quote }}
+  {{- if .endpoints }}
+  ATENG_JOB_LOG_ES_ENDPOINTS: {{ .endpoints | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_ES_AUTH_MODE: {{ include "ateng-job-server.strDefault" (list .authMode "NONE") | quote }}
+  {{- if .username }}
+  ATENG_JOB_LOG_ES_USERNAME: {{ .username | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_ES_INDEX_PREFIX: {{ include "ateng-job-server.strDefault" (list .indexPrefix "ateng-job-logs") | quote }}
+  ATENG_JOB_LOG_ES_INDEX_ROLLOVER_MODE: {{ include "ateng-job-server.strDefault" (list .indexRolloverMode "DAILY") | quote }}
+  ATENG_JOB_LOG_ES_AUTO_CREATE_TEMPLATE: {{ include "ateng-job-server.strDefault" (list .autoCreateTemplate "true") | quote }}
+  {{- if .templateName }}
+  ATENG_JOB_LOG_ES_TEMPLATE_NAME: {{ .templateName | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_ES_NUMBER_OF_SHARDS: {{ include "ateng-job-server.strDefault" (list .numberOfShards "1") | quote }}
+  ATENG_JOB_LOG_ES_NUMBER_OF_REPLICAS: {{ include "ateng-job-server.strDefault" (list .numberOfReplicas "0") | quote }}
+  ATENG_JOB_LOG_ES_DEFAULT_WORKER_GROUP: {{ include "ateng-job-server.strDefault" (list .defaultWorkerGroup "default") | quote }}
+  ATENG_JOB_LOG_ES_GZIP_ENABLED: {{ include "ateng-job-server.strDefault" (list .gzipEnabled "true") | quote }}
+  ATENG_JOB_LOG_ES_REFRESH_ON_FLUSH: {{ include "ateng-job-server.strDefault" (list .refreshOnFlush "true") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $clickhouse }}
+  ATENG_JOB_LOG_CLICKHOUSE_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT: {{ include "ateng-job-server.strDefault" (list .endpoint "http://clickhouse:8123") | quote }}
+  {{- if .endpoints }}
+  ATENG_JOB_LOG_CLICKHOUSE_ENDPOINTS: {{ .endpoints | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_CLICKHOUSE_AUTH_MODE: {{ include "ateng-job-server.strDefault" (list .authMode "NONE") | quote }}
+  {{- if .username }}
+  ATENG_JOB_LOG_CLICKHOUSE_USERNAME: {{ .username | quote }}
+  {{- end }}
+  ATENG_JOB_LOG_CLICKHOUSE_DATABASE: {{ include "ateng-job-server.strDefault" (list .database "default") | quote }}
+  ATENG_JOB_LOG_CLICKHOUSE_TABLE: {{ include "ateng-job-server.strDefault" (list .table "ateng_job_execution_log") | quote }}
+  ATENG_JOB_LOG_CLICKHOUSE_AUTO_CREATE_TABLE: {{ include "ateng-job-server.strDefault" (list .autoCreateTable "true") | quote }}
+  ATENG_JOB_LOG_CLICKHOUSE_TTL_DAYS: {{ include "ateng-job-server.strDefault" (list .ttlDays "30") | quote }}
+  ATENG_JOB_LOG_CLICKHOUSE_TENANT_PARTITION_BUCKETS: {{ include "ateng-job-server.strDefault" (list .tenantPartitionBuckets "16") | quote }}
+  ATENG_JOB_LOG_CLICKHOUSE_DEFAULT_WORKER_GROUP: {{ include "ateng-job-server.strDefault" (list .defaultWorkerGroup "default") | quote }}
+  ATENG_JOB_LOG_CLICKHOUSE_GZIP_ENABLED: {{ include "ateng-job-server.strDefault" (list .gzipEnabled "true") | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with $plugins.celExpr }}
+  ATENG_JOB_EXPR_CEL_ENABLED: {{ include "ateng-job-server.strDefault" (list .enabled "false") | quote }}
+  {{- if eq (toString .enabled) "true" }}
+  ATENG_JOB_EXPR_CEL_MAX_EXPRESSION_LENGTH: {{ include "ateng-job-server.strDefault" (list .maxExpressionLength "4096") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_PARSE_RECURSION_DEPTH: {{ include "ateng-job-server.strDefault" (list .maxParseRecursionDepth "32") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_AST_DEPTH: {{ include "ateng-job-server.strDefault" (list .maxAstDepth "32") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_AST_NODE_COUNT: {{ include "ateng-job-server.strDefault" (list .maxAstNodeCount "256") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_COMPREHENSION_NESTING: {{ include "ateng-job-server.strDefault" (list .maxComprehensionNesting "2") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_COMPREHENSION_ITERATIONS: {{ include "ateng-job-server.strDefault" (list .maxComprehensionIterations "1000") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_EVALUATION_STEPS: {{ include "ateng-job-server.strDefault" (list .maxEvaluationSteps "2000") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_REGEX_PROGRAM_SIZE: {{ include "ateng-job-server.strDefault" (list .maxRegexProgramSize "1000") | quote }}
+  ATENG_JOB_EXPR_CEL_MAX_COMPILE_CACHE_SIZE: {{ include "ateng-job-server.strDefault" (list .maxCompileCacheSize "1024") | quote }}
   {{- end }}
   {{- end }}
   {{- with $plugins.webhookEvent }}

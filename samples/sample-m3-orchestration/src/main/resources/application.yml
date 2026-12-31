@@ -1,0 +1,51 @@
+server:
+  port: ${SERVER_PORT:18301}
+  shutdown: graceful
+
+spring:
+  application:
+    name: ${SPRING_APPLICATION_NAME:sample-m3-orchestration-worker}
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+ateng:
+  job:
+    node-id: ${ATENG_JOB_NODE_ID:worker-etl-1}
+    worker-group: ${ATENG_JOB_WORKER_GROUP:etl}
+    virtual-threads: ${ATENG_JOB_VIRTUAL_THREADS:false}
+    remote:
+      server-urls: ${ATENG_JOB_REMOTE_SERVER_URLS:http://127.0.0.1:18180}
+      long-poll-wait: ${ATENG_JOB_REMOTE_LONG_POLL_WAIT:20s}
+      connect-timeout: ${ATENG_JOB_REMOTE_CONNECT_TIMEOUT:3s}
+      request-timeout: ${ATENG_JOB_REMOTE_REQUEST_TIMEOUT:10s}
+      circuit-breaker-failure-threshold: ${ATENG_JOB_REMOTE_CB_FAILURE_THRESHOLD:2}
+      circuit-breaker-open-duration: ${ATENG_JOB_REMOTE_CB_OPEN_DURATION:5s}
+      auth:
+        mode: ${ATENG_JOB_REMOTE_AUTH_MODE:HMAC_SHA256}
+        static-token: ${ATENG_JOB_REMOTE_AUTH_STATIC_TOKEN:}
+        hmac:
+          secret: ${ATENG_JOB_REMOTE_AUTH_HMAC_SECRET:}
+          fixed-worker-group: ${ATENG_JOB_REMOTE_AUTH_HMAC_FIXED_WORKER_GROUP:${ATENG_JOB_WORKER_GROUP:etl}}
+    worker:
+      enabled: true
+      max-concurrency: ${ATENG_JOB_WORKER_MAX_CONCURRENCY:4}
+      lease-duration: ${ATENG_JOB_WORKER_LEASE_DURATION:30s}
+      heartbeat-interval: ${ATENG_JOB_WORKER_HEARTBEAT_INTERVAL:5s}
+      poll-min-backoff: 100ms
+      poll-max-backoff: 500ms
+      shutdown-timeout: 15s
+    log:
+      batch-size: 10
+      flush-interval: 200ms
+      mirror-to-slf4j: true
+      mdc-bridge-enabled: true

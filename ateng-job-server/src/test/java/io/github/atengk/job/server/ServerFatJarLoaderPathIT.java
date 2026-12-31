@@ -18,6 +18,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.jar.JarInputStream;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 
@@ -92,26 +94,77 @@ class ServerFatJarLoaderPathIT {
                             serverLogs)
                     .isTrue();
 
-            HttpResponse<String> readiness = HTTP.send(
-                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/actuator/health/readiness"))
-                            .timeout(Duration.ofSeconds(5))
-                            .GET()
-                            .build(),
-                    HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> liveness = sendGet(freePort, "/actuator/health/liveness");
+            assertThat(liveness.statusCode()).isEqualTo(200);
+            assertThat(liveness.body()).contains("\"status\":\"UP\"");
+
+            HttpResponse<String> readiness = sendGet(freePort, "/actuator/health/readiness");
             assertThat(readiness.statusCode()).isEqualTo(200);
-            assertThat(readiness.body()).contains("\"status\":\"UP\"");
+            assertThat(readiness.body())
+                    .contains("\"status\":\"UP\"")
+                    .contains("\"logStore\":\"jdbc\"")
+                    .contains("\"logSearch\":false")
+                    .contains("\"celExpression\":false");
+
+            HttpResponse<String> prometheus = sendGet(freePort, "/actuator/prometheus");
+            assertThat(prometheus.statusCode()).isEqualTo(200);
+            assertThat(prometheus.body()).contains("ateng_job_");
 
             // 确认迁移日志使用了外置 SPI 提供的 ext-loader-demo 方言（若未加载到外置 JAR 启动阶段即已快速失败）
             assertThat(serverLogs).contains("ext-loader-demo");
 
-            HttpResponse<String> bootstrap = HTTP.send(
-                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/ateng-job/api/v1/bootstrap"))
-                            .timeout(Duration.ofSeconds(5))
-                            .GET()
-                            .build(),
-                    HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> bootstrap = sendGet(freePort, "/ateng-job/api/v1/bootstrap");
             assertThat(bootstrap.statusCode()).isEqualTo(200);
-            assertThat(bootstrap.body()).contains("\"authMode\":\"server-none\"");
+            assertThat(bootstrap.body())
+                    .contains("\"authMode\":\"server-none\"")
+                    .contains("\"celExpression\":false")
+                    .contains("\"logSearch\":false");
+
+            // 确认 M3 工作流与执行/分片控制面端点已就绪，且默认 JDBC 下全局日志检索准确返回 501
+            HttpResponse<String> workflows = sendGet(freePort, "/ateng-job/api/v1/workflows");
+            assertThat(workflows.statusCode()).isEqualTo(200);
+            assertThat(workflows.body()).contains("\"items\":[]");
+
+            HttpResponse<String> executions = sendGet(freePort, "/ateng-job/api/v1/executions");
+            assertThat(executions.statusCode()).isEqualTo(200);
+            assertThat(executions.body()).contains("\"items\":[]");
+
+            HttpResponse<String> logSearch = sendGet(freePort, "/ateng-job/api/v1/logs/search");
+            assertThat(logSearch.statusCode()).isEqualTo(501);
+
+            // 若当前 Fat Jar 通过 -Pbuild-ui 联编打包（内嵌 ateng-job-ui 含 index.html），强验 M3 控制台首页、
+            // embed-sdk.js 与独立异步懒加载的 WorkflowDagCanvas JS/CSS chunk 均可通过 HTTP 正常访问
+            List<String> builtUiAssets = listBuiltUiAssets(fatJar);
+            if (!builtUiAssets.isEmpty()) {
+                HttpResponse<String> consoleHtml = sendGet(freePort, "/ateng-job/");
+                assertThat(consoleHtml.statusCode()).isEqualTo(200);
+                assertThat(consoleHtml.body()).contains("<div id=\"root\">");
+
+                HttpResponse<String> embedSdk = sendGet(freePort, "/ateng-job/embed-sdk.js");
+                assertThat(embedSdk.statusCode()).isEqualTo(200);
+                assertThat(embedSdk.body()).contains("AtengJobEmbed");
+
+                String workflowCanvasJs = builtUiAssets.stream()
+                        .filter(p -> p.startsWith("assets/WorkflowDagCanvas-") && p.endsWith(".js"))
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionError(
+                                "联编 Fat Jar 的 ateng-job-ui 缺少 M3 工作流异步懒加载 chunk WorkflowDagCanvas-*.js，实际资源: "
+                                        + builtUiAssets));
+                String workflowCanvasCss = builtUiAssets.stream()
+                        .filter(p -> p.startsWith("assets/WorkflowDagCanvas-") && p.endsWith(".css"))
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionError(
+                                "联编 Fat Jar 的 ateng-job-ui 缺少 M3 工作流异步样式 chunk WorkflowDagCanvas-*.css，实际资源: "
+                                        + builtUiAssets));
+
+                HttpResponse<String> canvasJsResp = sendGet(freePort, "/ateng-job/" + workflowCanvasJs);
+                assertThat(canvasJsResp.statusCode()).isEqualTo(200);
+                assertThat(canvasJsResp.body()).isNotBlank();
+
+                HttpResponse<String> canvasCssResp = sendGet(freePort, "/ateng-job/" + workflowCanvasCss);
+                assertThat(canvasCssResp.statusCode()).isEqualTo(200);
+                assertThat(canvasCssResp.body()).isNotBlank();
+            }
         } finally {
             process.destroy();
             if (!process.waitFor(10, TimeUnit.SECONDS)) {
@@ -215,7 +268,56 @@ class ServerFatJarLoaderPathIT {
         return outputJar;
     }
 
+    private static HttpResponse<String> sendGet(int port, String path) throws Exception {
+        return HTTP.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                        .timeout(Duration.ofSeconds(5))
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static List<String> listBuiltUiAssets(Path fatJar) throws IOException {
+        final String prefix = "META-INF/resources/ateng-job/";
+        List<String> assets = new java.util.ArrayList<>();
+        try (JarFile jarFile = new JarFile(fatJar.toFile())) {
+            var entries = jarFile.entries();
+            while (entries.hasMoreElements()) {
+                JarEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (name.startsWith("BOOT-INF/lib/ateng-job-ui-") && name.endsWith(".jar")) {
+                    try (JarInputStream nested = new JarInputStream(jarFile.getInputStream(entry))) {
+                        JarEntry nestedEntry;
+                        while ((nestedEntry = nested.getNextJarEntry()) != null) {
+                            String nestedName = nestedEntry.getName();
+                            if (!nestedEntry.isDirectory() && nestedName.startsWith(prefix)) {
+                                assets.add(nestedName.substring(prefix.length()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return assets.contains("index.html") ? List.copyOf(assets) : List.of();
+    }
+
     private static Path findFatJar(Path targetDir) throws IOException {
+        Path checksumsFile = targetDir.resolve("checksums.txt");
+        if (Files.isRegularFile(checksumsFile)) {
+            for (String line : Files.readAllLines(checksumsFile, StandardCharsets.UTF_8)) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                String[] parts = trimmed.split("\\s+", 2);
+                if (parts.length == 2) {
+                    Path candidate = targetDir.resolve(parts[1].trim());
+                    if (Files.isRegularFile(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+        }
         try (Stream<Path> stream = Files.list(targetDir)) {
             return stream
                     .filter(Files::isRegularFile)
@@ -226,7 +328,7 @@ class ServerFatJarLoaderPathIT {
                                 && !name.endsWith("-sources.jar")
                                 && !name.endsWith("-javadoc.jar");
                     })
-                    .findFirst()
+                    .max(java.util.Comparator.comparingLong(p -> p.toFile().lastModified()))
                     .orElseThrow(() -> new IllegalStateException("未在 " + targetDir + " 找到打包后的 ateng-job-server-*.jar"));
         }
     }

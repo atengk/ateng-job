@@ -1,7 +1,12 @@
 package io.github.atengk.job.server;
 
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.SearchableJobLogStore;
 import io.github.atengk.job.core.store.RetentionStore;
+import io.github.atengk.job.plugin.log.clickhouse.ClickHouseJobLogStore;
+import io.github.atengk.job.plugin.log.clickhouse.spring.AtengJobClickHouseLogAutoConfiguration;
+import io.github.atengk.job.plugin.log.es.EsJobLogStore;
+import io.github.atengk.job.plugin.log.es.spring.AtengJobEsLogAutoConfiguration;
 import io.github.atengk.job.plugin.log.loki.LokiJobLogStore;
 import io.github.atengk.job.plugin.log.loki.spring.AtengJobLokiLogAutoConfiguration;
 import io.github.atengk.job.plugin.log.s3.S3ArchivingRetentionStore;
@@ -23,22 +28,23 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 独立嵌入式宿主同时引入 Loki 与 S3 日志插件时的自动装配互斥守卫联合回归测试。
+ * 独立嵌入式宿主同时引入四款外置日志插件（Loki / S3 / Elasticsearch / ClickHouse）时的自动装配互斥守卫联合回归测试。
  *
- * <p>刻意脱离 {@link AtengJobServerApplication}，仅加载 {@link AtengJobLokiLogAutoConfiguration}、
- * {@link AtengJobS3LogAutoConfiguration} 与 {@link AtengJobAutoConfiguration}，验证双插件共存时
- * 无论自动装配顺序如何，双开均能直接抛出 {@link IllegalStateException} 且无 Bean 覆盖冲突，
- * 单开与默认关闭回落 JDBC 行为保持不变。</p>
+ * <p>刻意脱离 {@link AtengJobServerApplication}，仅加载四款日志插件自动配置类与 {@link AtengJobAutoConfiguration}，
+ * 验证四插件共存时无论自动装配顺序如何，任意两开或多开均直接抛出 {@link IllegalStateException} 且无 Bean 覆盖冲突，
+ * 单开任一后端与默认关闭回落 JDBC 行为保持不变。</p>
  *
  * @author Ateng
  * @since 2026-12-30
  */
 class EmbeddedLogPluginsConflictGuardTest {
 
-    private final ApplicationContextRunner lokiFirstRunner = new ApplicationContextRunner()
+    private final ApplicationContextRunner forwardOrderRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(
                     AtengJobLokiLogAutoConfiguration.class,
                     AtengJobS3LogAutoConfiguration.class,
+                    AtengJobEsLogAutoConfiguration.class,
+                    AtengJobClickHouseLogAutoConfiguration.class,
                     AtengJobAutoConfiguration.class))
             .withBean(DataSource.class, EmbeddedLogPluginsConflictGuardTest::createH2DataSource)
             .withPropertyValues(
@@ -46,8 +52,10 @@ class EmbeddedLogPluginsConflictGuardTest {
                     "ateng.job.scheduler.enabled=false",
                     "ateng.job.worker.enabled=false");
 
-    private final ApplicationContextRunner s3FirstRunner = new ApplicationContextRunner()
+    private final ApplicationContextRunner reverseOrderRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(
+                    AtengJobClickHouseLogAutoConfiguration.class,
+                    AtengJobEsLogAutoConfiguration.class,
                     AtengJobS3LogAutoConfiguration.class,
                     AtengJobLokiLogAutoConfiguration.class,
                     AtengJobAutoConfiguration.class))
@@ -60,7 +68,7 @@ class EmbeddedLogPluginsConflictGuardTest {
     @Test
     void failsFastWhenBothEnabledRegardlessOfAutoConfigurationOrder() {
         // 1. Loki 在前、S3 在后（标准配置键）
-        lokiFirstRunner.withPropertyValues(
+        forwardOrderRunner.withPropertyValues(
                 "ateng.job.log.loki.enabled=true",
                 "ateng.job.log.s3.enabled=true"
         ).run(context -> {
@@ -72,7 +80,7 @@ class EmbeddedLogPluginsConflictGuardTest {
         });
 
         // 2. S3 在前、Loki 在后（标准配置键，验证两套 BeanFactoryPostProcessor 独立命名零 BeanDefinitionOverrideException）
-        s3FirstRunner.withPropertyValues(
+        reverseOrderRunner.withPropertyValues(
                 "ateng.job.log.loki.enabled=true",
                 "ateng.job.log.s3.enabled=true"
         ).run(context -> {
@@ -84,7 +92,7 @@ class EmbeddedLogPluginsConflictGuardTest {
         });
 
         // 3. 模拟操作系统环境变量注入（SystemEnvironmentPropertySource 宽松绑定，无须 application.yml 占位符）
-        s3FirstRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+        reverseOrderRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
                 new SystemEnvironmentPropertySource("testSystemEnv", Map.of(
                         "ATENG_JOB_LOG_LOKI_ENABLED", "true",
                         "ATENG_JOB_LOG_S3_ENABLED", "true"
@@ -98,7 +106,7 @@ class EmbeddedLogPluginsConflictGuardTest {
         });
 
         // 4. 覆盖四外置日志插件交叉组合（Loki + ES、S3 + ClickHouse）同样启动期快失败
-        lokiFirstRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+        forwardOrderRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
                 new SystemEnvironmentPropertySource("testLokiEsEnv", Map.of(
                         "ATENG_JOB_LOG_LOKI_ENABLED", "true",
                         "ATENG_JOB_LOG_ES_ENABLED", "true"
@@ -111,7 +119,7 @@ class EmbeddedLogPluginsConflictGuardTest {
                     .hasMessageContaining("Elasticsearch/OpenSearch");
         });
 
-        s3FirstRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+        reverseOrderRunner.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
                 new SystemEnvironmentPropertySource("testS3ClickHouseEnv", Map.of(
                         "ATENG_JOB_LOG_S3_ENABLED", "true",
                         "ATENG_JOB_LOG_CLICKHOUSE_ENABLED", "true"
@@ -123,11 +131,66 @@ class EmbeddedLogPluginsConflictGuardTest {
                     .hasMessageContaining("S3")
                     .hasMessageContaining("ClickHouse");
         });
+
+        // 5. ES + ClickHouse 互斥冲突（验证正向与反向自动装配顺序均零 Bean 覆盖冲突）
+        forwardOrderRunner.withPropertyValues(
+                "ateng.job.log.es.enabled=true",
+                "ateng.job.log.clickhouse.enabled=true"
+        ).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Elasticsearch/OpenSearch")
+                    .hasMessageContaining("ClickHouse");
+        });
+
+        reverseOrderRunner.withPropertyValues(
+                "ateng.job.log.es.enabled=true",
+                "ateng.job.log.clickhouse.enabled=true"
+        ).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Elasticsearch/OpenSearch")
+                    .hasMessageContaining("ClickHouse");
+        });
+    }
+
+    @Test
+    void activatesOnlyEsWhenEsEnabledAndOthersDisabled() {
+        forwardOrderRunner.withPropertyValues(
+                "ateng.job.log.es.enabled=true",
+                "ateng.job.log.es.endpoint=http://127.0.0.1:9200",
+                "ateng.job.log.es.auto-create-template=false"
+        ).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(JobLogStore.class);
+            assertThat(context.getBean(JobLogStore.class)).isInstanceOf(EsJobLogStore.class);
+            assertThat(context.getBean(JobLogStore.class)).isInstanceOf(SearchableJobLogStore.class);
+            assertThat(context).hasBean("atengJobEsLogFlushEventSink");
+            assertThat(context).doesNotHaveBean("atengJobClickHouseLogFlushEventSink");
+        });
+    }
+
+    @Test
+    void activatesOnlyClickHouseWhenClickHouseEnabledAndOthersDisabled() {
+        reverseOrderRunner.withPropertyValues(
+                "ateng.job.log.clickhouse.enabled=true",
+                "ateng.job.log.clickhouse.endpoint=http://127.0.0.1:8123",
+                "ateng.job.log.clickhouse.auto-create-table=false"
+        ).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(JobLogStore.class);
+            assertThat(context.getBean(JobLogStore.class)).isInstanceOf(ClickHouseJobLogStore.class);
+            assertThat(context.getBean(JobLogStore.class)).isInstanceOf(SearchableJobLogStore.class);
+            assertThat(context).hasBean("atengJobClickHouseLogFlushEventSink");
+            assertThat(context).doesNotHaveBean("atengJobEsLogFlushEventSink");
+        });
     }
 
     @Test
     void activatesOnlyLokiWhenLokiEnabledAndS3Disabled() {
-        lokiFirstRunner.withPropertyValues(
+        forwardOrderRunner.withPropertyValues(
                 "ateng.job.log.loki.enabled=true",
                 "ateng.job.log.s3.enabled=false"
         ).run(context -> {
@@ -141,7 +204,7 @@ class EmbeddedLogPluginsConflictGuardTest {
 
     @Test
     void activatesOnlyS3WhenS3EnabledAndLokiDisabled() {
-        s3FirstRunner.withPropertyValues(
+        reverseOrderRunner.withPropertyValues(
                 "ateng.job.log.loki.enabled=false",
                 "ateng.job.log.s3.enabled=true",
                 "ateng.job.log.s3.bucket=ateng-embedded-logs",
@@ -158,7 +221,7 @@ class EmbeddedLogPluginsConflictGuardTest {
 
     @Test
     void fallsBackToJdbcWhenBothLogPluginsAreDisabled() {
-        lokiFirstRunner.run(context -> {
+        forwardOrderRunner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(JobLogStore.class);
             assertThat(context.getBean(JobLogStore.class)).isInstanceOf(JdbcJobLogStore.class);
@@ -169,7 +232,7 @@ class EmbeddedLogPluginsConflictGuardTest {
 
     @Test
     void skipsConflictGuardWhenGlobalAtengJobIsDisabledEvenIfBothEnabled() {
-        lokiFirstRunner.withPropertyValues(
+        forwardOrderRunner.withPropertyValues(
                 "ateng.job.enabled=false",
                 "ateng.job.log.loki.enabled=true",
                 "ateng.job.log.s3.enabled=true"

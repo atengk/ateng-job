@@ -113,6 +113,48 @@ spec:
                   name: {{ include "ateng-job-server.secretName" . }}
                   key: s3-secret-key
                   optional: true
+            - name: ATENG_JOB_LOG_ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: es-password
+                  optional: true
+            - name: ATENG_JOB_LOG_ES_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: es-api-key
+                  optional: true
+            - name: ATENG_JOB_LOG_ES_API_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: es-api-key-id
+                  optional: true
+            - name: ATENG_JOB_LOG_ES_API_KEY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: es-api-key-secret
+                  optional: true
+            - name: ATENG_JOB_LOG_ES_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: es-bearer-token
+                  optional: true
+            - name: ATENG_JOB_LOG_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: clickhouse-password
+                  optional: true
+            - name: ATENG_JOB_LOG_CLICKHOUSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ateng-job-server.secretName" . }}
+                  key: clickhouse-key
+                  optional: true
             - name: ATENG_JOB_EVENT_WEBHOOK_SIGNING_SECRET
               valueFrom:
                 secretKeyRef:
