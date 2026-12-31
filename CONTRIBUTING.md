@@ -205,7 +205,7 @@ bash scripts/release.sh v1.0.0 -y
 3. **GHCR & 阿里云 ACR 多架构镜像（`publish-docker`）**：构建并推送 `linux/amd64` + `linux/arm64` 双架构镜像（正式版同步打 `:latest`，预发版不更新 `:latest`；已显式配置 `provenance: false` 与 `sbom: false` 以兼容阿里云 ACR）；
 4. **GHCR Helm OCI Chart（`publish-helm`）**：动态注入 `--version` 与 `--app-version` 后推送至 `oci://ghcr.io/<owner>/charts/ateng-job-server`；
 5. **Maven Central（`publish-maven-central`）**：签名发布 8 个对外模块（`parent`/`bom`/`core`/`storage-jdbc`/`engine`/`admin-api`/`ui`/`spring-boot-starter`），自动跳过 `ateng-job-server` 与 `samples/*`；
-6. **npm 官方仓库（`publish-npm`）**：对齐版本、校验构建后公开推送 `@atengk/job-embed`（正式版使用 `--tag latest`，预发版使用 `--tag next`）。
+6. **npm 官方仓库（`publish-npm`）**：对齐版本、校验构建后通过 npm Trusted Publishing（OIDC）公开推送 `@atengk/job-embed`（自动附带 Sigstore Provenance；正式版使用 `--tag latest`，预发版使用 `--tag next`）。
 
 > 💡 **安全校验和 (SHA-256 Checksums) 验证指引**：
 > 下游用户或测试者下载产物与 `checksums.txt` 后，可在终端通过原生命令一键验证文件完整性：
@@ -221,7 +221,21 @@ bash scripts/release.sh v1.0.0 -y
 | :--- | :--- | :--- |
 | **GitHub Release & GHCR（镜像 / Helm OCI）** | 无需配置（默认启用） | 自动复用内置短期 `GITHUB_TOKEN` |
 | **Maven Central（Sonatype Central Portal）** | `ENABLE_MAVEN_PUBLISH=true`（设为 `false` 跳过） | `CENTRAL_USERNAME`、`CENTRAL_PASSWORD`、`MAVEN_GPG_PRIVATE_KEY`、`MAVEN_GPG_PASSPHRASE` |
-| **npm（`@atengk/job-embed`）** | `ENABLE_NPM_PUBLISH=true` | `NPM_TOKEN`（或启用 npm Trusted Publishing） |
+| **npm（`@atengk/job-embed`）** | `ENABLE_NPM_PUBLISH=true` | 无需 Secret（npm Trusted Publishing / OIDC） |
 | **阿里云 ACR 多架构镜像同步** | `ENABLE_ALIYUN_REGISTRY_SYNC=true`、`ALIYUN_REGISTRY`、`ALIYUN_NAMESPACE` | `ALIYUN_REGISTRY_USERNAME`、`ALIYUN_REGISTRY_PASSWORD` |
 | **GitHub Pages（官网文档站）** | Pages Source 切换为 **GitHub Actions** | 自动复用内置 `GITHUB_TOKEN` |
+
+### npm Trusted Publishing（OIDC）无密钥发布约定
+
+`@atengk/job-embed` 发版流水线（[`.github/workflows/release.yml`](./.github/workflows/release.yml) 的 `publish-npm`）采用 npm Trusted Publishing（OIDC）免密发布，不再使用长期 `NPM_TOKEN` / `NODE_AUTH_TOKEN`：
+
+1. **工作流前置条件**：Job 显式声明 `permissions: { contents: read, id-token: write }`；`actions/setup-node@v4` 使用 `node-version: '24'`（内置 `npm >= 11.5.1`）；不设置 `registry-url`（避免注入占位 `_authToken` 干扰 OIDC），且严禁传入 `NODE_AUTH_TOKEN`。
+2. **存量包绑定参数（最小权限）**：绑定仓库 `atengk/ateng-job` 与工作流文件名 `release.yml`（不含 `.github/workflows/` 前缀），仅授权 `--allow-publish`（不附加 `--allow-dist-tag`；`npm publish --tag` 已包含在发布权限内）：
+
+   ```bash
+   npx -y npm@11 trust github "@atengk/job-embed" --repo atengk/ateng-job --file release.yml --allow-publish -y
+   ```
+
+   新增绑定后须在 **48 小时**内完成一次成功的 CI 发布，否则信任关系自动过期作废；若未来迁移仓库名或重命名工作流文件，须先执行 `npm trust revoke <pkg> --id=<trust-id>` 删除旧绑定再重建。
+3. **新增公开包占位策略**：npm 不支持对尚未存在的包直接通过 OIDC 完成首次发布。今后若新增公开 npm 包，须先由维护者在本机 `npm login`（人工 2FA，无需 Token）执行首次 `npm publish --access public`（初版或 `0.0.0` 占位），再按上述命令绑定 Trusted Publisher。
 
