@@ -399,7 +399,7 @@ export function WorkflowsPage() {
               className="console-table-scroll min-h-0 flex-1 overflow-auto"
             >
               <table className="w-full border-separate border-spacing-0 text-left text-sm">
-                <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
                   <tr>
                     <th scope="col" className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap">工作流定义</th>
                     <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap">DAG 规模 / 工作组</th>
@@ -630,7 +630,7 @@ export function WorkflowsPage() {
                   setRunPage(1);
                 }}
                 placeholder="工作流键 (workflowKey)"
-                className="console-field-input h-8 w-44 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 font-mono-tabular text-xs text-[var(--text-primary)]"
+                className="console-field-input h-8 w-64 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 font-mono-tabular text-xs text-[var(--text-primary)]"
               />
               <input
                 id="wf-run-filter-bizkey"
@@ -695,7 +695,7 @@ export function WorkflowsPage() {
               className="console-table-scroll min-h-0 flex-1 overflow-auto"
             >
               <table className="w-full border-separate border-spacing-0 text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
                   <tr>
                     <th scope="col" className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap">运行 ID</th>
                     <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap">工作流键</th>

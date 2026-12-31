@@ -72,6 +72,17 @@ class AtengJobServerIntegrationTest {
             HttpResponse<String> readiness = sendGet(port, "/actuator/health/readiness");
             assertThat(readiness.statusCode()).isEqualTo(200);
             assertThat(readiness.body()).contains("\"status\":\"UP\"");
+            // 默认独立服务端未开启 worker 角色，探针与集群节点槽位均应报 0，不虚增 Worker 总容量
+            assertThat(ctx.getBean(AtengJobEngineHealthIndicator.class).health().getDetails().get("maxConcurrency"))
+                    .isEqualTo(0);
+
+            HttpResponse<String> nodesResp = sendGet(port, "/ateng-job/api/v1/nodes");
+            assertThat(nodesResp.statusCode()).isEqualTo(200);
+            assertThat(nodesResp.body()).contains("\"maxConcurrency\":0");
+
+            HttpResponse<String> metricsResp = sendGet(port, "/ateng-job/api/v1/overview/metrics");
+            assertThat(metricsResp.statusCode()).isEqualTo(200);
+            assertThat(metricsResp.body()).contains("\"totalNodeCapacity\":0");
 
             HttpResponse<String> bootstrap = sendGet(port, "/ateng-job/api/v1/bootstrap");
             assertThat(bootstrap.statusCode()).isEqualTo(200);

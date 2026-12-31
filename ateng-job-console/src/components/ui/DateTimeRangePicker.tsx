@@ -7,10 +7,25 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CalendarClock, X } from 'lucide-react';
 import { cn } from './cn';
 import { DateTimePickerField } from './DateTimePickerField';
+
+function findMatchingPresetId(
+  value: DateTimeRangeValue,
+  presets: readonly DateTimeRangePreset[],
+): string | null {
+  if (value.fromMs === undefined || value.toMs === undefined) {
+    return null;
+  }
+  const span = value.toMs - value.fromMs;
+  if (span <= 0) {
+    return null;
+  }
+  const matched = presets.find((preset) => Math.abs(span - preset.spanMs) <= 1_000);
+  return matched?.id ?? null;
+}
 
 export interface DateTimeRangeValue {
   fromMs?: number;
@@ -60,7 +75,10 @@ export function DateTimeRangePicker({
   const errorId = `${idPrefix}-error`;
 
   const [error, setError] = useState<string | null>(null);
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [activePresetId, setActivePresetId] = useState<string | null>(() =>
+    findMatchingPresetId(value, presets),
+  );
+  const manualCommitRef = useRef(false);
 
   const updateError = (msg: string | null) => {
     setError(msg);
@@ -69,11 +87,17 @@ export function DateTimeRangePicker({
 
   useEffect(() => {
     updateError(null);
+    if (manualCommitRef.current) {
+      manualCommitRef.current = false;
+      return;
+    }
     if (value.fromMs === undefined && value.toMs === undefined) {
       setActivePresetId(null);
+      return;
     }
+    setActivePresetId(findMatchingPresetId(value, presets));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value.fromMs, value.toMs]);
+  }, [value.fromMs, value.toMs, presets]);
 
   const formatMaxSpanLabel = (spanMs: number): string => {
     if (spanMs % 86_400_000 === 0) {
@@ -109,6 +133,7 @@ export function DateTimeRangePicker({
     }
 
     updateError(null);
+    manualCommitRef.current = true;
     setActivePresetId(null);
     onChange({
       fromMs: nextFromMs,
@@ -156,7 +181,7 @@ export function DateTimeRangePicker({
                 className={cn(
                   'h-7 rounded-md px-2 text-xs font-medium transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
                   pressed
-                    ? 'bg-[var(--surface-panel)] text-[var(--brand)] shadow-xs ring-1 ring-[var(--border-subtle)]'
+                    ? 'bg-[var(--brand-soft)] font-semibold text-[var(--brand)] shadow-xs ring-1 ring-[var(--brand)]/40'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                 )}
               >

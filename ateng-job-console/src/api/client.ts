@@ -25,6 +25,7 @@ import type {
   DefinitionSchemaResponse,
   ExclusionCalendarResponse,
   ExecutionChildrenResponse,
+  ExecutionKind,
   ExecutionLogPageResponse,
   ExecutionShardsResponse,
   HandlerSummaryResponse,
@@ -367,6 +368,8 @@ export interface ExecutionListParams {
   workerGroup?: string;
   status?: JobExecutionStatus | '';
   triggerSource?: TriggerSource | '';
+  executionKind?: ExecutionKind | '';
+  topLevelOnly?: boolean;
   bizKey?: string;
   traceParent?: string;
   from?: number;
@@ -657,6 +660,8 @@ export const adminApi = {
         workerGroup: params.workerGroup,
         status: params.status === '' ? undefined : params.status,
         triggerSource: params.triggerSource === '' ? undefined : params.triggerSource,
+        executionKind: params.executionKind === '' ? undefined : params.executionKind,
+        topLevelOnly: params.topLevelOnly ? true : undefined,
         bizKey: params.bizKey,
         traceParent: params.traceParent,
         from: params.from,

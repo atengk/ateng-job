@@ -86,6 +86,28 @@ public record JobExecution(
     }
 
     /**
+     * 判定当前执行实例是否为断点续跑中「零重算直接继承复用」的历史快照（如 {@code SHARD_MAP} 合成跳过记录，
+     * 或续跑派生 {@code SHARD_PARENT} 下直接继承原成功终态的 {@code SHARD_TASK}）。
+     *
+     * <p>新落库的复用分片显式记录 {@code attempt = 0}；同时通过 {@code startedAt < createdAt}
+     * 兼容已持久化的历史复用分片，确保旧数据无需迁移即可与真正补跑的分片精准区分。</p>
+     *
+     * @return {@code true} 表示零重算复用快照，{@code false} 表示真实调度/补跑执行实例
+     */
+    public boolean isReusedSnapshot() {
+        if (resumedFromExecutionId == null || resumedFromExecutionId.isBlank()) {
+            return false;
+        }
+        if (executionKind == ExecutionKind.SHARD_MAP && "system:resume".equals(leaseOwner)) {
+            return true;
+        }
+        if (executionKind == ExecutionKind.SHARD_TASK && status == JobExecutionStatus.SUCCEEDED) {
+            return attempt == 0 || (startedAt != null && startedAt < createdAt);
+        }
+        return false;
+    }
+
+    /**
      * 向后兼容 31 参构造器（缺省 V003 动态切片与工作流扩展列均为 {@code null}）。
      */
     public JobExecution(

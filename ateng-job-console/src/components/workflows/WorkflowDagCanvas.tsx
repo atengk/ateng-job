@@ -37,6 +37,7 @@ import {
   Cog,
   GitBranch,
   History,
+  Map as MapIcon,
   Maximize2,
   Sparkles,
 } from 'lucide-react';
@@ -204,9 +205,11 @@ function WorkflowDagCanvasInner({
   const { effectiveTheme } = useConsole();
   const { screenToFlowPosition, fitView } = useReactFlow();
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const didInitialFitRef = useRef(false);
+  const lastFittedSigRef = useRef<string | null>(null);
   const [measuredMap, setMeasuredMap] = useState<Record<string, { width?: number; height?: number }>>({});
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set());
+  // 小地图默认折叠，避免在运行追踪与窄视口下遮挡右下角节点与连线，可一键按需展开
+  const [showMiniMap, setShowMiniMap] = useState(false);
 
   const cycleSet = useMemo(() => new Set(cycleNodeIds), [cycleNodeIds]);
   const nodeRunMap = useMemo(() => {
@@ -324,14 +327,67 @@ function WorkflowDagCanvasInner({
     [edges, mode, nodeRunMap, cycleSet, conditionEdgeLabelMap, selectedEdgeIds],
   );
 
+  const topologyFitSig = useMemo(
+    () => `${flowNodes.map((n) => n.id).join('|')}::${flowEdges.length}`,
+    [flowNodes, flowEdges.length],
+  );
+  const allNodesMeasured =
+    flowNodes.length > 0 && flowNodes.every((n) => Boolean(measuredMap[n.id]?.width));
+
   useEffect(() => {
-    if (!didInitialFitRef.current && flowNodes.length > 0) {
-      didInitialFitRef.current = true;
-      window.requestAnimationFrame(() => {
-        void fitView({ padding: 0.22, maxZoom: 1.15, duration: 180 });
-      });
+    if (flowNodes.length === 0) {
+      lastFittedSigRef.current = null;
+      return;
     }
-  }, [flowNodes.length, fitView]);
+    // 优先等全部节点完成真实 DOM 尺寸测量后再 fitView，避免按未测量宽度误算缩放导致两端裁剪
+    const fitKey = `${topologyFitSig}:${allNodesMeasured ? 'm' : 'i'}`;
+    if (lastFittedSigRef.current === fitKey) {
+      return;
+    }
+    if (!allNodesMeasured && lastFittedSigRef.current === `${topologyFitSig}:m`) {
+      return;
+    }
+    lastFittedSigRef.current = fitKey;
+    const rafId = window.requestAnimationFrame(() => {
+      void fitView({ padding: 0.12, maxZoom: 1.15, duration: allNodesMeasured ? 180 : 0 });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [flowNodes.length, topologyFitSig, allNodesMeasured, fitView]);
+
+  // 监听画布容器尺寸变化（例如上方预检提示条展开或视口缩放），自动平滑重新居中适配
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    let timer: number | null = null;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      const nextW = Math.round(rect.width);
+      const nextH = Math.round(rect.height);
+      if (Math.abs(nextW - lastW) < 4 && Math.abs(nextH - lastH) < 4) {
+        return;
+      }
+      lastW = nextW;
+      lastH = nextH;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(() => {
+        void fitView({ padding: 0.12, maxZoom: 1.15, duration: 150 });
+      }, 80);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [fitView]);
 
   const handleNodesChange: OnNodesChange<DagFlowNode> = useCallback(
     (changes) => {
@@ -447,11 +503,11 @@ function WorkflowDagCanvasInner({
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       className={cn(
-        'relative h-full min-h-[380px] w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]',
+        'relative h-full min-h-[300px] w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)]',
         className,
       )}
     >
-      {/* 画布右上角悬浮工具胶囊（自动排版 + 适应视口） */}
+      {/* 画布右上角悬浮工具胶囊（自动排版 + 适应视口 + 小地图开关） */}
       <div className="pointer-events-auto absolute right-3 top-3 z-10 flex items-center gap-1.5">
         {mode === 'edit' && onAutoLayout && (
           <button
@@ -460,7 +516,9 @@ function WorkflowDagCanvasInner({
             onClick={() => {
               onAutoLayout();
               window.requestAnimationFrame(() => {
-                void fitView({ padding: 0.22, maxZoom: 1.15, duration: 220 });
+                window.requestAnimationFrame(() => {
+                  void fitView({ padding: 0.12, maxZoom: 1.15, duration: 220 });
+                });
               });
             }}
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-2.5 text-xs font-medium text-[var(--text-primary)] shadow-xs backdrop-blur-sm transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
@@ -473,11 +531,28 @@ function WorkflowDagCanvasInner({
           type="button"
           aria-label="适应画布视口"
           title="适应画布视口"
-          onClick={() => void fitView({ padding: 0.22, maxZoom: 1.15, duration: 200 })}
+          onClick={() => void fitView({ padding: 0.12, maxZoom: 1.15, duration: 200 })}
           className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-2 text-xs font-medium text-[var(--text-secondary)] shadow-xs backdrop-blur-sm transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
         >
           <Maximize2 className="size-3.5" aria-hidden="true" />
           居中
+        </button>
+        <button
+          type="button"
+          data-testid="workflow-minimap-toggle"
+          aria-pressed={showMiniMap}
+          aria-label={showMiniMap ? '隐藏缩略小地图' : '显示缩略小地图'}
+          title={showMiniMap ? '隐藏缩略小地图' : '显示缩略小地图'}
+          onClick={() => setShowMiniMap((prev) => !prev)}
+          className={cn(
+            'inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-medium shadow-xs backdrop-blur-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
+            showMiniMap
+              ? 'border-[var(--brand)]/45 bg-[var(--brand-soft)] text-[var(--brand)]'
+              : 'border-[var(--border-strong)] bg-[var(--surface-panel)]/95 text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+          )}
+        >
+          <MapIcon className="size-3.5" aria-hidden="true" />
+          小地图
         </button>
       </div>
 
@@ -495,8 +570,10 @@ function WorkflowDagCanvasInner({
         nodesConnectable={mode === 'edit'}
         elementsSelectable
         deleteKeyCode={mode === 'edit' ? ['Backspace', 'Delete'] : null}
+        minZoom={0.2}
+        maxZoom={1.8}
         fitView
-        fitViewOptions={{ padding: 0.22, maxZoom: 1.15 }}
+        fitViewOptions={{ padding: 0.12, maxZoom: 1.15 }}
         proOptions={{ hideAttribution: true }}
       >
         <Background
@@ -506,19 +583,22 @@ function WorkflowDagCanvasInner({
           color={effectiveTheme === 'dark' ? 'rgba(148,163,184,0.22)' : 'rgba(100,116,139,0.28)'}
         />
         <Controls showInteractive={false} />
-        <MiniMap
-          pannable
-          zoomable
-          nodeStrokeWidth={2}
-          nodeColor={(n) => {
-            const st = (n.data as DagFlowNodeData | undefined)?.nodeRun?.status;
-            if (st === 'SUCCEEDED') return '#10b981';
-            if (st === 'FAILED') return '#f43f5e';
-            if (st === 'RUNNING') return '#0ea5e9';
-            if (st === 'WAITING_DELAY' || st === 'CANCELLED') return '#f59e0b';
-            return effectiveTheme === 'dark' ? '#334155' : '#cbd5e1';
-          }}
-        />
+        {showMiniMap && (
+          <MiniMap
+            pannable
+            zoomable
+            nodeStrokeWidth={2}
+            style={{ width: 144, height: 90 }}
+            nodeColor={(n) => {
+              const st = (n.data as DagFlowNodeData | undefined)?.nodeRun?.status;
+              if (st === 'SUCCEEDED') return '#10b981';
+              if (st === 'FAILED') return '#f43f5e';
+              if (st === 'RUNNING') return '#0ea5e9';
+              if (st === 'WAITING_DELAY' || st === 'CANCELLED') return '#f59e0b';
+              return effectiveTheme === 'dark' ? '#475569' : '#cbd5e1';
+            }}
+          />
+        )}
       </ReactFlow>
     </div>
   );

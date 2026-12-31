@@ -885,8 +885,8 @@ export function WorkflowEditorModal({
         )}
 
         {/* 主画布 + 右侧节点属性检查器分栏 */}
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_370px]">
-          <div className="h-[440px] lg:h-[520px]">
+        <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_370px]">
+          <div className="min-h-0 h-[400px] lg:h-[460px]">
             <Suspense
               fallback={
                 <div className="flex h-full items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-xs text-[var(--text-muted)]">
@@ -911,7 +911,7 @@ export function WorkflowEditorModal({
             </Suspense>
           </div>
 
-          <div className="max-h-[520px] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+          <div className="min-h-0 max-h-[460px] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
             <WorkflowNodeInspector
               key={selectedNode?.id ?? 'none'}
               node={selectedNode}

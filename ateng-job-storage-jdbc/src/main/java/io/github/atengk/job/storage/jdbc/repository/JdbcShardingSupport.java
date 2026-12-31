@@ -1587,7 +1587,8 @@ public final class JdbcShardingSupport {
                 nowMs,
                 startedAt,
                 finishedAt,
-                1,
+                // 0 显式标识该分片为零重算继承复用的历史快照（未实际派发执行），与真实补跑分片（attempt >= 1）精准区分
+                0,
                 newParent.maxRetries(),
                 0,
                 sourceRow.leaseOwner(),

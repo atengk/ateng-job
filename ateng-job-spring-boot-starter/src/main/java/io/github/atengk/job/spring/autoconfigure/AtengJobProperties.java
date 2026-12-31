@@ -162,12 +162,40 @@ public class AtengJobProperties {
          */
         private String dialect = "auto";
 
+        /**
+         * 自动探测方言时等待数据库就绪的最长退避重试时长（默认 {@code 0s}，立即快速失败；
+         * 容器化部署可在独立服务端按需设为 {@code 30s} 以平滑度过冷重启时序窗口）。
+         */
+        private Duration dialectDetectTimeout = Duration.ZERO;
+
+        /**
+         * 自动探测方言退避重试初始等待间隔（默认 {@code 500ms}，逐次翻倍并封顶 3s）。
+         */
+        private Duration dialectDetectRetryInterval = Duration.ofMillis(500);
+
         public String getDialect() {
             return dialect;
         }
 
         public void setDialect(String dialect) {
             this.dialect = (dialect == null || dialect.isBlank()) ? "auto" : dialect.trim();
+        }
+
+        public Duration getDialectDetectTimeout() {
+            return dialectDetectTimeout;
+        }
+
+        public void setDialectDetectTimeout(Duration dialectDetectTimeout) {
+            this.dialectDetectTimeout = dialectDetectTimeout == null ? Duration.ZERO : dialectDetectTimeout;
+        }
+
+        public Duration getDialectDetectRetryInterval() {
+            return dialectDetectRetryInterval;
+        }
+
+        public void setDialectDetectRetryInterval(Duration dialectDetectRetryInterval) {
+            this.dialectDetectRetryInterval = dialectDetectRetryInterval == null
+                    ? Duration.ofMillis(500) : dialectDetectRetryInterval;
         }
     }
 

@@ -104,6 +104,79 @@ class DialectExtensibilityTest {
     }
 
     @Test
+    void retriesTransientConnectionFailuresWithinTimeoutAndFailsFastOnUnsupportedDb() {
+        JdbcDataSource realH2 = newH2DataSource();
+        AtomicInteger attempts = new AtomicInteger(0);
+        ConnectionProvider flakyProvider = new ConnectionProvider() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                int current = attempts.incrementAndGet();
+                if (current == 1) {
+                    throw new SQLException("the database system is starting up");
+                }
+                if (current == 2) {
+                    // 模拟 HikariCP PoolInitializationException 等将 SQLException 包装为 RuntimeException 的冷启动异常
+                    throw new RuntimeException("Pool initialization failed", new SQLException("Connection refused"));
+                }
+                return realH2.getConnection();
+            }
+
+            @Override
+            public void releaseConnection(Connection connection) {
+                if (connection != null) {
+                    try {
+                        connection.close();
+                    } catch (SQLException ignored) {
+                        // 测试连接清理
+                    }
+                }
+            }
+        };
+
+        SqlDialect detected = DialectDetector.resolve(
+                "auto", flakyProvider, java.time.Duration.ofSeconds(3), java.time.Duration.ofMillis(20));
+        assertThat(detected.name()).isEqualTo("h2");
+        assertThat(attempts.get()).isEqualTo(3);
+
+        // 持续不可达时在超时上限内结束并抛出明确异常
+        AtomicInteger failCount = new AtomicInteger(0);
+        ConnectionProvider alwaysDown = new ConnectionProvider() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                failCount.incrementAndGet();
+                throw new SQLException("Connection refused");
+            }
+
+            @Override
+            public void releaseConnection(Connection connection) {
+            }
+        };
+        assertThatThrownBy(() -> DialectDetector.detectWithRetry(
+                alwaysDown, java.time.Duration.ofMillis(90), java.time.Duration.ofMillis(20)))
+                .isInstanceOf(AtengJobException.class)
+                .hasMessageContaining("探测数据库方言失败");
+        assertThat(failCount.get()).isGreaterThanOrEqualTo(2);
+
+        // 超时为 0 时保持立即可观测的快速失败语义（仅尝试 1 次）
+        AtomicInteger zeroWaitAttempts = new AtomicInteger(0);
+        ConnectionProvider zeroWaitDown = new ConnectionProvider() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                zeroWaitAttempts.incrementAndGet();
+                throw new SQLException("Connection refused");
+            }
+
+            @Override
+            public void releaseConnection(Connection connection) {
+            }
+        };
+        assertThatThrownBy(() -> DialectDetector.detectWithRetry(
+                zeroWaitDown, java.time.Duration.ZERO, java.time.Duration.ofMillis(20)))
+                .isInstanceOf(AtengJobException.class);
+        assertThat(zeroWaitAttempts.get()).isEqualTo(1);
+    }
+
+    @Test
     void honorsDialectProviderPriorityAndServiceLoaderDiscovery(@TempDir Path tempDir) throws Exception {
         SqlDialectProvider highPriorityMysql57 = new SqlDialectProvider() {
             @Override

@@ -19,6 +19,7 @@ import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
 import io.github.atengk.job.admin.sse.ExecutionLogCursor;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.LogLevel;
@@ -77,13 +78,16 @@ public final class AdminExecutionController implements AdminApiControllerMarker 
             @RequestParam(name = "traceParent", required = false) String traceParent,
             @RequestParam(name = "from", required = false) String from,
             @RequestParam(name = "to", required = false) String to,
+            @RequestParam(name = "executionKind", required = false) ExecutionKind executionKind,
+            @RequestParam(name = "topLevelOnly", defaultValue = "false") boolean topLevelOnly,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
         Long fromMs = AdminSystemController.parseTimestamp(from, "from");
         Long toMs = AdminSystemController.parseTimestamp(to, "to");
         return service.listExecutions(
-                ctx, definitionKey, workerGroup, status, triggerSource, bizKey, traceParent, fromMs, toMs, page, size);
+                ctx, definitionKey, workerGroup, status, triggerSource, bizKey, traceParent,
+                fromMs, toMs, executionKind, topLevelOnly, page, size);
     }
 
     @GetMapping("/executions/{id}")

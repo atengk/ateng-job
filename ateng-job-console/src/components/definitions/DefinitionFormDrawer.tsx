@@ -495,7 +495,7 @@ export function DefinitionFormDrawer({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        <div className="space-y-3.5">
           <div className="space-y-1">
             <label htmlFor="def-execution-mode" className="block text-xs font-medium text-[var(--text-primary)]">
               执行模式 (ExecutionMode)
@@ -516,12 +516,13 @@ export function DefinitionFormDrawer({
             <label htmlFor="def-description" className="block text-xs font-medium text-[var(--text-primary)]">
               任务说明
             </label>
-            <input
+            <textarea
               id="def-description"
-              type="text"
+              rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className={INPUT_CLASS}
+              placeholder="补充任务用途、上下游依赖或告警排障说明（可选）"
+              className="console-field-input min-h-[60px] w-full resize-y rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 py-2 text-xs leading-5 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
           </div>
         </div>

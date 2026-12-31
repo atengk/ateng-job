@@ -570,6 +570,10 @@ public final class WorkerTransportService {
         }
 
         long serverNowMs = clock.millis();
+        boolean hasWorkerRole = io.github.atengk.job.core.model.NodeRole.hasRole(
+                payload.rolesMask(), io.github.atengk.job.core.model.NodeRole.WORKER);
+        int reportedMaxConcurrency = hasWorkerRole ? Math.max(1, payload.maxConcurrency()) : 0;
+        int reportedActiveCount = hasWorkerRole ? Math.max(0, payload.activeCount()) : 0;
         WorkerNodeHeartbeat heartbeat = new WorkerNodeHeartbeat(
                 nodeId,
                 workerGroup,
@@ -577,8 +581,8 @@ public final class WorkerTransportService {
                 payload.ipAddress(),
                 payload.rolesMask(),
                 payload.registeredHandlers(),
-                Math.max(1, payload.maxConcurrency()),
-                Math.max(0, payload.activeCount()),
+                reportedMaxConcurrency,
+                reportedActiveCount,
                 serverNowMs,
                 serverNowMs,
                 WorkerTransportMode.HTTP_PULL

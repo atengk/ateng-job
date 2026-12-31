@@ -59,6 +59,15 @@ function readEmbedConfig(): { embedMode: boolean; embedAuthMode: EmbedAuthMode }
   return { embedMode, embedAuthMode };
 }
 
+/**
+ * 读取服务端注入的鉴权模式元数据（例如 server-static-token），
+ * 用于独立态未持有令牌时直接展示访问令牌解锁页，避免首屏发出必败的 /bootstrap 401 探测。
+ */
+function readServerAuthMode(): string {
+  const meta = document.querySelector('meta[name="ateng-job-auth-mode"]');
+  return meta?.getAttribute('content')?.trim() ?? '';
+}
+
 function readInitialSidebarMode(): EmbedSidebarMode {
   const params = new URLSearchParams(window.location.search);
   return sanitizeSidebarMode(params.get('sidebar')) ?? 'expanded';
@@ -142,6 +151,7 @@ const ConsoleContext = createContext<ConsoleContextValue | null>(null);
 export function ConsoleProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { embedMode, embedAuthMode } = useMemo(readEmbedConfig, []);
+  const serverAuthMode = useMemo(readServerAuthMode, []);
   const allowedOrigins = useMemo(() => (embedMode ? readServerAllowedOrigins() : []), [embedMode]);
 
   const [themePreference, setThemePrefState] = useState<ThemePreference>(() =>
@@ -449,7 +459,13 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     setHandshakeAttempt((v) => v + 1);
   }, []);
 
-  const bootstrapEnabled = !embedMode || embedAuthMode === 'cookie' || handshakeState === 'ready';
+  const requiresPreBootstrapToken =
+    !embedMode && serverAuthMode === 'server-static-token' && !standaloneTokenActive;
+
+  const bootstrapEnabled =
+    (!embedMode && !requiresPreBootstrapToken) ||
+    embedAuthMode === 'cookie' ||
+    handshakeState === 'ready';
 
   const bootstrapQuery = useQuery({
     queryKey: ['bootstrap'],
@@ -467,9 +483,10 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
 
   const standaloneAuthRequired =
     !embedMode &&
-    bootstrapQuery.isError &&
-    bootstrapQuery.error instanceof AdminApiError &&
-    bootstrapQuery.error.status === 401;
+    (requiresPreBootstrapToken ||
+      (bootstrapQuery.isError &&
+        bootstrapQuery.error instanceof AdminApiError &&
+        bootstrapQuery.error.status === 401));
 
   // 若独立态携带的旧令牌已失效（401），立即清理内存与 sessionStorage 并提示重新解锁
   useEffect(() => {
@@ -521,9 +538,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     setStandaloneTokenActive(false);
     setStandaloneAuthNotice(null);
     queryClient.clear();
-    void bootstrapQuery.refetch();
+    if (serverAuthMode !== 'server-static-token') {
+      void bootstrapQuery.refetch();
+    }
     notify('info', '已清除当前访问令牌');
-  }, [bootstrapQuery, embedMode, notify, queryClient]);
+  }, [bootstrapQuery, embedMode, notify, queryClient, serverAuthMode]);
 
   useEffect(() => {
     applyThemeToDocument(themePreference);

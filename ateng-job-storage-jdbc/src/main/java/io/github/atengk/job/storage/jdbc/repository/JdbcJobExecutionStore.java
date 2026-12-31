@@ -748,6 +748,13 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             where.append(" AND created_at <= ?");
             params.add(query.toCreatedAtMs());
         }
+        if (query.executionKind() != null) {
+            where.append(" AND execution_kind = ?");
+            params.add(query.executionKind().name());
+        }
+        if (query.topLevelOnly()) {
+            where.append(" AND parent_execution_id IS NULL");
+        }
 
         String countSql = "SELECT COUNT(*) FROM ateng_job_execution" + where;
         String selectSql = dialect.applyPage(

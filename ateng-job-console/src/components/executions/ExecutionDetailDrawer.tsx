@@ -346,14 +346,23 @@ export function ExecutionDetailDrawer({
               {exec.executionKind === 'SHARD_TASK' && (
                 <Badge tone="info" className="font-mono-tabular">
                   <LayoutGrid className="size-3" aria-hidden="true" />
-                  SHARD_TASK · 分片 #{exec.shardIndex ?? 0}
-                  {exec.shardTotal ? ` / ${exec.shardTotal}` : ''}
+                  SHARD_TASK · 索引 {exec.shardIndex ?? 0}
+                  {exec.shardTotal ? ` / 共 ${exec.shardTotal} 片` : ''}
                 </Badge>
               )}
               {exec.executionKind === 'SHARD_REDUCE' && (
                 <Badge tone="info">
                   <LayoutGrid className="size-3" aria-hidden="true" />
                   SHARD_REDUCE 汇总阶段
+                </Badge>
+              )}
+              {exec.reusedSnapshot && (
+                <Badge
+                  tone="info"
+                  className="border-violet-500/35 bg-violet-500/12 text-violet-700 dark:border-violet-400/35 dark:bg-violet-400/15 dark:text-violet-300"
+                >
+                  <History className="size-3" aria-hidden="true" />
+                  复用快照
                 </Badge>
               )}
               <Badge tone="neutral">{exec.active ? '活跃热表' : '历史冷表'}</Badge>
@@ -364,6 +373,7 @@ export function ExecutionDetailDrawer({
                   size="sm"
                   variant="ghost"
                   onClick={() => onSelectExecution(exec.parentExecutionId!, 'context')}
+                  className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                 >
                   <ArrowLeft className="size-3.5" aria-hidden="true" />
                   {exec.executionKind === 'BROADCAST_CHILD'
@@ -379,9 +389,10 @@ export function ExecutionDetailDrawer({
                   size="sm"
                   variant="ghost"
                   onClick={() => onSelectExecution(exec.resumedFromExecutionId!, 'context')}
+                  className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                 >
                   <History className="size-3.5" aria-hidden="true" />
-                  溯源原父实例
+                  {exec.reusedSnapshot ? '溯源原分片快照' : '溯源原父实例'}
                 </Button>
               )}
             </div>
@@ -648,7 +659,7 @@ export function ExecutionDetailDrawer({
                 {exec.shardIndex !== undefined && exec.shardIndex !== null && (
                   <MetaItem
                     label="分片位置 (shardIndex / shardTotal)"
-                    value={`#${exec.shardIndex}${exec.shardTotal ? ` / ${exec.shardTotal}` : ''}`}
+                    value={`索引 ${exec.shardIndex}${exec.shardTotal ? ` / 共 ${exec.shardTotal} 片` : ''}`}
                     mono
                   />
                 )}
@@ -707,44 +718,66 @@ export function ExecutionDetailDrawer({
               {/* Attempt 分段轨迹 */}
               <section className="space-y-2">
                 <h3 className="text-xs font-semibold text-[var(--text-primary)]">
-                  Attempt 分段轨迹（共 {totalAttempts} 次）
+                  {exec.reusedSnapshot
+                    ? '执行轨迹（复用快照）'
+                    : `Attempt 分段轨迹（共 ${totalAttempts} 次）`}
                 </h3>
-                <ol className="space-y-1.5">
-                  {Array.from({ length: totalAttempts }, (_, idx) => {
-                    const attemptNo = idx + 1;
-                    const isLatest = attemptNo === totalAttempts;
-                    return (
-                      <li
-                        key={attemptNo}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-xs"
+                {exec.reusedSnapshot ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-500/30 bg-violet-500/8 px-3 py-2.5 text-xs">
+                    <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                      <History className="size-3.5 text-violet-600 dark:text-violet-300" aria-hidden="true" />
+                      <span>本分片直接继承原成功分片快照，未触发新一轮 Worker 执行。</span>
+                    </div>
+                    {exec.resumedFromExecutionId && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onSelectExecution(exec.resumedFromExecutionId!, 'logs')}
+                        className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                       >
-                        <div className="flex items-center gap-2">
-                          <Badge tone={isLatest ? statusMeta?.tone ?? 'neutral' : 'neutral'}>
-                            Attempt #{attemptNo}
-                          </Badge>
-                          <span className="text-[var(--text-secondary)]">
-                            {isLatest
-                              ? `${isActive ? '当前状态' : '最终状态'}：${exec.status}${exec.finishedAt !== undefined && exec.finishedAt !== null ? `（耗时 ${formatDurationMs(exec.finishedAt - (exec.startedAt ?? exec.finishedAt))}）` : ''}`
-                              : '历史重试分段（已留痕）'}
-                          </span>
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setLogAttemptFilter(attemptNo);
-                            setActiveHighlightSeq(null);
-                            setActiveHighlightAttempt(null);
-                            setActiveTab('logs');
-                          }}
+                        查看原分片日志
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <ol className="space-y-1.5">
+                    {Array.from({ length: totalAttempts }, (_, idx) => {
+                      const attemptNo = idx + 1;
+                      const isLatest = attemptNo === totalAttempts;
+                      return (
+                        <li
+                          key={attemptNo}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-xs"
                         >
-                          查看日志
-                        </Button>
-                      </li>
-                    );
-                  })}
-                </ol>
+                          <div className="flex items-center gap-2">
+                            <Badge tone={isLatest ? statusMeta?.tone ?? 'neutral' : 'neutral'}>
+                              Attempt #{attemptNo}
+                            </Badge>
+                            <span className="text-[var(--text-secondary)]">
+                              {isLatest
+                                ? `${isActive ? '当前状态' : '最终状态'}：${exec.status}${exec.finishedAt !== undefined && exec.finishedAt !== null ? `（耗时 ${formatDurationMs(exec.finishedAt - (exec.startedAt ?? exec.finishedAt))}）` : ''}`
+                                : '历史重试分段（已留痕）'}
+                            </span>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setLogAttemptFilter(attemptNo);
+                              setActiveHighlightSeq(null);
+                              setActiveHighlightAttempt(null);
+                              setActiveTab('logs');
+                            }}
+                          >
+                            查看日志
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
               </section>
 
               {/* 入参快照 */}

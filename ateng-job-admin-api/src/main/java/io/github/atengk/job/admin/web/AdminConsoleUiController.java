@@ -44,16 +44,23 @@ public final class AdminConsoleUiController {
             "ateng-job 控制台静态资源尚未打包。请使用 Maven -Pbuild-ui 构建单 Jar 产物，或运行 scripts/dev-stack.sh 启动前后端热更新联调。";
     private static final Pattern ALLOWED_ORIGINS_META_PATTERN = Pattern.compile(
             "<meta\\s+name=\"ateng-job-allowed-origins\"\\s+content=\"[^\"]*\"\\s*/?>");
+    private static final Pattern AUTH_MODE_META_PATTERN = Pattern.compile(
+            "<meta\\s+name=\"ateng-job-auth-mode\"\\s+content=\"[^\"]*\"\\s*/?>");
 
     private final String configuredBasePath;
     private final String normalizedBasePath;
     private final String allowedOriginsMetaValue;
+    private final String authModeMetaValue;
 
     public AdminConsoleUiController(String configuredBasePath) {
-        this(configuredBasePath, List.of("'self'"));
+        this(configuredBasePath, List.of("'self'"), "");
     }
 
     public AdminConsoleUiController(String configuredBasePath, List<String> frameAncestors) {
+        this(configuredBasePath, frameAncestors, "");
+    }
+
+    public AdminConsoleUiController(String configuredBasePath, List<String> frameAncestors, String authMode) {
         this.configuredBasePath = configuredBasePath;
         this.normalizedBasePath = AdminPathHelper.normalizeBasePath(configuredBasePath);
         List<String> validated = AtengJobConsoleSecurityFilter.validateFrameAncestors(frameAncestors);
@@ -64,10 +71,15 @@ public final class AdminConsoleUiController {
             }
         }
         this.allowedOriginsMetaValue = String.join(" ", deduplicated);
+        this.authModeMetaValue = authMode == null ? "" : authMode.trim();
     }
 
     String allowedOriginsMetaValue() {
         return allowedOriginsMetaValue;
+    }
+
+    String authModeMetaValue() {
+        return authModeMetaValue;
     }
 
     static String injectAllowedOriginsMeta(String html, String allowedOriginsValue) {
@@ -78,6 +90,21 @@ public final class AdminConsoleUiController {
             return html;
         }
         return matcher.replaceFirst(Matcher.quoteReplacement(replacement));
+    }
+
+    static String injectAuthModeMeta(String html, String authModeValue) {
+        String safeAttr = escapeHtmlAttribute(authModeValue == null ? "" : authModeValue);
+        String replacement = "<meta name=\"ateng-job-auth-mode\" content=\"" + safeAttr + "\" />";
+        Matcher matcher = AUTH_MODE_META_PATTERN.matcher(html);
+        if (matcher.find()) {
+            return matcher.replaceFirst(Matcher.quoteReplacement(replacement));
+        }
+        // 兼容未包含占位 meta 的旧版 index.html：在 </head> 前无侵入追加
+        int headEnd = html.indexOf("</head>");
+        if (headEnd >= 0) {
+            return html.substring(0, headEnd) + "    " + replacement + "\n  " + html.substring(headEnd);
+        }
+        return html;
     }
 
     private static String escapeHtmlAttribute(String value) {
@@ -129,7 +156,9 @@ public final class AdminConsoleUiController {
         } catch (IOException ex) {
             throw new UncheckedIOException("读取控制台 index.html 静态资源失败", ex);
         }
-        String injected = injectAllowedOriginsMeta(html, allowedOriginsMetaValue);
+        String injected = injectAuthModeMeta(
+                injectAllowedOriginsMeta(html, allowedOriginsMetaValue),
+                authModeMetaValue);
         return ResponseEntity.ok()
                 .contentType(TEXT_HTML_UTF8)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-store, must-revalidate")

@@ -141,7 +141,15 @@ describe('ShardingShardsPanel 动态切片分片监控与续跑闭环', () => {
 
     expect(await screen.findByTestId('sharding-progress')).toHaveTextContent('已完成 4 / 4 分片');
     expect(screen.getByTestId('sharding-progress-percent')).toHaveTextContent('100%');
+    // 分段堆叠进度条同时渲染成功（绿）与失败（红）比例分段
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(screen.getByTestId('sharding-seg-succeeded')).toHaveStyle({ width: '75%' });
+    expect(screen.getByTestId('sharding-seg-failed')).toHaveStyle({ width: '25%' });
+    // 索引展示清晰区分 0-based 索引与总片数，支持内联展开 output_json 预览
+    expect(screen.getByTestId('shard-row-0')).toHaveTextContent('索引 0 / 共 4 片');
     expect(screen.getByTestId('shard-row-0')).toHaveTextContent('output_json');
+    await user.click(screen.getByRole('button', { name: '展开 output_json 预览' }));
+    expect(screen.getByTestId('shard-row-0')).toHaveTextContent('"processed": 120');
 
     // 点击分片日志与详情钻取
     await user.click(screen.getByRole('button', { name: '查看分片 #0 实时日志' }));
@@ -265,5 +273,65 @@ describe('ShardingShardsPanel 动态切片分片监控与续跑闭环', () => {
       expect(listSpy).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('sharding-progress-percent')).toHaveTextContent('100%');
     });
+  });
+
+  it('区分复用快照分片（复用快照徽标并直达原分片日志）与真实补跑分片（补跑徽标）', async () => {
+    const user = userEvent.setup();
+    const onSelectExecution = vi.fn();
+    vi.spyOn(adminApi, 'listExecutionShards').mockResolvedValue({
+      parentExecutionId: 'shard-parent-resumed',
+      parentStatus: 'SUCCEEDED',
+      parentExecutionKind: 'SHARD_PARENT',
+      resumedFromExecutionId: 'shard-parent-orig',
+      totalShards: 2,
+      succeeded: 2,
+      failed: 0,
+      running: 0,
+      pending: 0,
+      cancelled: 0,
+      discarded: 0,
+      completed: 2,
+      progressPercent: 100,
+      page: 1,
+      size: 10,
+      total: 2,
+      items: [
+        {
+          id: 'shard-reused-0',
+          executionKind: 'SHARD_TASK',
+          shardIndex: 0,
+          shardTotal: 2,
+          status: 'SUCCEEDED',
+          resumedFromExecutionId: 'shard-orig-0',
+          reusedSnapshot: true,
+          outputJson: '{"reused":true}',
+        },
+        {
+          id: 'shard-retried-1',
+          executionKind: 'SHARD_TASK',
+          shardIndex: 1,
+          shardTotal: 2,
+          status: 'SUCCEEDED',
+          resumedFromExecutionId: 'shard-orig-1',
+          reusedSnapshot: false,
+          outputJson: '{"retried":true}',
+        },
+      ],
+    });
+
+    renderPanel({ parentStatus: 'SUCCEEDED', canTrigger: true, onSelectExecution });
+
+    expect(await screen.findByTestId('shard-row-0')).toHaveTextContent('复用快照');
+    expect(screen.getByTestId('shard-row-1')).toHaveTextContent('补跑');
+    // 面板头部不再重复渲染「续跑自」按钮（由详情抽屉顶部统一提供「溯源原父实例」）
+    expect(screen.queryByText(/续跑自/)).not.toBeInTheDocument();
+
+    // 点击复用快照分片的日志按钮直达来源原分片日志
+    await user.click(screen.getByRole('button', { name: '查看分片 #0 实时日志' }));
+    expect(onSelectExecution).toHaveBeenCalledWith('shard-orig-0', 'logs');
+
+    // 点击补跑分片的日志按钮查看当前新分片日志
+    await user.click(screen.getByRole('button', { name: '查看分片 #1 实时日志' }));
+    expect(onSelectExecution).toHaveBeenCalledWith('shard-retried-1', 'logs');
   });
 });

@@ -113,7 +113,7 @@ test.describe('控制台 M3 动态切片分片钻取与条件「日志检索」�
     await expect(parentRow.getByTestId('sharding-progress-percent')).toContainText('100%');
     await expect(parentRow.getByTestId('sharding-progress')).toContainText('成功 4');
     await expect(parentRow.getByTestId('sharding-progress')).toContainText('失败 2');
-    await expect(parentRow.locator('progress')).toBeVisible();
+    await expect(parentRow.getByRole('progressbar')).toBeVisible();
 
     // 打开 SHARD_PARENT 详情抽屉，演练分页、状态筛选与单分片 output_json / 日志钻取
     await parentRow.click();
@@ -145,7 +145,7 @@ test.describe('控制台 M3 动态切片分片钻取与条件「日志检索」�
     await expect(shardsPanel.getByTestId('shard-row-0')).toContainText('output_json');
     await shardsPanel.getByRole('button', { name: '查看分片 #0 详情与输出' }).click();
 
-    await expect(execDrawer).toContainText('SHARD_TASK · 分片 #0 / 6');
+    await expect(execDrawer).toContainText('SHARD_TASK · 索引 0 / 共 6 片');
     // SHARD_TASK 内部阶段不可直接单实例重跑，应隐藏「人工重跑」入口
     await expect(execDrawer.getByRole('button', { name: '人工重跑' })).toHaveCount(0);
     const shardOutputBox = execDrawer.getByTestId('execution-output-json');

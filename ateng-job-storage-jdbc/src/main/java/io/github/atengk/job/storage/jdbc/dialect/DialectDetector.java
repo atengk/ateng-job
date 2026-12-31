@@ -2,10 +2,13 @@ package io.github.atengk.job.storage.jdbc.dialect;
 
 import io.github.atengk.job.core.exception.AtengJobException;
 import io.github.atengk.job.core.spi.ConnectionProvider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -36,10 +39,18 @@ import java.util.function.Supplier;
  */
 public final class DialectDetector {
 
+    private static final Logger log = LoggerFactory.getLogger(DialectDetector.class);
+
     /**
      * 触发自动探测的规范配置值。
      */
     public static final String AUTO = "auto";
+
+    /**
+     * 有限退避重试默认初始等待间隔与单次退避封顶时长。
+     */
+    public static final Duration DEFAULT_RETRY_INTERVAL = Duration.ofMillis(500);
+    private static final long MAX_RETRY_BACKOFF_MS = 3_000L;
 
     private static final List<SqlDialect> ALL_DIALECTS = List.of(
             new PostgresDialect(),
@@ -69,31 +80,152 @@ public final class DialectDetector {
      * @return 解析后的方言适配器
      */
     public static SqlDialect resolve(String configuredDialect, ConnectionProvider connectionProvider) {
+        return resolve(configuredDialect, connectionProvider, Duration.ZERO, DEFAULT_RETRY_INTERVAL);
+    }
+
+    /**
+     * 按配置值解析目标数据库方言；当采用 {@code auto} 自动探测且 {@code retryTimeout > 0} 时，
+     * 仅对数据库尚未就绪引发的连接/元数据获取瞬态异常执行有限指数退避重试，
+     * 已知连接成功但目标数据库不受支持时仍立即快速失败。
+     *
+     * @param configuredDialect  配置方言名（如 {@code auto} / {@code mysql} / {@code ansi} / 自定义名称）
+     * @param connectionProvider 连接提供器（仅 {@code auto} 模式使用）
+     * @param retryTimeout       连接就绪最长等待时长（为空或 {@code <= 0} 时不重试，立即快速失败）
+     * @param retryInterval      首次重试等待间隔（为空或 {@code <= 0} 时回退 500ms）
+     * @return 解析后的方言适配器
+     */
+    public static SqlDialect resolve(String configuredDialect,
+                                     ConnectionProvider connectionProvider,
+                                     Duration retryTimeout,
+                                     Duration retryInterval) {
         if (configuredDialect == null || configuredDialect.isBlank()
                 || AUTO.equalsIgnoreCase(configuredDialect.trim())) {
-            return detect(connectionProvider);
+            return detectWithRetry(connectionProvider, retryTimeout, retryInterval);
         }
         return forName(configuredDialect.trim());
     }
 
     /**
-     * 通过 JDBC {@link DatabaseMetaData} 自动探测目标方言。
+     * 通过 JDBC {@link DatabaseMetaData} 自动探测目标方言（单次探测，失败即抛异常）。
      *
      * @param connectionProvider 连接提供器
      * @return 匹配的方言适配器
      */
     public static SqlDialect detect(ConnectionProvider connectionProvider) {
+        return detectWithRetry(connectionProvider, Duration.ZERO, DEFAULT_RETRY_INTERVAL);
+    }
+
+    /**
+     * 通过 JDBC {@link DatabaseMetaData} 自动探测目标方言，并支持容器冷重启场景下的有限退避等待数据库就绪。
+     *
+     * <p>重试边界严格限定在「获取连接或读取 JDBC 元数据」阶段的瞬态连库异常（{@link SQLException} 或
+     * 包装了 {@link SQLException} 的连接池初始化异常，如 HikariCP {@code PoolInitializationException}）；
+     * 一旦成功连库但无法识别方言，仍立即抛出 {@link AtengJobException} 快速失败，绝不无效重试。</p>
+     *
+     * @param connectionProvider 连接提供器
+     * @param retryTimeout       最长等待时长（为空或 {@code <= 0} 时仅探测一次）
+     * @param retryInterval      首次重试退避间隔（默认 500ms，逐次翻倍并封顶 3s）
+     * @return 匹配的方言适配器
+     */
+    public static SqlDialect detectWithRetry(ConnectionProvider connectionProvider,
+                                             Duration retryTimeout,
+                                             Duration retryInterval) {
         Objects.requireNonNull(connectionProvider, "connectionProvider 不能为空");
-        Connection connection = null;
-        try {
-            connection = connectionProvider.getConnection();
-            DatabaseMetaData meta = connection.getMetaData();
-            return detect(DialectDetectionContext.fromMetaData(meta));
-        } catch (SQLException e) {
-            throw new AtengJobException("探测数据库方言失败", e);
-        } finally {
-            connectionProvider.releaseConnection(connection);
+        long maxWaitMs = (retryTimeout == null || retryTimeout.isNegative()) ? 0L : retryTimeout.toMillis();
+        long backoffMs = (retryInterval == null || retryInterval.isNegative() || retryInterval.isZero())
+                ? DEFAULT_RETRY_INTERVAL.toMillis()
+                : retryInterval.toMillis();
+
+        long startNanos = System.nanoTime();
+        int attempt = 0;
+        while (true) {
+            attempt++;
+            DialectDetectionContext context;
+            Connection connection = null;
+            try {
+                connection = connectionProvider.getConnection();
+                DatabaseMetaData meta = connection.getMetaData();
+                context = DialectDetectionContext.fromMetaData(meta);
+            } catch (SQLException e) {
+                if (!sleepBeforeRetryIfAllowed(e, attempt, startNanos, maxWaitMs, backoffMs)) {
+                    throw buildDetectFailureException(attempt, startNanos, maxWaitMs, e);
+                }
+                backoffMs = Math.min(MAX_RETRY_BACKOFF_MS, backoffMs * 2L);
+                continue;
+            } catch (RuntimeException e) {
+                // 连接池（如 HikariCP）冷启动数据库未就绪时可能抛出包装 SQLException 的 RuntimeException
+                if (!isTransientConnectionFailure(e)) {
+                    throw e;
+                }
+                if (!sleepBeforeRetryIfAllowed(e, attempt, startNanos, maxWaitMs, backoffMs)) {
+                    throw buildDetectFailureException(attempt, startNanos, maxWaitMs, e);
+                }
+                backoffMs = Math.min(MAX_RETRY_BACKOFF_MS, backoffMs * 2L);
+                continue;
+            } finally {
+                if (connection != null) {
+                    connectionProvider.releaseConnection(connection);
+                }
+            }
+            // 连库并获取元数据已成功：方言匹配失败必须立即快速失败，不进入连库重试循环
+            return detect(context);
         }
+    }
+
+    private static boolean sleepBeforeRetryIfAllowed(Throwable cause,
+                                                     int attempt,
+                                                     long startNanos,
+                                                     long maxWaitMs,
+                                                     long nextBackoffMs) {
+        if (maxWaitMs <= 0L) {
+            return false;
+        }
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        long remainingMs = maxWaitMs - elapsedMs;
+        if (remainingMs <= 0L) {
+            return false;
+        }
+        long sleepMs = Math.min(remainingMs, Math.max(1L, nextBackoffMs));
+        log.warn("数据库尚未就绪，探测数据库方言第 {} 次失败，将在 {} ms 后重试（已等待 {} ms / 上限 {} ms）: {}",
+                attempt, sleepMs, elapsedMs, maxWaitMs, cause.getMessage());
+        try {
+            Thread.sleep(sleepMs);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new AtengJobException("等待数据库就绪以探测方言时线程被中断", ie);
+        }
+    }
+
+    private static AtengJobException buildDetectFailureException(int attempt,
+                                                                 long startNanos,
+                                                                 long maxWaitMs,
+                                                                 Throwable cause) {
+        if (maxWaitMs > 0L && attempt > 1) {
+            long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            return new AtengJobException(
+                    "探测数据库方言失败（共重试 " + attempt + " 次、等待 " + elapsedMs + " ms 后数据库仍不可达）",
+                    cause);
+        }
+        return new AtengJobException("探测数据库方言失败", cause);
+    }
+
+    private static boolean isTransientConnectionFailure(Throwable ex) {
+        Throwable cursor = ex;
+        int depth = 0;
+        while (cursor != null && depth < 16) {
+            if (cursor instanceof SQLException) {
+                return true;
+            }
+            String className = cursor.getClass().getName();
+            if (className.contains("PoolInitializationException")
+                    || className.contains("CannotGetJdbcConnectionException")) {
+                return true;
+            }
+            cursor = cursor.getCause();
+            depth++;
+        }
+        return false;
     }
 
     /**

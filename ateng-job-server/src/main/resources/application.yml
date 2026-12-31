@@ -40,6 +40,9 @@ ateng:
     virtual-threads: ${ATENG_JOB_VIRTUAL_THREADS:false}
     storage:
       dialect: ${ATENG_JOB_STORAGE_DIALECT:auto}
+      # 容器冷重启场景下等待数据库就绪的有限退避重试时长（0s 表示立即快速失败）
+      dialect-detect-timeout: ${ATENG_JOB_STORAGE_DIALECT_DETECT_TIMEOUT:30s}
+      dialect-detect-retry-interval: ${ATENG_JOB_STORAGE_DIALECT_DETECT_RETRY_INTERVAL:500ms}
     schema:
       auto-migrate: ${ATENG_JOB_SCHEMA_AUTO_MIGRATE:true}
     alert:

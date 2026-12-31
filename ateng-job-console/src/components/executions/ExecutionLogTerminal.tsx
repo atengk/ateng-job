@@ -22,6 +22,7 @@ import {
   Search,
   ShieldAlert,
   Trash2,
+  WrapText,
 } from 'lucide-react';
 import {
   DEFAULT_LOG_RING_CAPACITY,
@@ -121,6 +122,7 @@ export function ExecutionLogTerminal({
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'ALL'>('ALL');
   const [keyword, setKeyword] = useState('');
   const [autoFollow, setAutoFollow] = useState(() => highlightSeq === null || highlightSeq === undefined);
+  const [wrapLines, setWrapLines] = useState(true);
   const [reconnectToken, setReconnectToken] = useState(0);
   const [lastEventId, setLastEventId] = useState<string | undefined>();
   const scrolledHighlightKeyRef = useRef<string | null>(null);
@@ -257,7 +259,15 @@ export function ExecutionLogTerminal({
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
+    measureElement: (el) => {
+      const h = el.getBoundingClientRect().height;
+      return h > 0 ? h : ROW_HEIGHT;
+    },
   });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [wrapLines, virtualizer]);
 
   useEffect(() => {
     if (autoFollow && visibleCount > 0) {
@@ -345,6 +355,7 @@ export function ExecutionLogTerminal({
 
   const attemptOptions = Array.from({ length: Math.max(1, latestAttempt) }, (_, idx) => idx + 1);
   const statusMeta = STATUS_META[streamStatus];
+  const isStreamEnded = streamStatus === 'ended' || streamStatus === 'closed';
 
   return (
     <div className="flex flex-col gap-3">
@@ -458,12 +469,12 @@ export function ExecutionLogTerminal({
                 </span>
               )}
             {lastEventId && (
-              <span className="hidden font-mono-tabular text-[11px] text-slate-500 sm:inline">
+              <span className="hidden font-mono-tabular text-[11px] text-slate-400 sm:inline">
                 游标 {lastEventId}
               </span>
             )}
             {lastHeartbeatAt && (
-              <span className="hidden font-mono-tabular text-[11px] text-slate-500 md:inline">
+              <span className="hidden font-mono-tabular text-[11px] text-slate-400 md:inline">
                 心跳 {formatLogTime(lastHeartbeatAt)}
               </span>
             )}
@@ -474,22 +485,42 @@ export function ExecutionLogTerminal({
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => setAutoFollow((prev) => !prev)}
-              aria-pressed={autoFollow}
-              className="h-7 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
-            >
-              {autoFollow ? (
-                <>
-                  <Pause className="size-3" aria-hidden="true" />
-                  暂停跟随
-                </>
-              ) : (
-                <>
-                  <Play className="size-3" aria-hidden="true" />
-                  恢复跟随
-                </>
+              data-testid="log-wrap-toggle"
+              onClick={() => setWrapLines((prev) => !prev)}
+              aria-pressed={wrapLines}
+              title={wrapLines ? '已开启自动换行，点击切换为单行横向滚动' : '当前单行横向滚动，点击开启自动换行'}
+              className={cn(
+                'h-7 px-2 text-[11px] hover:bg-slate-800 hover:text-white',
+                wrapLines
+                  ? 'border border-sky-400/35 bg-sky-400/15 text-sky-200'
+                  : 'text-slate-300',
               )}
+            >
+              <WrapText className="size-3" aria-hidden="true" />
+              自动换行
             </Button>
+            {(!isStreamEnded || !autoFollow) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setAutoFollow((prev) => !prev)}
+                aria-pressed={autoFollow}
+                className="h-7 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                {autoFollow ? (
+                  <>
+                    <Pause className="size-3" aria-hidden="true" />
+                    暂停跟随
+                  </>
+                ) : (
+                  <>
+                    <Play className="size-3" aria-hidden="true" />
+                    恢复跟随
+                  </>
+                )}
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -555,7 +586,8 @@ export function ExecutionLogTerminal({
             <div
               style={{
                 height: `${virtualizer.getTotalSize()}px`,
-                width: '100%',
+                width: wrapLines ? '100%' : 'max-content',
+                minWidth: '100%',
                 position: 'relative',
               }}
             >
@@ -574,40 +606,56 @@ export function ExecutionLogTerminal({
                 return (
                   <div
                     key={`${entry.attempt ?? 1}:${entry.seq ?? vRow.index}`}
+                    ref={wrapLines ? virtualizer.measureElement : undefined}
+                    data-index={vRow.index}
                     data-testid="log-virtual-row"
                     data-highlighted={isHighlighted ? 'true' : undefined}
                     style={{
                       position: 'absolute',
                       top: 0,
                       left: 0,
-                      width: '100%',
-                      height: `${vRow.size}px`,
+                      width: wrapLines ? '100%' : 'max-content',
+                      minWidth: '100%',
+                      ...(wrapLines ? {} : { height: `${ROW_HEIGHT}px` }),
                       transform: `translateY(${vRow.start}px)`,
                     }}
                     className={cn(
-                      'flex items-center gap-2.5 overflow-hidden whitespace-pre px-3.5 hover:bg-white/[0.04]',
+                      'flex gap-2.5 px-3.5 hover:bg-white/[0.04]',
+                      wrapLines
+                        ? 'min-h-6 items-start py-0.5'
+                        : 'items-center whitespace-pre',
                       LEVEL_ROW_TINT[lv],
                       isHighlighted && 'bg-amber-400/20 ring-1 ring-inset ring-amber-400/60',
                     )}
                   >
-                    <span className="w-8 shrink-0 text-right text-[11px] text-slate-500 select-none">
+                    <span className="w-8 shrink-0 text-right text-[11px] text-slate-400 select-none">
                       #{entry.attempt ?? 1}
                     </span>
-                    <span className="w-12 shrink-0 text-right text-[11px] text-slate-600 select-none">
+                    <span className="w-12 shrink-0 text-right text-[11px] text-slate-400 select-none">
                       {entry.seq ?? vRow.index + 1}
                     </span>
-                    <span className="w-24 shrink-0 text-[11px] text-slate-400">
+                    <span className="w-24 shrink-0 text-[11px] text-slate-300">
                       {formatLogTime(entry.ts)}
                     </span>
                     <span
                       className={cn(
-                        'inline-flex w-14 shrink-0 justify-center rounded border px-1 text-[10px] font-semibold leading-4',
+                        'mt-1 inline-flex w-14 shrink-0 justify-center rounded border px-1 text-[10px] font-semibold leading-4',
+                        !wrapLines && 'mt-0',
                         LEVEL_BADGE_CLASSES[lv],
                       )}
                     >
                       {lv}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-slate-100">{entry.message ?? ''}</span>
+                    <span
+                      className={cn(
+                        'text-slate-100',
+                        wrapLines
+                          ? 'min-w-0 flex-1 whitespace-pre-wrap break-all'
+                          : 'whitespace-pre pr-4',
+                      )}
+                    >
+                      {entry.message ?? ''}
+                    </span>
                   </div>
                 );
               })}

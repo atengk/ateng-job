@@ -1184,6 +1184,9 @@
                 "resumedFromExecutionId" : {
                   "type" : "string"
                 },
+                "reusedSnapshot" : {
+                  "type" : "boolean"
+                },
                 "rootExecutionId" : {
                   "type" : "string"
                 },
@@ -1512,6 +1515,9 @@
                 },
                 "resumedFromExecutionId" : {
                   "type" : "string"
+                },
+                "reusedSnapshot" : {
+                  "type" : "boolean"
                 },
                 "rootExecutionId" : {
                   "type" : "string"
@@ -1895,6 +1901,9 @@
           "failoverMaxRetries" : {
             "type" : "integer"
           },
+          "groupOnlineWorkerCount" : {
+            "type" : "integer"
+          },
           "handlerName" : {
             "type" : "string"
           },
@@ -2085,6 +2094,9 @@
           },
           "resumedFromExecutionId" : {
             "type" : "string"
+          },
+          "reusedSnapshot" : {
+            "type" : "boolean"
           },
           "rootExecutionId" : {
             "type" : "string"
@@ -2402,6 +2414,9 @@
               "resumedFromExecutionId" : {
                 "type" : "string"
               },
+              "reusedSnapshot" : {
+                "type" : "boolean"
+              },
               "rootExecutionId" : {
                 "type" : "string"
               },
@@ -2562,6 +2577,9 @@
               },
               "resumedFromExecutionId" : {
                 "type" : "string"
+              },
+              "reusedSnapshot" : {
+                "type" : "boolean"
               },
               "rootExecutionId" : {
                 "type" : "string"
@@ -2816,6 +2834,9 @@
                 "type" : "string"
               },
               "failoverMaxRetries" : {
+                "type" : "integer"
+              },
+              "groupOnlineWorkerCount" : {
                 "type" : "integer"
               },
               "handlerName" : {
@@ -7303,6 +7324,32 @@
           },
           {
             "in" : "query",
+            "name" : "executionKind",
+            "required" : false,
+            "schema" : {
+              "enum" : [
+                "STANDARD",
+                "BROADCAST_PARENT",
+                "BROADCAST_CHILD",
+                "SHARD_PARENT",
+                "SHARD_MAP",
+                "SHARD_TASK",
+                "SHARD_REDUCE",
+                "WORKFLOW_NODE"
+              ],
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "topLevelOnly",
+            "required" : false,
+            "schema" : {
+              "type" : "boolean"
+            }
+          },
+          {
+            "in" : "query",
             "name" : "page",
             "required" : false,
             "schema" : {
@@ -8319,6 +8366,32 @@
             "required" : false,
             "schema" : {
               "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "executionKind",
+            "required" : false,
+            "schema" : {
+              "enum" : [
+                "STANDARD",
+                "BROADCAST_PARENT",
+                "BROADCAST_CHILD",
+                "SHARD_PARENT",
+                "SHARD_MAP",
+                "SHARD_TASK",
+                "SHARD_REDUCE",
+                "WORKFLOW_NODE"
+              ],
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "topLevelOnly",
+            "required" : false,
+            "schema" : {
+              "type" : "boolean"
             }
           },
           {
