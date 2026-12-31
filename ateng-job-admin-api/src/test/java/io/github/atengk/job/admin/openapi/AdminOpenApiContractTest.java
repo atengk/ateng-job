@@ -57,6 +57,9 @@ class AdminOpenApiContractTest {
         assertThat(root.path("components").path("schemas")
                 .path("BootstrapResponse").path("properties").path("capabilities")
                 .path("properties").has("logSearch")).isTrue();
+        assertThat(root.path("components").path("schemas")
+                .path("OverviewMetricsResponse").path("properties").path("successRate")
+                .path("description").asText()).contains("SUCCEEDED / (SUCCEEDED + FAILED)");
         assertThat(root.path("components").path("securitySchemes").has("bearerAuth")).isTrue();
         JsonNode permsNode = root.path("x-permissions");
         for (JobPermission permission : JobPermission.values()) {

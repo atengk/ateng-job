@@ -50,14 +50,14 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
       const fail = bucket.failed ?? 0;
       const cancel = bucket.cancelled ?? 0;
       const discard = bucket.discarded ?? 0;
-      const terminal = ok + fail + cancel + discard;
+      const effective = ok + fail;
       labels.push(formatShortBucketTime(bucket.bucketStartMs));
       succeeded.push(ok);
       failed.push(fail);
       cancelled.push(cancel);
       discarded.push(discard);
-      // 0 终态执行的空桶置为 null（断线留空），避免误绘成 100% 干扰运维趋势判断
-      successRates.push(terminal > 0 ? Number(((ok / terminal) * 100).toFixed(1)) : null);
+      // 仅以 SUCCEEDED + FAILED 作为有效执行分母（剔除 CANCELLED 与 DISCARDED）；无有效样本时置 null 断线留空
+      successRates.push(effective > 0 ? Number(((ok / effective) * 100).toFixed(1)) : null);
     }
 
     return { labels, succeeded, failed, cancelled, discarded, successRates };
@@ -239,7 +239,7 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
             执行吞吐与成功率趋势
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            左轴为各终态执行次数堆叠，右轴为时间窗成功率曲线
+            左轴为各终态执行次数堆叠，右轴为有效执行成功率（成功 / (成功 + 失败)，不含取消与丢弃）
           </p>
         </div>
         <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)]">

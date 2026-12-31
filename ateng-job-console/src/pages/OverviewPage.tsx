@@ -166,6 +166,7 @@ export function OverviewPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <HeroMetricCard
           title="窗口成功率"
+          titleHint="有效执行成功率 = 成功 / (成功 + 失败)，不含人工取消与策略丢弃"
           value={successRatePct === '—' ? '—' : `${successRatePct}%`}
           tone={
             successRateNum === undefined
@@ -349,12 +350,14 @@ export function OverviewPage() {
 
 function HeroMetricCard({
   title,
+  titleHint,
   value,
   icon,
   tone = 'neutral',
   footer,
 }: {
   title: string;
+  titleHint?: string;
   value: ReactNode;
   icon: ReactNode;
   tone?: 'neutral' | 'info' | 'ok' | 'warn' | 'danger';
@@ -383,7 +386,15 @@ function HeroMetricCard({
   return (
     <div className="console-card flex flex-col justify-between rounded-2xl p-4 transition-colors hover:border-[var(--border-strong)]">
       <div className="flex items-start justify-between gap-2">
-        <p className="text-xs font-medium text-[var(--text-secondary)]">{title}</p>
+        <p
+          title={titleHint}
+          className={cn(
+            'text-xs font-medium text-[var(--text-secondary)]',
+            titleHint && 'cursor-help underline decoration-dotted decoration-[var(--border-strong)] underline-offset-4',
+          )}
+        >
+          {title}
+        </p>
         <div className={cn('flex size-8 shrink-0 items-center justify-center rounded-xl', iconToneClass)}>
           {icon}
         </div>

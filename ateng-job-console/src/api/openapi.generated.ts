@@ -1466,6 +1466,7 @@ export interface components {
             pendingActive?: number;
             runningActive?: number;
             succeededInWindow?: number;
+            /** @description 有效执行成功率（0.0-1.0）：SUCCEEDED / (SUCCEEDED + FAILED)，不含 CANCELLED 与 DISCARDED；无有效执行样本时返回 1.0 */
             successRate?: number;
             toMs?: number;
             totalDefinitions?: number;
