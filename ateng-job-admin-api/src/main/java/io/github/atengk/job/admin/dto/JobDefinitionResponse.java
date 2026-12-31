@@ -54,10 +54,18 @@ public record JobDefinitionResponse(
         long createdAt,
         long updatedAt,
         boolean handlerRegistered,
-        int onlineWorkerCount
+        int onlineWorkerCount,
+        int groupOnlineWorkerCount
 ) {
 
     public static JobDefinitionResponse from(JobDefinition def, boolean handlerRegistered, int onlineWorkerCount) {
+        return from(def, handlerRegistered, onlineWorkerCount, onlineWorkerCount);
+    }
+
+    public static JobDefinitionResponse from(JobDefinition def,
+                                             boolean handlerRegistered,
+                                             int onlineWorkerCount,
+                                             int groupOnlineWorkerCount) {
         return new JobDefinitionResponse(
                 def.id(), def.tenantId(), def.definitionKey(), def.workerGroup(), def.handlerName(),
                 def.displayName(), def.description(), def.triggerType(), def.triggerConfig(),
@@ -69,7 +77,8 @@ public record JobDefinitionResponse(
                 def.suppressedAlertCount(), def.calendarKey(), def.executionMode(),
                 def.shardMaxConcurrency(), def.shardFailFast(), def.shardReduceOnPartialFailure(),
                 def.source(), def.updatedBy(),
-                def.version(), def.createdAt(), def.updatedAt(), handlerRegistered, onlineWorkerCount
+                def.version(), def.createdAt(), def.updatedAt(),
+                handlerRegistered, onlineWorkerCount, Math.max(0, groupOnlineWorkerCount)
         );
     }
 }

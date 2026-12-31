@@ -65,6 +65,7 @@ import io.github.atengk.job.admin.dto.WorkflowRunDetailResponse;
 import io.github.atengk.job.admin.dto.WorkflowRunResponse;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.admin.security.JobPermission;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.LogLevel;
 
 import java.util.ArrayList;
@@ -340,6 +341,9 @@ public final class AdminOpenApiDocumentBuilder {
                                 queryParam("traceParent", "string", false),
                                 queryParam("from", "string", false),
                                 queryParam("to", "string", false),
+                                queryEnumParam("executionKind", false,
+                                        Arrays.stream(ExecutionKind.values()).map(Enum::name).toList()),
+                                queryParam("topLevelOnly", "boolean", false),
                                 queryParam("page", "integer", false),
                                 queryParam("size", "integer", false))),
                         List.of("400", "401", "403"))
@@ -425,6 +429,9 @@ public final class AdminOpenApiDocumentBuilder {
                                         Arrays.stream(LogLevel.values()).map(Enum::name).toList()),
                                 queryParam("from", "string", false),
                                 queryParam("to", "string", false),
+                                queryEnumParam("executionKind", false,
+                                        Arrays.stream(ExecutionKind.values()).map(Enum::name).toList()),
+                                queryParam("topLevelOnly", "boolean", false),
                                 queryParam("page", "integer", false),
                                 queryParam("size", "integer", false))),
                         List.of("400", "401", "403", "501", "503"))

@@ -68,6 +68,7 @@ import io.github.atengk.job.core.model.DefinitionSource;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExclusionCalendarQuery;
 import io.github.atengk.job.core.model.ExclusionCalendarRules;
+import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
 import io.github.atengk.job.core.model.ExecutionQuery;
@@ -265,8 +266,10 @@ public final class AdminControlPlaneService {
         for (WorkerNodeInfo node : nodes) {
             if (node.status() == WorkerNodeStatus.ONLINE) {
                 onlineNodes++;
-                capacity += node.maxConcurrency();
-                activeSum += node.activeCount();
+                if (NodeRole.hasRole(node.rolesMask(), NodeRole.WORKER)) {
+                    capacity += node.maxConcurrency();
+                    activeSum += node.activeCount();
+                }
             } else {
                 offlineNodes++;
             }
@@ -1021,6 +1024,24 @@ public final class AdminControlPlaneService {
                                                            Long toMs,
                                                            int page,
                                                            int size) {
+        return listExecutions(
+                ctx, definitionKey, workerGroup, status, triggerSource, bizKey, traceParent,
+                fromMs, toMs, null, false, page, size);
+    }
+
+    public PageResult<JobExecutionResponse> listExecutions(AdminRequestContext ctx,
+                                                           String definitionKey,
+                                                           String workerGroup,
+                                                           JobExecutionStatus status,
+                                                           TriggerSource triggerSource,
+                                                           String bizKey,
+                                                           String traceParent,
+                                                           Long fromMs,
+                                                           Long toMs,
+                                                           ExecutionKind executionKind,
+                                                           boolean topLevelOnly,
+                                                           int page,
+                                                           int size) {
         if (fromMs != null && toMs != null && fromMs > toMs) {
             throw new AdminBadRequestException("INVALID_TIME_RANGE", "时间窗起始时间不能晚于截止时间");
         }
@@ -1040,7 +1061,9 @@ public final class AdminControlPlaneService {
                 fromMs,
                 toMs,
                 page,
-                size
+                size,
+                executionKind,
+                topLevelOnly
         ));
         List<String> activeCandidates = new ArrayList<>();
         for (JobExecution exec : raw.items()) {
@@ -1460,15 +1483,18 @@ public final class AdminControlPlaneService {
                                                               List<WorkerNodeInfo> allNodes) {
         boolean registered = isHandlerRegistered(def, localHandlers, onlineHandlersByGroup);
         int onlineCount = 0;
+        int groupOnlineCount = 0;
         for (WorkerNodeInfo node : allNodes) {
             if (node.status() == WorkerNodeStatus.ONLINE
                     && NodeRole.hasRole(node.rolesMask(), NodeRole.WORKER)
-                    && def.workerGroup().equals(node.workerGroup())
-                    && node.registeredHandlers().contains(def.handlerName())) {
-                onlineCount++;
+                    && def.workerGroup().equals(node.workerGroup())) {
+                groupOnlineCount++;
+                if (node.registeredHandlers().contains(def.handlerName())) {
+                    onlineCount++;
+                }
             }
         }
-        return JobDefinitionResponse.from(def, registered, onlineCount);
+        return JobDefinitionResponse.from(def, registered, onlineCount, groupOnlineCount);
     }
 
     private static String trimToNull(String value) {

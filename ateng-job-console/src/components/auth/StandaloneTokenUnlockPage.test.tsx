@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { STANDALONE_TOKEN_SESSION_KEY } from '../../api/authSession';
 import { setMemoryAccessToken } from '../../api/client';
-import { ConsoleProvider } from '../../context/ConsoleContext';
+import { ConsoleProvider, useConsole } from '../../context/ConsoleContext';
 import { StandaloneTokenUnlockPage } from './StandaloneTokenUnlockPage';
 
 afterEach(() => {
@@ -17,6 +17,7 @@ afterEach(() => {
   setMemoryAccessToken(null);
   window.localStorage.clear();
   window.sessionStorage.clear();
+  document.querySelectorAll('meta[name="ateng-job-auth-mode"]').forEach((el) => el.remove());
   vi.restoreAllMocks();
 });
 
@@ -93,5 +94,34 @@ describe('StandaloneTokenUnlockPage', () => {
       expect(window.sessionStorage.getItem(STANDALONE_TOKEN_SESSION_KEY)).toBe('valid-static-token');
     });
     expect(window.localStorage.length).toBe(0);
+  });
+
+  it('服务端注入 server-static-token 元数据时未登录首屏零 /bootstrap 401 探测请求', async () => {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'ateng-job-auth-mode');
+    meta.setAttribute('content', 'server-static-token');
+    document.head.appendChild(meta);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    function AuthProbe() {
+      const { standaloneAuthRequired, loading } = useConsole();
+      return (
+        <div data-testid="auth-probe">
+          {loading ? 'loading' : standaloneAuthRequired ? 'auth-required' : 'ready'}
+        </div>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ConsoleProvider>
+          <AuthProbe />
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId('auth-probe')).toHaveTextContent('auth-required');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

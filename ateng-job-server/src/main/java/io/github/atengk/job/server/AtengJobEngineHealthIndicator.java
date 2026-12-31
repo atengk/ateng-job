@@ -50,7 +50,7 @@ public final class AtengJobEngineHealthIndicator implements HealthIndicator {
                 .withDetail("workerGroup", jobEngine.config().workerGroup())
                 .withDetail("roles", roles)
                 .withDetail("activeExecutions", jobEngine.activeExecutionCount())
-                .withDetail("maxConcurrency", jobEngine.maxConcurrency())
+                .withDetail("maxConcurrency", jobEngine.config().workerEnabled() ? jobEngine.maxConcurrency() : 0)
                 .withDetail("authMode", authMode);
         if (!activePlugins.isEmpty()) {
             builder.withDetail("plugins", activePlugins);

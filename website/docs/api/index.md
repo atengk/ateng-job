@@ -880,6 +880,8 @@ curl -X DELETE \
 | `traceParent` | `query` | 否 | string | - |
 | `from` | `query` | 否 | string | - |
 | `to` | `query` | 否 | string | - |
+| `executionKind` | `query` | 否 | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | - |
+| `topLevelOnly` | `query` | 否 | boolean | - |
 | `page` | `query` | 否 | integer | - |
 | `size` | `query` | 否 | integer | - |
 | `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
@@ -1193,6 +1195,8 @@ curl -X GET \
 | `level` | `query` | 否 | string（`INFO` / `WARN` / `ERROR` / `SYSTEM`） | - |
 | `from` | `query` | 否 | string | - |
 | `to` | `query` | 否 | string | - |
+| `executionKind` | `query` | 否 | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | - |
+| `topLevelOnly` | `query` | 否 | boolean | - |
 | `page` | `query` | 否 | integer | - |
 | `size` | `query` | 否 | integer | - |
 | `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
@@ -2187,6 +2191,7 @@ curl -X GET \
 | `enabled` | boolean | 否 | - |
 | `executionMode` | string（`CLUSTER` / `BROADCAST` / `SHARDING`） | 否 | - |
 | `failoverMaxRetries` | integer | 否 | - |
+| `groupOnlineWorkerCount` | integer | 否 | - |
 | `handlerName` | string | 否 | - |
 | `handlerRegistered` | boolean | 否 | - |
 | `id` | string | 否 | - |
@@ -2243,6 +2248,7 @@ curl -X GET \
 | `parentExecutionId` | string | 否 | - |
 | `resultSummary` | string | 否 | - |
 | `resumedFromExecutionId` | string | 否 | - |
+| `reusedSnapshot` | boolean | 否 | - |
 | `rootExecutionId` | string | 否 | - |
 | `scheduledAt` | integer | 否 | - |
 | `shardIndex` | integer | 否 | - |

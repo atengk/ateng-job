@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Copy,
   Eye,
+  History,
   LayoutGrid,
   Radio,
   RefreshCw,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { adminApi, type ExecutionListParams } from '../api/client';
 import type {
+  ExecutionKind,
   JobExecutionResponse,
   JobExecutionStatus,
   TriggerSource,
@@ -71,6 +73,21 @@ const SOURCE_OPTIONS: TriggerSource[] = [
   'RERUN',
 ];
 
+const EXECUTION_KIND_OPTIONS: Array<{ value: ExecutionKind; label: string; isChild?: boolean }> = [
+  { value: 'STANDARD', label: '标准执行 (STANDARD)' },
+  { value: 'SHARD_PARENT', label: '切片父实例 (SHARD_PARENT)' },
+  { value: 'SHARD_MAP', label: 'Map 拆片 (SHARD_MAP)', isChild: true },
+  { value: 'SHARD_TASK', label: '分片任务 (SHARD_TASK)', isChild: true },
+  { value: 'SHARD_REDUCE', label: 'Reduce 汇总 (SHARD_REDUCE)', isChild: true },
+  { value: 'BROADCAST_PARENT', label: '广播父实例 (BROADCAST_PARENT)' },
+  { value: 'BROADCAST_CHILD', label: '广播子节点 (BROADCAST_CHILD)', isChild: true },
+  { value: 'WORKFLOW_NODE', label: '工作流节点 (WORKFLOW_NODE)' },
+];
+
+const CHILD_EXECUTION_KINDS = new Set<ExecutionKind>(
+  EXECUTION_KIND_OPTIONS.filter((opt) => opt.isChild).map((opt) => opt.value),
+);
+
 export function ExecutionsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [draftDefKey, setDraftDefKey] = useState('');
@@ -78,10 +95,16 @@ export function ExecutionsPage() {
   const [draftWorkerGroup, setDraftWorkerGroup] = useState('');
   const [draftStatus, setDraftStatus] = useState<JobExecutionStatus | ''>('');
   const [draftSource, setDraftSource] = useState<TriggerSource | ''>('');
+  const [draftKind, setDraftKind] = useState<ExecutionKind | ''>('');
+  const [draftTopLevelOnly, setDraftTopLevelOnly] = useState(true);
   const [draftRange, setDraftRange] = useState<DateTimeRangeValue>({});
 
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const [applied, setApplied] = useState<ExecutionListParams>({ page: 1, size: 20 });
+  const [applied, setApplied] = useState<ExecutionListParams>({
+    page: 1,
+    size: 20,
+    topLevelOnly: true,
+  });
   const [selectedExecId, setSelectedExecId] = useState<string | null>(() =>
     searchParams.get('executionId'),
   );
@@ -193,12 +216,22 @@ export function ExecutionsPage() {
                 {row.executionKind === 'SHARD_MAP' && <Badge tone="neutral">Map 拆片</Badge>}
                 {row.executionKind === 'SHARD_TASK' && (
                   <Badge tone="neutral" className="font-mono-tabular">
-                    分片 #{row.shardIndex ?? 0}
-                    {row.shardTotal ? `/${row.shardTotal}` : ''}
+                    索引 {row.shardIndex ?? 0}
+                    {row.shardTotal ? ` / 共 ${row.shardTotal} 片` : ''}
                   </Badge>
                 )}
                 {row.executionKind === 'SHARD_REDUCE' && <Badge tone="neutral">Reduce 汇总</Badge>}
-                {row.resumedFromExecutionId && <Badge tone="warn">续跑</Badge>}
+                {row.reusedSnapshot ? (
+                  <Badge
+                    tone="info"
+                    className="border-violet-500/35 bg-violet-500/12 text-violet-700 dark:border-violet-400/35 dark:bg-violet-400/15 dark:text-violet-300"
+                  >
+                    <History className="size-3" aria-hidden="true" />
+                    复用快照
+                  </Badge>
+                ) : row.resumedFromExecutionId ? (
+                  <Badge tone="warn">{row.executionKind === 'SHARD_TASK' ? '补跑' : '续跑'}</Badge>
+                ) : null}
               </div>
               <p className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
                 {row.workerGroup ?? 'default'}
@@ -261,6 +294,17 @@ export function ExecutionsPage() {
       columnHelper.accessor('attempt', {
         header: '尝试',
         cell: (info) => {
+          const row = info.row.original;
+          if (row.reusedSnapshot) {
+            return (
+              <span
+                title="直接复用原成功分片快照，本轮未重新执行"
+                className="font-mono-tabular text-xs font-medium text-violet-600 dark:text-violet-300"
+              >
+                复用
+              </span>
+            );
+          }
           const att = info.getValue() ?? 1;
           return (
             <span
@@ -356,6 +400,8 @@ export function ExecutionsPage() {
       workerGroup: draftWorkerGroup.trim() || undefined,
       status: draftStatus,
       triggerSource: draftSource,
+      executionKind: draftKind,
+      topLevelOnly: draftTopLevelOnly,
       from: draftRange.fromMs,
       to: draftRange.toMs,
       page: 1,
@@ -369,9 +415,11 @@ export function ExecutionsPage() {
     setDraftWorkerGroup('');
     setDraftStatus('');
     setDraftSource('');
+    setDraftKind('');
+    setDraftTopLevelOnly(true);
     setDraftRange({});
     setRangeError(null);
-    setApplied({ page: 1, size });
+    setApplied({ page: 1, size, topLevelOnly: true });
   };
 
   const handleCloseDrawer = () => {
@@ -397,7 +445,7 @@ export function ExecutionsPage() {
     <div className="flex min-h-0 flex-1 flex-col gap-3.5">
       {/* 多维筛选面板 */}
       <form onSubmit={handleSearch} className="console-card shrink-0 space-y-3 rounded-2xl p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <div className="space-y-1">
             <label htmlFor="exec-filter-def" className="block text-[11px] font-medium text-[var(--text-muted)]">
               定义键 (definitionKey)
@@ -441,6 +489,31 @@ export function ExecutionsPage() {
           </div>
 
           <div className="space-y-1">
+            <label htmlFor="exec-filter-kind" className="block text-[11px] font-medium text-[var(--text-muted)]">
+              执行形态 (executionKind)
+            </label>
+            <select
+              id="exec-filter-kind"
+              value={draftKind}
+              onChange={(e) => {
+                const nextKind = e.target.value as ExecutionKind | '';
+                setDraftKind(nextKind);
+                if (nextKind && CHILD_EXECUTION_KINDS.has(nextKind)) {
+                  setDraftTopLevelOnly(false);
+                }
+              }}
+              className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)]"
+            >
+              <option value="">全部形态</option>
+              {EXECUTION_KIND_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
             <label htmlFor="exec-filter-status" className="block text-[11px] font-medium text-[var(--text-muted)]">
               执行状态
             </label>
@@ -480,12 +553,41 @@ export function ExecutionsPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3">
-          <DateTimeRangePicker
-            value={draftRange}
-            onChange={(next) => setDraftRange(next)}
-            onValidationChange={setRangeError}
-            className="flex-1"
-          />
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+            <label
+              htmlFor="exec-filter-top-level"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] select-none"
+            >
+              <input
+                id="exec-filter-top-level"
+                type="checkbox"
+                checked={draftTopLevelOnly}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setDraftTopLevelOnly(checked);
+                  const nextKind =
+                    checked && draftKind && CHILD_EXECUTION_KINDS.has(draftKind) ? '' : draftKind;
+                  if (nextKind !== draftKind) {
+                    setDraftKind(nextKind);
+                  }
+                  setApplied((prev) => ({
+                    ...prev,
+                    executionKind: nextKind,
+                    topLevelOnly: checked,
+                    page: 1,
+                  }));
+                }}
+                className="size-3.5 rounded accent-[var(--brand)]"
+              />
+              仅看主/父执行
+            </label>
+            <DateTimeRangePicker
+              value={draftRange}
+              onChange={(next) => setDraftRange(next)}
+              onValidationChange={setRangeError}
+              className="min-w-0 flex-1"
+            />
+          </div>
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -527,7 +629,7 @@ export function ExecutionsPage() {
           className="console-table-scroll min-h-0 flex-1 overflow-auto"
         >
           <table className="w-full border-separate border-spacing-0 text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
                 {hg.headers.map((header) => (

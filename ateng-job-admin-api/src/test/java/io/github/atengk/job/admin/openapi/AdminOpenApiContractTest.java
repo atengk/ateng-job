@@ -127,11 +127,16 @@ class AdminOpenApiContractTest {
         assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("shardMaxConcurrency")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("shardFailFast")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("shardReduceOnPartialFailure")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobDefinitionResponse").path("properties").has("groupOnlineWorkerCount")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("executionKind")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("outputJson")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("shardIndex")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("shardTotal")).isTrue();
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("resumedFromExecutionId")).isTrue();
+        assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("reusedSnapshot")).isTrue();
+        assertThat(paths.path("/executions").path("get").path("parameters").toString())
+                .contains("executionKind")
+                .contains("topLevelOnly");
         assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("transportMode")).isTrue();
 
         JsonNode cancelByBizKey = paths.path("/executions/cancel-by-biz-key").path("post");

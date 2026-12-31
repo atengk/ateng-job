@@ -312,8 +312,9 @@ html.dark .console-calendar-popup {
   transform: translateY(-4px) scale(0.97);
 }
 
-/* 列表固定视口滚动容器细滚动条 */
+/* 列表固定视口滚动容器细滚动条（position: relative 确保单元格内 visually-hidden 绝对定位不外溢到根视口） */
 .console-table-scroll {
+  position: relative;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   overscroll-behavior: contain;

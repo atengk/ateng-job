@@ -45,6 +45,7 @@ public record JobExecutionResponse(
         Integer shardIndex,
         Integer shardTotal,
         String resumedFromExecutionId,
+        boolean reusedSnapshot,
         String workflowNodeId,
         long createdAt,
         long updatedAt
@@ -61,7 +62,7 @@ public record JobExecutionResponse(
                 exec.errorCode(), exec.errorMessage(), exec.errorStack(), exec.traceParent(),
                 exec.targetNodeId(), exec.parentExecutionId(), exec.rootExecutionId(),
                 exec.executionKind(), exec.shardIndex(), exec.shardTotal(),
-                exec.resumedFromExecutionId(), exec.workflowNodeId(),
+                exec.resumedFromExecutionId(), exec.isReusedSnapshot(), exec.workflowNodeId(),
                 exec.createdAt(), exec.updatedAt()
         );
     }

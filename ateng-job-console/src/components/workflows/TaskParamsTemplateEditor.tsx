@@ -211,15 +211,17 @@ export function TaskParamsTemplateEditor({
                   ? rawVal
                   : JSON.stringify(rawVal);
             const displayVal = fieldKey in fieldDrafts ? fieldDrafts[fieldKey] : derivedVal;
+            const trimmedTitle = prop.title?.trim();
+            const hasDistinctTitle = Boolean(trimmedTitle && trimmedTitle !== fieldKey);
             return (
               <div key={fieldKey} className="space-y-0.5">
                 <label
                   htmlFor={inputId}
                   className="block text-[11px] font-medium text-[var(--text-secondary)]"
                 >
-                  {prop.title ?? fieldKey}
+                  {hasDistinctTitle ? trimmedTitle : fieldKey}
                   <span className="ml-1 font-mono-tabular text-[10px] text-[var(--text-muted)]">
-                    ({fieldKey}: {prop.kind})
+                    ({hasDistinctTitle ? `${fieldKey}: ${prop.kind}` : prop.kind})
                   </span>
                 </label>
                 <input

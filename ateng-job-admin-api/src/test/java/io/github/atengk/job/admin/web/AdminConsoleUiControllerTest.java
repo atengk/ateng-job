@@ -111,4 +111,18 @@ class AdminConsoleUiControllerTest {
                 "/ops-job", List.of("'self'", "https://portal.example:8443", "'self'"));
         assertThat(mixed.allowedOriginsMetaValue()).isEqualTo("'self' https://portal.example:8443");
     }
+
+    @Test
+    void injectsAuthModeMetaReplacingPlaceholderOrBeforeHeadClose() {
+        String withPlaceholder = "<!doctype html><html><head>"
+                + "<meta name=\"ateng-job-auth-mode\" content=\"\" />"
+                + "</head><body></body></html>";
+        assertThat(AdminConsoleUiController.injectAuthModeMeta(withPlaceholder, "server-static-token"))
+                .contains("<meta name=\"ateng-job-auth-mode\" content=\"server-static-token\" />");
+
+        String withoutPlaceholder = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+        assertThat(AdminConsoleUiController.injectAuthModeMeta(withoutPlaceholder, "server-static-token"))
+                .contains("<meta name=\"ateng-job-auth-mode\" content=\"server-static-token\" />")
+                .contains("</head>");
+    }
 }

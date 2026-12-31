@@ -136,4 +136,19 @@ describe('DateTimeRangePicker', () => {
       toMs: new Date(2026, 11, 28, 12, 0, 0).getTime(),
     });
   });
+
+  it('初始受控范围命中快捷跨度（如近 24h）时自动点亮对应预设激活态', () => {
+    const end = new Date(2026, 11, 28, 12, 0, 0).getTime();
+    const start = end - 24 * 60 * 60_000;
+    render(
+      <ControlledWrapper
+        initial={{ fromMs: start, toMs: end }}
+        onChangeSpy={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '近 24h' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '近 1h' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '近 7d' })).toHaveAttribute('aria-pressed', 'false');
+  });
 });

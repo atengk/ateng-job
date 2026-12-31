@@ -1,10 +1,10 @@
 /**
- * 动态切片父执行实时聚合进度条（基于原生 <progress> 与多态计数徽标，支持列表行与详情抽屉复用）。
+ * 动态切片父执行实时聚合进度条（分段堆叠状态着色 + 多态计数徽标，支持列表行与详情抽屉复用）。
  *
  * @author Ateng
  * @since 2026-12-31
  */
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { adminApi } from '../../api/client';
 import type { ExecutionShardsResponse, JobExecutionStatus } from '../../api/types';
@@ -34,16 +34,41 @@ export function ShardingProgressBar({ summary, compact = false }: ShardingProgre
         ? Math.round((completed / total) * 100)
         : 0;
 
-  const fillVar =
-    failed > 0
-      ? 'var(--status-danger)'
-      : cancelled > 0
-        ? 'var(--status-warn)'
-        : completed >= total && total > 0
-          ? 'var(--status-ok)'
-          : 'var(--brand)';
-
-  const progressStyle = { '--progress-fill': fillVar } as CSSProperties;
+  const segments =
+    total > 0
+      ? [
+          {
+            key: 'succeeded',
+            count: succeeded,
+            label: `成功 ${succeeded} 片`,
+            barClass: 'bg-emerald-500',
+          },
+          {
+            key: 'failed',
+            count: failed,
+            label: `失败 ${failed} 片`,
+            barClass: 'bg-rose-500',
+          },
+          {
+            key: 'cancelled',
+            count: cancelled,
+            label: `取消 ${cancelled} 片`,
+            barClass: 'bg-amber-500',
+          },
+          {
+            key: 'running',
+            count: running,
+            label: `运行中 ${running} 片`,
+            barClass: 'bg-sky-500 animate-pulse',
+          },
+          {
+            key: 'discarded',
+            count: discarded,
+            label: `已丢弃 ${discarded} 片`,
+            barClass: 'bg-slate-400',
+          },
+        ].filter((seg) => seg.count > 0)
+      : [];
 
   return (
     <div
@@ -58,13 +83,26 @@ export function ShardingProgressBar({ summary, compact = false }: ShardingProgre
           {pct}%
         </span>
       </div>
-      <progress
-        className="console-progress block"
-        style={progressStyle}
-        max={Math.max(1, total)}
-        value={total > 0 ? completed : 0}
+      {/* 分段堆叠着色进度条：成功绿 / 失败红 / 取消琥珀 / 运行蓝 / 丢弃灰，剩余轨道代表待执行 */}
+      <div
+        role="progressbar"
+        data-testid="sharding-progress-bar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
         aria-label={`动态切片执行进度：已完成 ${completed}/${total} 个分片（${pct}%，成功 ${succeeded}，失败 ${failed}，运行 ${running}，待执行 ${pending}）`}
-      />
+        className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--surface-elevated)] ring-1 ring-inset ring-[var(--border-subtle)]"
+      >
+        {segments.map((seg) => (
+          <div
+            key={seg.key}
+            data-testid={`sharding-seg-${seg.key}`}
+            title={seg.label}
+            style={{ width: `${(seg.count / total) * 100}%` }}
+            className={`h-full transition-[width] duration-300 ${seg.barClass}`}
+          />
+        ))}
+      </div>
       <div className="flex flex-wrap items-center gap-1 font-mono-tabular text-[10px]">
         <Badge tone="ok">成功 {succeeded}</Badge>
         {(failed > 0 || !compact) && <Badge tone={failed > 0 ? 'danger' : 'neutral'}>失败 {failed}</Badge>}

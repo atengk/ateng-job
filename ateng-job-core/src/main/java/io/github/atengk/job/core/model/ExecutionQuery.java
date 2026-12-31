@@ -17,6 +17,8 @@ import java.util.Set;
  * @param toCreatedAtMs       可选创建截止 UTC 毫秒时间戳（闭区间）
  * @param page                1-based 页码，缺省 1
  * @param size                每页条数，缺省 20，上限 200
+ * @param executionKind       可选实例结构分类筛选（如 {@code SHARD_PARENT} / {@code SHARD_TASK}）
+ * @param topLevelOnly        是否仅查询顶层/父级执行实例（过滤 {@code parent_execution_id IS NULL}，屏蔽子分片与广播子任务）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -32,7 +34,9 @@ public record ExecutionQuery(
         Long fromCreatedAtMs,
         Long toCreatedAtMs,
         int page,
-        int size
+        int size,
+        ExecutionKind executionKind,
+        boolean topLevelOnly
 ) {
 
     public static final int DEFAULT_SIZE = 20;
@@ -42,6 +46,31 @@ public record ExecutionQuery(
         allowedWorkerGroups = allowedWorkerGroups == null ? Set.of() : Set.copyOf(allowedWorkerGroups);
         page = Math.max(1, page);
         size = size <= 0 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
+    }
+
+    /**
+     * 向后兼容 12 参构造器（不限定 {@code executionKind} 且包含全部层级实例）。
+     */
+    public ExecutionQuery(
+            String tenantId,
+            Set<String> allowedWorkerGroups,
+            String definitionKey,
+            String workerGroup,
+            JobExecutionStatus status,
+            TriggerSource triggerSource,
+            String bizKey,
+            String traceParent,
+            Long fromCreatedAtMs,
+            Long toCreatedAtMs,
+            int page,
+            int size
+    ) {
+        this(
+                tenantId, allowedWorkerGroups, definitionKey, workerGroup,
+                status, triggerSource, bizKey, traceParent,
+                fromCreatedAtMs, toCreatedAtMs, page, size,
+                null, false
+        );
     }
 
     public long offset() {

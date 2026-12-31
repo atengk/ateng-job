@@ -304,6 +304,8 @@ ateng:
 | `ateng.job.worker-group` | `default` | 节点默认归属 `WorkerGroup`；`@AtengJob` 未显式指定 `workerGroup` 时自动继承该值 |
 | `ateng.job.virtual-threads` | `false`（读取 `-Dateng.job.virtual-threads`） | JDK 21+ 环境下启用虚拟线程执行器 |
 | `ateng.job.storage.dialect` | `auto` | 数据库方言：`auto`（自动识别，未知库快速失败）、8 套内置名（`postgresql`/`mysql`/`mariadb`/`dm8`/`kingbase`/`oracle`/`h2`/`sqlite`）、`ansi` 或外部 `SqlDialectProvider` SPI 方言名 |
+| `ateng.job.storage.dialect-detect-timeout` | `0s`（嵌入式默认快速失败；`ateng-job-server` 默认 `30s`） | `dialect=auto` 启动探测方言时，遇到数据库冷启动/尚未就绪等瞬时连接异常的最大重试总超时；`0s` 表示不重试立即失败（不支持的未知数据库始终立即快速失败，不参与重试） |
+| `ateng.job.storage.dialect-detect-retry-interval` | `500ms` | 方言探测瞬时连接失败后的初始重试退避间隔（按指数退避逐步增长至单次上限 `3s`，直至到达 `dialect-detect-timeout`） |
 | `ateng.job.schema.auto-migrate` | `true` | 启动期自动幂等建表；生产无 DDL 权限时设为 `false` 并配合 `scripts/export-ddl.sh` |
 
 ### 2. 调度器与执行器（`scheduler.*` / `worker.*`）
@@ -520,6 +522,8 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ATENG_JOB_WORKER_GROUP` | `ateng.job.worker-group` | `default` | 节点默认工作组 |
 | `ATENG_JOB_VIRTUAL_THREADS` | `ateng.job.virtual-threads` | `false` | JDK 21+ 启用虚拟线程执行器 |
 | `ATENG_JOB_STORAGE_DIALECT` | `ateng.job.storage.dialect` | `auto` | 数据库方言（`auto` / 8 套内置名 / `ansi` / 自定义 SPI 名） |
+| `ATENG_JOB_STORAGE_DIALECT_DETECT_TIMEOUT` | `ateng.job.storage.dialect-detect-timeout` | `30s` | 启动期自动探测方言遇数据库冷启动瞬时连接失败的最大重试总超时（设 `0s` 关闭重试） |
+| `ATENG_JOB_STORAGE_DIALECT_DETECT_RETRY_INTERVAL` | `ateng.job.storage.dialect-detect-retry-interval` | `500ms` | 方言探测瞬时连接失败后的初始指数退避间隔（单次退避封顶 `3s`） |
 | `ATENG_JOB_SCHEMA_AUTO_MIGRATE` | `ateng.job.schema.auto-migrate` | `true` | 是否自动幂等建表 |
 | `ATENG_JOB_ALERT_LOG_ENABLED` | `ateng.job.alert.log-enabled` | `true` | 告警/恢复事件默认日志留痕 |
 | `ATENG_JOB_HTTP_JOB_ENABLED` | `ateng.job.http-job.enabled` | `false` | 内置零代码 `HttpJob`（`ateng.http`）开关（最小权限默认关闭） |

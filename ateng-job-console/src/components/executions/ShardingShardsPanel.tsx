@@ -14,8 +14,10 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   AlertCircle,
   Braces,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Eye,
   History,
   LayoutGrid,
@@ -26,7 +28,7 @@ import {
 import { adminApi, AdminApiError } from '../../api/client';
 import type { JobExecutionStatus } from '../../api/types';
 import { useConsole } from '../../context/ConsoleContext';
-import { formatExecutionDuration, formatShortId } from '../../utils/format';
+import { formatExecutionDuration, formatShortId, prettyPrintJson } from '../../utils/format';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
@@ -72,6 +74,7 @@ export function ShardingShardsPanel({
   const [page, setPage] = useState(1);
   const [size, setSize] = useState<number>(10);
   const [resumeError, setResumeError] = useState<string | null>(null);
+  const [expandedOutputId, setExpandedOutputId] = useState<string | null>(null);
   const parentIdRef = useRef<string>(parentExecutionId);
 
   const isParentActive = parentStatus === 'PENDING' || parentStatus === 'RUNNING';
@@ -85,6 +88,7 @@ export function ShardingShardsPanel({
     setStatusFilter('');
     setPage(1);
     setResumeError(null);
+    setExpandedOutputId(null);
   }, [parentExecutionId]);
 
   const shardsQuery = useQuery({
@@ -146,18 +150,6 @@ export function ShardingShardsPanel({
           <h3 className="text-xs font-semibold text-[var(--text-primary)]">
             动态切片分片进度与明细 (SHARD_TASK)
           </h3>
-          {summary?.resumedFromExecutionId && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => onSelectExecution(summary.resumedFromExecutionId!, 'context')}
-              className="h-6 px-2 text-[11px]"
-            >
-              <History className="size-3" aria-hidden="true" />
-              续跑自 {formatShortId(summary.resumedFromExecutionId)}
-            </Button>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -271,10 +263,10 @@ export function ShardingShardsPanel({
             <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold text-[var(--text-muted)]">
               <tr>
                 <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-2 whitespace-nowrap">
-                  分片序号
+                  分片索引
                 </th>
                 <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-2 whitespace-nowrap">
-                  状态
+                  状态 / 来源
                 </th>
                 <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-2 whitespace-nowrap">
                   耗时 / 节点
@@ -292,8 +284,13 @@ export function ShardingShardsPanel({
                 const stMeta = shard.status ? EXECUTION_STATUS_META[shard.status] : undefined;
                 const shardLabel =
                   shard.shardIndex !== undefined && shard.shardIndex !== null
-                    ? `#${shard.shardIndex}${shard.shardTotal ? ` / ${shard.shardTotal}` : ''}`
+                    ? `索引 ${shard.shardIndex}${shard.shardTotal ? ` / 共 ${shard.shardTotal} 片` : ''}`
                     : formatShortId(shard.id);
+                const isExpanded = Boolean(shard.id && expandedOutputId === shard.id);
+                const logTargetId =
+                  shard.reusedSnapshot && shard.resumedFromExecutionId
+                    ? shard.resumedFromExecutionId
+                    : shard.id;
                 return (
                   <tr
                     key={shard.id}
@@ -312,7 +309,20 @@ export function ShardingShardsPanel({
                       </div>
                     </td>
                     <td className="border-b border-[var(--border-subtle)] px-2.5 py-2.5 align-middle whitespace-nowrap">
-                      {stMeta ? <Badge tone={stMeta.tone}>{stMeta.label}</Badge> : '—'}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {stMeta ? <Badge tone={stMeta.tone}>{stMeta.label}</Badge> : '—'}
+                        {shard.reusedSnapshot ? (
+                          <Badge
+                            tone="info"
+                            className="border-violet-500/35 bg-violet-500/12 text-violet-700 dark:border-violet-400/35 dark:bg-violet-400/15 dark:text-violet-300"
+                          >
+                            <History className="size-2.5" aria-hidden="true" />
+                            复用快照
+                          </Badge>
+                        ) : shard.resumedFromExecutionId ? (
+                          <Badge tone="warn">补跑</Badge>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="border-b border-[var(--border-subtle)] px-2.5 py-2.5 align-middle whitespace-nowrap">
                       <p className="font-mono-tabular text-[var(--text-primary)]">
@@ -326,19 +336,53 @@ export function ShardingShardsPanel({
                       </p>
                     </td>
                     <td className="border-b border-[var(--border-subtle)] px-2.5 py-2.5 align-middle">
-                      <div className="max-w-60 space-y-1">
+                      <div className="min-w-[10.5rem] max-w-[19rem] space-y-1.5">
                         {shard.outputJson && (
-                          <div className="flex items-center gap-1.5">
-                            <Badge tone="ok" className="shrink-0">
-                              <Braces className="size-2.5" aria-hidden="true" />
-                              output_json
-                            </Badge>
-                            <span
-                              title={shard.outputJson}
-                              className="truncate font-mono-tabular text-[11px] text-[var(--text-secondary)]"
-                            >
-                              {shard.outputJson}
-                            </span>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <Badge tone="ok" className="shrink-0">
+                                <Braces className="size-2.5" aria-hidden="true" />
+                                output_json
+                              </Badge>
+                              <span
+                                title={shard.outputJson}
+                                className="min-w-0 flex-1 truncate font-mono-tabular text-[11px] text-[var(--text-secondary)]"
+                              >
+                                {shard.outputJson}
+                              </span>
+                              {shard.id && (
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  aria-label={isExpanded ? '收起 output_json 预览' : '展开 output_json 预览'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedOutputId((prev) => (prev === shard.id ? null : shard.id!));
+                                  }}
+                                  className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--brand)] transition-colors hover:bg-[var(--brand-soft)]"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      <ChevronUp className="size-3" aria-hidden="true" />
+                                      收起
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="size-3" aria-hidden="true" />
+                                      预览
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                            {isExpanded && (
+                              <pre
+                                onClick={(e) => e.stopPropagation()}
+                                className="max-h-40 overflow-auto rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 font-mono-tabular text-[11px] leading-4 text-[var(--text-primary)] whitespace-pre-wrap break-all"
+                              >
+                                {prettyPrintJson(shard.outputJson)}
+                              </pre>
+                            )}
                           </div>
                         )}
                         {shard.errorMessage ? (
@@ -366,13 +410,18 @@ export function ShardingShardsPanel({
                         className="inline-flex items-center gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {canReadLog && shard.id && (
+                        {canReadLog && logTargetId && (
                           <Button
                             type="button"
                             size="sm"
                             variant="secondary"
+                            title={
+                              shard.reusedSnapshot && shard.resumedFromExecutionId
+                                ? '查看复用来源原分片日志'
+                                : '查看实时日志'
+                            }
                             aria-label={`查看分片 #${shard.shardIndex ?? shard.id} 实时日志`}
-                            onClick={() => onSelectExecution(shard.id!, 'logs')}
+                            onClick={() => onSelectExecution(logTargetId, 'logs')}
                           >
                             <Terminal className="size-3.5" aria-hidden="true" />
                             日志

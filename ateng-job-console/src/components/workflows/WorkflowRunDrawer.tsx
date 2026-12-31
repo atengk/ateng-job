@@ -35,6 +35,7 @@ import {
   formatShortId,
   prettyPrintJson,
 } from '../../utils/format';
+import { checkWorkflowTopology } from '../../utils/workflowLayout';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
@@ -173,7 +174,28 @@ export function WorkflowRunDrawer({
   const run = detail?.run;
   const dagNodes = detail?.dag?.nodes ?? [];
   const dagEdges = detail?.dag?.edges ?? [];
-  const nodeRuns = detail?.nodes ?? [];
+  const rawNodeRuns = detail?.nodes ?? [];
+
+  // 按 DAG 拓扑序排列底部节点状态明细表，使阅读顺序与画布自左向右的执行流完全一致
+  const nodeRuns = useMemo(() => {
+    if (rawNodeRuns.length <= 1 || dagNodes.length === 0) {
+      return rawNodeRuns;
+    }
+    const topo = checkWorkflowTopology(dagNodes, dagEdges).topologicalOrder;
+    const rankMap = new Map<string, number>();
+    topo.forEach((id, idx) => rankMap.set(id, idx));
+    // 兜底：若存在未进入拓扑序的孤立节点，按 DAG 定义出现顺序排在尾部
+    dagNodes.forEach((n, idx) => {
+      if (n.id && !rankMap.has(n.id)) {
+        rankMap.set(n.id, topo.length + idx);
+      }
+    });
+    return [...rawNodeRuns].sort((a, b) => {
+      const ra = a.nodeId ? (rankMap.get(a.nodeId) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+      const rb = b.nodeId ? (rankMap.get(b.nodeId) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  }, [rawNodeRuns, dagNodes, dagEdges]);
 
   const isActive = run?.status === 'PENDING' || run?.status === 'RUNNING';
   const canResume = canTrigger && (run?.status === 'FAILED' || run?.status === 'CANCELLED');
@@ -308,6 +330,7 @@ export function WorkflowRunDrawer({
                     size="sm"
                     variant="ghost"
                     onClick={() => onSelectRun(run.resumedFromRunId!)}
+                    className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                   >
                     <History className="size-3.5" aria-hidden="true" />
                     溯源原运行 ({formatShortId(run.resumedFromRunId)})
@@ -670,7 +693,15 @@ export function WorkflowRunDrawer({
                         <td className="border-b border-[var(--border-subtle)] px-3 py-2 font-mono-tabular font-semibold text-[var(--text-primary)]">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span>{nr.nodeId}</span>
-                            {nr.reusedFromExecutionId && <Badge tone="info">复用快照</Badge>}
+                            {nr.reusedFromExecutionId && (
+                              <Badge
+                                tone="info"
+                                className="border-violet-500/35 bg-violet-500/12 text-violet-700 dark:border-violet-400/35 dark:bg-violet-400/15 dark:text-violet-300"
+                              >
+                                <History className="size-2.5" aria-hidden="true" />
+                                复用快照
+                              </Badge>
+                            )}
                           </div>
                         </td>
                         <td className="border-b border-[var(--border-subtle)] px-2.5 py-2 font-mono-tabular text-[var(--text-secondary)]">

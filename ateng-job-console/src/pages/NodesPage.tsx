@@ -70,8 +70,10 @@ export function NodesPage() {
     for (const node of items) {
       if (node.status === 'ONLINE') {
         online++;
-        capacity += node.maxConcurrency ?? 0;
-        active += node.activeCount ?? 0;
+        if ((node.roles ?? []).includes('WORKER')) {
+          capacity += node.maxConcurrency ?? 0;
+          active += node.activeCount ?? 0;
+        }
       } else {
         offline++;
       }
@@ -198,6 +200,17 @@ export function NodesPage() {
         header: '并发槽位负载',
         cell: (info) => {
           const row = info.row.original;
+          const isWorker = (row.roles ?? []).includes('WORKER');
+          if (!isWorker) {
+            return (
+              <span
+                title="纯控制面节点（未启用 WORKER 角色），不参与执行槽位分配"
+                className="font-mono-tabular text-xs text-[var(--text-muted)] whitespace-nowrap"
+              >
+                非执行节点 (0 / 0)
+              </span>
+            );
+          }
           const active = row.activeCount ?? 0;
           const max = row.maxConcurrency ?? 0;
           const pct = max > 0 ? Math.min(100, Math.round((active / max) * 100)) : 0;
@@ -427,7 +440,7 @@ export function NodesPage() {
           className="console-table-scroll min-h-0 flex-1 overflow-auto"
         >
           <table className="w-full border-separate border-spacing-0 text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>
                 {hg.headers.map((header) => (

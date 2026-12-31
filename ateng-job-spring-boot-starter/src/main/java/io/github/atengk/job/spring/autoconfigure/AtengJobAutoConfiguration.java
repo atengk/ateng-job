@@ -108,7 +108,13 @@ public class AtengJobAutoConfiguration {
     @ConditionalOnMissingBean
     public SqlDialect atengJobSqlDialect(ConnectionProvider connectionProvider,
                                          AtengJobProperties properties) {
-        return DialectDetector.resolve(properties.getStorage().getDialect(), connectionProvider);
+        AtengJobProperties.Storage storage = properties.getStorage();
+        return DialectDetector.resolve(
+                storage.getDialect(),
+                connectionProvider,
+                storage.getDialectDetectTimeout(),
+                storage.getDialectDetectRetryInterval()
+        );
     }
 
     @Bean

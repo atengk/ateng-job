@@ -332,7 +332,7 @@ export function LogSearchPage() {
           className="console-table-scroll min-h-0 flex-1 overflow-auto"
         >
           <table className="w-full border-separate border-spacing-0 text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
               <tr>
                 <th scope="col" className="border-b border-[var(--border-subtle)] px-3 py-3 whitespace-nowrap">
                   时间
@@ -411,7 +411,7 @@ export function LogSearchPage() {
                             seg.matched ? (
                               <mark
                                 key={idx}
-                                className="rounded bg-amber-300/60 px-0.5 font-semibold text-slate-950 dark:bg-amber-400/30 dark:text-amber-100"
+                                className="rounded bg-amber-300/65 px-0.5 font-semibold text-slate-950 dark:bg-amber-400/35 dark:text-amber-50 dark:ring-1 dark:ring-amber-300/40"
                               >
                                 {seg.text}
                               </mark>

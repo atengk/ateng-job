@@ -43,7 +43,7 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
     const failed: number[] = [];
     const cancelled: number[] = [];
     const discarded: number[] = [];
-    const successRates: number[] = [];
+    const successRates: Array<number | null> = [];
 
     for (const bucket of trend) {
       const ok = bucket.succeeded ?? 0;
@@ -56,7 +56,8 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
       failed.push(fail);
       cancelled.push(cancel);
       discarded.push(discard);
-      successRates.push(terminal > 0 ? Number(((ok / terminal) * 100).toFixed(1)) : 100);
+      // 0 终态执行的空桶置为 null（断线留空），避免误绘成 100% 干扰运维趋势判断
+      successRates.push(terminal > 0 ? Number(((ok / terminal) * 100).toFixed(1)) : null);
     }
 
     return { labels, succeeded, failed, cancelled, discarded, successRates };
@@ -207,6 +208,7 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
           name: '成功率',
           type: 'line',
           yAxisIndex: 1,
+          connectNulls: false,
           smooth: 0.35,
           symbol: 'circle',
           symbolSize: 6,
@@ -279,7 +281,9 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-rose-600 dark:text-rose-400">{b.failed ?? 0}</td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-amber-600 dark:text-amber-400">{b.cancelled ?? 0}</td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-[var(--text-muted)]">{b.discarded ?? 0}</td>
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-semibold">{seriesData.successRates[idx]}%</td>
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 font-semibold">
+                    {seriesData.successRates[idx] !== null ? `${seriesData.successRates[idx]}%` : '—'}
+                  </td>
                 </tr>
               ))}
             </tbody>

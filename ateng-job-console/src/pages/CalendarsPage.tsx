@@ -371,10 +371,10 @@ export function CalendarsPage() {
           tabIndex={0}
           role="region"
           aria-label="排除日历列表"
-          className="console-table-scroll min-h-0 flex-1 overflow-auto"
+          className="console-table-scroll flex min-h-0 flex-1 flex-col overflow-auto"
         >
-          <table className="w-full border-separate border-spacing-0 text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <table className="w-full shrink-0 border-separate border-spacing-0 text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id}>
                   {hg.headers.map((header) => (
@@ -391,22 +391,13 @@ export function CalendarsPage() {
                 </tr>
               ))}
             </thead>
-            <tbody>
-              {listQuery.isLoading ? (
-                <tr>
-                  <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                    正在加载排除日历...
-                  </td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={columns.length} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                    暂无匹配的 ExclusionCalendar 记录，可点击右上角「新建日历」或「批量导入」创建
-                  </td>
-                </tr>
-              ) : (
-                table.getRowModel().rows.map((row) => (
-                  <tr key={row.original.id ?? `${row.original.tenantId}:${row.original.calendarKey}`} className="transition-colors hover:bg-[var(--surface-hover)]/45">
+            {!listQuery.isLoading && items.length > 0 && (
+              <tbody>
+                {table.getRowModel().rows.map((row) => (
+                  <tr
+                    key={row.original.id ?? `${row.original.tenantId}:${row.original.calendarKey}`}
+                    className="transition-colors hover:bg-[var(--surface-hover)]/45"
+                  >
                     {row.getVisibleCells().map((cell) => (
                       <td
                         key={cell.id}
@@ -416,10 +407,20 @@ export function CalendarsPage() {
                       </td>
                     ))}
                   </tr>
-                ))
-              )}
-            </tbody>
+                ))}
+              </tbody>
+            )}
           </table>
+          {(listQuery.isLoading || items.length === 0) && (
+            <div
+              role="status"
+              className="flex flex-1 items-center justify-center px-4 py-12 text-center text-sm text-[var(--text-muted)]"
+            >
+              {listQuery.isLoading
+                ? '正在加载排除日历...'
+                : '暂无匹配的 ExclusionCalendar 记录，可点击右上角「新建日历」或「批量导入」创建'}
+            </div>
+          )}
         </div>
       </div>
 

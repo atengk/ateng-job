@@ -412,6 +412,29 @@ class ShardingExecutionIntegrationTest {
             assertThat(shardExecCounts.get(1).get()).isEqualTo(2);
             assertThat(shardExecCounts.get(4).get()).isEqualTo(2);
 
+            // 3a. 验证继承复用快照语义：复用分片 (0,2,3,5) reusedSnapshot=true & attempt=0；补跑分片 (1,4) reusedSnapshot=false & attempt=1
+            ShardExecutionPage resumedShards = worker.client().findShardExecutions(resumedParent.id(), 1, 20);
+            assertThat(resumedShards.items()).hasSize(6);
+            for (JobExecution shard : resumedShards.items()) {
+                boolean expectedReused = shard.shardIndex() != 1 && shard.shardIndex() != 4;
+                assertThat(shard.isReusedSnapshot())
+                        .as("分片 %s 复用快照标记应为 %s", shard.shardIndex(), expectedReused)
+                        .isEqualTo(expectedReused);
+                assertThat(shard.attempt()).isEqualTo(expectedReused ? 0 : 1);
+            }
+
+            // 3b. 验证 ExecutionQuery 支持 executionKind 与 topLevelOnly 精准过滤，避免子分片淹没主表
+            var topLevelPage = worker.executionStore().query(new io.github.atengk.job.core.model.ExecutionQuery(
+                    io.github.atengk.job.core.model.TenantScope.DEFAULT_ID, Set.of(), "resumable-sharding-etl", null,
+                    null, null, null, null, null, null, 1, 50, null, true));
+            assertThat(topLevelPage.items())
+                    .extracting(JobExecution::id)
+                    .containsExactlyInAnyOrder(parent1.id(), resumedParent.id());
+            var onlyTasksPage = worker.executionStore().query(new io.github.atengk.job.core.model.ExecutionQuery(
+                    io.github.atengk.job.core.model.TenantScope.DEFAULT_ID, Set.of(), "resumable-sharding-etl", null,
+                    null, null, null, null, null, null, 1, 50, ExecutionKind.SHARD_TASK, false));
+            assertThat(onlyTasksPage.total()).isEqualTo(12L);
+
             // 4. 验证原父实例与原失败分片 100% 不可变，且对已 SUCCEEDED 父实例调用续跑被 409 SHARDING_NOT_RESUMABLE 拦截
             JobExecution parent1After = worker.client().findExecution(parent1.id()).orElseThrow();
             assertThat(parent1After.status()).isEqualTo(JobExecutionStatus.FAILED);

@@ -473,11 +473,13 @@ public final class JobEngine implements AutoCloseable {
     public void sendNodeHeartbeatOnce() {
         long nowMs = clock.millis();
         long startedAt = this.startedAtMs > 0L ? this.startedAtMs : nowMs;
-        // 仅在启用 Worker 角色时按本节点所属 workerGroup 上报真正可认领的处理器，避免纯调度节点或跨组处理器造成假象
+        // 仅在启用 Worker 角色时上报可认领处理器与执行并发槽位，纯调度/控制台节点槽位归零以免虚增集群总容量
         List<String> handlers = config.workerEnabled()
                 ? handlerRegistry.handlerNamesForGroup(config.workerGroup(), config.workerGroup())
                 : new ArrayList<>();
         Collections.sort(handlers);
+        int reportedMaxConcurrency = config.workerEnabled() ? config.maxConcurrency() : 0;
+        int reportedActiveCount = config.workerEnabled() ? inFlightExecutions.size() : 0;
         WorkerNodeHeartbeat heartbeat = new WorkerNodeHeartbeat(
                 config.nodeId(),
                 config.workerGroup(),
@@ -485,8 +487,8 @@ public final class JobEngine implements AutoCloseable {
                 ipAddress,
                 currentRolesMask(),
                 List.copyOf(handlers),
-                config.maxConcurrency(),
-                inFlightExecutions.size(),
+                reportedMaxConcurrency,
+                reportedActiveCount,
                 startedAt,
                 nowMs
         );

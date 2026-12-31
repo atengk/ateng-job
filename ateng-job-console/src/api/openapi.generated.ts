@@ -1157,6 +1157,7 @@ export interface components {
                 parentExecutionId?: string;
                 resultSummary?: string;
                 resumedFromExecutionId?: string;
+                reusedSnapshot?: boolean;
                 rootExecutionId?: string;
                 scheduledAt?: number;
                 shardIndex?: number;
@@ -1251,6 +1252,7 @@ export interface components {
                 parentExecutionId?: string;
                 resultSummary?: string;
                 resumedFromExecutionId?: string;
+                reusedSnapshot?: boolean;
                 rootExecutionId?: string;
                 scheduledAt?: number;
                 shardIndex?: number;
@@ -1362,6 +1364,7 @@ export interface components {
             /** @enum {string} */
             executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
             failoverMaxRetries?: number;
+            groupOnlineWorkerCount?: number;
             handlerName?: string;
             handlerRegistered?: boolean;
             id?: string;
@@ -1420,6 +1423,7 @@ export interface components {
             parentExecutionId?: string;
             resultSummary?: string;
             resumedFromExecutionId?: string;
+            reusedSnapshot?: boolean;
             rootExecutionId?: string;
             scheduledAt?: number;
             shardIndex?: number;
@@ -1520,6 +1524,7 @@ export interface components {
                 parentExecutionId?: string;
                 resultSummary?: string;
                 resumedFromExecutionId?: string;
+                reusedSnapshot?: boolean;
                 rootExecutionId?: string;
                 scheduledAt?: number;
                 shardIndex?: number;
@@ -1569,6 +1574,7 @@ export interface components {
                 parentExecutionId?: string;
                 resultSummary?: string;
                 resumedFromExecutionId?: string;
+                reusedSnapshot?: boolean;
                 rootExecutionId?: string;
                 scheduledAt?: number;
                 shardIndex?: number;
@@ -1647,6 +1653,7 @@ export interface components {
                 /** @enum {string} */
                 executionMode?: "CLUSTER" | "BROADCAST" | "SHARDING";
                 failoverMaxRetries?: number;
+                groupOnlineWorkerCount?: number;
                 handlerName?: string;
                 handlerRegistered?: boolean;
                 id?: string;
@@ -3791,6 +3798,8 @@ export interface operations {
                 traceParent?: string;
                 from?: string;
                 to?: string;
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+                topLevelOnly?: boolean;
                 page?: number;
                 size?: number;
             };
@@ -4474,6 +4483,8 @@ export interface operations {
                 level?: "INFO" | "WARN" | "ERROR" | "SYSTEM";
                 from?: string;
                 to?: string;
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+                topLevelOnly?: boolean;
                 page?: number;
                 size?: number;
             };

@@ -42,10 +42,21 @@ html.dark .ateng-workflow-flow.react-flow {
 
 .ateng-workflow-flow .react-flow__edge-textbg {
   fill: var(--surface-panel);
+  stroke: var(--border-subtle);
+  stroke-width: 1;
 }
 
 .ateng-workflow-flow .react-flow__edge-text {
-  fill: var(--text-secondary);
+  fill: var(--text-primary);
   font-size: 11px;
   font-weight: 600;
+}
+
+html.dark .ateng-workflow-flow .react-flow__edge-textbg {
+  fill: var(--surface-elevated);
+  stroke: var(--border-strong);
+}
+
+html.dark .ateng-workflow-flow .react-flow__controls-button svg {
+  fill: currentColor;
 }

@@ -215,10 +215,20 @@ export function DefinitionsPage() {
         header: '任务定义',
         cell: (info) => {
           const def = info.row.original;
-          const isOrphan = !def.handlerRegistered;
+          const groupOffline = !def.handlerRegistered && def.groupOnlineWorkerCount === 0;
+          const isOrphan = !def.handlerRegistered && !groupOffline;
           const noOnlineWorker = Boolean(def.handlerRegistered) && (def.onlineWorkerCount ?? 0) === 0;
+          const displayLabel = def.displayName?.trim() || def.description?.trim() || '';
+          const showHandlerSuffix = Boolean(
+            def.handlerName &&
+              def.handlerName !== def.definitionKey &&
+              def.handlerName !== displayLabel,
+          );
+          const subtitleTitle = [displayLabel, showHandlerSuffix ? def.handlerName : '']
+            .filter(Boolean)
+            .join(' · ');
           return (
-            <div className="min-w-0 max-w-[15rem] space-y-1">
+            <div className="min-w-[13rem] max-w-[24rem] space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
                   title={def.definitionKey}
@@ -255,23 +265,34 @@ export function DefinitionsPage() {
                     处理器未注册
                   </Badge>
                 )}
-                {!isOrphan && noOnlineWorker && (
+                {groupOffline && (
+                  <Badge tone="warn">
+                    <AlertTriangle className="size-3" aria-hidden="true" />
+                    <span title="当前工作组暂无在线执行节点（可能处于冷启重连或节点未接入状态）">
+                      无在线执行节点
+                    </span>
+                  </Badge>
+                )}
+                {!isOrphan && !groupOffline && noOnlineWorker && (
                   <Badge tone="warn">
                     <AlertTriangle className="size-3" aria-hidden="true" />
                     无在线节点
                   </Badge>
                 )}
               </div>
-              <p
-                title={`${def.displayName ?? def.definitionKey} · ${def.handlerName ?? ''}`}
-                className="truncate text-xs text-[var(--text-secondary)]"
-              >
-                {def.displayName ?? def.definitionKey}
-                <span className="mx-1.5 text-[var(--border-strong)]">·</span>
-                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                  {def.handlerName}
-                </span>
-              </p>
+              {(displayLabel || showHandlerSuffix) && (
+                <p title={subtitleTitle} className="truncate text-xs text-[var(--text-secondary)]">
+                  {displayLabel || def.handlerName}
+                  {displayLabel && showHandlerSuffix && (
+                    <>
+                      <span className="mx-1.5 text-[var(--border-strong)]">·</span>
+                      <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                        {def.handlerName}
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           );
         },
@@ -657,7 +678,7 @@ export function DefinitionsPage() {
           className="console-table-scroll min-h-0 flex-1 overflow-auto"
         >
           <table className="w-full border-separate border-spacing-0 text-left text-sm">
-            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-elevated)] text-[11px] font-semibold tracking-wider text-[var(--text-muted)]">
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => (
@@ -689,13 +710,16 @@ export function DefinitionsPage() {
               </tr>
             ) : (
               table.getRowModel().rows.map((row) => {
-                const isOrphan = !row.original.handlerRegistered;
+                const groupOffline =
+                  !row.original.handlerRegistered && row.original.groupOnlineWorkerCount === 0;
+                const isOrphan = !row.original.handlerRegistered && !groupOffline;
                 return (
                   <tr
                     key={row.id}
                     className={cn(
                       'transition-colors hover:bg-[var(--surface-hover)]/45',
                       isOrphan && 'bg-rose-500/[0.03]',
+                      groupOffline && 'bg-amber-500/[0.03]',
                     )}
                   >
                     {row.getVisibleCells().map((cell) => (
