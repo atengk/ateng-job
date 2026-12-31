@@ -4,6 +4,7 @@ import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.BroadcastDispatchResult;
 import io.github.atengk.job.core.model.CancelOutcome;
 import io.github.atengk.job.core.model.CancelResult;
+import io.github.atengk.job.core.model.DueWorkerGroupSummary;
 import io.github.atengk.job.core.model.EnqueueOutcome;
 import io.github.atengk.job.core.model.ExecutionMetricsSummary;
 import io.github.atengk.job.core.model.ExecutionQuery;
@@ -196,6 +197,19 @@ public interface JobExecutionStore {
      */
     default ShardingDispatchResult dispatchDueShardingParents(long nowMs, int batchSize) {
         return ShardingDispatchResult.empty();
+    }
+
+    /**
+     * 按 {@code WorkerGroup} 聚合查询活跃热表中已到期（{@code scheduled_at <= nowMs}）且可由 Worker
+     * 直接认领的 {@code PENDING} 执行摘要（自动排除由调度器状态机接管的 {@code BROADCAST_PARENT} 与
+     * {@code SHARD_PARENT} 虚拟父实例），用于唤醒挂起的长轮询或休眠拉取循环。
+     *
+     * @param nowMs 当前校准 UTC 毫秒时间戳
+     * @param limit 单次返回的工作组数量上限
+     * @return 按最早到期时间升序排列的工作组到期摘要列表
+     */
+    default List<DueWorkerGroupSummary> findDueClaimableWorkerGroups(long nowMs, int limit) {
+        return List.of();
     }
 
     /**

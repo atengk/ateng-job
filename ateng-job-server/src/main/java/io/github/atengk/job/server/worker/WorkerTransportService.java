@@ -542,8 +542,11 @@ public final class WorkerTransportService {
             if (normalizedKey != null) {
                 recordRetryIdempotency(normalizedKey, executionId, leaseOwner, payload.attempt(), serverNowMs);
             }
-            String effectiveGroup = beforeSnapshot.map(JobExecution::workerGroup).orElse(workerGroup);
-            wakeupNotifier.notifyDue(effectiveGroup);
+            // 仅零退避重试在当下立即唤醒；存在退避延迟的重试由调度循环在到期瞬间触发唤醒，避免提前惊醒长轮询空领
+            if (delayMs <= 0L) {
+                String effectiveGroup = beforeSnapshot.map(JobExecution::workerGroup).orElse(workerGroup);
+                wakeupNotifier.notifyDue(effectiveGroup);
+            }
             return new RetryExecutionResponse(true, false, serverNowMs);
         }
 

@@ -18,6 +18,7 @@ import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.CompleteResult;
 import io.github.atengk.job.core.model.ConditionExpressionType;
 import io.github.atengk.job.core.model.DefinitionSource;
+import io.github.atengk.job.core.model.DueWorkerGroupSummary;
 import io.github.atengk.job.core.model.ExclusionCalendar;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionEvent;
@@ -127,6 +128,9 @@ public final class JobEngine implements AutoCloseable {
     private static final long TIMEOUT_WATCHDOG_TICK_MS = 100L;
     private static final long AUXILIARY_LOOP_SHUTDOWN_GRACE_MS = 2_000L;
     private static final long LONG_POLL_PULL_JOIN_GRACE_MS = 200L;
+    private static final long STALE_DUE_REWAKE_INTERVAL_MS = 10_000L;
+    private static final int MAX_TRACKED_DUE_GROUPS = 10_000;
+    private static final int MIN_DUE_GROUP_SCAN_LIMIT = 256;
 
     private final Clock clock;
     private final JobEngineConfig config;
@@ -168,6 +172,8 @@ public final class JobEngine implements AutoCloseable {
     private final Condition heartbeatStopCondition = heartbeatLock.newCondition();
     private final ReentrantLock logFlushLock = new ReentrantLock();
     private final Condition logFlushStopCondition = logFlushLock.newCondition();
+    private final ReentrantLock dueWakeupLock = new ReentrantLock();
+    private final Map<String, DueGroupWakeupState> dueGroupWakeupStates = new LinkedHashMap<>();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean auxiliaryLoopsRunning = new AtomicBoolean(false);
@@ -709,8 +715,69 @@ public final class JobEngine implements AutoCloseable {
         } catch (Exception e) {
             log.error("ateng-job 推进工作流周期计划与状态机失败，下轮重试: nodeId={}", config.nodeId(), e);
         }
+        // 同步探测热表中已到期可认领的延迟/重试 PENDING 实例，按工作组防风暴唤醒挂起的长轮询与休眠拉取循环
+        try {
+            wakeDueClaimableExecutionsOnce(nowMs);
+        } catch (Exception e) {
+            log.error("ateng-job 扫描到期可认领热表实例并触发唤醒失败，下轮重试: nodeId={}", config.nodeId(), e);
+        }
         notifyScheduleScanQuietly(advancedCount);
         return advancedCount;
+    }
+
+    /**
+     * 扫描热表中已到期（{@code scheduled_at <= nowMs}）且可由 Worker 直接认领的 {@code PENDING} 执行摘要，
+     * 按工作组防风暴触发 {@link ScheduleWakeupNotifier#notifyDue(String)}（覆盖延迟 {@code ONE_SHOT}、
+     * 退避 {@code RETRY} 与延迟 {@code MANUAL}/{@code RERUN}）。
+     *
+     * <p>防风暴规则：某工作组首次出现到期实例、摘要指纹发生变化（新增到期/替换/改期/重试/回收）或持续滞留超过
+     * {@link #STALE_DUE_REWAKE_INTERVAL_MS} 时立即唤醒；否则抑制重复唤醒。所有网络/DB 唤醒动作均在释放锁后执行。</p>
+     */
+    private void wakeDueClaimableExecutionsOnce(long nowMs) {
+        int groupLimit = Math.max(config.schedulerBatchSize(), MIN_DUE_GROUP_SCAN_LIMIT);
+        List<DueWorkerGroupSummary> summaries = executionStore.findDueClaimableWorkerGroups(nowMs, groupLimit);
+        List<String> groupsToWake = new ArrayList<>();
+        dueWakeupLock.lock();
+        try {
+            if (summaries.isEmpty()) {
+                dueGroupWakeupStates.clear();
+                return;
+            }
+            Set<String> activeDueGroups = new LinkedHashSet<>(summaries.size());
+            for (DueWorkerGroupSummary summary : summaries) {
+                activeDueGroups.add(summary.workerGroup());
+            }
+            // 移除本轮已无到期滞留实例的工作组，确保后续新任务到期立即按首次到期秒醒
+            dueGroupWakeupStates.keySet().removeIf(group -> !activeDueGroups.contains(group));
+
+            for (DueWorkerGroupSummary summary : summaries) {
+                String group = summary.workerGroup();
+                DueGroupWakeupState prev = dueGroupWakeupStates.get(group);
+                boolean fingerprintChanged = prev == null || !prev.summary().equals(summary);
+                boolean staleFallbackDue = prev != null
+                        && (nowMs - prev.lastNotifiedAtMs() >= STALE_DUE_REWAKE_INTERVAL_MS
+                        || nowMs < prev.lastNotifiedAtMs());
+                if (fingerprintChanged || staleFallbackDue) {
+                    if (prev == null && dueGroupWakeupStates.size() >= MAX_TRACKED_DUE_GROUPS) {
+                        var oldest = dueGroupWakeupStates.entrySet().iterator();
+                        if (oldest.hasNext()) {
+                            oldest.next();
+                            oldest.remove();
+                        }
+                    }
+                    dueGroupWakeupStates.put(group, new DueGroupWakeupState(summary, nowMs));
+                    groupsToWake.add(group);
+                }
+            }
+        } finally {
+            dueWakeupLock.unlock();
+        }
+        for (String group : groupsToWake) {
+            wakeupNotifier.notifyDue(group);
+        }
+    }
+
+    private record DueGroupWakeupState(DueWorkerGroupSummary summary, long lastNotifiedAtMs) {
     }
 
     /**
@@ -1908,7 +1975,10 @@ public final class JobEngine implements AutoCloseable {
                             execution.definitionKey(), execution.id(), execution.attempt(), delayMs,
                             result.errorCode(), result.errorMessage());
                     notifyRetriedQuietly(execution);
-                    wakeupNotifier.notifyDue(execution.workerGroup());
+                    // 仅零退避重试在当下立即唤醒；存在退避延迟的重试交由调度扫描在到期瞬间唤醒，避免提前空唤
+                    if (delayMs <= 0L) {
+                        wakeupNotifier.notifyDue(execution.workerGroup());
+                    }
                 } else if (!inFlight.leaseLost.get()) {
                     // 若仍持有租约但 retry 被 cancel_requested=0 拒绝，直接按协作取消收口（失权场景会被 complete Fencing 拦截）
                     completeAsCancelled(execution, finishedAt, "CANCELLED", "重试前检测到取消请求并已退出");
