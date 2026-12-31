@@ -374,6 +374,7 @@ ateng:
 | `ateng.job.log.loki.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-loki` 的 Grafana Loki 3.0+ 纯 JDK 零 SDK 外置日志存储配置（详见下文第 11 节） |
 | `ateng.job.log.s3.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-s3` 的 S3 / MinIO 纯 JDK SigV4 热缓冷归与兜底补归配置（详见下文第 12 节） |
 | `ateng.job.log.es.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-es` 的 Elasticsearch 8/9 与 OpenSearch 2/3 纯 JDK 日志与全文检索配置（详见下文第 19 节） |
+| `ateng.job.log.clickhouse.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-clickhouse` 的 ClickHouse 纯 JDK 列存日志与跨执行检索配置（详见下文第 20 节） |
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
 | `ateng.job.event.webhook.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-webhook` 的纯 JDK 防 SSRF Webhook 旁路事件推送配置（详见下文第 13 节） |
 | `ateng.job.event.kafka.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-kafka` 的 Apache Kafka 旁路事件发布配置（详见下文第 14 节） |
@@ -1491,3 +1492,80 @@ EsSslContextProvider esSslContextProvider() throws Exception {
 - **索引文档与幂等键**：每条日志以 `<executionId>:<attempt>:<seq>` 为幂等 `_id` 写入目标索引，文档包含 `execution_id`、`tenant_id`、`definition_key`、`worker_group`、`attempt`、`seq`、`level`、`logged_at` 与全文索引字段 `message`，关系数据库 `ateng_job_execution_log` 保持零写入；
 - **运维自建模板与刷新权衡提示**：`NONE` 模式使用 `_bulk` 的 `index` 操作与 `logged_at` 字段，适用于固定静态索引或普通 ILM/ISM 写入别名（不直接适配强制 `create` + `@timestamp` 的原生 Data Stream）；若关闭 `auto-create-template` 由运维手动维护索引模板，须将 `execution_id`、`tenant_id`、`definition_key`、`worker_group`、`level` 显式映射为 `keyword`（防止动态映射为 `text` 导致精确过滤查空）；超高吞吐写入场景可按需关闭 `refresh-on-flush=false`，换取更高批刷吞吐（常规检索延迟由集群 `refresh_interval` 决定，任务终态 `tail` 排空仍会自动补刷索引保证不丢尾行）；
 - **Micrometer 降级与批刷指标**（宿主存在 `MeterRegistry` 时自动暴露）：`ateng.job.log.es.queue.size`、`ateng.job.log.es.enqueued`、`ateng.job.log.es.flushed`、`ateng.job.log.es.retried`、`ateng.job.log.es.failed`、`ateng.job.log.es.dropped`、`ateng.job.log.es.truncated` 与 `ateng.job.log.es.bulk.duration`。
+
+### 20. ClickHouse 纯 JDK 列存日志与全文检索插件（`ateng-job-plugin-log-clickhouse`）
+
+> **场景痛点**：单日产生数千万至上亿行结构化任务日志的批处理或数仓平台，既希望依托 ClickHouse `MergeTree` 列存高压缩与表级 `TTL` 大幅压降长期存储成本、彻底剥离关系主库日志写入（零 JDBC 热表双写）并支持跨 `JobExecution` 检索，又拒绝引入会携带 Apache HttpClient/LZ4/Netty 重传递依赖的第三方 ClickHouse SDK。按需引入物理隔离的 **`ateng-job-plugin-log-clickhouse`**（纯 JDK 17 `java.net.http.HttpClient`，零第三方客户端依赖），即可通过原生 HTTP 接口实现 GZIP 批量写入、`param_*` 参数化防 SQL 注入检索与近实时 `tail`。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-log-clickhouse</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（含可选自定义 TLS `ClickHouseSslContextProvider`）
+
+```yaml
+ateng:
+  job:
+    log:
+      clickhouse:
+        enabled: true
+        endpoints:
+          - "https://ch-node-1.internal:8443"
+          - "https://ch-node-2.internal:8443"
+        auth-mode: CLICKHOUSE_KEY             # NONE / BASIC / CLICKHOUSE_KEY（X-ClickHouse-User + X-ClickHouse-Key）
+        username: "${CLICKHOUSE_USER:default}"
+        clickhouse-key: "${CLICKHOUSE_PASSWORD:YOUR_CLICKHOUSE_KEY}"
+        database: default
+        table: ateng_job_execution_log
+        auto-create-table: true
+        ttl-days: 30                          # 0 表示禁用自动 TTL 删除
+        tenant-partition-buckets: 16
+        gzip-enabled: true
+        queue-capacity: 10000
+        bulk-batch-size: 500
+        bulk-flush-interval: 500ms
+```
+
+```java
+// 如需自签 CA / mTLS 双向认证，声明专用 ClickHouseSslContextProvider Bean 即可（绝不误捕获宿主其他 SSLContext）
+@Bean
+ClickHouseSslContextProvider clickHouseSslContextProvider() throws Exception {
+    SSLContext customContext = buildCustomSslContext();
+    return () -> customContext;
+}
+```
+
+#### 全量属性表（`ateng.job.log.clickhouse.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.log.clickhouse.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才激活（与 Loki/S3/ES 外置日志插件启动期互斥拦截） |
+| `ateng.job.log.clickhouse.endpoint` / `endpoints` | `http://127.0.0.1:8123` | 单节点地址或多节点轮询列表（`endpoints` 非空时优先，仅允许 `http`/`https`，严禁内嵌凭据或查询串） |
+| `ateng.job.log.clickhouse.auth-mode` | `NONE` | HTTP 鉴权模式：`NONE`、`BASIC`（`Authorization: Basic`）、`CLICKHOUSE_KEY`（`X-ClickHouse-User` + `X-ClickHouse-Key`） |
+| `ateng.job.log.clickhouse.username` / `password` | `""` | `BASIC` 模式凭据；`username` 亦作为 `CLICKHOUSE_KEY` 模式的 `X-ClickHouse-User`（日志与 `toString()` 严格脱敏） |
+| `ateng.job.log.clickhouse.clickhouse-key` | `""` | `CLICKHOUSE_KEY` 模式下的 `X-ClickHouse-Key` 密钥或密码 |
+| `ateng.job.log.clickhouse.database` / `table` | `default` / `ateng_job_execution_log` | 目标库名与表名（强制安全标识符白名单 `^[A-Za-z_][A-Za-z0-9_]{0,63}$`，彻底防 DDL/SQL 注入） |
+| `ateng.job.log.clickhouse.auto-create-table` | `true` | 是否自动幂等创建按时间与租户分区的 `MergeTree` 表（含 `bloom_filter` 与 `tokenbf_v1` 跳数索引） |
+| `ateng.job.log.clickhouse.ttl-days` | `30` | 自动建表附带的表级 `TTL` 留存天数（`0..3650`，`0` 禁用自动 TTL） |
+| `ateng.job.log.clickhouse.tenant-partition-buckets` | `16` | 按租户哈希分区的桶数（`1..256`，设为 `1` 时退化为纯按月分区 `toYYYYMM(logged_time)`） |
+| `ateng.job.log.clickhouse.default-worker-group` | `default` | 无法解析执行元数据时兜底写入的 `worker_group` 字段 |
+| `ateng.job.log.clickhouse.gzip-enabled` | `true` | `INSERT FORMAT JSONEachRow` 请求体 `Content-Encoding: gzip` 压缩开关（响应端默认自动协商并透明解压 GZIP） |
+| `ateng.job.log.clickhouse.queue-capacity` / `bulk-batch-size` / `bulk-flush-interval` | `10000` / `500` / `500ms` | 异步批刷有界内存队列容量、单次 `INSERT` 最大行数与微批定时刷盘间隔 |
+| `ateng.job.log.clickhouse.connect-timeout` / `request-timeout` | `5s` / `10s` | HTTP 建连超时与单次 `INSERT`/`SELECT` 请求超时 |
+| `ateng.job.log.clickhouse.max-bulk-retries` / `retry-initial-backoff` | `3` / `100ms` | 批写遇网络异常、429、5xx 或缺表 404 自愈时的有限次指数退避重试参数 |
+| `ateng.job.log.clickhouse.shutdown-flush-timeout` | `5s` | 停机关闭阶段优雅排空剩余缓冲日志的最长等待时长 |
+| `ateng.job.log.clickhouse.max-lines-per-execution` | `50000` | 单次 `JobExecution` 业务日志软上限（超限时追加唯一一条 `SYSTEM` 截断提示） |
+| `ateng.job.log.clickhouse.max-query-batch-size` / `max-search-window` | `1000` / `10000` | 单次游标查询批上限与跨执行检索允许的最大分页深度窗口 |
+| `ateng.job.log.clickhouse.tail-poll-interval` / `tail-batch-size` / `terminal-drain-delay` | `300ms` / `200` / `200ms` | 实时 `tail` 短轮询周期、单批回调条数与探测终态后的尾批排空宽限时长 |
+| `ateng.job.log.clickhouse.virtual-threads` | 继承全局 | 后台刷写与尾看线程是否使用 JDK 21+ 虚拟线程（全链路零 `synchronized`） |
+
+#### 预期落盘表结构与可观测降级指标
+
+- **自动建表与查询安全契约**：默认创建的 `MergeTree` 表以 `(toYYYYMM(logged_time), cityHash64(tenant_id) % 16)` 分区、以 `(tenant_id, execution_id, attempt, seq)` 排序，并配置 `TTL logged_time + INTERVAL <ttlDays> DAY DELETE` 与 `bloom_filter` / `tokenbf_v1` 跳数索引；关系数据库 `ateng_job_execution_log` 保持零写入。全部查询、实时 `tail` 与跨执行关键词检索均走 ClickHouse 原生 HTTP 参数化查询（`{name:Type}` + URL `param_*`），彻底免疫 SQL 注入；
+- **Micrometer 降级与批刷指标**（宿主存在 `MeterRegistry` 时自动暴露）：`ateng.job.log.clickhouse.queue.size`、`ateng.job.log.clickhouse.enqueued`、`ateng.job.log.clickhouse.flushed`、`ateng.job.log.clickhouse.retried`、`ateng.job.log.clickhouse.failed`、`ateng.job.log.clickhouse.dropped`、`ateng.job.log.clickhouse.truncated` 与 `ateng.job.log.clickhouse.insert.duration`。

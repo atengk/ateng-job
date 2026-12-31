@@ -6,7 +6,7 @@
 
 ## 1. 四大接缝与工作流扩展官方插件全景
 
-AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 17 + `slf4j-api`**。以下全部独立插件均物理隔离在 `ateng-job-plugins/` 独立模块中（绝不经默认嵌入式 Starter 或 Worker Starter 隐式传递）；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关，凭环境变量零重打包按需激活），M3 的 `ateng-job-plugin-log-es` 与 `ateng-job-plugin-expr-cel` 支持按需独立声明引入并由开关显式激活：
+AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 17 + `slf4j-api`**。以下全部独立插件均物理隔离在 `ateng-job-plugins/` 独立模块中（绝不经默认嵌入式 Starter 或 Worker Starter 隐式传递）；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关，凭环境变量零重打包按需激活），M3 的 `ateng-job-plugin-log-es`、`ateng-job-plugin-log-clickhouse` 与 `ateng-job-plugin-expr-cel` 支持按需独立声明引入并由开关显式激活：
 
 | 插件接缝 | Maven 坐标 (`io.github.atengk:*`) | 底层依赖与协议 | 故障降级 / 架构边界 | `ateng-job-server` 内置开关 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -14,6 +14,7 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 | **接缝三：云原生日志** | `ateng-job-plugin-log-loki` | **纯 JDK 17**（零 SDK） | 适配 Loki 3.0+ Structured Metadata；WS 尾看受阻自动降级短轮询 | `ATENG_JOB_LOG_LOKI_ENABLED` |
 | **接缝三：冷归档日志** | `ateng-job-plugin-log-s3` | **纯 JDK 17**（零 SDK，自研 SigV4） | 运行期短命热缓 + 终态 `.jsonl.gz` 归档 + Retention 兜底补归（与其余外置日志后端互斥） | `ATENG_JOB_LOG_S3_ENABLED` |
 | **接缝三：全文检索日志** | `ateng-job-plugin-log-es` | **纯 JDK 17**（零 SDK） | 双兼容 Elasticsearch 8/9 与 OpenSearch 2/3；有界异步 `_bulk` + `search_after` + 跨执行全文检索（零 JDBC 热表双写） | 按需引入 + `ateng.job.log.es.enabled` |
+| **接缝三：列存检索日志** | `ateng-job-plugin-log-clickhouse` | **纯 JDK 17**（零 SDK） | 自动幂等建 `MergeTree` 表（租户/时间分区 + 表级 `TTL`）；GZIP `JSONEachRow` 异步批刷 + `param_*` 防注入查询与跨执行检索（零 JDBC 热表双写） | 按需引入 + `ateng.job.log.clickhouse.enabled` |
 | **接缝四：Webhook 事件** | `ateng-job-plugin-event-webhook` | **纯 JDK 17**（零 SDK） | 有界异步背压队列 + 防 SSRF 护栏 + HMAC 签名，绝不阻塞主调度 | `ATENG_JOB_EVENT_WEBHOOK_ENABLED` |
 | **接缝四：Kafka 事件** | `ateng-job-plugin-event-kafka` | `kafka-clients` (Apache-2.0) | 只读单向终态/告警广播，支持 `DEFINITION_KEY`/`EXECUTION_ID`/`TENANT_ID` 分区键 | `ATENG_JOB_EVENT_KAFKA_ENABLED` |
 | **接缝四：RabbitMQ 事件** | `ateng-job-plugin-event-rabbitmq` | `amqp-client` (Apache-2.0) | 模板化 Routing Key 与 Publisher Confirms，仅单向广播不介入派发 | `ATENG_JOB_EVENT_RABBITMQ_ENABLED` |
@@ -43,15 +44,15 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
   caption="图：开启 Redis 无状态 Pub/Sub 唤醒后，空闲期数据库空轮询 QPS 最高削减 98.2%，跨节点触发 P99 延迟从 376.8ms 降至 45.8ms"
 />
 
-### 2.2 云原生日志：`JDBC` vs `Grafana Loki 3.0+` vs `S3 / MinIO` vs `Elasticsearch / OpenSearch` 选型
+### 2.2 云原生日志：`JDBC` vs `Grafana Loki 3.0+` vs `S3 / MinIO` vs `Elasticsearch / OpenSearch` vs `ClickHouse` 选型
 
-| 对比维度 | JDBC 裁剪日志表（默认） | Grafana Loki 3.0+ (`log-loki`) | S3 / MinIO 热缓冷归 (`log-s3`) | Elasticsearch / OpenSearch (`log-es`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **主库压力** | 全量写主库（受 Retention 周期清理） | **零主库写入**（全部外置至 Loki） | 运行期短命热缓，**终态归档即清空热行** | **零主库写入**（有界异步 `_bulk` 批刷，不双写 JDBC 热表） |
-| **实时尾看能力** | 原生 SSE 毫秒级轮询 | 纯 JDK WebSocket `/loki/api/v1/tail`（反代受阻自动降级短轮询） | 运行期直读 JDBC 热表实时 SSE，终态透明流式解压 `.jsonl.gz` | 原生 `search_after` 短轮询 + 终态排空防丢尾行 |
-| **跨执行全文检索** | 不支持 | 不支持 | 不支持 | **原生支持 `SearchableJobLogStore`**（关键词/租户/定义/工作组/级别/时间窗） |
-| **适用生态** | 零额外中间件极简起步 | 已有 Grafana/Loki 3.0+ 可观测体系（要求开启 `allow_structured_metadata: true`） | 已有 AWS S3 / 阿里云 OSS / 腾讯云 COS / 华为云 OBS / MinIO，追求极低长期归档存储成本 | 已有 Elasticsearch 8.x/9.x 或 OpenSearch 2.x/3.x，需要跨执行全文关键词检索与高频日志外置 |
-| **互斥约束** | 默认兜底 | 接缝三外置日志后端仅允许单选（与其余外置日志插件启动期互斥拦截） | 接缝三外置日志后端仅允许单选（与其余外置日志插件启动期互斥拦截） | 接缝三外置日志后端仅允许单选（与 Loki/S3/ClickHouse 启动期互斥拦截） |
+| 对比维度 | JDBC 裁剪日志表（默认） | Grafana Loki 3.0+ (`log-loki`) | S3 / MinIO 热缓冷归 (`log-s3`) | Elasticsearch / OpenSearch (`log-es`) | ClickHouse (`log-clickhouse`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **主库压力** | 全量写主库（受 Retention 周期清理） | **零主库写入**（全部外置至 Loki） | 运行期短命热缓，**终态归档即清空热行** | **零主库写入**（有界异步 `_bulk` 批刷，不双写 JDBC 热表） | **零主库写入**（GZIP `JSONEachRow` 异步批刷 `MergeTree`，不双写 JDBC 热表） |
+| **实时尾看能力** | 原生 SSE 毫秒级轮询 | 纯 JDK WebSocket `/loki/api/v1/tail`（反代受阻自动降级短轮询） | 运行期直读 JDBC 热表实时 SSE，终态透明流式解压 `.jsonl.gz` | 原生 `search_after` 短轮询 + 终态排空防丢尾行 | 原生 `param_*` 参数化游标短轮询 + 终态排空防丢尾行 |
+| **跨执行全文检索** | 不支持 | 不支持 | 不支持 | **原生支持 `SearchableJobLogStore`**（倒排全文分词检索） | **原生支持 `SearchableJobLogStore`**（列存高压缩 + `tokenbf_v1` 跳数索引检索） |
+| **适用生态** | 零额外中间件极简起步 | 已有 Grafana/Loki 3.0+ 可观测体系（要求开启 `allow_structured_metadata: true`） | 已有 AWS S3 / 阿里云 OSS / 腾讯云 COS / 华为云 OBS / MinIO，追求极低长期归档存储成本 | 已有 Elasticsearch 8.x/9.x 或 OpenSearch 2.x/3.x，需要跨执行全文关键词检索与高频日志外置 | 已有 ClickHouse，追求海量日志高压缩低成本列存长期留存（表级 `TTL`）与跨执行检索 |
+| **互斥约束** | 默认兜底 | 接缝三外置日志后端仅允许单选（与其余外置日志插件启动期互斥拦截） | 接缝三外置日志后端仅允许单选（与其余外置日志插件启动期互斥拦截） | 接缝三外置日志后端仅允许单选（与 Loki/S3/ClickHouse 启动期互斥拦截） | 接缝三外置日志后端仅允许单选（与 Loki/S3/ES 启动期互斥拦截） |
 
 <DocShot
   src="/images/charts/bench-log-backends.png"
@@ -169,6 +170,6 @@ ateng:
 
 ## 下一步
 
-- 查阅全部 9 个官方插件的逐字段属性表与默认值 → [全量配置参考](../reference/configuration.md)
+- 查阅全部 10 个官方插件的逐字段属性表与默认值 → [全量配置参考](../reference/configuration.md)
 - 查看 Redis 唤醒降载、Loki 与 S3 实测吞吐与体积对比 → [公开性能基准报告](../reference/benchmarks.md)
 - 体验一键切换 Loki / MinIO S3 的 9 容器完整集群 → [跨库云原生分布式集群实战](../deploy/distributed-cluster.md)

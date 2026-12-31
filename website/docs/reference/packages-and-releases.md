@@ -1,6 +1,6 @@
 # 下载、安装与官方制品仓库
 
-> **场景痛点**：AtengJob 同时面向 Spring Boot 业务后端、零 DB 跨库微服务、纯 Java 批处理、现代前端门户与云原生运维团队，对外分发 Maven Central 20 个 Java 模块（含 BOM、父 POM、6 个核心库与 11 个独立可选跨库/中间件/表达式插件模块）、npm 前端嵌入 SDK、可执行 Fat Jar、多架构容器镜像以及 Helm OCI Chart 共 5 类官方制品。本页集中给出全部坐标、官方仓库地址、正式版与预发版切换方法以及完整性校验命令。
+> **场景痛点**：AtengJob 同时面向 Spring Boot 业务后端、零 DB 跨库微服务、纯 Java 批处理、现代前端门户与云原生运维团队，对外分发 Maven Central 21 个 Java 模块（含 BOM、父 POM、插件父 POM、6 个核心库与 12 个独立可选跨库/中间件/表达式插件模块）、npm 前端嵌入 SDK、可执行 Fat Jar、多架构容器镜像以及 Helm OCI Chart 共 5 类官方制品。本页集中给出全部坐标、官方仓库地址、正式版与预发版切换方法以及完整性校验命令。
 
 ## 一、5 大官方制品仓库全景总览
 
@@ -8,7 +8,7 @@
 
 | 制品类别 | 坐标 / 镜像名 | 官方仓库地址 | 适用角色与场景 |
 | :--- | :--- | :--- | :--- |
-| **Java 后端包（20 模块）** | `io.github.atengk:ateng-job-*` | [Maven Central (`io.github.atengk`)](https://central.sonatype.com/namespace/io.github.atengk) | Spring Boot 嵌入式业务、零 DB 跨库微服务 Worker、纯 Java 17 内核与独立可选中间件/表达式插件 |
+| **Java 后端包（21 模块）** | `io.github.atengk:ateng-job-*` | [Maven Central (`io.github.atengk`)](https://central.sonatype.com/namespace/io.github.atengk) | Spring Boot 嵌入式业务、零 DB 跨库微服务 Worker、纯 Java 17 内核与独立可选中间件/表达式插件 |
 | **前端免登嵌入 SDK** | `@atengk/job-embed` | [npm (`@atengk/job-embed`)](https://www.npmjs.com/package/@atengk/job-embed) | Vue 3 / React / Angular / TypeScript 宿主门户免登嵌入调度控制台 |
 | **独立服务端 Fat Jar** | `ateng-job-server-<version>.jar` + `checksums.txt` | [GitHub Releases](https://github.com/atengk/ateng-job/releases) | 物理机 / 虚拟机一条命令拉起内置全量 M2 插件的独立调度与控制台服务（支持 `-Dloader.path=./drivers,./plugins`） |
 | **多架构容器镜像** | `ghcr.io/atengk/ateng-job-server:<version>`<br>`registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:<version>` | [GHCR Packages](https://github.com/atengk/ateng-job/pkgs/container/ateng-job-server) / 阿里云 ACR（国内加速） | `linux/amd64` + `linux/arm64` 双架构 Docker、Compose 与 Kubernetes 部署 |
@@ -28,11 +28,11 @@
 
 ---
 
-## 二、后端 Java 包（Maven Central 全 20 模块）
+## 二、后端 Java 包（Maven Central 全 21 模块）
 
 ### 1. 核心库与 BOM（8 模块）
 
-AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-bom` 统一版本锁定（17 个业务 JAR + 3 个 POM 模块共 20 个发布制品）：
+AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-bom` 统一版本锁定（18 个业务 JAR + 3 个 POM 模块共 21 个发布制品）：
 
 | ArtifactId | 打包类型 | 定位与传递依赖 | 何时需要显式引入 |
 | :--- | :---: | :--- | :--- |
@@ -47,7 +47,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 
 ### 2. 独立可选跨库、云原生中间件与表达式插件（物理隔离零隐式传递）
 
-以下模块全部托管于 `ateng-job-bom` 与聚合父模块 `ateng-job-plugins`（`pom`），绝不经默认嵌入式 Starter 隐式传递；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关按环境变量开启），M3 `ateng-job-plugin-log-es` 与 `ateng-job-plugin-expr-cel` 支持按需显式声明引入：
+以下模块全部托管于 `ateng-job-bom` 与聚合父模块 `ateng-job-plugins`（`pom`），绝不经默认嵌入式 Starter 隐式传递；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关按环境变量开启），M3 `ateng-job-plugin-log-es`、`ateng-job-plugin-log-clickhouse` 与 `ateng-job-plugin-expr-cel` 支持按需显式声明引入：
 
 | ArtifactId | 接缝 | 核心能力与依赖红线 | 适用场景 |
 | :--- | :---: | :--- | :--- |
@@ -57,6 +57,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 | **`ateng-job-plugin-log-loki`** | 接缝三 | 纯 JDK 17 零 SDK 写入 Grafana Loki 3.0+（Structured Metadata + GZIP + WS 实时尾看） | 高频海量日志完全脱离关系主库，对接 Grafana 观测栈 |
 | **`ateng-job-plugin-log-s3`** | 接缝三 | 纯 JDK 17 自研 AWS SigV4，短命 JDBC 热缓 + 终态 `.jsonl.gz` 归档与周期兜底补归 | 对接 AWS S3 / MinIO / 阿里云 OSS / 腾讯云 COS 低成本冷归档 |
 | **`ateng-job-plugin-log-es`** | 接缝三 | 纯 JDK 17 零 SDK 双兼容 Elasticsearch 8/9 与 OpenSearch 2/3，有界异步 `_bulk` + 跨执行全文检索 | 高频日志剥离主库且需要跨执行全文关键词检索 |
+| **`ateng-job-plugin-log-clickhouse`** | 接缝三 | 纯 JDK 17 零 SDK 写入 ClickHouse `MergeTree`（租户/时间分区 + `TTL`），GZIP `JSONEachRow` + `param_*` 防注入跨执行检索 | 海量日志高压缩低成本长期留存且需要跨执行检索 |
 | **`ateng-job-plugin-event-webhook`** | 接缝四 | 纯 JDK 17 零 SDK 有界异步背压推送，内置防 SSRF 护栏与 HMAC-SHA256 签名 | 飞书 / 钉钉 / 企业微信 / 内部告警平台实时推送 |
 | **`ateng-job-plugin-event-kafka`** | 接缝四 | `kafka-clients` 只读单向终态/告警广播，支持多种分区键策略 | 调度事件接入 Kafka 数仓、流计算或统一审计总线 |
 | **`ateng-job-plugin-event-rabbitmq`** | 接缝四 | `amqp-client` 模板化 Routing Key 与 Publisher Confirms 只读旁路事件广播 | 既有 RabbitMQ 基础设施的事件驱动协同 |

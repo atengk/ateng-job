@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-plugins</artifactId>
+    <version>0.3.0-SNAPSHOT</version>
+    <relativePath>../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>ateng-job-plugin-log-clickhouse</artifactId>
+  <name>ateng-job Plugin Log ClickHouse</name>
+  <description>接缝三 ClickHouse 纯 JDK 17 零 SDK 列存日志存储与全文检索插件：MergeTree 自动建表与 TTL、GZIP JSONEachRow 异步批刷、param_* 参数化防注入查询与实时 tail</description>
+
+  <dependencies>
+    <!-- 核心运行时最小依赖：仅 JDK 17 标准库（HttpClient）+ ateng-job-core + SLF4J API，严格零 ClickHouse/HTTP/LZ4/JSON SDK -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+
+    <!-- 可选 Spring Boot 自动装配与 Micrometer 降级指标软依赖（零强制传递） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-autoconfigure</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-core</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- 测试期依赖（可控本地 HTTP 桩、Spring 自动装配测试与 Testcontainers 真实 ClickHouse 容器端到端测试） -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-storage-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-engine</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-spring-boot-starter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>enforce-log-clickhouse-pure-jdk</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <message>触发 ClickHouse 日志插件纯 JDK 零 SDK 白名单硬门禁（ADR-0013）：非 test 作用域严禁引入任何 ClickHouse 客户端 SDK、Apache HttpClient、LZ4、Jackson、Spring Web 或 Netty，仅允许 JDK 17 标准库、ateng-job-core、slf4j-api 及可选 Spring Boot/Micrometer 软依赖。</message>
+                  <excludes>
+                    <!-- 非 test 作用域全量拦截，仅放行下方最小白名单 -->
+                    <exclude>*:*:*:*:compile</exclude>
+                    <exclude>*:*:*:*:runtime</exclude>
+                    <exclude>*:*:*:*:provided</exclude>
+                  </excludes>
+                  <includes>
+                    <include>io.github.atengk:ateng-job-core</include>
+                    <include>org.slf4j:slf4j-api</include>
+                    <!-- 可选 Spring Boot 自动装配与 Micrometer 指标软依赖（pom 中声明 optional=true，不传递至业务方） -->
+                    <include>org.springframework.boot:spring-boot-autoconfigure</include>
+                    <include>org.springframework.boot:spring-boot-configuration-processor</include>
+                    <include>org.springframework.boot:spring-boot</include>
+                    <include>org.springframework:spring-core</include>
+                    <include>org.springframework:spring-jcl</include>
+                    <include>org.springframework:spring-beans</include>
+                    <include>org.springframework:spring-context</include>
+                    <include>org.springframework:spring-aop</include>
+                    <include>org.springframework:spring-expression</include>
+                    <include>io.micrometer:micrometer-core</include>
+                    <include>io.micrometer:micrometer-observation</include>
+                    <include>io.micrometer:micrometer-commons</include>
+                    <include>org.hdrhistogram:HdrHistogram</include>
+                    <include>org.latencyutils:LatencyUtils</include>
+                  </includes>
+                </bannedDependencies>
+              </rules>
+              <fail>true</fail>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

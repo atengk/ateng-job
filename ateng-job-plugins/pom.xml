@@ -21,7 +21,8 @@
     <!-- M2/M3 独立插件子模块按垂直切片逐批接入：
          - 接缝一：ateng-job-transport-http、ateng-job-worker-spring-boot-starter
          - 接缝二：ateng-job-plugin-wakeup-redis
-         - 接缝三：ateng-job-plugin-log-loki、ateng-job-plugin-log-s3、ateng-job-plugin-log-es
+         - 接缝三：ateng-job-plugin-log-loki、ateng-job-plugin-log-s3、ateng-job-plugin-log-es、
+                  ateng-job-plugin-log-clickhouse
          - 接缝四：ateng-job-plugin-event-webhook、ateng-job-plugin-event-kafka、
                   ateng-job-plugin-event-rabbitmq、ateng-job-plugin-event-rocketmq
          - M3 表达式沙箱：ateng-job-plugin-expr-cel -->
@@ -31,6 +32,7 @@
     <module>ateng-job-plugin-log-loki</module>
     <module>ateng-job-plugin-log-s3</module>
     <module>ateng-job-plugin-log-es</module>
+    <module>ateng-job-plugin-log-clickhouse</module>
     <module>ateng-job-plugin-event-webhook</module>
     <module>ateng-job-plugin-event-kafka</module>
     <module>ateng-job-plugin-event-rabbitmq</module>
