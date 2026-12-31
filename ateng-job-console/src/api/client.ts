@@ -11,8 +11,12 @@ import type {
   CancelByBizKeyRequest,
   CancelByBizKeyResponse,
   CancelExecutionResponse,
+  CancelWorkflowRunByBizKeyRequest,
+  CancelWorkflowRunByBizKeyResponse,
+  CancelWorkflowRunResponse,
   CreateCalendarRequest,
   CreateDefinitionRequest,
+  CreateWorkflowRequest,
   CronPreviewRequest,
   CronPreviewResponse,
   DefinitionRevisionAction,
@@ -38,14 +42,30 @@ import type {
   RerunExecutionResponse,
   ResumeShardingExecutionRequest,
   ResumeShardingExecutionResponse,
+  ResumeWorkflowRunRequest,
+  ResumeWorkflowRunResponse,
   RollbackDefinitionRequest,
   RollbackDefinitionResponse,
+  RollbackWorkflowRequest,
+  RollbackWorkflowResponse,
+  ToggleWorkflowRequest,
   TriggerDefinitionRequest,
   TriggerSource,
+  TriggerWorkflowApiRequest,
   UpdateCalendarRequest,
   UpdateDefinitionRequest,
+  UpdateWorkflowRequest,
+  ValidateWorkflowDagRequest,
+  ValidateWorkflowDagResponse,
   WorkerNodeResponse,
   WorkerNodeStatus,
+  WorkflowDefinitionResponse,
+  WorkflowRevisionAction,
+  WorkflowRevisionDetailResponse,
+  WorkflowRevisionSummaryResponse,
+  WorkflowRunDetailResponse,
+  WorkflowRunResponse,
+  WorkflowRunStatus,
 } from './types';
 
 // ===== 内存态会话上下文（严禁写入 localStorage / sessionStorage / Cookie） =====
@@ -409,6 +429,28 @@ export interface DefinitionRevisionListParams {
   size?: number;
 }
 
+export interface WorkflowListParams {
+  keyword?: string;
+  triggerType?: string;
+  enabled?: boolean | '';
+  page?: number;
+  size?: number;
+}
+
+export interface WorkflowRevisionListParams {
+  action?: WorkflowRevisionAction | '';
+  page?: number;
+  size?: number;
+}
+
+export interface WorkflowRunListParams {
+  workflowKey?: string;
+  status?: WorkflowRunStatus | '';
+  bizKey?: string;
+  page?: number;
+  size?: number;
+}
+
 export const adminApi = {
   async fetchBootstrap(embedMode = false): Promise<BootstrapResponse> {
     const qs = embedMode ? '?embed=true' : '';
@@ -720,5 +762,140 @@ export const adminApi = {
         size: params.size ?? 50,
       })}`,
     );
+  },
+
+  // ===== M3 工作流（WorkflowDefinition / WorkflowRevision / WorkflowRun） =====
+
+  listWorkflows(params: WorkflowListParams = {}): Promise<PageResult<WorkflowDefinitionResponse>> {
+    return requestJson(
+      `/workflows${toQueryString({
+        keyword: params.keyword,
+        triggerType: params.triggerType,
+        enabled: params.enabled === '' ? undefined : params.enabled,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
+  },
+
+  getWorkflow(key: string): Promise<WorkflowDefinitionResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}`);
+  },
+
+  createWorkflow(body: CreateWorkflowRequest): Promise<WorkflowDefinitionResponse> {
+    return requestJson('/workflows', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateWorkflow(key: string, body: UpdateWorkflowRequest): Promise<WorkflowDefinitionResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteWorkflow(key: string): Promise<void> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  enableWorkflow(key: string, body: ToggleWorkflowRequest = {}): Promise<WorkflowDefinitionResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}/enable`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  disableWorkflow(key: string, body: ToggleWorkflowRequest = {}): Promise<WorkflowDefinitionResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}/disable`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  validateWorkflowDag(body: ValidateWorkflowDagRequest): Promise<ValidateWorkflowDagResponse> {
+    return requestJson('/workflows/validate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listWorkflowRevisions(
+    key: string,
+    params: WorkflowRevisionListParams = {},
+  ): Promise<PageResult<WorkflowRevisionSummaryResponse>> {
+    return requestJson(
+      `/workflows/${encodeURIComponent(key)}/revisions${toQueryString({
+        action: params.action === '' ? undefined : params.action,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
+  },
+
+  getWorkflowRevision(key: string, revisionNo: number): Promise<WorkflowRevisionDetailResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}/revisions/${revisionNo}`);
+  },
+
+  rollbackWorkflow(
+    key: string,
+    revisionNo: number,
+    body: RollbackWorkflowRequest = {},
+  ): Promise<RollbackWorkflowResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}/revisions/${revisionNo}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  triggerWorkflow(key: string, body: TriggerWorkflowApiRequest = {}): Promise<WorkflowRunResponse> {
+    return requestJson(`/workflows/${encodeURIComponent(key)}/trigger`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  listWorkflowRuns(params: WorkflowRunListParams = {}): Promise<PageResult<WorkflowRunResponse>> {
+    return requestJson(
+      `/workflow-runs${toQueryString({
+        workflowKey: params.workflowKey,
+        status: params.status === '' ? undefined : params.status,
+        bizKey: params.bizKey,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
+  },
+
+  getWorkflowRunDetail(runId: string): Promise<WorkflowRunDetailResponse> {
+    return requestJson(`/workflow-runs/${encodeURIComponent(runId)}`);
+  },
+
+  cancelWorkflowRun(runId: string): Promise<CancelWorkflowRunResponse> {
+    return requestJson(`/workflow-runs/${encodeURIComponent(runId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  cancelWorkflowRunByBizKey(
+    body: CancelWorkflowRunByBizKeyRequest,
+  ): Promise<CancelWorkflowRunByBizKeyResponse> {
+    return requestJson('/workflow-runs/cancel-by-biz-key', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  resumeWorkflowRun(
+    runId: string,
+    body: ResumeWorkflowRunRequest = {},
+  ): Promise<ResumeWorkflowRunResponse> {
+    return requestJson(`/workflow-runs/${encodeURIComponent(runId)}/resume`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };

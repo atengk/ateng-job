@@ -42,12 +42,21 @@ export const REVISION_FIELD_LABELS: Record<string, string> = {
   retryBackoffMs: '重试退避毫秒 (retryBackoffMs)',
   failoverMaxRetries: '故障转移重试次数 (failoverMaxRetries)',
   timeoutMs: '硬超时毫秒 (timeoutMs)',
+  failurePolicy: '失败收敛策略 (failurePolicy)',
+  defaultInput: '默认全局入参 (defaultInput)',
+  dagJson: 'DAG 编排快照 (dagJson)',
   enabled: '启用状态 (enabled)',
   alertFailureThreshold: '连续失败告警阈值 (alertFailureThreshold)',
   alertCooldownMs: '告警静默窗口毫秒 (alertCooldownMs)',
 };
 
-const JSON_HEAVY_FIELDS = new Set<string>(['triggerConfig', 'defaultParams', 'paramsSchema']);
+const JSON_HEAVY_FIELDS = new Set<string>([
+  'triggerConfig',
+  'defaultParams',
+  'paramsSchema',
+  'defaultInput',
+  'dagJson',
+]);
 
 export type DiffChangeType = 'added' | 'removed' | 'modified';
 

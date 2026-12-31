@@ -43,6 +43,7 @@ import io.github.atengk.job.core.spi.LogTailListener;
 import io.github.atengk.job.core.spi.SearchableJobLogStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
 import io.github.atengk.job.core.store.JobExecutionStore;
+import io.github.atengk.job.core.store.WorkflowRunStore;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import io.github.atengk.job.spring.autoconfigure.AtengJobProperties;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
@@ -116,6 +117,22 @@ public class ConsoleE2eServerMain {
     }
 
     public record E2eShardOutput(int shardIndex, String region, int reconciledCount, boolean resumed) {
+    }
+
+    public record WfPrepareParam(
+            @JsonPropertyDescription("业务订单编号")
+            String orderNo
+    ) {
+    }
+
+    public record WfShipParam(
+            @JsonPropertyDescription("业务订单编号")
+            String orderNo,
+            @JsonPropertyDescription("渠道等级")
+            String tier,
+            @JsonPropertyDescription("是否强制成功（用于断点续跑覆写入参验证）")
+            Boolean forceOk
+    ) {
     }
 
     /**
@@ -379,10 +396,17 @@ public class ConsoleE2eServerMain {
     static class SampleE2eJobs {
 
         private final JobLogStore logStore;
+        private final JobExecutionStore executionStore;
+        private final WorkflowRunStore workflowRunStore;
         private final Clock clock;
 
-        SampleE2eJobs(JobLogStore logStore, Clock clock) {
+        SampleE2eJobs(JobLogStore logStore,
+                      JobExecutionStore executionStore,
+                      WorkflowRunStore workflowRunStore,
+                      Clock clock) {
             this.logStore = logStore;
+            this.executionStore = executionStore;
+            this.workflowRunStore = workflowRunStore;
             this.clock = clock;
         }
 
@@ -455,6 +479,77 @@ public class ConsoleE2eServerMain {
             ctx.log().info("广播缓存刷新完成: executionId={}", ctx.executionId());
             return JobResult.ok("cache-refreshed");
         }
+
+        @AtengJob(
+                name = "wf-step-prepare",
+                displayName = "工作流预处理步骤",
+                description = "用于 E2E 工作流 DAG 起始节点：输出结构化 tier/score JSON 供下游 CONDITION 路由",
+                maxRetries = 0
+        )
+        public JobResult wfStepPrepare(JobContext ctx, WfPrepareParam param) {
+            String orderNo = (param != null && param.orderNo() != null && !param.orderNo().isBlank())
+                    ? param.orderNo().replace("\"", "")
+                    : "ORD-DEFAULT";
+            ctx.log().info("E2E_WF_PREPARE_OK orderNo={} executionId={}", orderNo, ctx.executionId());
+            String outputJson = String.format(
+                    Locale.ROOT,
+                    "{\"tier\":\"VIP\",\"score\":95,\"approved\":true,\"orderNo\":\"%s\"}",
+                    orderNo
+            );
+            return JobResult.ok("prepared:" + orderNo, outputJson);
+        }
+
+        @AtengJob(
+                name = "wf-step-vip-ship",
+                displayName = "工作流 VIP 履约步骤",
+                description = "用于 E2E 工作流断点续跑闭环：首次运行确定性失败，断点续跑或 forceOk=true 时成功",
+                maxRetries = 0
+        )
+        public JobResult wfStepVipShip(JobContext ctx, WfShipParam param) {
+            boolean forceOk = param != null && Boolean.TRUE.equals(param.forceOk());
+            boolean isResumedRun = executionStore.findById(ctx.executionId())
+                    .map(exec -> exec.rootExecutionId())
+                    .flatMap(workflowRunStore::findById)
+                    .map(run -> run.resumedFromRunId() != null)
+                    .orElse(false);
+            if (!isResumedRun && !forceOk) {
+                ctx.log().error("E2E_WF_VIP_SHIP_FAIL 首次履约命中物流网关故障 orderNo={}",
+                        param == null ? "none" : param.orderNo());
+                throw new NonRetryableJobException("SHIP_GATEWAY_DOWN", "物流网关临时故障");
+            }
+            ctx.log().info("E2E_WF_VIP_SHIP_RESUMED_OK VIP 履约完成 orderNo={} tier={} resumed={}",
+                    param == null ? "none" : param.orderNo(),
+                    param == null ? "VIP" : param.tier(),
+                    isResumedRun);
+            String outputJson = String.format(
+                    Locale.ROOT,
+                    "{\"trackingNo\":\"TRK-2026-VIP\",\"resumed\":%s}",
+                    isResumedRun
+            );
+            return JobResult.ok("shipped:VIP", outputJson);
+        }
+
+        @AtengJob(
+                name = "wf-step-standard-ship",
+                displayName = "工作流普通履约步骤",
+                description = "用于 E2E 工作流条件未命中默认兜底分支验证",
+                maxRetries = 0
+        )
+        public JobResult wfStepStandardShip(JobContext ctx) {
+            ctx.log().info("E2E_WF_STD_SHIP_OK 普通通道履约完成");
+            return JobResult.ok("shipped:STD", "{\"channel\":\"STD\"}");
+        }
+
+        @AtengJob(
+                name = "wf-step-notify",
+                displayName = "工作流履约通知步骤",
+                description = "用于 E2E 工作流菱形汇聚（ALL_ACTIVE_SUCCESS）终态收口验证",
+                maxRetries = 0
+        )
+        public JobResult wfStepNotify(JobContext ctx) {
+            ctx.log().info("E2E_WF_NOTIFY_DONE 订单履约通知已发送");
+            return JobResult.ok("notified", "{\"notified\":true}");
+        }
     }
 
     @Bean
@@ -478,8 +573,11 @@ public class ConsoleE2eServerMain {
     }
 
     @Bean
-    SampleE2eJobs sampleE2eJobs(JobLogStore logStore, Clock clock) {
-        return new SampleE2eJobs(logStore, clock);
+    SampleE2eJobs sampleE2eJobs(JobLogStore logStore,
+                                JobExecutionStore executionStore,
+                                WorkflowRunStore workflowRunStore,
+                                Clock clock) {
+        return new SampleE2eJobs(logStore, executionStore, workflowRunStore, clock);
     }
 
     @Bean

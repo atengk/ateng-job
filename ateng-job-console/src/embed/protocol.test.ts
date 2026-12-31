@@ -82,6 +82,7 @@ describe('embed/protocol 8 消息封套与净化校验', () => {
 
     expect(sanitizeRoutePath('/overview')).toBe('/overview');
     expect(sanitizeRoutePath('/definitions')).toBe('/definitions');
+    expect(sanitizeRoutePath('/workflows?tab=runs')).toBe('/workflows?tab=runs');
     expect(sanitizeRoutePath('/calendars')).toBe('/calendars');
     expect(sanitizeRoutePath('/executions?status=RUNNING')).toBe('/executions?status=RUNNING');
     expect(sanitizeRoutePath('/log-search?keyword=timeout')).toBe('/log-search?keyword=timeout');
