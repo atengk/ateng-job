@@ -135,7 +135,7 @@ public class MerchantScheduleService {
 
 - **来源与版本追踪**：通过 `JobClient` 创建的定义落库 `ateng_job_definition.source = 'API'`（区别于注解扫描的 `CODE` 与控制台建档的 `CONSOLE`），`version` 初始为 `1` 且每次更新/启停自增；应用重启后严格遵循 **DB-Wins**；
 - **写库前统一校验**：所有字符串与 JSON 载荷在写库前均经过 `JobInputValidator` 校验（如 `definitionKey ≤ 128`、`tenantId ≤ 64`、`workerGroup ≤ 64`、`bizKey ≤ 255`、JSON 载荷 `≤ 1 MiB`），超限直接抛出 `JobValidationException`（HTTP 控制面映射为 `400 INVALID_ARGUMENT`）；
-- **非 Java 远程管控等价性**：外部系统可通过控制面 `POST/PUT/DELETE /definitions`、`batch-enable` / `batch-disable`、`/calendars`、`/definitions/{key}/revisions`、`cancel-by-biz-key`、`GET /executions/{id}/children`、`GET /executions/{id}/shards`、`POST /executions/{id}/resume-failed-shards` 以及 `/workflows` / `/workflow-runs` 等 54 个 OpenAPI 3.1.0 端点执行等价管控（详见 [OpenAPI 3.1.0 参考](../api/index.md)）。
+- **非 Java 远程管控等价性**：外部系统可通过控制面 `POST/PUT/DELETE /definitions`、`batch-enable` / `batch-disable`、`/calendars`、`/definitions/{key}/revisions`、`cancel-by-biz-key`、`GET /executions/{id}/children`、`GET /executions/{id}/shards`、`POST /executions/{id}/resume-failed-shards` 以及 `/workflows` / `/workflow-runs`、`/logs/search` 等 55 个 OpenAPI 3.1.0 端点执行等价管控（详见 [OpenAPI 3.1.0 参考](../api/index.md)）。
 
 ## 3. `TransactionalEnqueue` 同事务延迟入队与活跃态 `bizKey`
 

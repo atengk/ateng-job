@@ -1,0 +1,88 @@
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="v002-to-v003-upgrade-flow" name="V002 到 V003 零停机平滑升级与回滚流程">
+    <mxGraphModel dx="1440" dy="760" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1420" pageHeight="660" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <mxCell id="title" value="AtengJob M2（V002）→ M3（V003）零停机平滑升级、信创预检与无损回滚流程" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+          <mxGeometry x="40" y="16" width="1340" height="34" as="geometry"/>
+        </mxCell>
+        <mxCell id="subtitle" value="纯增量 DDL（8 表 → 12 表） · 所有 M3 新插件默认全关 · 0.2.x 存量副本可在升级期间无冲突并行读取既有 8 表" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="54" width="1340" height="22" as="geometry"/>
+        </mxCell>
+
+        <!-- 主线五阶段 -->
+        <mxCell id="s1" value="&lt;b&gt;① 导出增量 &amp; 信创预检&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· scripts/export-ddl.sh&lt;br&gt;&amp;nbsp;&amp;nbsp;--version V003（9 方言）&lt;br&gt;· 达梦/金仓/Oracle 跑&lt;br&gt;&amp;nbsp;&amp;nbsp;verify-xinchuang.sh&lt;br&gt;· 校验 V001→V002→V003&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f0f9ff;strokeColor=#0284c7;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="36" y="108" width="236" height="160" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="s2" value="&lt;b&gt;② 执行 V003 增量 DDL&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 生产：DBA 手工执行并&lt;br&gt;&amp;nbsp;&amp;nbsp;补授 4 张工作流表 DML&lt;br&gt;· 开发/自动：auto-migrate&lt;br&gt;· 热表自动回填 parent/kind&lt;br&gt;· 账本入账 V003 (SHA-256)&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="312" y="108" width="244" height="160" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="s3" value="&lt;b&gt;③ 滚动升级 0.3.0 副本&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 升级 BOM / Server 镜像&lt;br&gt;· 存量 .env/Helm 零改动&lt;br&gt;· 10 大插件默认全部关闭&lt;br&gt;· 核验 /health/readiness&lt;br&gt;· 核验 /api/v1/workflows&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="596" y="108" width="236" height="160" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="s4" value="&lt;b&gt;④ 开箱启用编排与切片&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 上线 ShardingJobHandler&lt;br&gt;· 创建 RULE_TREE 工作流&lt;br&gt;· 零新增外部中间件即可&lt;br&gt;&amp;nbsp;&amp;nbsp;体验切片续跑与画布&lt;br&gt;· 调优工作流 Retention&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="872" y="108" width="236" height="160" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="s5" value="&lt;b&gt;⑤ 按需激活 M3 插件&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 按需开 CEL 沙箱插件&lt;br&gt;· 四日志单选互斥切换：&lt;br&gt;&amp;nbsp;&amp;nbsp;ES 或 ClickHouse 全文检索&lt;br&gt;· 核验 /bootstrap 能力标志&lt;br&gt;&amp;nbsp;&amp;nbsp;自动挂载「日志检索」&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#16a34a;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="1148" y="108" width="236" height="160" as="geometry"/>
+        </mxCell>
+
+        <!-- 主线箭头 -->
+        <mxCell id="e12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="s1" target="s2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e23" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="s2" target="s3">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e34" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="s3" target="s4">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e45" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ea580c;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="s4" target="s5">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- 下半区左：V003 增量变更矩阵 -->
+        <mxCell id="box-ddl" value="V003 纯增量表结构清单（零删列、零改型、零锁大表重建）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#64748b;strokeWidth=1.6;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#1e293b;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="36" y="318" width="844" height="248" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ddl-1" value="&lt;b&gt;既有 3 张表纯增量扩列&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.55;&quot;&gt;· &lt;b&gt;ateng_job_definition&lt;/b&gt;：+3 列（shard_max_concurrency / fail_fast / reduce_on_partial）&lt;br&gt;· &lt;b&gt;ateng_job_execution&lt;/b&gt;：+6 列（output_json / shard_* / resumed_from / workflow_node_id）+ 3 索引&lt;br&gt;· &lt;b&gt;ateng_job_execution_active&lt;/b&gt;：+2 列（parent_execution_id / execution_kind）+ 在途行自动回填&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="box-ddl">
+          <mxGeometry x="20" y="44" width="804" height="88" as="geometry"/>
+        </mxCell>
+        <mxCell id="ddl-2" value="&lt;b&gt;新增 4 张工作流编排表（总计 8 表 → 12 表）&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.55;&quot;&gt;· &lt;b&gt;ateng_job_workflow&lt;/b&gt;（DAG 定义与扫描索引） · &lt;b&gt;ateng_job_workflow_revision&lt;/b&gt;（Append-Only 审计回滚）&lt;br&gt;· &lt;b&gt;ateng_job_workflow_run&lt;/b&gt;（固化 dag_snapshot_json + 活跃 bizKey 唯一键） · &lt;b&gt;ateng_job_workflow_node_run&lt;/b&gt;（7 态与延迟索引）&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="box-ddl">
+          <mxGeometry x="20" y="146" width="804" height="84" as="geometry"/>
+        </mxCell>
+
+        <!-- 下半区右：无损灰度回滚预案 -->
+        <mxCell id="box-rb" value="紧急灰度回滚预案（零 DDL 回退）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.6;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#9f1239;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="912" y="318" width="472" height="248" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="rb-1" value="&lt;b&gt;1. 无需回滚数据库结构&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;V003 所有新增列均具默认值或可空约束，4 张新表独立无外键侵入&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fda4af;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=6;" vertex="1" parent="box-rb">
+          <mxGeometry x="20" y="44" width="432" height="54" as="geometry"/>
+        </mxCell>
+        <mxCell id="rb-2" value="&lt;b&gt;2. 应用镜像 / JAR 直接回退至 0.2.x&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;0.2.x 仅校验 V001/V002 校验和并正常读写既有 8 张表，零冲突&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fda4af;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=6;" vertex="1" parent="box-rb">
+          <mxGeometry x="20" y="110" width="432" height="54" as="geometry"/>
+        </mxCell>
+        <mxCell id="rb-3" value="&lt;b&gt;3. 修复后二次前滚至 0.3.x 自动幂等跳过&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;ateng_job_schema_version 比对 V003 SHA-256 一致直接放行&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#10b981;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;spacing=6;" vertex="1" parent="box-rb">
+          <mxGeometry x="20" y="176" width="432" height="54" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e-rb" value="异常应急回退" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#e11d48;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#be123c;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.25;entryY=0;" edge="1" parent="1" source="s3" target="box-rb">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- 底部通栏 -->
+        <mxCell id="foot-bar" value="安全守卫：四款外置日志插件（Loki / S3 / ES / ClickHouse）在启动期强制单选互斥，切入 ES 或 ClickHouse 前须先关闭既有 Loki/S3 开关" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0f172a;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="36" y="592" width="1348" height="46" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

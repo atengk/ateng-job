@@ -7,19 +7,19 @@
 ### 1.1 运行大盘（`/#/overview`）
 
 聚合展示当前 `TenantScope` 下所选时间窗（`近 15m` / `近 1h` / `近 24h` / `近 7d` 或自定义精确到秒区间，上限 31 天）的关键指标：
-- **KPI 概览卡片**：总执行次数、成功率、活跃执行数（`PENDING` + `RUNNING`）、失败/超时计数与在线 `WorkerNode` 容量汇总；
-- **双轴趋势图**：按需懒加载 **Apache ECharts 6** 渲染时序桶吞吐量柱状图与成功率折线图，自动适配浅色/深色主题与窄宽嵌入容器尺寸。
+- **KPI 概览卡片**：总执行次数、成功率、活跃执行数（`PENDING` + `RUNNING`）、失败/超时计数与在线 `WorkerNode` 容量汇总（纯控制面非执行节点按 `0 / 0` 精确剔除，避免虚高槽位）；
+- **双轴趋势图**：按需懒加载 **Apache ECharts 6** 渲染时序桶吞吐量柱状图与成功率折线图（0 终态空桶自动断线留空不画虚假 100%，时间窗快捷预设按当前区间自动高亮），自动适配浅色/深色主题与窄宽嵌入容器尺寸。
 
 <DocShot
   src="/images/screenshots/overview-light.png"
   dark-src="/images/screenshots/overview-dark.png"
   alt="AtengJob 运行大盘视图"
-  caption="图 1：运行大盘——KPI 卡片、侧栏折叠按钮与 ECharts 6 双轴趋势图（亮/暗双主题）"
+  caption="图 1：运行大盘——「近 24h」高亮时间窗、KPI 卡片、7 视图侧栏导航与 ECharts 6 双轴趋势图（亮/暗双主题）"
 />
 
 ### 1.2 任务定义（`/#/definitions`）
 
-- **多维筛选与孤儿定义告警**：按关键字、工作组、触发类型（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL`）与启停状态筛选；对代码侧已下线处理器的存量定义高亮显示**「处理器未注册」**告警徽标；
+- **多维筛选与分级健康告警**：按关键字、工作组、触发类型（`CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL`）与启停状态筛选；精准区分**「无在线执行节点」**（琥珀色，冷启重连期免误报）与**「处理器未注册」**（红色，代码侧已下线）两级告警徽标，并与 `SHARDING` / `BROADCAST` / `HttpJob` 徽标同行紧凑对齐；
 - **多选批量启停**：支持跨行勾选与全选/半选，顶部浮出批量操作栏一键「批量启用」或「批量停用」（对接 `POST /definitions/batch-enable` / `batch-disable`），并清晰呈现逐项成功数与失败原因明细；
 - **新建与乐观锁编辑抽屉**：支持切换 **`CLUSTER` / `BROADCAST` / `SHARDING` 执行模式**（选择 `SHARDING` 动态切片时可配置 `shardMaxConcurrency` 单父作业并行分片上限、`shardFailFast` 失败快速止损与 `shardReduceOnPartialFailure` 部分失败仍执行汇总）、绑定 **排除日历（`calendarKey`）** 并联动 **6 位 Cron + IANA 时区未来 5 次实时预演**（自动跳过排除窗口），携带 `version` 乐观锁与可选变更原因提交，防止多人同时编辑互相覆盖；
 - **零代码 `HttpJob`（`ateng.http`）专属配置表单**：当处理器选择 `ateng.http` 时，自动切换为结构化 HTTP 请求与确定性 JSONPath 断言表单（支持与原始 JSON 一键无损双向切换），并常驻提醒使用 `${ENV_VAR}` 环境变量占位符替代明文密钥；
@@ -30,7 +30,7 @@
   src="/images/screenshots/definitions-light.png"
   dark-src="/images/screenshots/definitions-dark.png"
   alt="任务定义列表与批量操作"
-  caption="图 2：任务定义页——BROADCAST 与 HttpJob 标识、排除日历徽章、筛选器、触发计划与孤儿定义告警徽标（亮/暗双主题）"
+  caption="图 2：任务定义页——同屏展示 SHARDING（≤4）、BROADCAST、HttpJob 徽标、排除日历徽章与筛选栏（亮/暗双主题）"
 />
 
 <DocShot
@@ -40,15 +40,21 @@
 />
 
 <DocShot
+  src="/images/screenshots/definition-sharding-form.png"
+  alt="任务定义编辑抽屉中的 DynamicSharding 治理参数区"
+  caption="图 4：选择 SHARDING 模式后自动呈现动态切片治理参数区（单父并行分片上限、失败快速止损、部分失败仍汇总）与排除日历联动 Cron 预演"
+/>
+
+<DocShot
   src="/images/screenshots/definition-http-job-form.png"
   alt="HttpJob 结构化请求与确定性 JSONPath 断言编辑抽屉"
-  caption="图 4：选择 ateng.http 后自动切换结构化 HTTP 表单——内置 ${ENV_VAR} 安全提示、Header/Query 编排与 JSONPath 断言"
+  caption="图 5：选择 ateng.http 后自动切换结构化 HTTP 表单——内置 ${ENV_VAR} 安全提示、Header/Query 编排与 JSONPath 断言"
 />
 
 <DocShot
   src="/images/screenshots/definition-revisions-diff.png"
   alt="任务定义变更历史、字段 Diff 与一键回滚抽屉"
-  caption="图 5：任务定义「变更历史」抽屉——展示 Append-Only 修订时间轴、红/绿字段级 Diff 高亮与一键追加式回滚"
+  caption="图 6：任务定义「变更历史」抽屉——展示 Append-Only 修订时间轴、红/绿字段级 Diff 高亮与一键追加式回滚"
 />
 
 ### 1.3 排除日历（`/#/calendars`）
@@ -60,43 +66,55 @@
 <DocShot
   src="/images/screenshots/calendars-list.png"
   alt="排除日历管理列表视图"
-  caption="图 6：排除日历页——同屏展示租户私有日历与 global 平台公共只读日历、4 类规则概览、引用计数与导入导出入口"
+  caption="图 7：排除日历页——同屏展示租户私有日历与 global 平台公共只读日历、4 类规则概览、引用计数与导入导出入口"
 />
 
 <DocShot
   src="/images/screenshots/calendar-form-drawer.png"
   alt="排除日历四类规则可视化编辑抽屉"
-  caption="图 7：排除日历编辑抽屉——零脚本可视化编排固定日期、每周星期、跨午夜每日维护时段与精确时间区间"
+  caption="图 8：排除日历编辑抽屉——零脚本可视化编排固定日期、每周星期、跨午夜每日维护时段与精确时间区间"
 />
 
 ### 1.4 执行历史与实时 SSE 日志终端（`/#/executions`）
 
-- **精确到秒 `DateTimeRangePicker`**：支持快捷时间窗（近 `15m` / `1h` / `24h` / `7d`）与自定义精确到秒的起止时间，结合定义键、工作组、6 态状态、`triggerSource`、`bizKey` 与 `traceParent` 精准检索；
+- **精确到秒 `DateTimeRangePicker` 与执行形态筛选**：支持快捷时间窗（近 `15m` / `1h` / `24h` / `7d`）与自定义精确到秒起止时间，结合定义键、工作组、**执行形态（`executionKind`）**、**「仅看主/父执行」默认防噪音开关**、6 态状态、`triggerSource`、`bizKey` 与 `traceParent` 精准检索；
 - **广播父子聚合进度与单节点定向重跑**：列表内对 `BROADCAST_PARENT` 实时展示节点完成进度条与成功/失败聚合徽标；详情抽屉内嵌各目标节点（`targetNodeId`）子执行明细，支持一键跳转单节点实时 SSE 日志流、对失败或终态子节点发起单节点定向重跑，并在目标节点已下线时给出清晰 `409 TARGET_NODE_OFFLINE` 冲突反馈；
-- **`DynamicSharding` 分片实时进度、钻取与「续跑失败分片」**：列表内对 `SHARD_PARENT` 实时展示百分比进度条与成功/失败/运行/待执行分片计数；详情抽屉内嵌可按状态筛选与分页（每页 5 / 10 / 20 条）的 `SHARD_TASK` 分片明细表，点击任意分片即可钻取查看其结构化 `output_json` 预览与实时 SSE 日志，并支持「返回父切片实例」与「溯源原父实例」双向导航；对终态 `FAILED` / `CANCELLED` 的父实例提供受 `ateng-job:execution:trigger` 权限控制的一键**「续跑失败分片」**，派生全新不可变父实例仅重跑失败/取消分片并自动收口 `SHARD_REDUCE`（完整开发指南见 [动态切片批处理](./dynamic-sharding.md)）；
+- **`DynamicSharding` 分段堆叠进度条、快照复用与行内 `output_json` 预览**：列表与详情抽屉均对 `SHARD_PARENT` 展示可访问的分段堆叠着色进度条（绿/红/琥珀/蓝/灰）；抽屉内嵌 0-based 索引（`索引 0 / 共 8 片`）分页分片表，清晰区隔紫色**「复用快照」**（零重算，点击日志直达原分片）与琥珀色**「补跑」**分片，支持行内展开/收起格式化 `output_json` 预览，并提供品牌胶囊样式的「返回父切片实例」「溯源原父实例」与一键**「续跑失败分片」**（完整开发指南见 [动态切片批处理](./dynamic-sharding.md)）；
 - **执行详情抽屉与不可变重跑**：查看入参快照、结构化输出 `outputJson`（一键复制）、结果摘要、完整错误码/错误堆栈与尝试次数；点击「人工重跑」可覆写入参 JSON、指定新 `bizKey` 与延迟时间 `delayMs`，派生全新不可变 `executionId`；对 `PENDING`/`RUNNING` 实例支持二次确认协作取消；
 - **50,000 行原生 SSE 实时日志终端**：
   - 使用原生 `fetch() + ReadableStream + TextDecoderStream` 携带 `Authorization`、`X-Tenant-Id` 与 `Last-Event-ID` 断点续传；
-  - 结合前端环形缓冲（`50,000` 行上限）、`requestAnimationFrame` 微批合帧与 `@tanstack/react-virtual` 虚拟滚动，持续接收数万行日志不掉帧；
-  - 支持按 `attempt` 切换、日志级别（`INFO`/`WARN`/`ERROR`/`SYSTEM`）与关键词过滤、暂停/恢复自动追尾、跳至顶部/底部、手动重拉、清屏、以及实时显示心跳时间与当前断点游标；
+  - 结合前端环形缓冲（`50,000` 行上限）、`requestAnimationFrame` 微批合帧与 `@tanstack/react-virtual` 动态行高虚拟滚动，持续接收数万行日志不掉帧；
+  - 内置默认开启的**「自动换行」**开关（长 JSON / URL 完整呈现，关闭时可横向滚动不截断）、高对比度 Attempt/行号、日志级别与关键词过滤、终态自动隐藏「暂停跟随」、跳至顶部/底部与手动重拉；
 - **一键导出纯文本 `.log` 文件**：点击「导出日志（.log）」自动分页拉取全部 `1..latestAttempt`（并检测导出期间是否新增重试 Attempt），生成带时间戳、尝试号与日志级别的 UTF-8 LF 纯文本日志文件供离线归档或发给研发排障。
 
 <DocShot
   src="/images/screenshots/executions-history.png"
   alt="执行历史与精确到秒时间窗选择器"
-  caption="图 8：执行历史页——广播父实例完成进度条、精确到秒 DateTimeRangePicker、6 态状态徽标与触发来源追踪"
+  caption="图 9：执行历史页——executionKind 与「仅看主/父执行」筛选、切片/广播分段堆叠进度条、6 态状态徽标与触发来源追踪"
+/>
+
+<DocShot
+  src="/images/screenshots/execution-sharding-failed.png"
+  alt="部分失败的 SHARD_PARENT 详情抽屉与分段堆叠进度条"
+  caption="图 10：动态切片失败父实例抽屉——75% 绿 + 25% 红分段堆叠进度条、0-based 分片明细与右上角一键「续跑失败分片」"
+/>
+
+<DocShot
+  src="/images/screenshots/execution-sharding-resumed.png"
+  alt="续跑成功的 SHARD_PARENT 详情抽屉与行内 output_json 展开预览"
+  caption="图 11：续跑成功父实例抽屉——同屏区分紫色「复用快照」与琥珀色「补跑」分片，并支持行内免跳转展开格式化 output_json 预览"
 />
 
 <DocShot
   src="/images/screenshots/execution-broadcast-children.png"
   alt="广播父执行详情抽屉与目标节点子执行明细"
-  caption="图 9：广播父执行详情抽屉——逐节点展示子执行终态、TARGET_NODE_OFFLINE 告警与单节点「子日志」「定向重跑」入口"
+  caption="图 12：广播父执行详情抽屉——逐节点展示子执行终态、TARGET_NODE_OFFLINE 告警与单节点「子日志」「定向重跑」入口"
 />
 
 <DocShot
   src="/images/screenshots/execution-sse-logs.png"
   alt="执行详情抽屉与原生 SSE 实时日志终端"
-  caption="图 10：执行详情抽屉——跨 Attempt #1/#2 原生 SSE 分级着色虚拟滚动日志终端与一键导出 .log 按钮"
+  caption="图 13：执行详情抽屉——跨 Attempt #1/#2 原生 SSE 分级着色终端（默认自动换行、高对比度行号与一键导出 .log）"
 />
 
 ### 1.5 工作流编排与断点续跑（`/#/workflows`）
@@ -150,22 +168,43 @@
 
 预期结果：触发运行后 `prepare` 产出 `{"tier":"VIP"}`，`route` 命中 VIP 通道并将 `std_ship` 标记为 `SKIPPED`；若 `vip_ship` 首次失败，点击「断点续跑」派生新 `WorkflowRun` 时 `prepare` 显示「复用快照」徽标、`route` 沿用历史成功路由结果跳过重算、`vip_ship` 重跑成功并触发 `notify` 经 `ALL_ACTIVE_SUCCESS` 汇聚收口为 `SUCCEEDED`（完整编程模型与跨组权限规则见 [轻量工作流 DAG 与断点续跑](./workflow-dag.md)）。
 
+<DocShot
+  src="/images/screenshots/workflow-editor-light.png"
+  dark-src="/images/screenshots/workflow-editor-dark.png"
+  alt="工作流可视化编排画布与双引擎条件检查器（亮/暗双主题）"
+  caption="图 14：@xyflow/react 工作流编排画布——一键自动排版、可按需展开的紧凑小地图、服务端预检与右侧 CEL / RULE_TREE 条件检查器（亮/暗双主题）"
+/>
+
+<DocShot
+  src="/images/screenshots/workflow-run-resumed-light.png"
+  dark-src="/images/screenshots/workflow-run-failed-dark.png"
+  alt="工作流 7 态运行追踪与不可变断点续跑画面（亮/暗双主题）"
+  caption="图 15：工作流运行追踪抽屉——7 态节点实时着色、紫色「复用快照」零重算标识、结构化 outputJson 预览与底部 DAG 拓扑序明细表（亮/暗双主题）"
+/>
+
 ### 1.6 条件「日志检索」（`/#/log-search`）
 
 - **按需零侵入挂载**：仅当后端装配支持 `SearchableJobLogStore` 的外部日志存储插件（如 `ateng-job-plugin-log-es` 或 `ateng-job-plugin-log-clickhouse`）且 `GET /api/v1/bootstrap` 返回 `capabilities.logSearch = true` 时，侧边栏才自动展示**「日志检索」**菜单；默认纯数据库部署自动隐藏该入口，直访路由亦给出清晰的降级引导；
-- **多维全文检索与安全关键词高亮**：支持按关键词（空格分词）、`definitionKey`、`workerGroup`、日志级别（`INFO` / `WARN` / `ERROR` / `SYSTEM`）与精确到秒的 `DateTimeRangePicker` 时间窗分页检索（强受 `ateng-job:log:read`、租户域与 `allowedWorkerGroups` 隔离约束），并以纯文本 `<mark>` 高亮命中词段；
+- **多维全文检索、自动换行与安全关键词高亮**：支持按关键词（空格分词）、`definitionKey`、`workerGroup`、日志级别（`INFO` / `WARN` / `ERROR` / `SYSTEM`）与精确到秒的 `DateTimeRangePicker` 时间窗分页检索（强受 `ateng-job:log:read`、租户域与 `allowedWorkerGroups` 隔离约束）；默认开启**「自动换行」**防止长 JSON/URL 裁切右侧列，并以纯文本高对比度 `<mark>` 高亮命中词段；
 - **点击命中直达执行上下文**：点击任意命中行或「查看上下文」即可携 `executionId`、`attempt` 与 `seq` 深链直达 `/#/executions` 展开该执行实例的实时日志终端并自动滚动高亮定位到目标日志行。
+
+<DocShot
+  src="/images/screenshots/log-search-light.png"
+  dark-src="/images/screenshots/log-search-dark.png"
+  alt="跨工作组全局全文日志检索与关键词高亮（亮/暗双主题）"
+  caption="图 16：全局日志检索页——按批次关键字一次性跨越 settlement / risk / etl 多个工作组命中并 <mark> 高亮，支持默认自动换行防裁切与一键回溯 SSE 上下文（亮/暗双主题）"
+/>
 
 ### 1.7 集群节点观测（`/#/nodes`）
 
 - 展示 4 张健康摘要卡（在线节点、离线节点、在线活跃 / 总槽位、集群整体负载率）与工作组/状态/**接入模式（`DIRECT_JDBC` / `HTTP_PULL`）**筛选；
 - 支持一键开启/关闭 **10 秒自动刷新**；
-- 列表直观展示每个 `WorkerNode` 的节点 ID、所属 `WorkerGroup`、接入模式标签（`DIRECT_JDBC · 嵌入式直连` 与 `HTTP_PULL · 跨库长轮询`）、三正交角色徽标（`SCHEDULER`/`WORKER`/`CONSOLE`）、并发槽位占用进度条、最近心跳时间与本节点已注册的 `JobHandler` 清单。
+- 列表直观展示每个 `WorkerNode` 的节点 ID、所属 `WorkerGroup`、接入模式标签（`DIRECT_JDBC · 嵌入式直连` 与 `HTTP_PULL · 跨库长轮询`）、三正交角色徽标（`SCHEDULER`/`WORKER`/`CONSOLE`）、并发槽位占用进度条（纯控制面非执行节点明确标为「非执行节点 (0 / 0)」且不计入集群工作槽位）、最近心跳时间与本节点已注册的 `JobHandler` 清单。
 
 <DocShot
   src="/images/screenshots/nodes-cluster.png"
   alt="集群节点监控视图"
-  caption="图 11：集群节点页——同屏观测 DIRECT_JDBC 嵌入式直连与 HTTP_PULL 跨库长轮询节点、ONLINE/OFFLINE 心跳、槽位负载与处理器清单"
+  caption="图 17：集群节点页——同屏观测纯控制面非执行节点（0 / 0）、DIRECT_JDBC 嵌入式直连与 HTTP_PULL 跨库长轮询节点、ONLINE/OFFLINE 心跳与槽位负载"
 />
 
 ## 2. 侧栏三态、外观主题与权限裁剪
@@ -180,13 +219,13 @@
 
 当以独立服务端 `ateng-job-server` 启动并配置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN` 时，直接在浏览器打开控制台（非 `?embed=1` 模式）：
 
-1. 未携带令牌访问 `/api/v1/bootstrap` 返回 `401`，控制台自动展示专用**「访问令牌解锁」**页；
+1. 未携带令牌访问控制台时，服务端自动在页面 `<meta name="ateng-job-auth-mode" content="server-static-token" />` 声明认证模式，前端直接渲染专用**「访问令牌解锁」**页，实现 **0 次 `/api/v1/bootstrap` 401 探测红错**；
 2. 支持直接粘贴裸令牌或带 `Bearer ` 前缀的文本，提供明文显隐开关，校验失败提示具体错误信息；
 3. 令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage` 或 URL）；仅当用户主动勾选「仅在当前标签页记住」时才写入 `sessionStorage`；
 4. 解锁后顶部栏提供「退出 / 切换令牌」按钮，一键清空内存与 `sessionStorage` 回到锁定状态。
 
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
-  alt="独立部署 401 访问令牌解锁页"
-  caption="图 12：独立服务端 STATIC_TOKEN 模式下的 401 访问令牌解锁页——默认仅存内存闭包，绝不写入 localStorage"
+  alt="独立部署 STATIC_TOKEN 访问令牌解锁页"
+  caption="图 18：独立服务端 STATIC_TOKEN 模式下的访问令牌解锁页——零 401 预探测直达，令牌默认仅存内存闭包，绝不写入 localStorage"
 />

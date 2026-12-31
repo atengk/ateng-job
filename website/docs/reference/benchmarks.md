@@ -107,6 +107,8 @@
 - **Grafana Loki 3.7（纯 JDK 零 SDK）**：写入吞吐超 `10,000 lines/s` 且对关系主库实现 **0 行 / 0 KB 写入**，适合已有 Grafana 观测栈的高频日志集群；
 - **MinIO / S3 热缓冷归（纯 JDK SigV4）**：运行期借助短命热表保障多副本实时 SSE 尾看，终态立即打包为 `.jsonl.gz` 并清空主库热行——`40,000` 行日志归档后在对象存储仅占 **`613.8 KB`**（相对主库 `15,208 KB` 实现约 **24.8 倍存储压缩**），且冷对象单执行 1,000 行流式解压回查仅需 `176.7ms`。
 
+> **M3 跨执行全文检索日志后端选型补充**：若团队除了解耦主库日志体积外，还需要跨 `JobExecution` 按关键词、级别、工作组与时间窗秒级检索历史日志，可直接在接缝三（四选一互斥）切换为 M3 新增的纯 JDK `ateng-job-plugin-log-es`（Elasticsearch 8/9 或 OpenSearch 2/3）或 `ateng-job-plugin-log-clickhouse`（ClickHouse `MergeTree`），二者同样对关系主库实现 0 写入，并自动激活控制台「日志检索」条件视图（接入与性能选型见 [官方云原生中间件插件指南](../guide/cloud-native-plugins.md)）。
+
 ---
 
 ## 一键本地复现命令

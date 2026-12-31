@@ -1,0 +1,130 @@
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="dynamic-sharding-lifecycle" name="M3 DynamicSharding 三阶段 Pull 状态机与不可变续跑">
+    <mxGraphModel dx="1440" dy="880" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="840" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- 标题栏 -->
+        <mxCell id="title" value="AtengJob M3 DynamicSharding 三阶段 Pull 数据库集中状态机与不可变续跑" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+          <mxGeometry x="40" y="16" width="1360" height="34" as="geometry"/>
+        </mxCell>
+        <mxCell id="subtitle" value="固定两级深度（SHARD_PARENT → SHARD_MAP / N × SHARD_TASK / SHARD_REDUCE） · 零 Worker 内嵌 H2 · 零 Worker 间直连 RPC · 全量复用 ExecutionTransport" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="54" width="1360" height="22" as="geometry"/>
+        </mxCell>
+
+        <!-- 上半区：三阶段 Pull 状态机 -->
+        <mxCell id="zone-main" value="主流程：数据库驱动三阶段 Pull 动态切片（同库 DirectJdbcTransport 与跨库 HttpPullTransport 完全同构）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#0284c7;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#075985;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="36" y="92" width="1368" height="332" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="n-trigger" value="&lt;b&gt;触发入口&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· CRON / 手动触发&lt;br&gt;· WorkflowDag TASK&lt;br&gt;· ShardingJobHandler&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-main">
+          <mxGeometry x="22" y="54" width="176" height="122" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="n-parent" value="&lt;b&gt;SHARD_PARENT&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;父汇总实例（占 1 槽位）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 驻留热表承载防重叠&lt;br&gt;· lease=NULL 不被认领&lt;br&gt;· 实时聚合分片进度条&lt;br&gt;· 仅父级触发防风暴告警&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0c4a6e;spacing=8;" vertex="1" parent="zone-main">
+          <mxGeometry x="234" y="46" width="210" height="138" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="n-map" value="&lt;b&gt;阶段一：SHARD_MAP&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#047857;&quot;&gt;任意 Worker 拉取 map()&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 校验 maxShards ≤ 10,000&lt;br&gt;· 校验单载荷 ≤ 16 KiB&lt;br&gt;· 分批 500 片幂等落库&lt;br&gt;· uk_shard_dedup 防重&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#064e3b;spacing=8;" vertex="1" parent="zone-main">
+          <mxGeometry x="484" y="46" width="222" height="138" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="n-tasks" value="&lt;b&gt;阶段二：N × SHARD_TASK&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#6d28d9;&quot;&gt;多副本集群并发 Pull 消费&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· shardMaxConcurrency 限流&lt;br&gt;· 两趟认领防饿死短任务&lt;br&gt;· 可选 shardFailFast 止损&lt;br&gt;· 单片回传 ≤ 64 KiB output&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#7c3aed;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#4c1d95;spacing=8;" vertex="1" parent="zone-main">
+          <mxGeometry x="748" y="46" width="232" height="138" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="n-reduce" value="&lt;b&gt;阶段三：SHARD_REDUCE&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;可选流式游标汇总&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· afterShardIndex + limit 200&lt;br&gt;· 恒定 O(1) 内存防 413/OOM&lt;br&gt;· 默认全成功才触发 Reduce&lt;br&gt;· 回填父 output_json 收口&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#7c2d12;spacing=8;" vertex="1" parent="zone-main">
+          <mxGeometry x="1024" y="46" width="224" height="138" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="n-done" value="&lt;b&gt;父汇总终态&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· SUCCEEDED&lt;br&gt;· FAILED&lt;br&gt;· CANCELLED&lt;br&gt;释放定义槽位&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;spacing=7;" vertex="1" parent="zone-main">
+          <mxGeometry x="1266" y="54" width="84" height="122" as="geometry"/>
+        </mxCell>
+
+        <!-- 护栏分支条 -->
+        <mxCell id="g-empty" value="&lt;b&gt;0 分片空作业&lt;/b&gt;：合法空集 → 启用 Reduce 则空输入跑一次 Reduce，否则父实例直接 SUCCEEDED" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#94a3b8;strokeWidth=1.2;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#334155;spacing=6;" vertex="1" parent="zone-main">
+          <mxGeometry x="22" y="218" width="422" height="44" as="geometry"/>
+        </mxCell>
+        <mxCell id="g-limit" value="&lt;b&gt;超限快速熔断&lt;/b&gt;：分片数 &gt; 10,000 或单载荷 &gt; 16 KiB → 立即 SHARD_LIMIT_EXCEEDED（零半成品落盘）" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.2;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#881337;spacing=6;" vertex="1" parent="zone-main">
+          <mxGeometry x="466" y="218" width="430" height="44" as="geometry"/>
+        </mxCell>
+        <mxCell id="g-partial" value="&lt;b&gt;部分失败策略&lt;/b&gt;：默认跑完全部其余分片再收口 FAILED；可选 shardReduceOnPartialFailure=true 容错汇总" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.2;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#92400e;spacing=6;" vertex="1" parent="zone-main">
+          <mxGeometry x="918" y="218" width="432" height="44" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="g-db" value="V003 存储支撑：ateng_job_execution 新增 output_json / shard_index / shard_total / shard_dedup_key / resumed_from_execution_id；热表冗余 parent_execution_id + execution_kind 保障单父并发配额原子检查" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#38bdf8;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0c4a6e;spacing=6;" vertex="1" parent="zone-main">
+          <mxGeometry x="22" y="278" width="1328" height="36" as="geometry"/>
+        </mxCell>
+
+        <!-- 主流程连线 -->
+        <mxCell id="em1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-main" source="n-trigger" target="n-parent">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="em2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-main" source="n-parent" target="n-map">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="em3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-main" source="n-map" target="n-tasks">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="em4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ea580c;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-main" source="n-tasks" target="n-reduce">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="em5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.8;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-main" source="n-reduce" target="n-done">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- 下半区：不可变「续跑失败分片」 -->
+        <mxCell id="zone-resume" value="故障恢复：不可变「续跑失败分片」机制（POST /executions/{parentId}/resume-failed-shards · 零覆写历史 · 零重算成功分片）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#faf5ff;strokeColor=#7c3aed;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#5b21b6;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="36" y="454" width="1368" height="296" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="r-orig" value="&lt;b&gt;原失败 SHARD_PARENT（永久不可变审计）&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.55;&quot;&gt;· 状态：&lt;font color=&quot;#be123c&quot;&gt;&lt;b&gt;FAILED&lt;/b&gt;&lt;/font&gt;（8 片：6 成功 + 2 失败）&lt;br&gt;· 分片 #0, #1, #3, #4, #6, #7：&lt;font color=&quot;#047857&quot;&gt;&lt;b&gt;SUCCEEDED&lt;/b&gt;&lt;/font&gt;（保留 output_json）&lt;br&gt;· 分片 #2, #5：&lt;font color=&quot;#be123c&quot;&gt;&lt;b&gt;FAILED&lt;/b&gt;&lt;/font&gt;（下游瞬时抖动）&lt;br&gt;· 原实例与全部日志永久只读，绝不原地回拨&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=9;" vertex="1" parent="zone-resume">
+          <mxGeometry x="24" y="56" width="320" height="162" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="r-new-parent" value="&lt;b&gt;新派生 SHARD_PARENT&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 全新 UUIDv7 execution_id&lt;br&gt;· resumed_from_execution_id 溯源&lt;br&gt;· 继承 root_execution_id&lt;br&gt;· &lt;b&gt;直接跳过 SHARD_MAP&lt;/b&gt;&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#4c1d95;spacing=8;" vertex="1" parent="zone-resume">
+          <mxGeometry x="404" y="68" width="232" height="138" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="r-reused" value="&lt;b&gt;6 片已成功分片 → 紫色「复用快照」&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#5b21b6;&quot;&gt;attempt=0 · 携带原 output_json 与 resumed_from_execution_id&lt;br&gt;直接落冷表终态 SUCCEEDED，&lt;b&gt;不写热表 · 零重算&lt;/b&gt;，点击日志直达原分片&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;spacing=7;" vertex="1" parent="zone-resume">
+          <mxGeometry x="692" y="48" width="380" height="82" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="r-retry" value="&lt;b&gt;2 片失败分片 (#2, #5) → 琥珀色「补跑」&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#92400e;&quot;&gt;仅这 2 片写入 ateng_job_execution_active 热表&lt;br&gt;由集群节点并发 Pull 补跑并产生新 output_json 与实时 SSE 日志&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#78350f;spacing=7;" vertex="1" parent="zone-resume">
+          <mxGeometry x="692" y="148" width="380" height="82" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="r-final" value="&lt;b&gt;自动触发 SHARD_REDUCE&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 游标汇总全 8 片输出&lt;br&gt;&amp;nbsp;&amp;nbsp;（6 片复用 + 2 片补跑）&lt;br&gt;· 回填新父 output_json&lt;br&gt;· 新父实例 &lt;font color=&quot;#047857&quot;&gt;&lt;b&gt;SUCCEEDED&lt;/b&gt;&lt;/font&gt;&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#064e3b;spacing=8;" vertex="1" parent="zone-resume">
+          <mxGeometry x="1126" y="68" width="218" height="138" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="r-guard" value="前置校验护栏：仅终态 FAILED / CANCELLED 且 SHARD_MAP 已成功的 SHARD_PARENT 允许续跑（否则返回 409 SHARDING_NOT_RESUMABLE），权限复用 ateng-job:execution:trigger" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c4b5fd;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;spacing=6;" vertex="1" parent="zone-resume">
+          <mxGeometry x="24" y="246" width="1320" height="34" as="geometry"/>
+        </mxCell>
+
+        <!-- 续跑连线 -->
+        <mxCell id="er1" value="一键续跑" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.8;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontStyle=1;fontColor=#5b21b6;labelBackgroundColor=#faf5ff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-resume" source="r-orig" target="r-new-parent">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="er2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.3;entryX=0;entryY=0.5;" edge="1" parent="zone-resume" source="r-new-parent" target="r-reused">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="er3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.7;entryX=0;entryY=0.5;" edge="1" parent="zone-resume" source="r-new-parent" target="r-retry">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="er4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.32;" edge="1" parent="zone-resume" source="r-reused" target="r-final">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="er5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.68;" edge="1" parent="zone-resume" source="r-retry" target="r-final">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- 底部通栏 -->
+        <mxCell id="foot-bar" value="架构红线：严格两级深度防裂变 · 业务微服务零 DataSource 与零内嵌 H2 · 动态切片可直接作为单个 TASK 节点嵌入 WorkflowDag 编排" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0f172a;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="36" y="772" width="1368" height="46" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

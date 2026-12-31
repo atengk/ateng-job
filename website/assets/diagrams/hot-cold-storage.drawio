@@ -1,105 +1,135 @@
-<mxfile host="app.diagrams.net" modified="2026-12-30T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
-  <diagram id="hot-cold-storage" name="热冷物理分表与 V002 治理表架构">
-    <mxGraphModel dx="1440" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="790" background="#FFFFFF" math="0" shadow="0">
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="hot-cold-storage" name="热冷物理分表、M2 治理表与 M3 工作流表全景架构（12 表 V003）">
+    <mxGraphModel dx="1440" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="960" background="#FFFFFF" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
-        <mxCell id="title" value="热冷物理分表与 V002 治理表全景架构（8 张 ateng_job_* 核心表）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="热冷物理分表、M2 治理表与 M3 工作流表全景架构（12 张 ateng_job_* 核心表 · V003）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="60" y="16" width="1320" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="subtitle" value="UUIDv7 主键（VARCHAR(36)） · UTC 毫秒（BIGINT） · 布尔值（SMALLINT 0/1） · 支持 V001→V002 零停机纯增量迁移" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="UUIDv7 主键（VARCHAR(36)） · UTC 毫秒（BIGINT） · 布尔值（SMALLINT 0/1） · 支持 V001→V002→V003 零停机纯增量迁移" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
           <mxGeometry x="60" y="54" width="1320" height="22" as="geometry"/>
         </mxCell>
 
         <!-- 左列：配置与治理真源（3 张表） -->
-        <mxCell id="t-def" value="&lt;b&gt;ateng_job_definition&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;调度配置真源（DB-Wins）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· tenant_id / definition_key / worker_group&lt;br&gt;· &lt;b&gt;execution_mode&lt;/b&gt;（V002: CLUSTER / BROADCAST）&lt;br&gt;· calendar_key / params_schema (Draft 2020-12)&lt;br&gt;· next_fire_at / version (CAS) / &lt;b&gt;running_count&lt;/b&gt;&lt;br&gt;· consecutive_failures / 冷却抑制计数&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#0f172a;spacing=9;" vertex="1" parent="1">
-          <mxGeometry x="36" y="96" width="330" height="194" as="geometry"/>
+        <mxCell id="t-def" value="&lt;b&gt;ateng_job_definition&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;调度配置真源（DB-Wins）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· tenant_id / definition_key / worker_group&lt;br&gt;· execution_mode（CLUSTER / BROADCAST / &lt;b&gt;SHARDING&lt;/b&gt;）&lt;br&gt;· &lt;b&gt;shard_max_concurrency / fail_fast / reduce_on_partial&lt;/b&gt; [V003]&lt;br&gt;· calendar_key / params_schema / next_fire_at / running_count&lt;br&gt;· version (CAS) / consecutive_failures / 冷却抑制计数&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="36" y="96" width="356" height="198" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-cal" value="&lt;b&gt;ateng_job_calendar&lt;/b&gt; &lt;font style=&quot;font-size:10px;color:#047857;&quot;&gt;[V002 新增]&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;ExclusionCalendar 业务排除日历&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· UNIQUE (tenant_id, calendar_key) 含 global 域&lt;br&gt;· zone_id / rules_json（4 类结构化 JSON 规则）&lt;br&gt;· version (CAS) · 引用删除拦截 409 CALENDAR_IN_USE&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="1">
-          <mxGeometry x="36" y="320" width="330" height="148" as="geometry"/>
+        <mxCell id="t-cal" value="&lt;b&gt;ateng_job_calendar&lt;/b&gt; &lt;font style=&quot;font-size:10px;color:#047857;&quot;&gt;[V002]&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;ExclusionCalendar 业务排除日历&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· UNIQUE (tenant_id, calendar_key) 含 global 公共域&lt;br&gt;· zone_id / rules_json（4 类结构化 JSON 规则）&lt;br&gt;· 同时服务 JobDefinition 与 WorkflowDefinition（409 护删）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="36" y="320" width="356" height="146" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-rev" value="&lt;b&gt;ateng_job_definition_revision&lt;/b&gt; &lt;font style=&quot;font-size:10px;color:#6d28d9;&quot;&gt;[V002 新增]&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#5b21b6;&quot;&gt;DefinitionRevision Append-Only 审计&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· UNIQUE (definition_id, revision_no) 单调递增&lt;br&gt;· action / rollback_from_revision / operator / reason&lt;br&gt;· snapshot_json（22 项受管配置） / diff_summary&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#7c3aed;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="1">
-          <mxGeometry x="36" y="498" width="330" height="148" as="geometry"/>
+        <mxCell id="t-rev" value="&lt;b&gt;ateng_job_definition_revision&lt;/b&gt; &lt;font style=&quot;font-size:10px;color:#6d28d9;&quot;&gt;[V002]&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#5b21b6;&quot;&gt;DefinitionRevision Append-Only 审计&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· UNIQUE (definition_id, revision_no) 单调递增&lt;br&gt;· action / rollback_from_revision / operator / reason&lt;br&gt;· snapshot_json（含分片策略字段） / diff_summary&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#7c3aed;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="36" y="492" width="356" height="146" as="geometry"/>
         </mxCell>
 
         <!-- 中列：热路径、节点与迁移表 -->
         <mxCell id="hot-zone" value="热路径（恒定活跃集规模，免疫历史膨胀）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#9a3412;spacingTop=8;" vertex="1" parent="1">
-          <mxGeometry x="486" y="96" width="400" height="314" as="geometry"/>
+          <mxGeometry x="492" y="96" width="400" height="318" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-active" value="&lt;b&gt;ateng_job_execution_active&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;仅存 PENDING / RUNNING 活跃实例（含 BROADCAST_PARENT）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· id (UUIDv7) / definition_id / scheduled_at&lt;br&gt;· &lt;b&gt;active_biz_key_hash VARCHAR(64)&lt;/b&gt; 单列 UNIQUE&lt;br&gt;· lease_owner / lease_until / attempt / cancel_requested&lt;br&gt;· &lt;b&gt;target_node_id&lt;/b&gt;（广播定向认领） / version (CAS)&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="hot-zone">
-          <mxGeometry x="22" y="42" width="356" height="184" as="geometry"/>
+        <mxCell id="t-active" value="&lt;b&gt;ateng_job_execution_active&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;仅存 PENDING / RUNNING（含 BROADCAST / SHARD_PARENT）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· id (UUIDv7) / definition_id / scheduled_at / attempt&lt;br&gt;· &lt;b&gt;active_biz_key_hash VARCHAR(64)&lt;/b&gt; 单列 UNIQUE&lt;br&gt;· &lt;b&gt;parent_execution_id / execution_kind&lt;/b&gt; [V003 配额计数]&lt;br&gt;· lease_owner / lease_until / target_node_id / version&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="hot-zone">
+          <mxGeometry x="22" y="42" width="356" height="190" as="geometry"/>
         </mxCell>
 
-        <mxCell id="fast-path" value="PG / MySQL 8 / MariaDB：FOR UPDATE SKIP LOCKED 快路径&lt;br&gt;DM8 / 金仓 / Oracle / ansi + SPI：ANSI CAS + Savepoint" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#f97316;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;spacing=6;" vertex="1" parent="hot-zone">
-          <mxGeometry x="22" y="242" width="356" height="52" as="geometry"/>
+        <mxCell id="fast-path" value="PG / MySQL 8 / MariaDB：FOR UPDATE SKIP LOCKED 两趟认领&lt;br&gt;DM8 / 金仓 / Oracle / ansi + SPI：ANSI CAS + Savepoint" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#f97316;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;spacing=6;" vertex="1" parent="hot-zone">
+          <mxGeometry x="22" y="248" width="356" height="52" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-node" value="&lt;b&gt;ateng_job_worker_node&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;在线集群心跳与接入模式登记&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· node_id / worker_group / roles_mask / registered_handlers&lt;br&gt;· &lt;b&gt;transport_mode&lt;/b&gt;（V002: DIRECT_JDBC / HTTP_PULL）&lt;br&gt;· active_count / max_concurrency / status (OFFLINE 优雅注销)&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="1">
-          <mxGeometry x="486" y="432" width="400" height="128" as="geometry"/>
+        <mxCell id="t-node" value="&lt;b&gt;ateng_job_worker_node&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;在线集群心跳与接入模式登记&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· node_id / worker_group / roles_mask / registered_handlers&lt;br&gt;· transport_mode（DIRECT_JDBC / HTTP_PULL）&lt;br&gt;· 非执行节点 max_concurrency=0 / OFFLINE 优雅注销&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="492" y="432" width="400" height="126" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-schema" value="&lt;b&gt;ateng_job_schema_version&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#475569;&quot;&gt;V001 → V002 幂等增量入账 · 64 位 SHA-256 校验 · 支持 auto-migrate=false&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
-          <mxGeometry x="486" y="578" width="400" height="68" as="geometry"/>
+        <mxCell id="t-schema" value="&lt;b&gt;ateng_job_schema_version&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#475569;&quot;&gt;V001 → V002 → V003 幂等增量入账 · 64 位 SHA-256 校验 · 支持 auto-migrate=false&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+          <mxGeometry x="492" y="574" width="400" height="64" as="geometry"/>
         </mxCell>
 
         <!-- 右列：冷归档与云原生日志接缝 -->
         <mxCell id="cold-zone" value="冷归档与云原生日志区（低冲击 Retention / 外置接缝三）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f0fdf4;strokeColor=#16a34a;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#166534;spacingTop=8;" vertex="1" parent="1">
-          <mxGeometry x="1006" y="96" width="398" height="550" as="geometry"/>
+          <mxGeometry x="992" y="96" width="412" height="542" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-exec" value="&lt;b&gt;ateng_job_execution&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;全量 6 态不可变历史冷表&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· params_snapshot / result_summary / trace_parent&lt;br&gt;· &lt;b&gt;execution_kind&lt;/b&gt;（V002: STANDARD / BROADCAST_*）&lt;br&gt;· parent_execution_id / root_execution_id + 父子索引&lt;br&gt;· 终态 SUCCEEDED / FAILED / CANCELLED / DISCARDED&lt;br&gt;· 默认保留 30 天（500 条/批低冲击 Retention）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="cold-zone">
-          <mxGeometry x="22" y="42" width="354" height="196" as="geometry"/>
+        <mxCell id="t-exec" value="&lt;b&gt;ateng_job_execution&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;全量 6 态不可变历史冷表&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· execution_kind（STANDARD / BROADCAST_* / &lt;b&gt;SHARD_* / WORKFLOW_NODE&lt;/b&gt;）&lt;br&gt;· &lt;b&gt;output_json (≤64 KiB)&lt;/b&gt; / shard_index / shard_total [V003]&lt;br&gt;· &lt;b&gt;shard_dedup_key (UNIQUE)&lt;/b&gt; / resumed_from_execution_id [V003]&lt;br&gt;· parent_execution_id / root_execution_id / workflow_node_id&lt;br&gt;· 默认保留 30 天（500 条/批低冲击 Retention）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="cold-zone">
+          <mxGeometry x="22" y="42" width="368" height="202" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-log" value="&lt;b&gt;ateng_job_execution_log&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;结构化日志（复合主键 execution_id, attempt, seq）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 100 行 / 250ms 攒批写入 · 50,000 行截断护栏&lt;br&gt;· 支撑 (attempt, seq) 游标与 SSE 断点续传&lt;br&gt;· 默认保留 7 天，跳过活跃执行旧日志&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="cold-zone">
-          <mxGeometry x="22" y="256" width="354" height="154" as="geometry"/>
+        <mxCell id="t-log" value="&lt;b&gt;ateng_job_execution_log&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;结构化日志（复合主键 execution_id, attempt, seq）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· 100 行 / 250ms 攒批 · 50,000 行截断护栏&lt;br&gt;· 支撑 (attempt, seq) 游标与 SSE 断点续传 · 默认保留 7 天&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="cold-zone">
+          <mxGeometry x="22" y="260" width="368" height="128" as="geometry"/>
         </mxCell>
 
-        <mxCell id="log-offload" value="&lt;b&gt;接缝三云原生外置日志（M2 二选一互斥）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;· &lt;b&gt;Loki 3.0+&lt;/b&gt;：主库 0 写入（Structured Metadata + WS Tail）&lt;br&gt;· &lt;b&gt;S3 / MinIO&lt;/b&gt;：运行期复用上表热缓，终态归档 .jsonl.gz 并清热行&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#15803d;strokeWidth=1.3;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#14532d;spacing=6;" vertex="1" parent="cold-zone">
-          <mxGeometry x="22" y="434" width="354" height="92" as="geometry"/>
+        <mxCell id="log-offload" value="&lt;b&gt;接缝三云原生外置日志（启动期四选一互斥）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;· &lt;b&gt;Loki 3.0+&lt;/b&gt;：主库 0 写 · &lt;b&gt;S3/MinIO&lt;/b&gt;：热缓冷归 .jsonl.gz&lt;br&gt;· &lt;b&gt;ES / OpenSearch&lt;/b&gt; &amp;amp; &lt;b&gt;ClickHouse&lt;/b&gt;：零热表双写 + &lt;b&gt;跨执行检索&lt;/b&gt;&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#15803d;strokeWidth=1.3;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#14532d;spacing=6;" vertex="1" parent="cold-zone">
+          <mxGeometry x="22" y="406" width="368" height="114" as="geometry"/>
+        </mxCell>
+
+        <!-- 底部新增行：V003 4 张工作流编排表 -->
+        <mxCell id="wf-zone" value="M3 轻量工作流编排聚合区（V003 新增 4 张核心表 · 纳管于 Retention 自动清理）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#faf5ff;strokeColor=#7c3aed;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#5b21b6;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="36" y="666" width="1368" height="196" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="t-wf" value="&lt;b&gt;ateng_job_workflow&lt;/b&gt; &lt;font style=&quot;font-size:9.5px;color:#6d28d9;&quot;&gt;[V003]&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· UNIQUE (tenant_id, workflow_key)&lt;br&gt;· dag_json / trigger_* / failure_policy&lt;br&gt;· calendar_key / running_count / version&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="wf-zone">
+          <mxGeometry x="22" y="44" width="314" height="132" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="t-wf-rev" value="&lt;b&gt;ateng_job_workflow_revision&lt;/b&gt; &lt;font style=&quot;font-size:9.5px;color:#6d28d9;&quot;&gt;[V003]&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· UNIQUE (workflow_id, revision_no)&lt;br&gt;· Append-Only 审计与 dagDiff 回滚&lt;br&gt;· 默认 Retention 保留最近 100 条&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="wf-zone">
+          <mxGeometry x="358" y="44" width="314" height="132" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="t-wf-run" value="&lt;b&gt;ateng_job_workflow_run&lt;/b&gt; &lt;font style=&quot;font-size:9.5px;color:#6d28d9;&quot;&gt;[V003]&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· 固化不可变 dag_snapshot_json&lt;br&gt;· active_biz_key_hash 单列 UNIQUE&lt;br&gt;· resumed_from_run_id 断点续跑溯源&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="wf-zone">
+          <mxGeometry x="694" y="44" width="314" height="132" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="t-wf-node" value="&lt;b&gt;ateng_job_workflow_node_run&lt;/b&gt; &lt;font style=&quot;font-size:9.5px;color:#6d28d9;&quot;&gt;[V003]&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· UNIQUE (run_id, node_id) · 7 态快照&lt;br&gt;· execution_id / reused_from_execution_id&lt;br&gt;· resume_at（DELAY 索引）/ output_json&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="wf-zone">
+          <mxGeometry x="1030" y="44" width="316" height="132" as="geometry"/>
         </mxCell>
 
         <!-- 底部事务不变量说明条 -->
-        <mxCell id="tx-bar" value="事务一致性铁律：① TransactionalEnqueue 先插热表（影响 1 行）→ 再插冷表 → 提交后唤醒（冲突走 Savepoint / ON CONFLICT）　|　② 定义受管变更同事务追加 DefinitionRevision，运行态列零写入审计表" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#1e293b;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
-          <mxGeometry x="36" y="676" width="1368" height="54" as="geometry"/>
+        <mxCell id="tx-bar" value="事务一致性铁律：① TransactionalEnqueue 先插热表→再插冷表→提交后唤醒　|　② 定义与工作流变更同事务追加 Revision 审计　|　③ 拆片走 uk_shard_dedup 跨库幂等防重" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#1e293b;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="36" y="886" width="1368" height="50" as="geometry"/>
         </mxCell>
 
         <!-- 连线 -->
         <mxCell id="e-cal-def" value="绑定 calendar_key" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.5;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="1" source="t-cal" target="t-def">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="e-def-rev" value="配置变更同事务追加" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#6d28d9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.82;entryX=1;entryY=0.45;" edge="1" parent="1" source="t-def" target="t-rev">
+        <mxCell id="e-def-rev" value="同事务追加" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#6d28d9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.82;entryX=1;entryY=0.45;" edge="1" parent="1" source="t-def" target="t-rev">
           <mxGeometry x="-0.05" relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="424" y="255"/>
-              <mxPoint x="424" y="565"/>
+              <mxPoint x="444" y="258"/>
+              <mxPoint x="444" y="558"/>
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-def-act" value="派发 / 推进&lt;br&gt;running_count" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#0369a1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.42;entryX=0;entryY=0.32;" edge="1" parent="1" source="t-def" target="t-active">
-          <mxGeometry x="-0.22" relative="1" as="geometry">
+        <mxCell id="e-def-act" value="派发 / 配额" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#0369a1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.42;entryX=0;entryY=0.32;" edge="1" parent="1" source="t-def" target="t-active">
+          <mxGeometry x="-0.15" relative="1" as="geometry">
             <mxPoint as="offset"/>
           </mxGeometry>
         </mxCell>
         <mxCell id="e-node-act" value="心跳 / 定向认领" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748b;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#475569;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="1" source="t-node" target="hot-zone">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="e-act-exec" value="终态同事务&lt;br&gt;DELETE 热表" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;strokeWidth=1.8;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#15803d;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.45;entryX=0;entryY=0.44;" edge="1" parent="1" source="t-active" target="t-exec">
+        <mxCell id="e-act-exec" value="终态 DELETE 热表" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#16a34a;strokeWidth=1.8;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#15803d;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.45;entryX=0;entryY=0.44;" edge="1" parent="1" source="t-active" target="t-exec">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="e-act-log" value="appendLogs&lt;br&gt;按 attempt 分段" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#15803d;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#166534;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.8;entryX=0;entryY=0.5;" edge="1" parent="1" source="t-active" target="t-log">
+        <mxCell id="e-act-log" value="appendLogs" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#15803d;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#166534;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.8;entryX=0;entryY=0.5;" edge="1" parent="1" source="t-active" target="t-log">
           <mxGeometry x="0.2" relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="946" y="285"/>
-              <mxPoint x="946" y="429"/>
+              <mxPoint x="942" y="290"/>
+              <mxPoint x="942" y="420"/>
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="e-log-offload" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#15803d;strokeWidth=1.4;dashed=1;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="cold-zone" source="t-log" target="log-offload">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-wf-rev" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.5;dashed=1;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="wf-zone" source="t-wf" target="t-wf-rev">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-wf-run" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="wf-zone" source="t-wf-rev" target="t-wf-run">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-run-node" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="wf-zone" source="t-wf-run" target="t-wf-node">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
       </root>

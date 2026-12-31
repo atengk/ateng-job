@@ -42,11 +42,18 @@ let renderSeq = 0;
 
 function buildThemeConfig(dark: boolean) {
   const fontFamily = 'ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  const flowchart = {
+    htmlLabels: true,
+    padding: 18,
+    nodeSpacing: 44,
+    rankSpacing: 56,
+  };
   if (dark) {
     return {
       startOnLoad: false,
       securityLevel: 'strict' as const,
       theme: 'base' as const,
+      flowchart,
       themeVariables: {
         darkMode: true,
         fontFamily,
@@ -75,8 +82,9 @@ function buildThemeConfig(dark: boolean) {
   }
   return {
     startOnLoad: false,
-    securityLevel: 'loose' as const,
+    securityLevel: 'strict' as const,
     theme: 'base' as const,
+    flowchart,
     themeVariables: {
       darkMode: false,
       fontFamily,

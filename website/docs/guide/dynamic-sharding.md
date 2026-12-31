@@ -8,19 +8,11 @@
 
 `DynamicSharding` 将一次大批量批处理作业拆解为数据库驱动的固定两级深度状态机（`SHARD_PARENT` 顶层汇总与 `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` 阶段子执行）：
 
-```mermaid
-flowchart LR
-    Trigger["定时 / 手动 / 工作流触发"] --> Parent["SHARD_PARENT 父汇总\n(RUNNING, 占 1 个定义槽位)"]
-    Parent --> Map["阶段一: SHARD_MAP\n动态拆分有序分片列表"]
-    Map -->|"0 分片且未开 Reduce"| DoneZero["父汇总直接 SUCCEEDED"]
-    Map -->|"超限 (分片数/单载荷)"| FailLimit["SHARD_LIMIT_EXCEEDED\n零半成品分片落盘"]
-    Map -->|"分批幂等落盘 N 片"| Tasks["阶段二: N x SHARD_TASK\n集群多节点并发 Pull 消费"]
-    Tasks -->|"shardMaxConcurrency 公平限流\n与 shardFailFast 可选止损"| Check{"全部分片到达终态?"}
-    Check -->|"全部成功 / 允许部分失败汇总"| Reduce["阶段三: 可选 SHARD_REDUCE\n游标分页流式消费 output_json"]
-    Check -->|"未启用 Reduce 或存在失败"| Settle["父汇总原子收口\n回填 output_json + 释放槽位"]
-    Reduce --> Settle
-    Settle -->|"终态 FAILED / CANCELLED"| Resume["不可变续跑失败分片\n派生新父实例零重算成功片"]
-```
+<DocDiagram
+  src="/images/diagrams/dynamic-sharding-lifecycle.svg"
+  alt="AtengJob M3 DynamicSharding 三阶段 Pull 数据库集中状态机与不可变续跑架构图"
+  caption="图 1：DynamicSharding 三阶段 Pull 数据库集中状态机（SHARD_MAP → N × SHARD_TASK → 流式 SHARD_REDUCE）与不可变「续跑失败分片」复用快照机制"
+/>
 
 核心架构不变量（详见 [ADR-0012](https://github.com/atengk/ateng-job/blob/main/docs/adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)）：
 
@@ -168,6 +160,12 @@ public class DailyReconcileShardingJob
 | `shardFailFast` | `false` | 任一 `SHARD_TASK` 耗尽重试进入终态 `FAILED` 时，是否立即级联取消其余 `PENDING`/`RUNNING` 分片并记录 `SHARD_FAIL_FAST` |
 | `shardReduceOnPartialFailure` | `false` | 当部分分片失败但全部子分片均已到达终态时，是否仍触发一次 `SHARD_REDUCE` 容错汇总（需同时开启 `reduceEnabled() == true`） |
 
+<DocShot
+  src="/images/screenshots/definition-sharding-form.png"
+  alt="任务定义编辑抽屉中的 DynamicSharding 治理参数区"
+  caption="图 2：在任务定义编辑抽屉中在线调优 shardMaxConcurrency、shardFailFast 与 shardReduceOnPartialFailure（遵循 DB-Wins 与 DefinitionRevision 审计）"
+/>
+
 ### 引擎全局护栏配置（`application.yml`）
 
 ```yaml
@@ -265,6 +263,20 @@ JobExecution resumedParent = jobClient.resumeShardingExecution(
    - 新派生的 `SHARD_PARENT` 记录 `resumed_from_execution_id = failedParentExecutionId` 并继承 `root_execution_id`；
    - 原已 `SUCCEEDED` 的 6 个分片直接以不可变终态复用记录写入新父实例下（原样保留 `output_json` 与 `resumed_from_execution_id`，**不写入 `ateng_job_execution_active` 热表，零重算**）；
    - 仅将原 `FAILED` / `CANCELLED` 的 2 个分片写入热表供集群节点拉取补跑；2 片补跑成功后，若启用了 `reduceEnabled()`，引擎自动派发 `SHARD_REDUCE` 一次性流式汇总全部 8 片输出（6 片复用 + 2 片补跑）并回填新父实例 `output_json`，收口为 `SUCCEEDED`。
+
+### 控制台实时分片追踪与「复用快照」可视化体验
+
+<DocShot
+  src="/images/screenshots/execution-sharding-failed.png"
+  alt="失败 SHARD_PARENT 详情抽屉与分段堆叠进度条"
+  caption="图 3：首轮部分失败的 SHARD_PARENT 抽屉——75% 绿 + 25% 红分段堆叠进度条、0-based 分片索引口径与一键「续跑失败分片」入口"
+/>
+
+<DocShot
+  src="/images/screenshots/execution-sharding-resumed.png"
+  alt="续跑成功 SHARD_PARENT 详情抽屉与行内 output_json 预览"
+  caption="图 4：不可变续跑派生父实例抽屉——紫色「复用快照」零重算分片、琥珀色「补跑」分片与行内格式化 output_json 折叠预览清晰呈现"
+/>
 
 ### 前置校验与错误码
 

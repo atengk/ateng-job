@@ -79,19 +79,18 @@ java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 | **`STATIC_TOKEN`** | 使用恒定时间比对校验 `Authorization: Bearer` 令牌，适合中小团队独立部署与自动化 API 调起；未配置令牌时启动直接快速失败 |
 | **`TRUSTED_HEADER`** | 面向企业级生产部署，配合前置认证网关（Nginx + OAuth2 Proxy / Envoy / APISIX / Kong）透传用户身份、细粒度 6 项权限原子、`WorkerGroup` 数据域与租户标识，支持共享密钥防绕过伪造 |
 
-### 独立控制台 `STATIC_TOKEN` 浏览器 401 解锁机制
+### 独立控制台 `STATIC_TOKEN` 浏览器访问令牌解锁机制
 
 当独立部署开启 `STATIC_TOKEN` 后，直接在浏览器访问 `https://jobs.example.com/ateng-job/` 时：
 
-1. 控制面 `/api/v1/bootstrap` 对未认证请求返回 `401 UNAUTHORIZED`；
-2. React 19 控制台自动识别当前为独立访问（非 `?embed=1` 嵌入态），展示专用**「访问令牌解锁」**表单，而非空白报错页；
-3. 管理员输入 Bearer 令牌并点击解锁后，令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage`、不写入 Cookie、不透传 URL Query）；如希望刷新当前标签页不重复输入，可显式勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
-4. 顶部栏同步提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 凭证并回到锁定页；若令牌轮换失效，控制面返回 `401` 后自动回落至解锁页提示重新输入。
+1. React 19 控制台初始化阶段先探测匿名元信息端点 `GET /ateng-job/api/v1/auth/meta`（返回 `authMode = "STATIC_TOKEN"` 与 `tokenRequired = true`）；若检测到独立访问且本地尚无令牌，直接展示专用**「访问令牌解锁」**表单，浏览器控制台零 `401` 首屏报错噪音；
+2. 管理员输入 Bearer 令牌并点击解锁后，令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage`、不写入 Cookie、不透传 URL Query）；如希望刷新当前标签页不重复输入，可显式勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
+3. 顶部栏同步提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 凭证并回到锁定页；若后续令牌轮换失效，控制面返回 `401 UNAUTHORIZED` 后自动回落至解锁页提示重新输入。
 
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
-  alt="独立部署 STATIC_TOKEN 401 访问令牌解锁页"
-  caption="图 1：独立服务端开启 STATIC_TOKEN 后，浏览器首次访问自动展示的 401 访问令牌解锁页"
+  alt="独立部署 STATIC_TOKEN 访问令牌解锁页"
+  caption="图 1：独立服务端开启 STATIC_TOKEN 后，浏览器通过 /auth/meta 探测自动展示的访问令牌解锁页（默认仅存内存闭包，可选当前标签页 sessionStorage）"
 />
 
 ## 4. 生产推荐：Nginx + OAuth2 Proxy `TRUSTED_HEADER` 完整配置范例

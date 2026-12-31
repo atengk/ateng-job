@@ -1,0 +1,164 @@
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="workflow-dag-orchestration" name="M3 WorkflowDag 集中状态机与零重算断点续跑架构">
+    <mxGraphModel dx="1440" dy="920" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="910" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <!-- 标题栏 -->
+        <mxCell id="title" value="AtengJob M3 WorkflowDag 数据库集中状态机、条件双引擎与断点续跑架构" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+          <mxGeometry x="40" y="16" width="1360" height="34" as="geometry"/>
+        </mxCell>
+        <mxCell id="subtitle" value="一等领域聚合（WorkflowDefinition / WorkflowRevision / WorkflowRun / WorkflowNodeRun） · 跨 WorkerGroup 编排 · 菱形防死锁汇聚 · 零重算断点续跑" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="54" width="1360" height="22" as="geometry"/>
+        </mxCell>
+
+        <!-- 上半区：跨 3 WorkerGroup 菱形条件工作流拓扑 -->
+        <mxCell id="zone-dag" value="跨 3 个 WorkerGroup 菱形条件工作流运行态（固化 dag_snapshot_json · 节点 7 态快照 · TASK 节点复用标准 JobExecution）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f0f9ff;strokeColor=#0284c7;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#075985;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="36" y="92" width="1368" height="446" as="geometry"/>
+        </mxCell>
+
+        <!-- 节点 1：extract -->
+        <mxCell id="w-extract" value="&lt;b&gt;extract（TASK）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;group: etl · SUCCEEDED&lt;/font&gt;&lt;hr&gt;&lt;font style=&quot;font-size:9.5px;color:#334155;&quot;&gt;产出 output_json：&lt;br&gt;totalAmount=268000&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#064e3b;spacing=6;" vertex="1" parent="zone-dag">
+          <mxGeometry x="20" y="150" width="154" height="96" as="geometry"/>
+        </mxCell>
+
+        <!-- 节点 2：route_channel (CONDITION RULE_TREE) -->
+        <mxCell id="w-route1" value="&lt;b&gt;route_channel&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#9a3412;&quot;&gt;CONDITION · RULE_TREE&lt;br&gt;amount &amp;gt;= 100000&lt;/font&gt;" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;spacing=4;" vertex="1" parent="zone-dag">
+          <mxGeometry x="210" y="136" width="166" height="124" as="geometry"/>
+        </mxCell>
+
+        <!-- 上路：risk_eval -->
+        <mxCell id="w-risk" value="&lt;b&gt;risk_eval（TASK）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#047857;&quot;&gt;group: risk · SUCCEEDED&lt;/font&gt;&lt;hr&gt;&lt;font style=&quot;font-size:9.5px;color:#334155;&quot;&gt;入参 ${nodes.extract.output.*}&lt;br&gt;输出 riskScore=86&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;spacing=6;" vertex="1" parent="zone-dag">
+          <mxGeometry x="434" y="62" width="172" height="92" as="geometry"/>
+        </mxCell>
+
+        <!-- 下路：small_auto_settle (SKIPPED) -->
+        <mxCell id="w-small" value="&lt;b&gt;small_auto_settle&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#64748b;&quot;&gt;group: settlement · SKIPPED&lt;br&gt;互斥分支自动跳过&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;strokeWidth=1.4;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#475569;spacing=6;" vertex="1" parent="zone-dag">
+          <mxGeometry x="434" y="294" width="172" height="72" as="geometry"/>
+        </mxCell>
+
+        <!-- 节点 4：route_risk (CONDITION CEL) -->
+        <mxCell id="w-route2" value="&lt;b&gt;route_risk&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#5b21b6;&quot;&gt;CONDITION · CEL 沙箱&lt;br&gt;riskScore &amp;gt;= 70&lt;/font&gt;" style="rhombus;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#7c3aed;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;spacing=4;" vertex="1" parent="zone-dag">
+          <mxGeometry x="646" y="48" width="162" height="120" as="geometry"/>
+        </mxCell>
+
+        <!-- 极速结算（SKIPPED） -->
+        <mxCell id="w-fast" value="&lt;b&gt;fast_settle（TASK）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#64748b;&quot;&gt;group: settlement · SKIPPED&lt;br&gt;未命中自动级联跳过&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#94a3b8;strokeWidth=1.4;dashed=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#475569;spacing=6;" vertex="1" parent="zone-dag">
+          <mxGeometry x="862" y="202" width="170" height="70" as="geometry"/>
+        </mxCell>
+
+        <!-- 高风险合规 + 延迟 + 拨付 -->
+        <mxCell id="w-comp" value="&lt;b&gt;compliance_review&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#047857;&quot;&gt;group: risk · SUCCEEDED&lt;br&gt;生成合规票据&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;spacing=5;" vertex="1" parent="zone-dag">
+          <mxGeometry x="862" y="48" width="150" height="68" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="w-delay" value="&lt;b&gt;DELAY 静默窗&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9px;color:#b45309;&quot;&gt;WAITING_DELAY&lt;br&gt;resume_at 零线程&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#78350f;spacing=5;" vertex="1" parent="zone-dag">
+          <mxGeometry x="862" y="128" width="150" height="58" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="w-payout" value="&lt;b&gt;settle_payout&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#be123c;&quot;&gt;group: settlement&lt;br&gt;首轮 FAILED → 断点续跑&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#881337;spacing=5;" vertex="1" parent="zone-dag">
+          <mxGeometry x="1044" y="88" width="144" height="74" as="geometry"/>
+        </mxCell>
+
+        <!-- 菱形汇聚节点 final_report -->
+        <mxCell id="w-final" value="&lt;b&gt;final_report&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#0369a1;&quot;&gt;group: settlement&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:9.5px;line-height:1.45;&quot;&gt;&lt;b&gt;ALL_ACTIVE_SUCCESS&lt;/b&gt;&lt;br&gt;忽略 SKIPPED 分支&lt;br&gt;杜绝菱形汇聚死锁&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0c4a6e;spacing=6;" vertex="1" parent="zone-dag">
+          <mxGeometry x="1214" y="152" width="136" height="114" as="geometry"/>
+        </mxCell>
+
+        <!-- 底部执行映射说明 -->
+        <mxCell id="w-map-note" value="执行引擎复用：每个 TASK 节点落地为标准 JobExecution（execution_kind = WORKFLOW_NODE，root_execution_id 关联 WorkflowRun），100% 复用 Pull 认领、心跳租约、重试与 SSE/ES/ClickHouse 日志；天然支持编排普通 CLUSTER、HttpJob、BROADCAST 与 DynamicSharding 作业" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7dd3fc;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0c4a6e;spacing=6;" vertex="1" parent="zone-dag">
+          <mxGeometry x="20" y="384" width="1328" height="44" as="geometry"/>
+        </mxCell>
+
+        <!-- DAG 连线 -->
+        <mxCell id="dw1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.7;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-extract" target="w-route1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw2" value="命中大额" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=9.5;fontStyle=1;fontColor=#047857;labelBackgroundColor=#f0f9ff;exitX=0.5;exitY=0;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-route1" target="w-risk">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw3" value="default (跳过)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#94a3b8;strokeWidth=1.4;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=9.5;fontColor=#64748b;labelBackgroundColor=#f0f9ff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-route1" target="w-small">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.7;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-risk" target="w-route2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw5" value="高风险" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=9.5;fontStyle=1;fontColor=#5b21b6;labelBackgroundColor=#f0f9ff;exitX=1;exitY=0.3;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-route2" target="w-comp">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw6" value="default (跳过)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#94a3b8;strokeWidth=1.4;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=9.5;fontColor=#64748b;labelBackgroundColor=#f0f9ff;exitX=0.5;exitY=1;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-route2" target="w-fast">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#d97706;strokeWidth=1.5;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="zone-dag" source="w-comp" target="w-delay">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#e11d48;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-dag" source="w-delay" target="w-payout">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw9" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=1.7;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.22;" edge="1" parent="zone-dag" source="w-payout" target="w-final">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw10" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#94a3b8;strokeWidth=1.3;dashed=1;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.55;" edge="1" parent="zone-dag" source="w-fast" target="w-final">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="dw11" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#94a3b8;strokeWidth=1.3;dashed=1;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0.5;entryY=1;" edge="1" parent="zone-dag" source="w-small" target="w-final">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="640" y="330"/>
+              <mxPoint x="1282" y="330"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- 下半区左：不可变断点续跑 -->
+        <mxCell id="zone-resume" value="不可变「断点续跑」（POST /workflow-runs/{runId}/resume）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#faf5ff;strokeColor=#7c3aed;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#5b21b6;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="36" y="560" width="668" height="260" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="rs-1" value="&lt;b&gt;① 派生全新 WorkflowRun&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 原失败 Run 永久只读&lt;br&gt;· 写入 resumed_from_run_id&lt;br&gt;· 严格继承原 dag_snapshot_json&lt;br&gt;· 支持 overrideInput 覆写入参&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-resume">
+          <mxGeometry x="20" y="48" width="194" height="126" as="geometry"/>
+        </mxCell>
+        <mxCell id="rs-2" value="&lt;b&gt;② 上游快照零重算&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· extract / risk_eval / review&lt;br&gt;· 原样复制 output_json&lt;br&gt;· 记录 reused_from_execution_id&lt;br&gt;· 绝不重复派发 JobExecution&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;spacing=7;" vertex="1" parent="zone-resume">
+          <mxGeometry x="238" y="48" width="196" height="126" as="geometry"/>
+        </mxCell>
+        <mxCell id="rs-3" value="&lt;b&gt;③ 定向重推剩余子图&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 仅重跑 settle_payout 及下游&lt;br&gt;· 支持自定义 fromNodeIds&lt;br&gt;· final_report 菱形汇聚收口&lt;br&gt;· 新 Run 终态 SUCCEEDED&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;spacing=7;" vertex="1" parent="zone-resume">
+          <mxGeometry x="458" y="48" width="190" height="126" as="geometry"/>
+        </mxCell>
+        <mxCell id="rs-note" value="失败收敛策略：默认 FAIL_FAST（级联协作取消其他活跃分支与 DELAY 节点）；可选 WAIT_ACTIVE（等已启动并行分支自然收口）" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c4b5fd;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#5b21b6;spacing=6;" vertex="1" parent="zone-resume">
+          <mxGeometry x="20" y="196" width="628" height="44" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="rse1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-resume" source="rs-1" target="rs-2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="rse2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.6;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="zone-resume" source="rs-2" target="rs-3">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- 下半区右：条件双引擎、治理审计与安全边界 -->
+        <mxCell id="zone-sec" value="条件双引擎、修订审计与跨 WorkerGroup 安全边界" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#065f46;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="736" y="560" width="668" height="260" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="sc-1" value="&lt;b&gt;双引擎条件求值 SPI&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· &lt;b&gt;RULE_TREE&lt;/b&gt;（内核零依赖）：11 算子&lt;br&gt;&amp;nbsp;&amp;nbsp;all/any/not 布尔树，零反射 RCE&lt;br&gt;· &lt;b&gt;CEL 沙箱&lt;/b&gt;（ateng-job-plugin-expr-cel）&lt;br&gt;&amp;nbsp;&amp;nbsp;步数/深度预算，关闭即快失败&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-sec">
+          <mxGeometry x="20" y="48" width="202" height="126" as="geometry"/>
+        </mxCell>
+        <mxCell id="sc-2" value="&lt;b&gt;全包含权限 &amp; 告警聚合&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 守住 6 项固定权限原子不扩容&lt;br&gt;· allowedWorkerGroups 跨组全包含&lt;br&gt;· 未全授权直接 403 拦截&lt;br&gt;· 工作流级聚合告警，子节点不噪&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-sec">
+          <mxGeometry x="238" y="48" width="202" height="126" as="geometry"/>
+        </mxCell>
+        <mxCell id="sc-3" value="&lt;b&gt;修订审计 &amp; 懒加载画布&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· WorkflowRevision + dagDiff 回滚&lt;br&gt;· 引用保护 409 防误删定义/日历&lt;br&gt;· @xyflow/react 动态按需懒加载&lt;br&gt;· 纯 TS 分层自动排版（零 lodash）&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-sec">
+          <mxGeometry x="456" y="48" width="192" height="126" as="geometry"/>
+        </mxCell>
+        <mxCell id="sc-note" value="聚焦技术任务编排边界：保存期强制 Kahn 拓扑防环（上限 200 节点），明确拒绝人工审批 / BPMN / 循环边 / 在线热编译脚本（GLUE）" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#6ee7b7;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#065f46;spacing=6;" vertex="1" parent="zone-sec">
+          <mxGeometry x="20" y="196" width="628" height="44" as="geometry"/>
+        </mxCell>
+
+        <!-- 底部通栏 -->
+        <mxCell id="foot-bar" value="对称编程门面：嵌入式自动注入 DefaultWorkflowClient，零 DB 跨库微服务对称提供 HttpWorkflowClient · 全量覆盖 6 项工作流旁路事件（WORKFLOW_*）" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0f172a;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="36" y="842" width="1368" height="46" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

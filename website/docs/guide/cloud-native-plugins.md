@@ -25,8 +25,8 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 
 <DocDiagram
   src="/images/diagrams/distributed-pull-and-plugins.svg"
-  alt="AtengJob 四大插件接缝与 7 个官方云原生中间件插件协作架构图"
-  caption="图：四大插件接缝（传输 / 无状态唤醒 / 云原生日志 / 旁路事件）在 ateng-job-server 调度中心的装配边界与降级路径"
+  alt="AtengJob 四大插件接缝与 10 个官方云原生中间件及表达式插件协作架构图"
+  caption="图 1：四大插件接缝与 10 大官方插件（传输 / Redis 唤醒 / 四选一云原生日志 / 4 类旁路事件 / CEL 沙箱）在 ateng-job-server 调度中心的装配边界与降级路径"
 />
 
 ---
@@ -57,7 +57,16 @@ AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 
 <DocShot
   src="/images/charts/bench-log-backends.png"
   alt="JDBC、Grafana Loki 3.7 与 MinIO S3 高频日志存储实测对比图"
-  caption="图：40,000 行结构化日志压测对比——Loki 实现主库零写入，MinIO S3 归档后较主库压缩 24.8 倍（15,208 KB → 613.8 KB）"
+  caption="图 3：40,000 行结构化日志压测对比——Loki 实现主库零写入，MinIO S3 归档后较主库压缩 24.8 倍（15,208 KB → 613.8 KB）"
+/>
+
+启用 `ateng-job-plugin-log-es` 或 `ateng-job-plugin-log-clickhouse` 后，控制台左侧自动挂载「日志检索」入口，支持跨 `WorkerGroup` 全文关键词高亮与一键回溯单执行 SSE 上下文：
+
+<DocShot
+  src="/images/screenshots/log-search-light.png"
+  dark-src="/images/screenshots/log-search-dark.png"
+  alt="ES 与 ClickHouse 插件驱动的跨工作组全局日志检索控制台画面"
+  caption="图 4：启用 ES / OpenSearch 或 ClickHouse 插件后自动解锁的「日志检索」视图——支持多工作组全文检索、<mark> 高亮、默认自动换行与直达 SSE 日志行（亮/暗双主题）"
 />
 
 ### 2.3 旁路事件总线：4 类插件可任意多路叠加
@@ -157,7 +166,9 @@ ateng:
       "details": {
         "plugins": {
           "wakeup": "redis",
-          "logStore": "loki",
+          "logStore": "clickhouse",
+          "logSearch": true,
+          "celExpression": true,
           "eventSinks": ["logging-alert", "webhook", "kafka", "rocketmq"],
           "workerTransport": true,
           "httpJob": false
