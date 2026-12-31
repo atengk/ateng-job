@@ -73,7 +73,7 @@
 
 - **精确到秒 `DateTimeRangePicker`**：支持快捷时间窗（近 `15m` / `1h` / `24h` / `7d`）与自定义精确到秒的起止时间，结合定义键、工作组、6 态状态、`triggerSource`、`bizKey` 与 `traceParent` 精准检索；
 - **广播父子聚合进度与单节点定向重跑**：列表内对 `BROADCAST_PARENT` 实时展示节点完成进度条与成功/失败聚合徽标；详情抽屉内嵌各目标节点（`targetNodeId`）子执行明细，支持一键跳转单节点实时 SSE 日志流、对失败或终态子节点发起单节点定向重跑，并在目标节点已下线时给出清晰 `409 TARGET_NODE_OFFLINE` 冲突反馈；
-- **`DynamicSharding` 分片实时进度、钻取与「续跑失败分片」**：列表内对 `SHARD_PARENT` 实时展示百分比进度条与成功/失败/运行/待执行分片计数；详情抽屉内嵌可按状态筛选与分页（每页 5 / 10 / 20 条）的 `SHARD_TASK` 分片明细表，点击任意分片即可钻取查看其结构化 `output_json` 预览与实时 SSE 日志，并支持「返回父切片实例」与「溯源原父实例」双向导航；对终态 `FAILED` / `CANCELLED` 的父实例提供受 `ateng-job:execution:trigger` 权限控制的一键**「续跑失败分片」**，派生全新不可变父实例仅重跑失败/取消分片并自动收口 `SHARD_REDUCE`；
+- **`DynamicSharding` 分片实时进度、钻取与「续跑失败分片」**：列表内对 `SHARD_PARENT` 实时展示百分比进度条与成功/失败/运行/待执行分片计数；详情抽屉内嵌可按状态筛选与分页（每页 5 / 10 / 20 条）的 `SHARD_TASK` 分片明细表，点击任意分片即可钻取查看其结构化 `output_json` 预览与实时 SSE 日志，并支持「返回父切片实例」与「溯源原父实例」双向导航；对终态 `FAILED` / `CANCELLED` 的父实例提供受 `ateng-job:execution:trigger` 权限控制的一键**「续跑失败分片」**，派生全新不可变父实例仅重跑失败/取消分片并自动收口 `SHARD_REDUCE`（完整开发指南见 [动态切片批处理](./dynamic-sharding.md)）；
 - **执行详情抽屉与不可变重跑**：查看入参快照、结构化输出 `outputJson`（一键复制）、结果摘要、完整错误码/错误堆栈与尝试次数；点击「人工重跑」可覆写入参 JSON、指定新 `bizKey` 与延迟时间 `delayMs`，派生全新不可变 `executionId`；对 `PENDING`/`RUNNING` 实例支持二次确认协作取消；
 - **50,000 行原生 SSE 实时日志终端**：
   - 使用原生 `fetch() + ReadableStream + TextDecoderStream` 携带 `Authorization`、`X-Tenant-Id` 与 `Last-Event-ID` 断点续传；
@@ -148,7 +148,7 @@
 }
 ```
 
-预期结果：触发运行后 `prepare` 产出 `{"tier":"VIP"}`，`route` 命中 VIP 通道并将 `std_ship` 标记为 `SKIPPED`；若 `vip_ship` 首次失败，点击「断点续跑」派生新 `WorkflowRun` 时 `prepare` 显示「复用快照」徽标、`route` 沿用历史成功路由结果跳过重算、`vip_ship` 重跑成功并触发 `notify` 经 `ALL_ACTIVE_SUCCESS` 汇聚收口为 `SUCCEEDED`。
+预期结果：触发运行后 `prepare` 产出 `{"tier":"VIP"}`，`route` 命中 VIP 通道并将 `std_ship` 标记为 `SKIPPED`；若 `vip_ship` 首次失败，点击「断点续跑」派生新 `WorkflowRun` 时 `prepare` 显示「复用快照」徽标、`route` 沿用历史成功路由结果跳过重算、`vip_ship` 重跑成功并触发 `notify` 经 `ALL_ACTIVE_SUCCESS` 汇聚收口为 `SUCCEEDED`（完整编程模型与跨组权限规则见 [轻量工作流 DAG 与断点续跑](./workflow-dag.md)）。
 
 ### 1.6 条件「日志检索」（`/#/log-search`）
 

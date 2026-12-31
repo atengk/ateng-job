@@ -89,7 +89,7 @@
 
 ## 系统引导与运行大盘
 
-运行时引导配置、大盘聚合 KPI/趋势桶与在线节点处理器清单。
+运行时引导配置（含能力发现标志）、大盘聚合 KPI/趋势桶与在线节点处理器清单。
 
 ### `GET /bootstrap` {#get-bootstrap}
 
@@ -173,7 +173,7 @@ curl -X GET \
 
 ## 任务定义与 Cron 预演
 
-JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区/排除日历预演。
+JobDefinition 全套 CRUD（乐观锁）、批量启停、手动触发、变更审计回滚、入参 JSON Schema 与 6 位 Cron 时区/排除日历预演。
 
 ### `POST /cron/preview` {#post-previewcron}
 
@@ -860,9 +860,9 @@ curl -X DELETE \
   "http://localhost:8080/ateng-job/api/v1/calendars/daily-report"
 ```
 
-## 执行历史与实时 SSE 日志
+## 执行历史、动态分片与实时/全局日志
 
-多维精确时间窗执行检索、协作式取消、人工重跑派生新实例与原生鉴权 SSE 日志流。
+多维精确时间窗执行检索、协作式取消、广播子执行与动态分片查询、失败分片不可变续跑、人工重跑、原生鉴权 SSE 日志流及跨执行全文检索。
 
 ### `GET /executions` {#get-listexecutions}
 
@@ -1179,44 +1179,6 @@ curl -X GET \
   "http://localhost:8080/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/shards"
 ```
 
-## 集群节点观测
-
-集群 WorkerNode 心跳存活、角色掩码与实时并发槽位容量。
-
-### `GET /nodes` {#get-listnodes}
-
-**分页查询集群 WorkerNode 存活与容量** · 所需权限：`ateng-job:read` · Operation ID：`listNodes`
-
-**请求参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| :--- | :--- | :---: | :--- | :--- |
-| `workerGroup` | `query` | 否 | string | - |
-| `status` | `query` | 否 | string | - |
-| `page` | `query` | 否 | integer | - |
-| `size` | `query` | 否 | integer | - |
-| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
-
-**响应状态**
-
-| 状态码 | 说明 | Content-Type / Schema |
-| :---: | :--- | :--- |
-| `200` | 操作成功 | `application/json` → object |
-| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
-| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
-| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
-
-```bash
-curl -X GET \
-  -H "Authorization: Bearer YOUR_API_TOKEN" \
-  -H "X-Tenant-Id: default" \
-  "http://localhost:8080/ateng-job/api/v1/nodes"
-```
-
-## 契约导出
-
-运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。
-
 ### `GET /logs/search` {#get-searchlogs}
 
 **跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups）** · 所需权限：`ateng-job:log:read` · Operation ID：`searchLogs`
@@ -1253,25 +1215,9 @@ curl -X GET \
   "http://localhost:8080/ateng-job/api/v1/logs/search"
 ```
 
-### `GET /openapi.json` {#get-openapi}
+## 工作流 DAG 编排、修订审计与断点续跑
 
-**导出 OpenAPI 3.1.0 文档** · 所需权限：`ateng-job:read` · Operation ID：`openApi`
-
-**响应状态**
-
-| 状态码 | 说明 | Content-Type / Schema |
-| :---: | :--- | :--- |
-| `200` | 操作成功 | `application/json` → object |
-| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
-| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
-| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
-
-```bash
-curl -X GET \
-  -H "Authorization: Bearer YOUR_API_TOKEN" \
-  -H "X-Tenant-Id: default" \
-  "http://localhost:8080/ateng-job/api/v1/openapi.json"
-```
+WorkflowDefinition 乐观锁 CRUD、Kahn 拓扑与条件引擎预校验、WorkflowRevision 审计回滚，以及 WorkflowRun 触发、取消与不可变断点续跑。
 
 ### `GET /workflow-runs` {#get-listworkflowruns}
 
@@ -1362,7 +1308,7 @@ curl -X POST \
 curl -X GET \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
   -H "X-Tenant-Id: default" \
-  "http://localhost:8080/ateng-job/api/v1/workflow-runs/{runId}"
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/01940000-0000-7000-8000-000000000002"
 ```
 
 ### `POST /workflow-runs/{runId}/cancel` {#post-cancelworkflowrun}
@@ -1390,7 +1336,7 @@ curl -X GET \
 curl -X POST \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
   -H "X-Tenant-Id: default" \
-  "http://localhost:8080/ateng-job/api/v1/workflow-runs/{runId}/cancel"
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/01940000-0000-7000-8000-000000000002/cancel"
 ```
 
 ### `POST /workflow-runs/{runId}/resume` {#post-resumeworkflowrun}
@@ -1425,7 +1371,7 @@ curl -X POST \
   -H "X-Tenant-Id: default" \
   -H "Content-Type: application/json" \
   -d '{}' \
-  "http://localhost:8080/ateng-job/api/v1/workflow-runs/{runId}/resume"
+  "http://localhost:8080/ateng-job/api/v1/workflow-runs/01940000-0000-7000-8000-000000000002/resume"
 ```
 
 ### `GET /workflows` {#get-listworkflows}
@@ -1813,6 +1759,64 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{}' \
   "http://localhost:8080/ateng-job/api/v1/workflows/daily-report/trigger"
+```
+
+## 集群节点观测
+
+集群 WorkerNode 心跳存活、接入模式（DIRECT_JDBC / HTTP_PULL）、角色掩码与实时并发槽位容量。
+
+### `GET /nodes` {#get-listnodes}
+
+**分页查询集群 WorkerNode 存活与容量** · 所需权限：`ateng-job:read` · Operation ID：`listNodes`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `workerGroup` | `query` | 否 | string | - |
+| `status` | `query` | 否 | string | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/nodes"
+```
+
+## 契约导出
+
+运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。
+
+### `GET /openapi.json` {#get-openapi}
+
+**导出 OpenAPI 3.1.0 文档** · 所需权限：`ateng-job:read` · Operation ID：`openApi`
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/openapi.json"
 ```
 
 ## 核心数据模型（Components / Schemas）

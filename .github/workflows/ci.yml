@@ -89,6 +89,7 @@ jobs:
               - 'benchmarks/*.md'
               - 'deploy/README.md'
               - 'samples/sample-distributed-cluster/README.md'
+              - 'samples/sample-m3-orchestration/README.md'
               - '.github/workflows/pages.yml'
               - 'README.md'
             workflows:
@@ -222,19 +223,23 @@ jobs:
           java-version: '21'
           cache: 'maven'
 
-      - name: 运行 PostgreSQL 16 / MySQL 8.0 / MariaDB 10.11 / Redis 7 / Loki 3 / MinIO / Kafka 4 / RabbitMQ 3.13 / RocketMQ 5.x 与双中心跨节点长轮询唤醒集成测试
+      - name: 运行 PostgreSQL 16 / MySQL 8.0 / MariaDB 10.11 / Redis 7 / Loki 3 / MinIO / ES 8 / ClickHouse / Kafka 4 / RabbitMQ 3.13 / RocketMQ 5.x 与跨节点长轮询集成测试
         run: |
           chmod +x mvnw scripts/export-ddl.sh scripts/verify-xinchuang.sh
-          ./mvnw -B -V verify -pl ateng-job-engine,ateng-job-server,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3,ateng-job-plugins/ateng-job-plugin-event-kafka,ateng-job-plugins/ateng-job-plugin-event-rabbitmq,ateng-job-plugins/ateng-job-plugin-event-rocketmq -am -Ptestcontainers -Dateng.job.virtual-threads=true
+          ./mvnw -B -V verify -pl ateng-job-engine,ateng-job-server,ateng-job-plugins/ateng-job-plugin-wakeup-redis,ateng-job-plugins/ateng-job-plugin-log-loki,ateng-job-plugins/ateng-job-plugin-log-s3,ateng-job-plugins/ateng-job-plugin-log-es,ateng-job-plugins/ateng-job-plugin-log-clickhouse,ateng-job-plugins/ateng-job-plugin-event-kafka,ateng-job-plugins/ateng-job-plugin-event-rabbitmq,ateng-job-plugins/ateng-job-plugin-event-rocketmq -am -Ptestcontainers -Dateng.job.virtual-threads=true
 
-      - name: 校验全方言 DDL 导出与信创验证剧本 dry-run
+      - name: 校验全方言 V001/V002/V003 DDL 导出与信创验证剧本 dry-run
         run: |
           rm -rf /tmp/ateng-job-ddl
           bash scripts/export-ddl.sh --dialect all --out /tmp/ateng-job-ddl
+          bash scripts/export-ddl.sh --dialect all --version V001 --out /tmp/ateng-job-ddl
           bash scripts/export-ddl.sh --dialect all --version V002 --out /tmp/ateng-job-ddl
+          bash scripts/export-ddl.sh --dialect all --version V003 --out /tmp/ateng-job-ddl
           for d in postgresql mysql mariadb dm8 kingbase oracle h2 sqlite ansi; do
-            test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V002.sql"
+            test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V001.sql"
             test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V002-incremental.sql"
+            test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V003-incremental.sql"
+            test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V003.sql"
           done
           bash scripts/verify-xinchuang.sh --target all --dry-run
 
@@ -619,7 +624,7 @@ jobs:
               echo "| **Shell 脚本自检** | ${{ needs.build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | ShellCheck 静态扫描与语法自检 |"
               echo "| **工作流规范扫描** | ${{ needs.lint-workflows.result == 'success' && '✅ 通过' || '❌ 失败' }} | actionlint 工作流语法与依赖校验 |"
               echo "| **Java 多代矩阵** | ${{ needs.java-build-and-test.result == 'success' && '✅ 通过' || '❌ 失败' }} | JDK 17/21/25（含虚拟线程）、Enforcer 红线与许可证校验 |"
-              echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB / Redis 7 / Loki 3 / MinIO / Kafka 4 / RabbitMQ / RocketMQ 5.x Testcontainers + 9 套 DDL 导出 + 信创剧本 dry-run |"
+              echo "| **多库混沌与 DDL** | ${{ needs.testcontainers-chaos.result == 'success' && '✅ 通过' || '❌ 失败' }} | PostgreSQL / MySQL / MariaDB / Redis 7 / Loki 3 / MinIO / ES 8 / ClickHouse / Kafka 4 / RabbitMQ / RocketMQ 5.x Testcontainers + 9 套 V003 DDL 导出 + 信创剧本 dry-run |"
               echo "| **前端控制台与 E2E** | ${{ needs.frontend-and-e2e.result == 'success' && '✅ 通过' || '❌ 失败' }} | 依赖红线 + OpenAPI 零漂移 + Vitest + \`-Pbuild-ui\` 联编 + Playwright E2E |"
               echo "| **多形态发行物冒烟** | ${{ needs.distribution-smoke.result == 'success' && '✅ 通过' || '❌ 失败' }} | Fat Jar + SHA-256 + Docker 镜像 + Compose + Helm + K8s YAML + 集群脚本 dry-run |"
             fi

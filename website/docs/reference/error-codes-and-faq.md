@@ -67,6 +67,7 @@
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |
 | `500` | `INTERNAL_ERROR` | 服务器发生未预期内部异常 | 查看服务端日志堆栈并核对数据库连接与配置 |
+| `501` | `LOG_SEARCH_UNAVAILABLE` | 未装配或未启用支持 `SearchableJobLogStore` 的外部日志插件（ES/OpenSearch 或 ClickHouse）时调用 `GET /logs/search` | 核对 `/bootstrap` 中 `capabilities.logSearch`，或按需开启 `log-es` / `log-clickhouse` 插件 |
 | `501` | `NOT_IMPLEMENTED` | 当前引擎或客户端未启用对应可选能力（如实时日志尾随） | 检查 `JobClient` / `JobLogStore` 装配配置 |
 | `503` | `SSE_CAPACITY_EXCEEDED` | 单节点活跃 SSE 实时日志流数达到 `sse-max-active-streams` 上限 | 关闭多余日志标签页，或按容量评估调高 `ateng.job.console.sse-max-active-streams` |
 | `503` | `STREAM_TIMEOUT` | SSE 异步日志流在响应提交前发生超时 | 检查网关/服务端 `sse-stream-timeout` 配置 |
@@ -158,9 +159,9 @@ proxy_read_timeout 3600s;
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,ateng-job-server -am package -DskipTests
 ```
 
-### 14. 同时开启 Grafana Loki 与 S3/MinIO 日志插件为什么会在启动期报错？
+### 14. 同时开启多款外置日志插件（Loki / S3 / ES / ClickHouse）为什么会在启动期报错？
 
-这是刻意设计的**互斥快速失败护栏**。接缝三（`JobLogStore`）在同一中心实例上只能激活单一外部日志后端（`JDBC` / `Loki 3.0+` / `S3` 三选一）；无论运行在嵌入式 Spring Boot 还是 `ateng-job-server` 中，若同时将 `ateng.job.log.loki.enabled=true` 与 `ateng.job.log.s3.enabled=true` 置为开启，自动装配层会在容器刷新期直接抛出清晰的中文 `IllegalStateException`，避免依赖类路径顺序产生隐式覆盖。
+这是刻意设计的**四选一互斥快速失败护栏**。接缝三（`JobLogStore`）在同一中心实例上只能激活单一外部日志后端（默认 `JDBC` 兜底，或 `Loki 3.0+` / `S3` / `Elasticsearch & OpenSearch` / `ClickHouse` 四选一）；无论运行在嵌入式 Spring Boot 还是 `ateng-job-server` 中，若同时将任意两项及以上外置日志开关置为 `true`，自动装配层会在容器刷新期直接抛出清晰的中文 `IllegalStateException`，避免依赖类路径顺序产生隐式覆盖。
 
 ### 15. 零 DB 跨库微服务的 `HttpJobClient.enqueue(...)` 支持和本地业务库同事务回滚吗？
 
@@ -177,3 +178,18 @@ proxy_read_timeout 3600s;
 ### 18. `BROADCAST` 广播任务有单个节点中途宕机下线，会影响其他节点或导致父任务卡死吗？
 
 不会。广播子执行（`BROADCAST_CHILD`）严格绑定目标 `target_node_id`，**严禁跨节点漂移**；当某目标节点下线后，租约巡检会自动将该节点子执行收敛为 `FAILED`（错误码 `TARGET_NODE_OFFLINE`），其余健康节点不受影响继续执行，待全部子节点到达终态后父实例（`BROADCAST_PARENT`）正常收口为 `FAILED` 并聚合评估一次告警。待故障节点恢复上线后，可在控制台详情抽屉仅对失败子节点点击「定向重跑」（详见 [广播、日历、审计回滚与 `HttpJob`](../guide/m2-governance-features.md)）。
+
+### 19. 保存含 `CEL` 条件分支的工作流时报错 `EXPRESSION_ENGINE_UNAVAILABLE` 怎么解决？
+
+为保证内核与默认嵌入式 Starter 零 Guava/Protobuf/ANTLR4 污染，AtengJob 默认仅启用内置零反射 `RULE_TREE` 条件树引擎。若需在工作流 `CONDITION` 节点中使用 `CEL` 表达式：
+1. 独立 `ateng-job-server` 已内置 `ateng-job-plugin-expr-cel`（默认关闭），直接设置环境变量 `ATENG_JOB_EXPR_CEL_ENABLED=true` 即可激活；
+2. 嵌入式 Spring Boot 工程按需引入 `io.github.atengk:ateng-job-plugin-expr-cel` 并在配置中开启 `ateng.job.expr.cel.enabled: true`；
+3. 核验 `GET /ateng-job/api/v1/bootstrap` 返回 `capabilities.celExpression: true` 后，控制台工作流画布即自动解锁 `CEL` 表达式编辑器。
+
+### 20. 为什么动态切片任务调用「续跑失败分片」返回 `409 SHARDING_NOT_RESUMABLE`？
+
+「续跑失败分片」仅面向**已进入 `FAILED` 或 `CANCELLED` 终态、且 `SHARD_MAP` 阶段已经成功落盘全部子分片**的 `SHARD_PARENT` 父实例生效，同时要求所属 `JobDefinition` 当前仍为 `SHARDING` 模式。若父实例仍在运行中、已经 `SUCCEEDED`，或失败发生在 `SHARD_MAP` 拆片阶段（尚未生成子分片），请分别等待收口或改用常规「人工重跑（`rerun`）」从头重新拆片。
+
+### 21. 为什么控制台左侧看不到「日志检索」菜单，或调用 `/logs/search` 返回 `501 LOG_SEARCH_UNAVAILABLE`？
+
+默认 JDBC 日志表与 Loki / S3 日志插件不支持跨 `JobExecution` 全文检索（`/bootstrap` 下发 `capabilities.logSearch: false`），控制台会按能力发现自动隐藏「日志检索」入口以保持界面清爽。需要跨执行全局检索时，按需切换为纯 JDK 插件 `ateng-job-plugin-log-es`（Elasticsearch 8/9 / OpenSearch 2/3）或 `ateng-job-plugin-log-clickhouse`（ClickHouse `MergeTree`）并关闭其余外置日志后端，重启后自动激活（详见 [官方云原生中间件插件指南](../guide/cloud-native-plugins.md)）。

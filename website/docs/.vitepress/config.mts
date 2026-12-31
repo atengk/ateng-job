@@ -38,7 +38,7 @@ export default withMermaid(
   defineConfig({
     lang: 'zh-CN',
     title: 'AtengJob',
-    description: '嵌入式极简起步、插件化云原生升维的现代 Java 任务调度平台：仅需关系数据库即可运行，按需扩展跨库分布式集群、Redis 唤醒与 Loki/S3 日志',
+    description: '嵌入式极简起步、插件化云原生升维的现代 Java 任务调度平台：仅需关系数据库即可运行，内置动态切片、轻量工作流 DAG 断点续跑，并按需扩展跨库分布式集群、Redis 唤醒、Loki/S3/ES/ClickHouse 日志与 CEL 沙箱',
     base: SITE_BASE,
     cleanUrls: false,
     ignoreDeadLinks: false,
@@ -84,6 +84,8 @@ export default withMermaid(
               { text: '动态管控与同事务延迟', link: '/guide/handlers-and-enqueue' },
               { text: '并发控制、重试超时与自愈', link: '/guide/resilience-and-concurrency' },
               { text: '广播、排除日历、审计与 HttpJob', link: '/guide/m2-governance-features' },
+              { text: '动态切片批处理（DynamicSharding）', link: '/guide/dynamic-sharding' },
+              { text: '轻量工作流 DAG 与断点续跑', link: '/guide/workflow-dag' },
             ],
           },
           {
@@ -125,6 +127,7 @@ export default withMermaid(
               { text: 'Docker 与 Compose 集群', link: '/deploy/docker-compose' },
               { text: 'Kubernetes（Helm 与 YAML）', link: '/deploy/kubernetes' },
               { text: '跨库云原生分布式集群实战', link: '/deploy/distributed-cluster' },
+              { text: 'M3 编排与全局检索集群实战', link: '/deploy/m3-orchestration' },
             ],
           },
           {
@@ -140,6 +143,7 @@ export default withMermaid(
             items: [
               { text: '迁移总览与灰度清单', link: '/migration/' },
               { text: '从 M1 (V001) 升级至 M2 (V002)', link: '/migration/v001-to-v002' },
+              { text: '从 M2 (V002) 升级至 M3 (V003)', link: '/migration/v002-to-v003' },
               { text: '从 XXL-JOB 迁移', link: '/migration/from-xxl-job' },
               { text: '从 Quartz 迁移', link: '/migration/from-quartz' },
               { text: '从 @Scheduled 迁移', link: '/migration/from-scheduled' },

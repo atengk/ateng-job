@@ -19,8 +19,9 @@ AtengJob 依托 **RDBMS 唯一事实源**、**三正交角色开关**（`schedul
 | **业务微服务内嵌，零独立运维组件** | 嵌入式 P2P 多副本集群 | `scheduler=true`, `worker=true`, `console=true`（或仅网关节点开启） | 零额外进程、复用宿主事务（`TransactionalEnqueue`）与宿主 RBAC，多副本自动高可用与 Failover | [嵌入式多副本集群与 Failover →](./embedded-cluster.md) |
 | **物理机 / 虚拟机独立部署控制面** | `ateng-job-server` Fat Jar | 默认 `scheduler=true`, `worker=false`, `console=true` | 单可执行 JAR + SHA-256 校验，`-Dloader.path=./drivers,./plugins` 外挂驱动与插件，三态无表鉴权 | [Fat Jar 与鉴权安全 →](./fat-jar-and-auth.md) |
 | **测试环境或中小规模容器化集群** | Docker / Compose（单机或 Nginx 双副本） | 同上，前置 Nginx 关闭缓冲护航 SSE | 官方 GHCR + 阿里云 ACR 双架构镜像（`amd64`/`arm64`），一条命令拉起双活控制台与 SSE 代理 | [Docker 与 Compose 集群 →](./docker-compose.md) |
-| **企业级云原生集群与高可用编排** | Kubernetes（Helm Chart / 原生 YAML） | 多副本 `Deployment` + `PDB` + 探针 | 非 root `10001`、只读根文件系统、Liveness/Readiness 探针、`ServiceMonitor`、全量 M2 内置插件按需配置与优雅排空 | [Kubernetes（Helm 与 YAML） →](./kubernetes.md) |
+| **企业级云原生集群与高可用编排** | Kubernetes（Helm Chart / 原生 YAML） | 多副本 `Deployment` + `PDB` + 探针 | 非 root `10001`、只读根文件系统、Liveness/Readiness 探针、`ServiceMonitor`、全量 M2/M3 10 个内置插件按需配置与优雅排空 | [Kubernetes（Helm 与 YAML） →](./kubernetes.md) |
 | **跨库零 DB 微服务分布式集群** | 2 副本 `ateng-job-server` + 零 DB Worker | 中心开 `/internal/worker/*` + Redis/Loki/S3 | 一条命令拉起双活中心 + Nginx + PG + Redis + Loki + MinIO + 多组零 DB 微服务，含切流与广播演练 | [跨库云原生分布式集群实战 →](./distributed-cluster.md) |
+| **M3 动态切片、跨组工作流与全文检索集群** | `ateng-job-server` + 4 个零 DB 微服务 | 中心开 Redis + `CEL` + ClickHouse / ES 8 | 一条命令演练 8 片动态切片续跑、跨 3 组菱形 `WorkflowDag` 断点续跑与 ClickHouse/ES 跨执行全局检索 | [M3 编排与全局检索集群实战 →](./m3-orchestration.md) |
 
 ## 三正交角色开关组合参考
 
@@ -41,7 +42,7 @@ ateng:
 
 - **全能嵌入式节点**：三开关全开，适合绝大多数中小型业务系统；
 - **纯业务执行节点（Worker-Only）**：`scheduler=false, worker=true, console=false`，仅负责消费任务，配合独立的 `ateng-job-server`（共享同一数据库）实现控制面与计算面解耦；
-- **独立调度观测壳（`ateng-job-server` 默认形态）**：`scheduler=true, worker=false, console=true`，统一托管控制台、周期扫描与过期租约巡检，并内置 `/internal/worker/*` 与全部 7 大云原生插件，按需以环境变量即可原位升维为跨库微服务调度中心。
+- **独立调度观测壳（`ateng-job-server` 默认形态）**：`scheduler=true, worker=false, console=true`，统一托管控制台、周期扫描与过期租约巡检，并内置 `/internal/worker/*` 与全部 10 个 M2/M3 云原生与表达式插件（默认全关），按需以环境变量即可原位升维为跨库微服务调度与编排中心。
 
 ## 独立 `ateng-job-server` 如何接入业务执行端（Worker-Only）
 
@@ -60,7 +61,7 @@ ateng:
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.2.0</version>
+      <version>0.3.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -116,13 +117,13 @@ ateng:
 2. **任务定义页**：自动出现 `order-reconcile` 及其 DTO JSON Schema 动态表单，且「处理器未注册」告警徽标消失；
 3. **手动/定时触发与实时日志**：在独立控制台点击手动触发后，任务由 `order-worker-1` 自动 Pull 认领执行，业务 `ctx.log()` 经共享库实时回流至独立控制台 SSE 终端。
 
-> 如业务系统自身拥有独立的业务数据库、只想把 8 张调度表放在 `ateng-job-server` 所在库，在业务应用中额外声明一个 `@Bean(name = "atengJobDataSource")` 指向调度库即可（详见 [场景模板 3：多数据源宿主](../reference/configuration.md#场景-3-多数据源宿主与独立-schema-隔离)）。
+> 如业务系统自身拥有独立的业务数据库、只想把 12 张调度与工作流表放在 `ateng-job-server` 所在库，在业务应用中额外声明一个 `@Bean(name = "atengJobDataSource")` 指向调度库即可（详见 [场景模板 3：多数据源宿主](../reference/configuration.md#场景-3-多数据源宿主与独立-schema-隔离)）。
 
 ## 生产上线前统一核验清单
 
 无论选择哪种形态，上线前均建议核验以下 5 项基础设施基线：
 
-1. **数据库权限收敛**：生产关闭 `ateng.job.schema.auto-migrate: false`，使用 `scripts/export-ddl.sh` 导出目标方言全量或 `V002` 增量 SQL 交由 DBA 审批建表/升级，应用账号仅保留 8 张表的最小 DML 权限（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）；
+1. **数据库权限收敛**：生产关闭 `ateng.job.schema.auto-migrate: false`，使用 `scripts/export-ddl.sh` 导出目标方言全量或 `V002`/`V003` 增量 SQL 交由 DBA 审批建表/升级，应用账号仅保留 12 张表的最小 DML 权限（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）；
 2. **显式节点标识与工作组**：为每个副本注入稳定 `ateng.job.node-id` 与明确的 `ateng.job.worker-group`，防止不同业务服务混用默认组；
 3. **鉴权与代理安全**：严禁在生产环境保持 `ATENG_JOB_SERVER_AUTH_MODE=NONE`；独立部署优先使用 `TRUSTED_HEADER` + 共享密钥或高熵 `STATIC_TOKEN`，嵌入式部署严格配置宿主鉴权与 `frame-ancestors` 白名单；
 4. **SSE 长连接代理调优**：经过 Nginx / Ingress / Envoy 时务必关闭响应缓冲（`proxy_buffering off`）并放宽读超时，避免实时日志卡顿或断链；

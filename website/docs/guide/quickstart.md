@@ -2,7 +2,7 @@
 
 > **场景痛点**：团队希望在不部署独立调度中心、Redis 或 ZooKeeper 的前提下，仅凭一个关系数据库和 Spring Boot 3.5 Starter，就在 5 分钟内跑通定时任务、同事务延迟任务与现代可视化控制台。
 
-> **版本坐标说明**：当前推荐稳定线为 **`0.2.0`**（同步覆盖 M1 嵌入式核心闭环与 M2 跨库分布/云原生插件/四大治理能力，发布至 Maven Central `io.github.atengk:*`、npm `@atengk/job-embed`、GitHub Release、GHCR 与阿里云 ACR）；如需从仓库主干源码构建体验可使用开发快照版本。完整分场景生产配置模板请直接查阅 [全量配置参考与场景模板](../reference/configuration.md)。
+> **版本坐标说明**：当前推荐稳定线为 **`0.3.0`**（完整覆盖 M1 嵌入式核心闭环、M2 跨库分布/云原生插件/四大治理能力与 M3 动态切片/轻量工作流 DAG/ES 与 ClickHouse 全文日志检索/`cel-java` 沙箱，同步发布至 Maven Central `io.github.atengk:*`、npm `@atengk/job-embed`、GitHub Release、GHCR 与阿里云 ACR）；如需从仓库主干源码构建体验可使用开发快照版本。完整分场景生产配置模板请直接查阅 [全量配置参考与场景模板](../reference/configuration.md)。
 
 ## 1. 30 秒体验官方 H2 示例
 
@@ -41,7 +41,7 @@ bash scripts/dev-stack.sh
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.2.0</version>
+      <version>0.3.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -58,21 +58,21 @@ bash scripts/dev-stack.sh
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:0.2.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:0.3.0"))
     implementation("io.github.atengk:ateng-job-spring-boot-starter")
 }
 ```
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:0.2.0')
+    implementation platform('io.github.atengk:ateng-job-bom:0.3.0')
     implementation 'io.github.atengk:ateng-job-spring-boot-starter'
 }
 ```
 
 :::
 
-> 查看全部 18 个 Maven Central 发布模块（含跨库零 DB Worker Starter 与 7 大云原生可选插件）、npm `@atengk/job-embed`、Fat Jar、Docker 镜像、Helm OCI 及预发通道说明 → [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需跨库零 `DataSource` 接入独立调度中心，引入 `ateng-job-worker-spring-boot-starter`（见 [零 DB 跨库执行器与 `HttpJobClient`](./remote-worker.md)）；如需无 Spring 独立运行，仅引入 `ateng-job-engine` + `ateng-job-storage-jdbc`（见 [纯 Java 零 Spring 嵌入](./pure-java.md)）；如需在现代前端工程免登嵌入控制台，安装 `pnpm add @atengk/job-embed`（见 [免登 iframe 与 SDK](./embed-sdk.md)）。
+> 查看全部 21 个 Maven Central 发布制品（含跨库零 DB Worker Starter 与 10 大云原生/表达式可选插件）、npm `@atengk/job-embed`、Fat Jar、Docker 镜像、Helm OCI 及预发通道说明 → [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需跨库零 `DataSource` 接入独立调度中心，引入 `ateng-job-worker-spring-boot-starter`（见 [零 DB 跨库执行器与 `HttpJobClient`](./remote-worker.md)）；如需无 Spring 独立运行，仅引入 `ateng-job-engine` + `ateng-job-storage-jdbc`（见 [纯 Java 零 Spring 嵌入](./pure-java.md)）；如需在现代前端工程免登嵌入控制台，安装 `pnpm add @atengk/job-embed`（见 [免登 iframe 与 SDK](./embed-sdk.md)）。
 
 ### 最小配置（`application.yml`）
 
@@ -83,7 +83,7 @@ ateng:
   job:
     worker-group: orders        # 按业务微服务分组，@AtengJob 留空时自动继承
     schema:
-      auto-migrate: true        # 开发开箱自动建出 8 张表（V001 + V002）；生产无 DDL 权限请置为 false
+      auto-migrate: true        # 开发开箱自动建出 12 张表（V001+V002+V003）；生产无 DDL 权限请置为 false
     scheduler:
       enabled: true             # 三正交角色开关，可任意独立组合
     worker:
@@ -124,7 +124,7 @@ public class HeartbeatReportJob {
 ## 3. 验证结果与预期落库形态
 
 1. **启动完成诊断摘要**：应用启动后控制台自动输出单行 `[AtengJob] 启动完成诊断摘要`（含 `nodeId`、`workerGroup`、`roles`、`dialect`、`claimStrategy`、`autoMigrate`、`registeredHandlers`、`authMode`、`basePath`）；若未配置控制台鉴权，会同步输出 `[AtengJob][SECURITY ADVISORY]` 安全提醒；
-2. **数据库自动初始化**：`ateng_job_schema_version` 依次写入 `V001` 与 `V002` 的 64 位 SHA-256 校验和与 `success = 1`，自动创建全部 8 张 `ateng_job_*` 表（6 张核心调度表 + 排除日历表 + 定义修订审计表）；
+2. **数据库自动初始化**：`ateng_job_schema_version` 依次写入 `V001`、`V002` 与 `V003` 的 64 位 SHA-256 校验和与 `success = 1`，自动创建全部 12 张 `ateng_job_*` 表（6 张核心调度表 + 2 张治理表 + 4 张工作流编排表）；
 3. **DB-Wins 自动建档与双通道日志**：`ateng_job_definition` 新增 `quickstart-heartbeat`（首次建档后重启不覆盖控制台在线改动），在控制台手动点击触发后不仅可实时追踪状态并一键直达 SSE 实时日志抽屉，宿主后台终端也会同步输出 `[AtengJob]` 生命周期与 `ctx.log()` 镜像日志；
 4. **测试延迟订单与 Schema 接口**：
 
@@ -159,8 +159,10 @@ curl "http://localhost:8080/demo/orders/job-schema"
 | 掌握 `@AtengJob` 23 项属性、`BROADCAST` 模式、`JobContext` 与强类型表单 | [`@AtengJob` 注解与任务模型](./job-annotations.md) |
 | 业务代码动态增删改定时任务 & 同事务订单超时延迟 | [动态管控与同事务延迟](./handlers-and-enqueue.md) |
 | 启用广播执行、节假日排除日历、配置审计回滚与零代码 `HttpJob` | [广播、排除日历、审计回滚与 `HttpJob`](./m2-governance-features.md) |
-| 零 DB 微服务跨库长轮询接入与 Redis / Loki / S3 / MQ 插件组合 | [零 DB 跨库执行器](./remote-worker.md) · [官方云原生插件](./cloud-native-plugins.md) |
-| 全面了解控制台 5 大视图、批量启停、日志导出与侧栏三态 | [可视化控制台使用指南](./console-guide.md) |
+| 实现大批量动态切片批处理与不可变失败分片续跑 | [动态切片批处理（`DynamicSharding`）](./dynamic-sharding.md) |
+| 编排带条件路由、延迟节点与零重算断点续跑的工作流 | [轻量工作流 DAG 与断点续跑](./workflow-dag.md) |
+| 零 DB 微服务跨库长轮询接入与 Redis / Loki / S3 / ES / ClickHouse / CEL / MQ 插件组合 | [零 DB 跨库执行器](./remote-worker.md) · [官方云原生插件](./cloud-native-plugins.md) |
+| 全面了解控制台 7 大视图（含工作流画布与条件日志检索）、批量启停与侧栏三态 | [可视化控制台使用指南](./console-guide.md) |
 | 对接 Spring Security / Sa-Token / 企业 SSO 与免登 `iframe` | [宿主权限与鉴权](./host-integration.md) · [免登 `iframe` 与 SDK](./embed-sdk.md) |
 | 配置 Prometheus 指标、W3C 链路追踪、MDC 日志桥接与告警 | [可观测性、双通道日志与告警 SPI](./observability-and-alerts.md) |
 | 生产独立服务端（Fat Jar / Docker / K8s）与多副本集群 | [生产部署分类手册](../deploy/index.md) |

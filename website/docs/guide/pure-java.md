@@ -14,7 +14,7 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.2.0</version>
+      <version>0.3.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -36,7 +36,7 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:0.2.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:0.3.0"))
     implementation("io.github.atengk:ateng-job-engine")
     implementation("io.github.atengk:ateng-job-storage-jdbc")
     // 按需引入目标数据库 JDBC 驱动
@@ -45,7 +45,7 @@ dependencies {
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:0.2.0')
+    implementation platform('io.github.atengk:ateng-job-bom:0.3.0')
     implementation 'io.github.atengk:ateng-job-engine'
     implementation 'io.github.atengk:ateng-job-storage-jdbc'
     // 按需引入目标数据库 JDBC 驱动
@@ -54,7 +54,7 @@ dependencies {
 
 :::
 
-> 全量 18 个 Maven Central 发布模块职责与全部官方分发渠道坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需纯 Java 零数据库远程 Worker，可仅引入 `ateng-job-engine` + `ateng-job-transport-http`（代码范例见 [配置参考第 9 节](../reference/configuration.md#_9-跨库-http-长轮询传输与机器鉴权-ateng-job-transport-http)）。
+> 全量 21 个 Maven Central 发布制品职责与全部官方分发渠道坐标见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。如需纯 Java 零数据库远程 Worker，可仅引入 `ateng-job-engine` + `ateng-job-transport-http`（代码范例见 [配置参考第 9 节](../reference/configuration.md#_9-跨库-http-长轮询传输与机器鉴权-ateng-job-transport-http)）。
 
 ## 2. 复制即用的纯 Java 最小闭环
 

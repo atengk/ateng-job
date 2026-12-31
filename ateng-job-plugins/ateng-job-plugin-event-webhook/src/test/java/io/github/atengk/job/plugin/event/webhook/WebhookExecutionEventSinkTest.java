@@ -451,8 +451,11 @@ class WebhookExecutionEventSinkTest {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             assertThat(elapsedMs).isLessThan(300L);
             assertThat(sink.stats().droppedQueueFullCount()).isGreaterThanOrEqualTo(45L);
-            // 慢响应体触发 requestTimeout 超时记入失败而非永久挂死
+            // 慢响应体触发 requestTimeout(250ms) 快速超时记入失败，绝不挂等到服务端 5s 关闭连接
+            long timeoutWaitStart = System.nanoTime();
             awaitCondition(() -> sink.stats().failedCount() >= 1L);
+            long timeoutWaitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - timeoutWaitStart);
+            assertThat(timeoutWaitMs).isLessThan(3_000L);
         } finally {
             slowRelease.countDown();
         }

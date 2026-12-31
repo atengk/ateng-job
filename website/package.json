@@ -1,7 +1,7 @@
 {
   "name": "ateng-job-website",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "ateng-job 官方 VitePress 文档站（独立于 React 控制台，自动同步 OpenAPI 3.1.0 契约）",
   "license": "Apache-2.0",

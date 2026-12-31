@@ -313,6 +313,7 @@ async function runCli() {
     ...walkFiles(resolve(repoRoot, 'benchmarks'), new Set(['.md'])),
     resolve(repoRoot, 'deploy', 'README.md'),
     resolve(repoRoot, 'samples', 'sample-distributed-cluster', 'README.md'),
+    resolve(repoRoot, 'samples', 'sample-m3-orchestration', 'README.md'),
     resolve(repoRoot, 'README.md'),
   ].filter((f) => existsSync(f));
 

@@ -4,7 +4,7 @@
 
 ## 1. 获取可执行 Fat Jar 与 SHA-256 校验
 
-`ateng-job-server` 采用 Spring Boot `ZIP`（`PropertiesLauncher`）布局打包，内置已完成联编的 React 19 控制台静态 SPA、`/ateng-job/embed-sdk.js` 与全部 M2 官方中间件插件（Redis 无状态 Pub/Sub 唤醒、Grafana Loki 3.0+ 日志、S3/MinIO 热缓冷归日志、Webhook / Kafka / RabbitMQ / RocketMQ 5.x 旁路事件及内置 `HttpJob`，**默认全部处于关闭态**，仅凭标准 `ATENG_JOB_*` 环境变量即可按需组合激活，Loki 与 S3 同时开启时自动快速失败），并支持启动期通过相对路径 `-Dloader.path=./drivers,./plugins` 动态加载外置 JDBC 驱动与外部 `SqlDialectProvider` SPI 插件 JAR，无需重新打 Fat Jar。
+`ateng-job-server` 采用 Spring Boot `ZIP`（`PropertiesLauncher`）布局打包，内置已完成联编的 React 19 控制台静态 SPA、`/ateng-job/embed-sdk.js` 与全部 **10 个 M2/M3 官方中间件及表达式插件**（Redis 无状态 Pub/Sub 唤醒、Grafana Loki 3.0+ 日志、S3/MinIO 热缓冷归日志、Elasticsearch/OpenSearch 全文检索日志、ClickHouse 列存检索日志、Webhook / Kafka / RabbitMQ / RocketMQ 5.x 旁路事件、`cel-java` 沙箱条件引擎及内置 `HttpJob`，**默认全部处于关闭态**，仅凭标准 `ATENG_JOB_*` 环境变量即可按需组合激活，四款外置日志插件任意同时开启两个及以上时启动期自动快速失败），并支持启动期通过相对路径 `-Dloader.path=./drivers,./plugins` 动态加载外置 JDBC 驱动与外部 `SqlDialectProvider` SPI 插件 JAR，无需重新打 Fat Jar。
 
 ### 直接下载官方预编译制品（推荐）
 
@@ -13,21 +13,21 @@
 ::: code-group
 
 ```bash [Linux (bash)]
-VERSION="0.2.0"
+VERSION="0.3.0"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
 sha256sum -c checksums.txt
 ```
 
 ```bash [macOS (zsh / bash)]
-VERSION="0.2.0"
+VERSION="0.3.0"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
 shasum -a 256 -c checksums.txt
 ```
 
 ```powershell [Windows (PowerShell)]
-$Version = "0.2.0"
+$Version = "0.3.0"
 Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/ateng-job-server-$Version.jar" -OutFile "ateng-job-server-$Version.jar"
 Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/checksums.txt" -OutFile "checksums.txt"
 $expected = (Get-Content .\checksums.txt | Select-Object -First 1).Split()[0].ToLower()
@@ -64,7 +64,7 @@ ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
 ATENG_JOB_NODE_ID="job-server-01" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 > 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全量服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
@@ -114,7 +114,7 @@ ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER="X-Forwarded-Worker-Groups" \
 ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER="X-Forwarded-Tenant" \
 ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 ### 第二步：Nginx + `oauth2-proxy` 反向代理配置（含 SSE 长连接保障）
@@ -237,7 +237,7 @@ ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_BILLING="YOUR_BILLING_HMAC_SECRE
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_COMBO_WORKERS="YOUR_COMBO_WORKERS_HMAC_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_DEFAULT_LONG_POLL_WAIT="20s" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_MAX_LONG_POLL_WAIT="30s" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 > **含连字符与特殊字符 `WorkerGroup` 映射边界**：

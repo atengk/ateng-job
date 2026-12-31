@@ -10,21 +10,21 @@
 | :--- | :--- | :--- | :--- |
 | **Java 后端包（21 模块）** | `io.github.atengk:ateng-job-*` | [Maven Central (`io.github.atengk`)](https://central.sonatype.com/namespace/io.github.atengk) | Spring Boot 嵌入式业务、零 DB 跨库微服务 Worker、纯 Java 17 内核与独立可选中间件/表达式插件 |
 | **前端免登嵌入 SDK** | `@atengk/job-embed` | [npm (`@atengk/job-embed`)](https://www.npmjs.com/package/@atengk/job-embed) | Vue 3 / React / Angular / TypeScript 宿主门户免登嵌入调度控制台 |
-| **独立服务端 Fat Jar** | `ateng-job-server-<version>.jar` + `checksums.txt` | [GitHub Releases](https://github.com/atengk/ateng-job/releases) | 物理机 / 虚拟机一条命令拉起内置全量 M2 插件的独立调度与控制台服务（支持 `-Dloader.path=./drivers,./plugins`） |
+| **独立服务端 Fat Jar** | `ateng-job-server-<version>.jar` + `checksums.txt` | [GitHub Releases](https://github.com/atengk/ateng-job/releases) | 物理机 / 虚拟机一条命令拉起内置全量 10 个 M2/M3 插件的独立调度与编排中心（支持 `-Dloader.path=./drivers,./plugins`） |
 | **多架构容器镜像** | `ghcr.io/atengk/ateng-job-server:<version>`<br>`registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:<version>` | [GHCR Packages](https://github.com/atengk/ateng-job/pkgs/container/ateng-job-server) / 阿里云 ACR（国内加速） | `linux/amd64` + `linux/arm64` 双架构 Docker、Compose 与 Kubernetes 部署 |
 | **Kubernetes Helm Chart** | `oci://ghcr.io/atengk/charts/ateng-job-server` | [GHCR Helm OCI](https://github.com/atengk/ateng-job/pkgs/container/charts%2Fateng-job-server) | Kubernetes 生产多副本编排、PDB、探针、Ingress SSE 与 Prometheus `ServiceMonitor` |
 
 ### 正式稳定版与预发版通道对照
 
-本文档站正文以首个正式稳定版 **`0.1.0`**（M1）与演进版 **`0.2.0`**（M2 跨库与云原生插件）说明；如需提前尝鲜预发版（`-rc.x` / `next` 通道），按如下规则替换版本号即可：
+本文档站正文以正式稳定线 **`0.3.0`**（M3 高阶编排与计算跃迁，向后兼容 `0.1.0` M1 与 `0.2.0` M2）说明；如需提前尝鲜预发版（`-rc.x` / `next` 通道），按如下规则替换版本号即可：
 
-| 分发渠道 | 正式稳定版（如 `v0.2.0`） | 预发版通道（如 `v0.2.0-rc.1`） |
+| 分发渠道 | 正式稳定版（如 `v0.3.0`） | 预发版通道（如 `v0.3.0-rc.1`） |
 | :--- | :--- | :--- |
-| **Maven Central** | `<version>0.2.0</version>` | `<version>0.2.0-rc.1</version>` |
-| **npm (`@atengk/job-embed`)** | `pnpm add @atengk/job-embed`（`latest` 标签） | `pnpm add @atengk/job-embed@next`（或 `@0.2.0-rc.1`） |
+| **Maven Central** | `<version>0.3.0</version>` | `<version>0.3.0-rc.1</version>` |
+| **npm (`@atengk/job-embed`)** | `pnpm add @atengk/job-embed`（`latest` 标签） | `pnpm add @atengk/job-embed@next`（或 `@0.3.0-rc.1`） |
 | **GitHub Releases** | [Latest Release](https://github.com/atengk/ateng-job/releases/latest) | [Releases Pre-release](https://github.com/atengk/ateng-job/releases) |
-| **Docker 镜像（GHCR / ACR）** | 推送 `:0.2.0` 与 `:latest` | 仅推送 `:0.2.0-rc.1`（不覆写 `:latest`） |
-| **Helm OCI Chart** | `--version 0.2.0` | `--version 0.2.0-rc.1` |
+| **Docker 镜像（GHCR / ACR）** | 推送 `:0.3.0` 与 `:latest` | 仅推送 `:0.3.0-rc.1`（不覆写 `:latest`） |
+| **Helm OCI Chart** | `--version 0.3.0` | `--version 0.3.0-rc.1` |
 
 ---
 
@@ -39,7 +39,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 | **`ateng-job-bom`** | `pom` | 统一锁定全部核心库与独立插件 JAR 版本（零版本漂移） | **所有 Maven / Gradle 工程强烈推荐首先导入** |
 | **`ateng-job-spring-boot-starter`** | `jar` | Spring Boot 3.5 同库嵌入式自动装配入口，传递聚合 `core`/`storage-jdbc`/`engine`/`admin-api`/`ui` | **同库嵌入式 Spring Boot 业务服务只需引入此模块** |
 | **`ateng-job-engine`** | `jar` | 纯 Java 17 调度与执行引擎（仅 JDK 17 + `slf4j-api`） | 非 Spring / 纯 Java 17 嵌入式工程 |
-| **`ateng-job-storage-jdbc`** | `jar` | 零 ORM 纯 JDBC 存储、8 表幂等迁移器（`V001`+`V002`）、8 套内置方言与 `SqlDialectProvider` SPI | 纯 Java 工程搭配 `engine` 使用；或开发自定义方言 SPI 插件时声明为 `provided`/`compileOnly` |
+| **`ateng-job-storage-jdbc`** | `jar` | 零 ORM 纯 JDBC 存储、12 表幂等迁移器（`V001`+`V002`+`V003`）、8 套内置方言与 `SqlDialectProvider` SPI | 纯 Java 工程搭配 `engine` 使用；或开发自定义方言 SPI 插件时声明为 `provided`/`compileOnly` |
 | **`ateng-job-core`** | `jar` | 领域模型、6 位 Cron、UUIDv7、`HttpJob`、排除日历与四大核心 SPI | 仅编写公共 API 契约或自定义 SPI 插件时引入 |
 | **`ateng-job-admin-api`** | `jar` | WebMVC 控制面 REST/SSE 控制器、RFC 9457 异常映射、`AtengJobAuthProvider` / `TenantScopeResolver` SPI | 仅需自定义装配控制面而脱离默认 Starter 时引入 |
 | **`ateng-job-ui`** | `jar` | 单 Jar 静态控制台壳（`META-INF/resources/ateng-job/` 内嵌 SPA 与 `embed-sdk.js`） | 已由 Starter 自动引入；纯接口服务如需剔除前端可在 Starter 中 `<exclusion>` |
@@ -47,7 +47,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 
 ### 2. 独立可选跨库、云原生中间件与表达式插件（物理隔离零隐式传递）
 
-以下模块全部托管于 `ateng-job-bom` 与聚合父模块 `ateng-job-plugins`（`pom`），绝不经默认嵌入式 Starter 隐式传递；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关按环境变量开启），M3 `ateng-job-plugin-log-es`、`ateng-job-plugin-log-clickhouse` 与 `ateng-job-plugin-expr-cel` 支持按需显式声明引入：
+以下模块全部托管于 `ateng-job-bom` 与聚合父模块 `ateng-job-plugins`（`pom`），绝不经默认嵌入式 Starter 隐式传递；其中全部 **10 个** M2/M3 中间件与表达式插件（Redis 唤醒、Loki/S3/ES/ClickHouse 四日志、4 类旁路事件与 `cel-java` 沙箱）均已预置内置于独立服务端 `ateng-job-server`（默认全关，凭环境变量零重打包按需激活），嵌入式 Spring Boot 工程按需单独声明引入：
 
 | ArtifactId | 接缝 | 核心能力与依赖红线 | 适用场景 |
 | :--- | :---: | :--- | :--- |
@@ -76,7 +76,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.2.0</version>
+      <version>0.3.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -93,14 +93,14 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:0.2.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:0.3.0"))
     implementation("io.github.atengk:ateng-job-spring-boot-starter")
 }
 ```
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:0.2.0')
+    implementation platform('io.github.atengk:ateng-job-bom:0.3.0')
     implementation 'io.github.atengk:ateng-job-spring-boot-starter'
 }
 ```
@@ -116,19 +116,19 @@ dependencies {
   <dependency>
     <groupId>io.github.atengk</groupId>
     <artifactId>ateng-job-engine</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
   </dependency>
   <dependency>
     <groupId>io.github.atengk</groupId>
     <artifactId>ateng-job-storage-jdbc</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
   </dependency>
 </dependencies>
 ```
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:0.2.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:0.3.0"))
     implementation("io.github.atengk:ateng-job-engine")
     implementation("io.github.atengk:ateng-job-storage-jdbc")
 }
@@ -136,7 +136,7 @@ dependencies {
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:0.2.0')
+    implementation platform('io.github.atengk:ateng-job-bom:0.3.0')
     implementation 'io.github.atengk:ateng-job-engine'
     implementation 'io.github.atengk:ateng-job-storage-jdbc'
 }
@@ -154,14 +154,14 @@ dependencies {
 <dependency>
   <groupId>io.github.atengk</groupId>
   <artifactId>ateng-job-storage-jdbc</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
   <scope>provided</scope>
 </dependency>
 ```
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    compileOnly("io.github.atengk:ateng-job-storage-jdbc:0.2.0")
+    compileOnly("io.github.atengk:ateng-job-storage-jdbc:0.3.0")
 }
 ```
 
@@ -221,8 +221,8 @@ npm view @atengk/job-embed dist-tags versions license --registry=https://registr
 预期输出示例：
 
 ```text
-dist-tags: { next: '0.2.0-rc.1', latest: '0.2.0' }
-versions: [ '0.1.0', '0.2.0-rc.1', '0.2.0' ]
+dist-tags: { next: '0.3.0-rc.1', latest: '0.3.0' }
+versions: [ '0.1.0', '0.2.0', '0.3.0-rc.1', '0.3.0' ]
 license: 'Apache-2.0'
 ```
 
@@ -239,21 +239,21 @@ license: 'Apache-2.0'
 ::: code-group
 
 ```bash [Linux (bash)]
-VERSION="0.2.0"
+VERSION="0.3.0"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
 sha256sum -c checksums.txt
 ```
 
 ```bash [macOS (zsh / bash)]
-VERSION="0.2.0"
+VERSION="0.3.0"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/ateng-job-server-${VERSION}.jar"
 curl -fSLO "https://github.com/atengk/ateng-job/releases/download/v${VERSION}/checksums.txt"
 shasum -a 256 -c checksums.txt
 ```
 
 ```powershell [Windows (PowerShell)]
-$Version = "0.2.0"
+$Version = "0.3.0"
 Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/ateng-job-server-$Version.jar" -OutFile "ateng-job-server-$Version.jar"
 Invoke-WebRequest "https://github.com/atengk/ateng-job/releases/download/v$Version/checksums.txt" -OutFile "checksums.txt"
 $expected = (Get-Content .\checksums.txt | Select-Object -First 1).Split()[0].ToLower()
@@ -267,7 +267,7 @@ Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
 预期校验通过输出：
 
 ```text
-ateng-job-server-0.2.0.jar: OK
+ateng-job-server-0.3.0.jar: OK
 ```
 
 详细启动命令、相对路径 `-Dloader.path=./drivers,./plugins` 外挂驱动/插件与三态无表鉴权见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
@@ -280,16 +280,16 @@ ateng-job-server-0.2.0.jar: OK
 
 ```bash
 # GitHub Container Registry（海外与 CI 环境推荐）
-docker pull ghcr.io/atengk/ateng-job-server:0.2.0
+docker pull ghcr.io/atengk/ateng-job-server:0.3.0
 
 # 阿里云容器镜像服务 ACR（国内网络加速推荐）
-docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.2.0
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.3.0
 
 # 核验多架构清单（确认同时包含 linux/amd64 与 linux/arm64）
-docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.2.0
+docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.3.0
 ```
 
-- **Tag 规则**：正式稳定版（如 `v0.2.0`）同步推送 `:0.2.0` 与 `:latest`；预发版（如 `v0.2.0-rc.1`）仅推送 `:0.2.0-rc.1`，绝不污染 `:latest`。
+- **Tag 规则**：正式稳定版（如 `v0.3.0`）同步推送 `:0.3.0` 与 `:latest`；预发版（如 `v0.3.0-rc.1`）仅推送 `:0.3.0-rc.1`，绝不污染 `:latest`。
 - **单容器快速启动与 Compose 集群编排**：详见 [Docker 与 Compose 集群](../deploy/docker-compose.md)。
 
 ---
@@ -300,18 +300,18 @@ docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.2.0
 
 ```bash
 # 1. 预览完整默认 values.yaml
-helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.2.0 > values.yaml
+helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.3.0 > values.yaml
 
 # 2. 幂等安装或滚动升级（Helm 推荐用法）
 helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
-  --version 0.2.0 \
+  --version 0.3.0 \
   --namespace ateng-job --create-namespace \
   -f values.yaml
 
 # 3. 离线环境：在外网机拉取 Chart 压缩包并拷贝至内网集群安装
-helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.2.0
+helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.3.0
 # 内网执行：
-helm upgrade --install ateng-job-server ./ateng-job-server-0.2.0.tgz \
+helm upgrade --install ateng-job-server ./ateng-job-server-0.3.0.tgz \
   --namespace ateng-job --create-namespace \
   -f values-offline.yaml
 ```
