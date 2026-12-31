@@ -40,6 +40,13 @@ html.dark .ateng-workflow-flow.react-flow {
   background: var(--brand);
 }
 
+/* 仅作为视觉标签展示，禁收指针事件，防止横向未排版连线的「默认」/分支标签恰好叠在节点中心时拦截节点点击 */
+.ateng-workflow-flow .react-flow__edge-textwrapper,
+.ateng-workflow-flow .react-flow__edge-textbg,
+.ateng-workflow-flow .react-flow__edge-text {
+  pointer-events: none;
+}
+
 .ateng-workflow-flow .react-flow__edge-textbg {
   fill: var(--surface-panel);
   stroke: var(--border-subtle);
