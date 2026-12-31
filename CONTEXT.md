@@ -1,6 +1,6 @@
 # ateng-job
 
-`ateng-job` 是一款嵌入式极简起步、插件化云原生升维的现代可视化任务调度平台，默认仅需单个关系数据库即可无感融入三方业务系统（共用宿主鉴权、多租户与管理界面），并可经四大一等插件接缝平滑演进为跨库分布式调度中心，填补无 UI 轻量嵌入库与重型独立调度中心之间的生态断层。
+`ateng-job` 是一款嵌入式极简起步、插件化云原生升维的现代 Java 任务调度与轻量编排平台，默认仅需单个关系数据库即可无感融入三方业务系统（共用宿主鉴权、多租户与管理界面），内置动态切片与轻量工作流 DAG 编排，并可经四大一等插件接缝平滑演进为跨库分布式调度中心，填补无 UI 轻量嵌入库与重型独立调度中心之间的生态断层。
 
 ## Language
 
@@ -45,7 +45,7 @@ _Avoid_: ConcurrencyMode, ConflictStrategy, BlockStrategy, SerialPolicy
 _Avoid_: CatchupMode, MissedTriggerPolicy, CompensationStrategy
 
 **ExclusionCalendar**:
-挂接于 `JobDefinition` 的业务排除时间规则集合（如法定节假日与发布维护窗口），用于在触发计算阶段跳过不应执行的日期或时段。
+挂接于 `JobDefinition` 或 `WorkflowDefinition` 的业务排除时间规则集合（如法定节假日与发布维护窗口），用于在触发计算阶段跳过不应执行的日期或时段。
 _Avoid_: HolidayRule, BlackoutWindow, CronFilter, MaintenanceSchedule
 
 **DefinitionRevision**:
