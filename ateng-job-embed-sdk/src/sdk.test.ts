@@ -288,4 +288,73 @@ describe('embed/sdk 宿主桥接控制器', () => {
     });
     expect(postSpy).not.toHaveBeenCalled();
   });
+
+  it('接收 CAPABILITIES 消息后触发 onCapabilities 去重回调并更新 getCapabilities() 副本，拒绝错源与畸形载荷', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onCapabilities = vi.fn();
+
+    const handle = mount({
+      container,
+      consoleUrl: 'https://jobs.example.com/ateng-job/',
+      sidebar: 'hidden',
+      onCapabilities,
+    });
+
+    expect(handle.getCapabilities()).toBeNull();
+
+    // 1. 错源与畸形载荷一律忽略
+    dispatchFromIframe(handle.iframe, 'https://evil.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'CAPABILITIES',
+      payload: { logSearch: true, celExpression: true },
+    });
+    dispatchFromIframe(handle.iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'CAPABILITIES',
+      payload: { logSearch: 'invalid' },
+    });
+    expect(onCapabilities).not.toHaveBeenCalled();
+    expect(handle.getCapabilities()).toBeNull();
+
+    // 2. 合法 CAPABILITIES 触发回调并更新快照；重复同值去重不重发
+    dispatchFromIframe(handle.iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'CAPABILITIES',
+      payload: { logSearch: false, celExpression: true },
+    });
+    expect(onCapabilities).toHaveBeenCalledTimes(1);
+    expect(onCapabilities).toHaveBeenLastCalledWith({ logSearch: false, celExpression: true });
+    const snapshot = handle.getCapabilities();
+    expect(snapshot).toEqual({ logSearch: false, celExpression: true });
+    // 修改返回副本不应污染内部快照
+    if (snapshot) {
+      snapshot.logSearch = true;
+    }
+    expect(handle.getCapabilities()).toEqual({ logSearch: false, celExpression: true });
+
+    dispatchFromIframe(handle.iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'CAPABILITIES',
+      payload: { logSearch: false, celExpression: true },
+    });
+    expect(onCapabilities).toHaveBeenCalledTimes(1);
+
+    // 3. 能力值变更时再次回调
+    dispatchFromIframe(handle.iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'CAPABILITIES',
+      payload: { logSearch: true, celExpression: true },
+    });
+    expect(onCapabilities).toHaveBeenCalledTimes(2);
+    expect(onCapabilities).toHaveBeenLastCalledWith({ logSearch: true, celExpression: true });
+    expect(handle.getCapabilities()).toEqual({ logSearch: true, celExpression: true });
+
+    handle.destroy();
+  });
 });

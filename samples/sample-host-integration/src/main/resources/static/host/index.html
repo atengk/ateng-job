@@ -88,6 +88,14 @@
               </svg>
               <span class="nav-label">任务定义</span>
             </button>
+            <button type="button" class="nav-item" data-job-route="/workflows" title="工作流编排">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="6" height="6" rx="1.5" />
+                <rect x="15" y="15" width="6" height="6" rx="1.5" />
+                <path d="M9 6h4a2 2 0 0 1 2 2v7" />
+              </svg>
+              <span class="nav-label">工作流编排</span>
+            </button>
             <button type="button" class="nav-item" data-job-route="/calendars" title="排除日历">
               <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="18" rx="2" />
@@ -101,6 +109,13 @@
                 <path d="M12 7v5l3 2" />
               </svg>
               <span class="nav-label">执行记录</span>
+            </button>
+            <button type="button" id="nav-job-log-search" class="nav-item" data-job-route="/log-search" title="日志检索（由 CAPABILITIES.logSearch 动态显隐）" hidden>
+              <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M21 21l-4.35-4.35" />
+              </svg>
+              <span class="nav-label">日志检索</span>
             </button>
             <button type="button" class="nav-item" data-job-route="/nodes" title="集群节点">
               <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

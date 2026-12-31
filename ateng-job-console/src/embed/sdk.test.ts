@@ -285,4 +285,29 @@ describe('embed/sdk 宿主桥接控制器', () => {
     });
     expect(postSpy).not.toHaveBeenCalled();
   });
+
+  it('接收 CAPABILITIES 消息后触发 onCapabilities 回调并支持 getCapabilities() 只读查询', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onCapabilities = vi.fn();
+
+    const handle = mount({
+      container,
+      consoleUrl: 'https://jobs.example.com/ateng-job/',
+      sidebar: 'hidden',
+      onCapabilities,
+    });
+
+    expect(handle.getCapabilities()).toBeNull();
+    dispatchFromIframe(handle.iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'CAPABILITIES',
+      payload: { logSearch: true, celExpression: false },
+    });
+    expect(onCapabilities).toHaveBeenCalledTimes(1);
+    expect(onCapabilities).toHaveBeenLastCalledWith({ logSearch: true, celExpression: false });
+    expect(handle.getCapabilities()).toEqual({ logSearch: true, celExpression: false });
+    handle.destroy();
+  });
 });

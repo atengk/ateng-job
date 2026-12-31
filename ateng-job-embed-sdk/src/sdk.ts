@@ -7,9 +7,9 @@
 import { extractOriginFromUrl, isOriginAllowed, normalizeTrustedOrigin } from './origin';
 import {
   EMBED_NAMESPACE, EMBED_VERSION, createEmbedMessage, parseEmbedMessage,
-  sanitizeDensity, sanitizeExpiresAt, sanitizePrimaryColor, sanitizeRoutePath,
+  sanitizeCapabilities, sanitizeDensity, sanitizeExpiresAt, sanitizePrimaryColor, sanitizeRoutePath,
   sanitizeSidebarMode, sanitizeTenantId, sanitizeTheme, sanitizeToken,
-  type EmbedAuthMode, type EmbedDensity, type EmbedMessageType,
+  type EmbedAuthMode, type EmbedCapabilities, type EmbedDensity, type EmbedMessageType,
   type EmbedPayloadMap, type EmbedSidebarMode, type EmbedTheme, type ThemeChangePayload,
 } from './protocol';
 
@@ -37,12 +37,16 @@ export interface EmbedMountOptions {
   syncHostQuery?: boolean | string;
   getAccessToken?: TokenProvider;
   onReady?: () => void;
+  /** 控制台完成 /bootstrap 并向宿主透出运行时能力位（如 logSearch / celExpression）时回调（同值去重）。 */
+  onCapabilities?: (capabilities: EmbedCapabilities) => void;
   onRouteChange?: (path: string, search: string) => void;
   onAuthRefreshError?: (error: unknown) => void;
 }
 
 export interface EmbedBridgeHandle {
   readonly iframe: HTMLIFrameElement;
+  /** 返回最近一次从控制台收到的运行时能力位只读副本；未收到前返回 null。 */
+  getCapabilities(): EmbedCapabilities | null;
   setToken(accessToken: string, expiresAt?: number, tenantId?: string): void;
   setTheme(options: ThemeChangePayload): void;
   setSidebar(mode: EmbedSidebarMode): void;
@@ -61,7 +65,7 @@ function normalizeToken(raw: string | AccessTokenResult | null | undefined): Acc
   return accessToken ? { accessToken, expiresAt: sanitizeExpiresAt(raw.expiresAt) } : null;
 }
 
-/** 挂载控制台 iframe 并建立严格 (scheme, host, port) 起源校验的 8 消息桥接会话。 */
+/** 挂载控制台 iframe 并建立严格 (scheme, host, port) 起源校验的 9 消息桥接会话。 */
 export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   const targetUrl = new URL(options.consoleUrl, window.location.href);
   const derivedOrigin = extractOriginFromUrl(targetUrl.href);
@@ -108,6 +112,7 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   };
   const resolveToken = async (reason: 'init' | 'refresh') =>
     options.getAccessToken ? normalizeToken(await options.getAccessToken(reason)) : null;
+  let lastCapabilities: EmbedCapabilities | null = null;
 
   const onMessage = async (event: MessageEvent) => {
     if (event.source !== iframe.contentWindow || !isOriginAllowed(event, [targetOrigin])) return;
@@ -125,6 +130,18 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
         ...(initialPath ? { initialPath } : {}),
       });
       options.onReady?.();
+    } else if (msg.type === 'CAPABILITIES') {
+      const next = sanitizeCapabilities(msg.payload);
+      if (!next) return;
+      if (
+        lastCapabilities &&
+        lastCapabilities.logSearch === next.logSearch &&
+        lastCapabilities.celExpression === next.celExpression
+      ) {
+        return;
+      }
+      lastCapabilities = next;
+      options.onCapabilities?.({ ...next });
     } else if (msg.type === 'AUTH_REFRESH_REQUEST') {
       const reqId = typeof msg.payload.requestId === 'string' ? msg.payload.requestId : undefined;
       try {
@@ -147,6 +164,9 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   window.addEventListener('popstate', onPopState);
   return {
     iframe,
+    getCapabilities() {
+      return lastCapabilities ? { ...lastCapabilities } : null;
+    },
     setToken(accessToken, expiresAt, tenantId) {
       const t = sanitizeToken(accessToken);
       const e = sanitizeExpiresAt(expiresAt);
