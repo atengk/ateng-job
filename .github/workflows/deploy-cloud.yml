@@ -1,0 +1,103 @@
+# ==============================================================================
+# 工作流：云端服务器手动部署 / 回滚 / 状态巡检 (Cloud Deploy)
+# 适用场景：通过受限 SSH ForceCommand 网关对云端 ateng-job-server 执行：
+#   - update <SemVer>：拉取指定阿里云 ACR 镜像版本并滚动更新（失败自动回滚）
+#   - rollback：回滚至上一记录版本 ATENG_JOB_PREV_TAG
+#   - status：查看当前运行版本与容器健康状态
+# 安全边界：全部连接参数与私钥均托管于 GitHub Variables / Secrets，仓库零硬编码凭据。
+# ==============================================================================
+
+name: Cloud Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: '操作类型（update / rollback / status）'
+        required: true
+        default: 'status'
+        type: choice
+        options:
+          - update
+          - rollback
+          - status
+      version:
+        description: '目标版本号（仅 action=update 时必填，如 0.3.0 或 0.3.0-rc.1，可带或不带 v 前缀）'
+        required: false
+        type: string
+
+concurrency:
+  group: ateng-job-cloud-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: 执行云端运维指令
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 校验部署凭据与参数合法性
+        id: validate
+        env:
+          ACTION: ${{ inputs.action }}
+          INPUT_VERSION: ${{ inputs.version }}
+          HAS_KEY: ${{ secrets.CLOUD_DEPLOY_SSH_KEY != '' }}
+          HOST: ${{ vars.CLOUD_DEPLOY_HOST }}
+          PORT: ${{ vars.CLOUD_DEPLOY_PORT }}
+          USER: ${{ vars.CLOUD_DEPLOY_USER }}
+          KNOWN_HOSTS: ${{ vars.CLOUD_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_KEY" != "true" ] || [ -z "$HOST" ] || [ -z "$PORT" ] || [ -z "$USER" ] || [ -z "$KNOWN_HOSTS" ]; then
+            echo "::error::缺少必要的 CLOUD_DEPLOY_SSH_KEY Secret 或 CLOUD_DEPLOY_* Variables。"
+            exit 1
+          fi
+          case "$ACTION" in
+            status|rollback)
+              echo "remote_cmd=$ACTION" >> "$GITHUB_OUTPUT"
+              ;;
+            update)
+              RAW_VERSION="${INPUT_VERSION#v}"
+              if [ -z "$RAW_VERSION" ] || ! [[ "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+                echo "::error::action=update 时必须填写合法的 SemVer 版本号（如 0.3.0 或 0.3.0-rc.1），实际收到: [$INPUT_VERSION]"
+                exit 1
+              fi
+              echo "remote_cmd=update ${RAW_VERSION}" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::不支持的操作类型: $ACTION"
+              exit 1
+              ;;
+          esac
+
+      - name: 调用受限 SSH 网关执行指令
+        env:
+          SSH_KEY: ${{ secrets.CLOUD_DEPLOY_SSH_KEY }}
+          HOST: ${{ vars.CLOUD_DEPLOY_HOST }}
+          PORT: ${{ vars.CLOUD_DEPLOY_PORT }}
+          USER: ${{ vars.CLOUD_DEPLOY_USER }}
+          KNOWN_HOSTS: ${{ vars.CLOUD_DEPLOY_KNOWN_HOSTS }}
+          REMOTE_CMD: ${{ steps.validate.outputs.remote_cmd }}
+        run: |
+          set -euo pipefail
+          SSH_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SSH_DIR"' EXIT
+          chmod 700 "$SSH_DIR"
+          printf '%s\n' "$SSH_KEY" > "$SSH_DIR/id_ed25519"
+          chmod 600 "$SSH_DIR/id_ed25519"
+          printf '%s\n' "$KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
+          chmod 644 "$SSH_DIR/known_hosts"
+
+          ssh -i "$SSH_DIR/id_ed25519" \
+            -p "$PORT" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            "${USER}@${HOST}" \
+            "$REMOTE_CMD"
