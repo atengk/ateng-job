@@ -24,6 +24,7 @@ import io.github.atengk.job.admin.dto.ImportCalendarsRequest;
 import io.github.atengk.job.admin.dto.ImportCalendarsResponse;
 import io.github.atengk.job.admin.dto.JobDefinitionResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
+import io.github.atengk.job.admin.dto.LogSearchHitResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
@@ -37,7 +38,9 @@ import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.exception.AdminBadRequestException;
 import io.github.atengk.job.admin.exception.AdminNotFoundException;
+import io.github.atengk.job.admin.exception.AdminNotImplementedException;
 import io.github.atengk.job.admin.exception.AdminPermissionDeniedException;
+import io.github.atengk.job.admin.exception.AdminServiceUnavailableException;
 import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AdminRequestContext;
 import io.github.atengk.job.admin.security.JobPermission;
@@ -72,6 +75,9 @@ import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobInputValidator;
+import io.github.atengk.job.core.model.LogLevel;
+import io.github.atengk.job.core.model.LogSearchHit;
+import io.github.atengk.job.core.model.LogSearchQuery;
 import io.github.atengk.job.core.model.NodeRole;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.RawJson;
@@ -94,6 +100,7 @@ import io.github.atengk.job.core.model.WorkerNodeStatus;
 import io.github.atengk.job.core.schedule.JobDefinitionLifecycleCoordinator;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.core.spi.SearchableJobLogStore;
 import io.github.atengk.job.core.store.DefinitionRevisionStore;
 import io.github.atengk.job.core.store.ExclusionCalendarStore;
 import io.github.atengk.job.core.store.JobDefinitionStore;
@@ -198,7 +205,8 @@ public final class AdminControlPlaneService {
                         ctx.availableTenants()
                 ),
                 new BootstrapResponse.CapabilitiesView(
-                        jobEngine.supportsConditionExpression(ConditionExpressionType.CEL)
+                        jobEngine.supportsConditionExpression(ConditionExpressionType.CEL),
+                        jobEngine.supportsLogSearch()
                 )
         );
     }
@@ -1140,6 +1148,75 @@ public final class AdminControlPlaneService {
                 exec.id(), resolvedAttempt, latestAttempt, exec.status(),
                 afterSeq, effectiveLimit, nextAfterSeq, hasMore, truncated, items
         );
+    }
+
+    /**
+     * 跨 {@code JobExecution} 全局全文日志检索，强校验 {@link TenantScope} 与 {@code allowedWorkerGroups} 隔离边界；
+     * 若当前运行时未装配 {@link SearchableJobLogStore}（如默认 JDBC / Loki / S3），立即返回 HTTP 501 ({@code LOG_SEARCH_UNAVAILABLE})。
+     */
+    public PageResult<LogSearchHitResponse> searchLogs(AdminRequestContext ctx,
+                                                       String keyword,
+                                                       String definitionKey,
+                                                       String workerGroup,
+                                                       LogLevel level,
+                                                       Long fromMs,
+                                                       Long toMs,
+                                                       int page,
+                                                       int size) {
+        JobPrincipal principal = ctx.principal();
+        String groupFilter = trimToNull(workerGroup);
+        // 1. 优先校验工作组数据域权限，避免未授权主体探测底层是否启用全文检索插件
+        if (groupFilter != null) {
+            contextResolver.requireWorkerGroupAllowed(principal, groupFilter);
+        }
+        if (!(logStore instanceof SearchableJobLogStore searchable)) {
+            throw new AdminNotImplementedException(
+                    "LOG_SEARCH_UNAVAILABLE",
+                    "当前运行时未启用支持跨执行全文检索的日志存储插件（Elasticsearch/OpenSearch 或 ClickHouse）");
+        }
+        // 2. 校验时间窗与分页边界
+        if ((fromMs != null && fromMs < 0L) || (toMs != null && toMs < 0L)
+                || (fromMs != null && toMs != null && fromMs > toMs)) {
+            throw new AdminBadRequestException("INVALID_TIME_RANGE", "时间窗起止时间非法或起始时间晚于截止时间");
+        }
+        if (page < 1) {
+            throw new AdminBadRequestException("INVALID_ARGUMENT", "page 必须大于等于 1");
+        }
+        if (size < 1 || size > LogSearchQuery.MAX_SIZE) {
+            throw new AdminBadRequestException(
+                    "INVALID_ARGUMENT", "size 必须在 1.." + LogSearchQuery.MAX_SIZE + " 之间");
+        }
+
+        // 3. 语义对齐：JobPrincipal.allowedWorkerGroups 空集合表示不限制数据域，
+        //    而 LogSearchQuery.allowedWorkerGroups 使用 null 表示不限制、空集合表示无任何授权组
+        Set<String> principalGroups = principal.allowedWorkerGroups();
+        Set<String> queryAllowedGroups = principalGroups.isEmpty() ? null : principalGroups;
+        String normalizedDefinitionKey = trimToNull(definitionKey);
+        LogSearchQuery query = new LogSearchQuery(
+                ctx.effectiveTenantId(),
+                trimToNull(keyword),
+                normalizedDefinitionKey,
+                groupFilter,
+                queryAllowedGroups,
+                level,
+                fromMs,
+                toMs,
+                page,
+                size
+        );
+        PageResult<LogSearchHit> raw;
+        try {
+            raw = searchable.search(query);
+        } catch (AtengJobException ex) {
+            log.warn("跨执行全局日志检索后端调用失败 [tenantId={}, definitionKey={}, workerGroup={}]: {}",
+                    ctx.effectiveTenantId(), normalizedDefinitionKey, groupFilter, ex.getMessage());
+            throw new AdminServiceUnavailableException(
+                    "LOG_SEARCH_BACKEND_ERROR", "跨执行日志检索后端暂不可用，请稍后重试或查看服务端日志");
+        }
+        List<LogSearchHitResponse> items = raw.items().stream()
+                .map(LogSearchHitResponse::from)
+                .toList();
+        return new PageResult<>(raw.page(), raw.size(), raw.total(), items);
     }
 
     public CancelExecutionResponse cancelExecution(AdminRequestContext ctx, String executionId) {

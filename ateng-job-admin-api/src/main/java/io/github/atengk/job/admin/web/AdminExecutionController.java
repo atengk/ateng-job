@@ -7,6 +7,7 @@ import io.github.atengk.job.admin.dto.ExecutionChildrenResponse;
 import io.github.atengk.job.admin.dto.ExecutionLogPageResponse;
 import io.github.atengk.job.admin.dto.ExecutionShardsResponse;
 import io.github.atengk.job.admin.dto.JobExecutionResponse;
+import io.github.atengk.job.admin.dto.LogSearchHitResponse;
 import io.github.atengk.job.admin.dto.RerunExecutionRequest;
 import io.github.atengk.job.admin.dto.RerunExecutionResponse;
 import io.github.atengk.job.admin.dto.ResumeShardingExecutionRequest;
@@ -20,6 +21,7 @@ import io.github.atengk.job.admin.sse.ExecutionLogCursor;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
+import io.github.atengk.job.core.model.LogLevel;
 import io.github.atengk.job.core.model.PageResult;
 import io.github.atengk.job.core.model.TriggerSource;
 import jakarta.servlet.http.HttpServletRequest;
@@ -165,5 +167,22 @@ public final class AdminExecutionController implements AdminApiControllerMarker 
                 .header("Cache-Control", AtengJobConsoleSecurityFilter.SSE_CACHE_CONTROL_VALUE)
                 .header("X-Accel-Buffering", "no")
                 .body(emitter);
+    }
+
+    @GetMapping("/logs/search")
+    public PageResult<LogSearchHitResponse> searchLogs(
+            HttpServletRequest request,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "definitionKey", required = false) String definitionKey,
+            @RequestParam(name = "workerGroup", required = false) String workerGroup,
+            @RequestParam(name = "level", required = false) LogLevel level,
+            @RequestParam(name = "from", required = false) String from,
+            @RequestParam(name = "to", required = false) String to,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "size", defaultValue = "50") int size) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.LOG_READ);
+        Long fromMs = AdminSystemController.parseTimestamp(from, "from");
+        Long toMs = AdminSystemController.parseTimestamp(to, "to");
+        return service.searchLogs(ctx, keyword, definitionKey, workerGroup, level, fromMs, toMs, page, size);
     }
 }

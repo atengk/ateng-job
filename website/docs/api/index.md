@@ -27,7 +27,7 @@
 | `ateng-job:read` | 只读查看任务与工作流定义、执行/运行历史、修订审计、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 54 个）
+## 全量端点速查（共 55 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -65,6 +65,7 @@
 | `POST` | [`/executions/{id}/resume-failed-shards`](#post-resumefailedshards) | `ateng-job:execution:trigger` | 面向终态动态切片父实例派生全新不可变实例续跑失败/取消分片 |
 | `GET` | [`/executions/{id}/shards`](#get-listexecutionshards) | `ateng-job:read` | 分页筛选查询动态切片父执行实例的实时进度、聚合统计与子分片明细 |
 | `GET` | [`/handlers`](#get-listhandlers) | `ateng-job:read` | 列出本地与在线节点注册的 JobHandler |
+| `GET` | [`/logs/search`](#get-searchlogs) | `ateng-job:log:read` | 跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups） |
 | `GET` | [`/nodes`](#get-listnodes) | `ateng-job:read` | 分页查询集群 WorkerNode 存活与容量 |
 | `GET` | [`/openapi.json`](#get-openapi) | `ateng-job:read` | 导出 OpenAPI 3.1.0 文档 |
 | `GET` | [`/overview/metrics`](#get-overviewmetrics) | `ateng-job:read` | 查询大盘聚合 KPI 与时序桶趋势 |
@@ -1216,6 +1217,42 @@ curl -X GET \
 
 运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。
 
+### `GET /logs/search` {#get-searchlogs}
+
+**跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups）** · 所需权限：`ateng-job:log:read` · Operation ID：`searchLogs`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `keyword` | `query` | 否 | string | - |
+| `definitionKey` | `query` | 否 | string | - |
+| `workerGroup` | `query` | 否 | string | - |
+| `level` | `query` | 否 | string（`INFO` / `WARN` / `ERROR` / `SYSTEM`） | - |
+| `from` | `query` | 否 | string | - |
+| `to` | `query` | 否 | string | - |
+| `page` | `query` | 否 | integer | - |
+| `size` | `query` | 否 | integer | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → object |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `501` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `503` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/logs/search"
+```
+
 ### `GET /openapi.json` {#get-openapi}
 
 **导出 OpenAPI 3.1.0 文档** · 所需权限：`ateng-job:read` · Operation ID：`openApi`
@@ -2216,6 +2253,20 @@ curl -X POST \
 | `updatedAt` | integer | 否 | - |
 | `workerGroup` | string | 否 | - |
 | `workflowNodeId` | string | 否 | - |
+
+### LogSearchHitResponse {#schema-logsearchhitresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `attempt` | integer | 否 | - |
+| `definitionKey` | string | 否 | - |
+| `executionId` | string | 否 | - |
+| `level` | string（`INFO` / `WARN` / `ERROR` / `SYSTEM`） | 否 | - |
+| `loggedAt` | integer | 否 | - |
+| `message` | string | 否 | - |
+| `seq` | integer | 否 | - |
+| `tenantId` | string | 否 | - |
+| `workerGroup` | string | 否 | - |
 
 ### OverviewMetricsResponse {#schema-overviewmetricsresponse}
 

@@ -54,6 +54,9 @@ class AdminOpenApiContractTest {
         assertThat(root.path("components").path("schemas")
                 .path("BootstrapResponse").path("properties").path("capabilities")
                 .path("properties").has("celExpression")).isTrue();
+        assertThat(root.path("components").path("schemas")
+                .path("BootstrapResponse").path("properties").path("capabilities")
+                .path("properties").has("logSearch")).isTrue();
         assertThat(root.path("components").path("securitySchemes").has("bearerAuth")).isTrue();
         JsonNode permsNode = root.path("x-permissions");
         for (JobPermission permission : JobPermission.values()) {
@@ -71,7 +74,7 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(54);
+        assertThat(controllerOps).hasSize(55);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
         assertThat(JobPermission.values()).hasSize(6);
 
@@ -149,6 +152,20 @@ class AdminOpenApiContractTest {
         assertThat(logsStream.path("x-sse-events").has("log")).isTrue();
         assertThat(logsStream.path("x-sse-events").has("heartbeat")).isTrue();
         assertThat(logsStream.path("x-sse-events").has("end")).isTrue();
+
+        JsonNode logsSearch = paths.path("/logs/search").path("get");
+        assertThat(logsSearch.path("x-required-permission").asText()).isEqualTo(JobPermission.LOG_READ.code());
+        assertThat(logsSearch.path("responses").has("501")).isTrue();
+        assertThat(logsSearch.path("responses").has("503")).isTrue();
+        JsonNode levelEnum = null;
+        for (JsonNode param : logsSearch.path("parameters")) {
+            if ("level".equals(param.path("name").asText())) {
+                levelEnum = param.path("schema").path("enum");
+            }
+        }
+        assertThat(levelEnum).isNotNull();
+        assertThat(levelEnum.toString()).isEqualTo("[\"INFO\",\"WARN\",\"ERROR\",\"SYSTEM\"]");
+        assertThat(root.path("components").path("schemas").has("LogSearchHitResponse")).isTrue();
 
         assertThat(paths.path("/workflows").path("get").path("x-required-permission").asText())
                 .isEqualTo(JobPermission.READ.code());

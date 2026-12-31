@@ -103,24 +103,31 @@ class AtengJobS3LogAutoConfigurationTest {
     }
 
     @Test
-    void failsFastWithIllegalStateExceptionWhenBothS3AndLokiAreEnabled() {
-        contextRunner
-                .withPropertyValues(
-                        "ateng.job.console.enabled=false",
-                        "ateng.job.scheduler.enabled=false",
-                        "ateng.job.worker.enabled=false",
-                        "ateng.job.log.s3.enabled=true",
-                        "ateng.job.log.loki.enabled=true"
-                )
-                .run(context -> {
-                    assertThat(context).hasFailed();
-                    assertThat(context.getStartupFailure())
-                            .isInstanceOf(IllegalStateException.class)
-                            .hasMessageContaining("ateng.job.log.loki.enabled=true")
-                            .hasMessageContaining("ateng.job.log.s3.enabled=true")
-                            .hasMessageContaining("ATENG_JOB_LOG_LOKI_ENABLED")
-                            .hasMessageContaining("ATENG_JOB_LOG_S3_ENABLED");
-                });
+    void failsFastWithIllegalStateExceptionWhenS3ConflictsWithAnyOtherExternalLogBackend() {
+        for (String[] pair : new String[][]{
+                {"ateng.job.log.loki.enabled=true", "ATENG_JOB_LOG_LOKI_ENABLED"},
+                {"ateng.job.log.es.enabled=true", "ATENG_JOB_LOG_ES_ENABLED"},
+                {"ateng.job.log.clickhouse.enabled=true", "ATENG_JOB_LOG_CLICKHOUSE_ENABLED"}
+        }) {
+            contextRunner
+                    .withPropertyValues(
+                            "ateng.job.console.enabled=false",
+                            "ateng.job.scheduler.enabled=false",
+                            "ateng.job.worker.enabled=false",
+                            "ateng.job.log.s3.enabled=true",
+                            pair[0]
+                    )
+                    .run(context -> {
+                        assertThat(context).hasFailed();
+                        assertThat(context.getStartupFailure())
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("不能同时启用多个外置日志存储插件")
+                                .hasMessageContaining("ateng.job.log.s3.enabled=true")
+                                .hasMessageContaining("ATENG_JOB_LOG_S3_ENABLED")
+                                .hasMessageContaining(pair[0])
+                                .hasMessageContaining(pair[1]);
+                    });
+        }
     }
 
     @Test
