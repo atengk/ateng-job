@@ -373,6 +373,7 @@ ateng:
 | `ateng.job.log.mdc-bridge-enabled` | `false` | 是否开启 Logback MDC 自动捕获业务 Service SLF4J 日志（零 `synchronized` 防回环） |
 | `ateng.job.log.loki.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-loki` 的 Grafana Loki 3.0+ 纯 JDK 零 SDK 外置日志存储配置（详见下文第 11 节） |
 | `ateng.job.log.s3.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-s3` 的 S3 / MinIO 纯 JDK SigV4 热缓冷归与兜底补归配置（详见下文第 12 节） |
+| `ateng.job.log.es.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-log-es` 的 Elasticsearch 8/9 与 OpenSearch 2/3 纯 JDK 日志与全文检索配置（详见下文第 19 节） |
 | `ateng.job.alert.log-enabled` | `true` | 是否启用默认 SLF4J 告警/恢复事件日志留痕（可与自定义 `ExecutionEventSink` 并存） |
 | `ateng.job.event.webhook.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-webhook` 的纯 JDK 防 SSRF Webhook 旁路事件推送配置（详见下文第 13 节） |
 | `ateng.job.event.kafka.*` | `enabled=false` | 可选独立插件 `ateng-job-plugin-event-kafka` 的 Apache Kafka 旁路事件发布配置（详见下文第 14 节） |
@@ -579,7 +580,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 >   SPRING_APPLICATION_JSON='{"ateng":{"job":{"server":{"worker-auth":{"hmac":{"group-secrets":{"combo-workers":"YOUR_COMBO_WORKERS_HMAC_SECRET_32","combo_workers":"YOUR_LEGACY_UNDERSCORE_SECRET_32"}}}}}}}'
 >   ```
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~17 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~19 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（38 项）
 
@@ -1415,3 +1416,78 @@ ateng:
 
 - **未装配或关闭插件的快速失败契约**：`GET /bootstrap` 返回 `capabilities.celExpression = false`；保存或预校验含 `CEL` 分支的工作流立即返回 HTTP `400` 且 `code = "EXPRESSION_ENGINE_UNAVAILABLE"`；若调度节点在关闭插件状态下推进既有含 `CEL` 条件的工作流运行实例，该 `CONDITION` 节点与 `WorkflowRun` 同样立即失败并记录 `errorCode = "EXPRESSION_ENGINE_UNAVAILABLE"`。
 - **纵深沙箱安全拦截**：仅声明只读 `workflow`（`runId`/`key`/`tenantId`/`input`）与 `nodes`（`<nodeId>: { status, output, errorCode }`），任何非法语法、非布尔静态返回、非法正则、未注册外部函数（如 `exec()`/`readFile()`）或 Java 反射路径（如 `workflow.getClass()`）均在保存期返回 `400 WORKFLOW_INVALID_CONDITION`；运行期超出推导迭代或步数上限时即时中止求值并将节点失败收敛为 `WORKFLOW_INVALID_CONDITION`。
+
+### 19. Elasticsearch / OpenSearch 纯 JDK 日志与全文检索插件（`ateng-job-plugin-log-es`）
+
+> **场景痛点**：团队已有 Elasticsearch 8.x/9.x 或 OpenSearch 2.x/3.x 集群，既希望将高频任务执行日志彻底剥离出关系型主库（零 JDBC 热表双写）并支持跨 `JobExecution` 全文关键词定位故障，又拒绝引入会携带重型传递依赖或与 OpenSearch 协议头互斥的官方重型 SDK。按需引入物理隔离的 **`ateng-job-plugin-log-es`**（纯 JDK 17 `java.net.http.HttpClient`，零第三方 ES/OpenSearch/HTTP/JSON SDK），一套代码同时原生双兼容 Elasticsearch 8/9 与 OpenSearch 2/3。
+
+#### 最小依赖引入（Maven，物理隔离按需声明，版本由 `ateng-job-bom` 托管）
+
+```xml
+<dependency>
+  <groupId>io.github.atengk</groupId>
+  <artifactId>ateng-job-plugin-log-es</artifactId>
+  <!-- 版本由 ateng-job-bom 统一托管；未导入 BOM 时请显式填写 <version> -->
+</dependency>
+```
+
+#### 复制即用最小配置（含可选自定义 TLS `EsSslContextProvider`）
+
+```yaml
+ateng:
+  job:
+    log:
+      es:
+        enabled: true
+        endpoints:
+          - "https://es-node-1.internal:9200"
+          - "https://es-node-2.internal:9200"
+        auth-mode: API_KEY                    # NONE / BASIC / API_KEY / BEARER
+        api-key: "${ES_API_KEY:YOUR_ENCODED_API_KEY}"
+        index-prefix: ateng-job-logs
+        index-rollover-mode: DAILY            # DAILY（按 UTC 日切分）或 NONE（固定静态索引 / 普通 ILM/ISM 写入别名）
+        auto-create-template: true
+        gzip-enabled: true
+        queue-capacity: 10000
+        bulk-batch-size: 500
+        bulk-flush-interval: 500ms
+```
+
+```java
+// 如需自签 CA / mTLS 双向认证，声明专用 EsSslContextProvider Bean 即可（绝不误捕获宿主其他 SSLContext）
+@Bean
+EsSslContextProvider esSslContextProvider() throws Exception {
+    SSLContext customContext = buildCustomSslContext();
+    return () -> customContext;
+}
+```
+
+#### 全量属性表（`ateng.job.log.es.*`）
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ateng.job.log.es.enabled` | `false` | 插件总开关；默认关闭，须显式设为 `true` 才激活（与 Loki/S3/ClickHouse 外置日志插件启动期互斥拦截） |
+| `ateng.job.log.es.endpoint` / `endpoints` | `http://127.0.0.1:9200` | 单节点地址或多节点轮询列表（`endpoints` 非空时优先，仅允许 `http`/`https`，严禁内嵌凭据或查询串） |
+| `ateng.job.log.es.auth-mode` | `NONE` | HTTP 鉴权模式：`NONE`、`BASIC`、`API_KEY`、`BEARER` |
+| `ateng.job.log.es.username` / `password` | `""` | `BASIC` 模式凭据（日志与 `toString()` 严格脱敏） |
+| `ateng.job.log.es.api-key` / `api-key-id` / `api-key-secret` | `""` | `API_KEY` 模式已编码密钥或 `id`/`secret` 凭据对（自动 Base64 编码为 `Authorization: ApiKey <encoded>`） |
+| `ateng.job.log.es.bearer-token` | `""` | `BEARER` 模式令牌（`Authorization: Bearer <token>`） |
+| `ateng.job.log.es.index-prefix` / `index-rollover-mode` | `ateng-job-logs` / `DAILY` | 索引前缀与滚动模式：`DAILY` 写 `<prefix>-yyyy.MM.dd` 查 `<prefix>-*`；`NONE` 固定读写 `<prefix>` |
+| `ateng.job.log.es.auto-create-template` / `template-name` | `true` / `<prefix>-template` | 首次刷写前是否幂等初始化 `PUT /_index_template/{name}`（同时兼容 ES 8/9 与 OpenSearch 2/3） |
+| `ateng.job.log.es.number-of-shards` / `number-of-replicas` | `1` / `0` | 自动初始化模板的默认主分片数与副本分片数 |
+| `ateng.job.log.es.default-worker-group` | `default` | 无法解析执行元数据时兜底写入文档的 `worker_group` 字段 |
+| `ateng.job.log.es.gzip-enabled` / `refresh-on-flush` | `true` / `true` | `_bulk` 请求体 GZIP 压缩开关与 `refresh=wait_for` 近实时可见性开关 |
+| `ateng.job.log.es.queue-capacity` / `bulk-batch-size` / `bulk-flush-interval` | `10000` / `500` / `500ms` | 异步批刷有界内存队列容量、单次 `_bulk` 最大条数与微批定时刷盘间隔 |
+| `ateng.job.log.es.connect-timeout` / `request-timeout` | `5s` / `10s` | HTTP 建连超时与单次 `_bulk`/`_search` 请求超时 |
+| `ateng.job.log.es.max-bulk-retries` / `retry-initial-backoff` | `3` / `100ms` | `_bulk` 遇网络异常、429 或 5xx（含部分条目 429/5xx）时的有限次指数退避重试参数 |
+| `ateng.job.log.es.shutdown-flush-timeout` | `5s` | 停机关闭阶段优雅排空剩余缓冲日志的最长等待时长 |
+| `ateng.job.log.es.max-lines-per-execution` | `50000` | 单次 `JobExecution` 业务日志软上限（超限时追加唯一一条 `SYSTEM` 截断提示） |
+| `ateng.job.log.es.max-query-batch-size` / `max-search-window` | `1000` / `10000` | 单次 `search_after` 内部拉取批上限与跨执行全文检索允许的最大分页深度窗口 |
+| `ateng.job.log.es.tail-poll-interval` / `tail-batch-size` / `terminal-drain-delay` | `300ms` / `200` / `200ms` | 实时 `tail` 短轮询周期、单批回调条数与探测终态后的尾批排空宽限时长 |
+| `ateng.job.log.es.virtual-threads` | 继承全局 | 后台刷写与尾看线程是否使用 JDK 21+ 虚拟线程（全链路零 `synchronized`） |
+
+#### 预期落盘索引形态与可观测降级指标
+
+- **索引文档与幂等键**：每条日志以 `<executionId>:<attempt>:<seq>` 为幂等 `_id` 写入目标索引，文档包含 `execution_id`、`tenant_id`、`definition_key`、`worker_group`、`attempt`、`seq`、`level`、`logged_at` 与全文索引字段 `message`，关系数据库 `ateng_job_execution_log` 保持零写入；
+- **运维自建模板与刷新权衡提示**：`NONE` 模式使用 `_bulk` 的 `index` 操作与 `logged_at` 字段，适用于固定静态索引或普通 ILM/ISM 写入别名（不直接适配强制 `create` + `@timestamp` 的原生 Data Stream）；若关闭 `auto-create-template` 由运维手动维护索引模板，须将 `execution_id`、`tenant_id`、`definition_key`、`worker_group`、`level` 显式映射为 `keyword`（防止动态映射为 `text` 导致精确过滤查空）；超高吞吐写入场景可按需关闭 `refresh-on-flush=false`，换取更高批刷吞吐（常规检索延迟由集群 `refresh_interval` 决定，任务终态 `tail` 排空仍会自动补刷索引保证不丢尾行）；
+- **Micrometer 降级与批刷指标**（宿主存在 `MeterRegistry` 时自动暴露）：`ateng.job.log.es.queue.size`、`ateng.job.log.es.enqueued`、`ateng.job.log.es.flushed`、`ateng.job.log.es.retried`、`ateng.job.log.es.failed`、`ateng.job.log.es.dropped`、`ateng.job.log.es.truncated` 与 `ateng.job.log.es.bulk.duration`。
