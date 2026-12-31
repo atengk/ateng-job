@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  WrapText,
 } from 'lucide-react';
 import { adminApi, AdminApiError, type LogSearchParams } from '../api/client';
 import {
@@ -65,6 +66,8 @@ export function LogSearchPage() {
   const [draftLevel, setDraftLevel] = useState<LogLevel | ''>('');
   const [draftRange, setDraftRange] = useState<DateTimeRangeValue>({});
   const [rangeError, setRangeError] = useState<string | null>(null);
+  // 默认开启自动换行（含超长无空格 JSON/URL 强制断行），避免桌面视口出现横向滚动条并裁切右侧「查看上下文」列
+  const [wrapLines, setWrapLines] = useState(true);
 
   const [applied, setApplied] = useState<LogSearchParams>({
     page: 1,
@@ -323,8 +326,29 @@ export function LogSearchPage() {
         </div>
       )}
 
-      {/* 命中结果表格（支持关键词 <mark> 高亮与点击直达执行上下文） */}
+      {/* 命中结果表格（支持关键词 <mark> 高亮、自动换行切换与点击直达执行上下文） */}
       <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
+          <span>点击任意命中行可携 Attempt 与行号直达对应执行日志上下文</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-testid="log-search-wrap-toggle"
+            onClick={() => setWrapLines((prev) => !prev)}
+            aria-pressed={wrapLines}
+            title={wrapLines ? '已开启自动换行，点击切换为单行横向滚动' : '当前单行横向滚动，点击开启自动换行'}
+            className={cn(
+              'h-7 px-2 text-[11px]',
+              wrapLines
+                ? 'border border-[var(--brand)]/40 bg-[var(--brand-soft)] text-[var(--brand)]'
+                : 'text-[var(--text-secondary)]',
+            )}
+          >
+            <WrapText className="size-3" aria-hidden="true" />
+            自动换行
+          </Button>
+        </div>
         <div
           tabIndex={0}
           role="region"
@@ -346,7 +370,13 @@ export function LogSearchPage() {
                 <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-3 whitespace-nowrap">
                   执行实例
                 </th>
-                <th scope="col" className="border-b border-[var(--border-subtle)] px-2.5 py-3">
+                <th
+                  scope="col"
+                  className={cn(
+                    'border-b border-[var(--border-subtle)] px-2.5 py-3',
+                    wrapLines ? 'w-full min-w-[240px] max-w-0' : 'min-w-[240px] whitespace-nowrap',
+                  )}
+                >
                   日志内容
                 </th>
                 <th scope="col" className="border-b border-[var(--border-subtle)] px-3 py-3 text-right whitespace-nowrap">
@@ -405,8 +435,19 @@ export function LogSearchPage() {
                           Attempt #{hit.attempt ?? 1} · 行 #{hit.seq ?? 1}
                         </p>
                       </td>
-                      <td className="border-b border-[var(--border-subtle)] px-2.5 py-3 align-top">
-                        <p className="max-w-2xl break-words font-mono-tabular leading-5 text-[var(--text-primary)]">
+                      <td
+                        className={cn(
+                          'border-b border-[var(--border-subtle)] px-2.5 py-3 align-top',
+                          wrapLines ? 'w-full min-w-[240px] max-w-0' : 'whitespace-nowrap',
+                        )}
+                      >
+                        <p
+                          data-testid="log-search-hit-message"
+                          className={cn(
+                            'font-mono-tabular leading-5 text-[var(--text-primary)]',
+                            wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre',
+                          )}
+                        >
                           {segments.map((seg, idx) =>
                             seg.matched ? (
                               <mark

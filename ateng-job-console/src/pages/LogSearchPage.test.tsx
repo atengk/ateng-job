@@ -114,4 +114,38 @@ describe('LogSearchPage 条件能力挂载、关键词高亮与执行上下文�
       '/executions?executionId=exec-shard-hit-99&tab=logs&attempt=2&seq=17',
     );
   });
+
+  it('默认开启日志内容自动换行以防止长 JSON/URL 撑破表格，支持切换为单行横向滚动', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(adminApi, 'searchLogs').mockResolvedValue({
+      page: 1,
+      size: 50,
+      total: 1,
+      items: [
+        {
+          executionId: 'exec-long-line-1',
+          tenantId: 'default',
+          definitionKey: 'http-probe',
+          workerGroup: 'alpha',
+          attempt: 1,
+          seq: 1,
+          level: 'INFO',
+          loggedAt: 1735600000000,
+          message: '{"status":"UP","url":"http://127.0.0.1:28083/actuator/health/liveness","components":{"livenessState":{"status":"UP"}}}',
+        },
+      ],
+    });
+
+    renderLogSearchApp({ logSearchCapability: true });
+
+    const msgEl = await screen.findByTestId('log-search-hit-message');
+    const toggle = screen.getByTestId('log-search-wrap-toggle');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(msgEl).toHaveClass('whitespace-pre-wrap', 'break-all');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(msgEl).toHaveClass('whitespace-pre');
+    expect(msgEl).not.toHaveClass('break-all');
+  });
 });

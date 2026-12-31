@@ -167,6 +167,12 @@ const NODE_TYPES: NodeTypes = {
   workflowNode: WorkflowCustomNode,
 };
 
+// 编辑模式画布受右侧属性面板挤压相对较窄，适度放大四周留白（涵盖左右 Handle 突出宽度与顶部工具条），
+// 防止 5 节点以上菱形拓扑在初始适配时左右边框贴边；同时限制 maxZoom 避免少量节点过度放大。
+const EDIT_FIT_VIEW_PADDING = 0.2;
+const RUN_FIT_VIEW_PADDING = 0.14;
+const FIT_VIEW_MAX_ZOOM = 1.05;
+
 // ===== 画布组件对外 Props 与内部实现 =====
 
 export interface WorkflowDagCanvasProps {
@@ -210,6 +216,7 @@ function WorkflowDagCanvasInner({
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<Set<string>>(() => new Set());
   // 小地图默认折叠，避免在运行追踪与窄视口下遮挡右下角节点与连线，可一键按需展开
   const [showMiniMap, setShowMiniMap] = useState(false);
+  const fitViewPadding = mode === 'edit' ? EDIT_FIT_VIEW_PADDING : RUN_FIT_VIEW_PADDING;
 
   const cycleSet = useMemo(() => new Set(cycleNodeIds), [cycleNodeIds]);
   const nodeRunMap = useMemo(() => {
@@ -349,10 +356,10 @@ function WorkflowDagCanvasInner({
     }
     lastFittedSigRef.current = fitKey;
     const rafId = window.requestAnimationFrame(() => {
-      void fitView({ padding: 0.12, maxZoom: 1.15, duration: allNodesMeasured ? 180 : 0 });
+      void fitView({ padding: fitViewPadding, maxZoom: FIT_VIEW_MAX_ZOOM, duration: allNodesMeasured ? 180 : 0 });
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [flowNodes.length, topologyFitSig, allNodesMeasured, fitView]);
+  }, [flowNodes.length, topologyFitSig, allNodesMeasured, fitView, fitViewPadding]);
 
   // 监听画布容器尺寸变化（例如上方预检提示条展开或视口缩放），自动平滑重新居中适配
   useEffect(() => {
@@ -377,7 +384,7 @@ function WorkflowDagCanvasInner({
         window.clearTimeout(timer);
       }
       timer = window.setTimeout(() => {
-        void fitView({ padding: 0.12, maxZoom: 1.15, duration: 150 });
+        void fitView({ padding: fitViewPadding, maxZoom: FIT_VIEW_MAX_ZOOM, duration: 150 });
       }, 80);
     });
     observer.observe(el);
@@ -387,7 +394,7 @@ function WorkflowDagCanvasInner({
         window.clearTimeout(timer);
       }
     };
-  }, [fitView]);
+  }, [fitView, fitViewPadding]);
 
   const handleNodesChange: OnNodesChange<DagFlowNode> = useCallback(
     (changes) => {
@@ -517,7 +524,7 @@ function WorkflowDagCanvasInner({
               onAutoLayout();
               window.requestAnimationFrame(() => {
                 window.requestAnimationFrame(() => {
-                  void fitView({ padding: 0.12, maxZoom: 1.15, duration: 220 });
+                  void fitView({ padding: fitViewPadding, maxZoom: FIT_VIEW_MAX_ZOOM, duration: 220 });
                 });
               });
             }}
@@ -531,7 +538,7 @@ function WorkflowDagCanvasInner({
           type="button"
           aria-label="适应画布视口"
           title="适应画布视口"
-          onClick={() => void fitView({ padding: 0.12, maxZoom: 1.15, duration: 200 })}
+          onClick={() => void fitView({ padding: fitViewPadding, maxZoom: FIT_VIEW_MAX_ZOOM, duration: 200 })}
           className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)]/95 px-2 text-xs font-medium text-[var(--text-secondary)] shadow-xs backdrop-blur-sm transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
         >
           <Maximize2 className="size-3.5" aria-hidden="true" />
@@ -573,7 +580,7 @@ function WorkflowDagCanvasInner({
         minZoom={0.2}
         maxZoom={1.8}
         fitView
-        fitViewOptions={{ padding: 0.12, maxZoom: 1.15 }}
+        fitViewOptions={{ padding: fitViewPadding, maxZoom: FIT_VIEW_MAX_ZOOM }}
         proOptions={{ hideAttribution: true }}
       >
         <Background
