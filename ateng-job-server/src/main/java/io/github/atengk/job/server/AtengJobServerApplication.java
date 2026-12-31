@@ -6,8 +6,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * {@code ateng-job-server} 独立多副本服务端启动入口。
  *
- * <p>M1 阶段作为共享库 Active-Active 调度与控制台壳运行（零自建账号表），
- * 并保持镜像名、Helm Chart 与环境变量面向 M2 跨库中心的零破坏平滑升维。</p>
+ * <p>作为独立多副本云原生调度与控制台发行壳，默认零外置中间件即可启动，并原位内置 M2/M3 全量官方插件
+ * （跨库长轮询传输、Redis 唤醒、Loki / S3 / Elasticsearch / ClickHouse 日志、4 类旁路事件与 {@code cel-java}
+ * 沙箱表达式引擎），全部默认关闭，通过标准 {@code ATENG_JOB_*} 环境变量按需激活。</p>
  *
  * @author Ateng
  * @since 2026-12-28

@@ -94,7 +94,12 @@ non_publishable_must_skip: set[str] = set()
 allowed_netty = {"ateng-job-plugin-wakeup-redis", "ateng-job-server"}
 allowed_cel_deps = {"ateng-job-plugin-expr-cel", "ateng-job-server"}
 allowed_plugins = {"ateng-job-server"}
-allowed_remote = {"ateng-job-server", "ateng-job-worker-spring-boot-starter", "sample-distributed-cluster"}
+allowed_remote = {
+    "ateng-job-server",
+    "ateng-job-worker-spring-boot-starter",
+    "sample-distributed-cluster",
+    "sample-m3-orchestration",
+}
 
 for pom_path in all_module_poms:
     rel = pom_path.relative_to(repo_root).as_posix()

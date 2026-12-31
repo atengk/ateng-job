@@ -71,7 +71,10 @@ ateng:
       max-shard-payload-bytes: ${ATENG_JOB_SHARDING_MAX_SHARD_PAYLOAD_BYTES:16384}
       dispatch-batch-size: ${ATENG_JOB_SHARDING_DISPATCH_BATCH_SIZE:500}
       reduce-page-size: ${ATENG_JOB_SHARDING_REDUCE_PAGE_SIZE:200}
-    # ===== M2 官方内置可选中间件插件（默认全部关闭，运维通过标准环境变量按需组合激活） =====
+    workflow:
+      # WorkflowDag 单图最大节点数护栏
+      max-nodes: ${ATENG_JOB_WORKFLOW_MAX_NODES:200}
+    # ===== M2 / M3 官方内置可选中间件与扩展插件（默认全部关闭，运维通过标准环境变量按需组合激活） =====
     wakeup:
       postgres-listen-enabled: ${ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED:false}
       postgres-channel: ${ATENG_JOB_WAKEUP_POSTGRES_CHANNEL:ateng_job_wakeup}
@@ -120,6 +123,70 @@ ateng:
         segment-archive-threshold: ${ATENG_JOB_LOG_S3_SEGMENT_ARCHIVE_THRESHOLD:10000}
         archive-grace-period: ${ATENG_JOB_LOG_S3_ARCHIVE_GRACE_PERIOD:2s}
         auto-create-bucket: ${ATENG_JOB_LOG_S3_AUTO_CREATE_BUCKET:false}
+      es:
+        # Elasticsearch 8.x/9.x 与 OpenSearch 2.x/3.x 纯 JDK 零 SDK 日志与全文检索插件（四日志插件互斥）
+        enabled: ${ATENG_JOB_LOG_ES_ENABLED:false}
+        endpoint: ${ATENG_JOB_LOG_ES_ENDPOINT:http://127.0.0.1:9200}
+        endpoints: ${ATENG_JOB_LOG_ES_ENDPOINTS:}
+        auth-mode: ${ATENG_JOB_LOG_ES_AUTH_MODE:NONE}
+        username: ${ATENG_JOB_LOG_ES_USERNAME:}
+        password: ${ATENG_JOB_LOG_ES_PASSWORD:}
+        api-key: ${ATENG_JOB_LOG_ES_API_KEY:}
+        api-key-id: ${ATENG_JOB_LOG_ES_API_KEY_ID:}
+        api-key-secret: ${ATENG_JOB_LOG_ES_API_KEY_SECRET:}
+        bearer-token: ${ATENG_JOB_LOG_ES_BEARER_TOKEN:}
+        index-prefix: ${ATENG_JOB_LOG_ES_INDEX_PREFIX:ateng-job-logs}
+        index-rollover-mode: ${ATENG_JOB_LOG_ES_INDEX_ROLLOVER_MODE:DAILY}
+        auto-create-template: ${ATENG_JOB_LOG_ES_AUTO_CREATE_TEMPLATE:true}
+        template-name: ${ATENG_JOB_LOG_ES_TEMPLATE_NAME:}
+        number-of-shards: ${ATENG_JOB_LOG_ES_NUMBER_OF_SHARDS:1}
+        number-of-replicas: ${ATENG_JOB_LOG_ES_NUMBER_OF_REPLICAS:0}
+        default-worker-group: ${ATENG_JOB_LOG_ES_DEFAULT_WORKER_GROUP:default}
+        gzip-enabled: ${ATENG_JOB_LOG_ES_GZIP_ENABLED:true}
+        refresh-on-flush: ${ATENG_JOB_LOG_ES_REFRESH_ON_FLUSH:true}
+        queue-capacity: ${ATENG_JOB_LOG_ES_QUEUE_CAPACITY:10000}
+        bulk-batch-size: ${ATENG_JOB_LOG_ES_BULK_BATCH_SIZE:500}
+        bulk-flush-interval: ${ATENG_JOB_LOG_ES_BULK_FLUSH_INTERVAL:500ms}
+        connect-timeout: ${ATENG_JOB_LOG_ES_CONNECT_TIMEOUT:5s}
+        request-timeout: ${ATENG_JOB_LOG_ES_REQUEST_TIMEOUT:10s}
+        max-bulk-retries: ${ATENG_JOB_LOG_ES_MAX_BULK_RETRIES:3}
+        tail-poll-interval: ${ATENG_JOB_LOG_ES_TAIL_POLL_INTERVAL:300ms}
+      clickhouse:
+        # ClickHouse 纯 JDK 零 SDK 列存日志与全文检索插件（四日志插件互斥）
+        enabled: ${ATENG_JOB_LOG_CLICKHOUSE_ENABLED:false}
+        endpoint: ${ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT:http://127.0.0.1:8123}
+        endpoints: ${ATENG_JOB_LOG_CLICKHOUSE_ENDPOINTS:}
+        auth-mode: ${ATENG_JOB_LOG_CLICKHOUSE_AUTH_MODE:NONE}
+        username: ${ATENG_JOB_LOG_CLICKHOUSE_USERNAME:}
+        password: ${ATENG_JOB_LOG_CLICKHOUSE_PASSWORD:}
+        clickhouse-key: ${ATENG_JOB_LOG_CLICKHOUSE_CLICKHOUSE_KEY:${ATENG_JOB_LOG_CLICKHOUSE_KEY:}}
+        database: ${ATENG_JOB_LOG_CLICKHOUSE_DATABASE:default}
+        table: ${ATENG_JOB_LOG_CLICKHOUSE_TABLE:ateng_job_execution_log}
+        auto-create-table: ${ATENG_JOB_LOG_CLICKHOUSE_AUTO_CREATE_TABLE:true}
+        ttl-days: ${ATENG_JOB_LOG_CLICKHOUSE_TTL_DAYS:30}
+        tenant-partition-buckets: ${ATENG_JOB_LOG_CLICKHOUSE_TENANT_PARTITION_BUCKETS:16}
+        default-worker-group: ${ATENG_JOB_LOG_CLICKHOUSE_DEFAULT_WORKER_GROUP:default}
+        gzip-enabled: ${ATENG_JOB_LOG_CLICKHOUSE_GZIP_ENABLED:true}
+        queue-capacity: ${ATENG_JOB_LOG_CLICKHOUSE_QUEUE_CAPACITY:10000}
+        bulk-batch-size: ${ATENG_JOB_LOG_CLICKHOUSE_BULK_BATCH_SIZE:500}
+        bulk-flush-interval: ${ATENG_JOB_LOG_CLICKHOUSE_BULK_FLUSH_INTERVAL:500ms}
+        connect-timeout: ${ATENG_JOB_LOG_CLICKHOUSE_CONNECT_TIMEOUT:5s}
+        request-timeout: ${ATENG_JOB_LOG_CLICKHOUSE_REQUEST_TIMEOUT:10s}
+        max-bulk-retries: ${ATENG_JOB_LOG_CLICKHOUSE_MAX_BULK_RETRIES:3}
+        tail-poll-interval: ${ATENG_JOB_LOG_CLICKHOUSE_TAIL_POLL_INTERVAL:300ms}
+    expr:
+      cel:
+        # cel-java 沙箱高级表达式插件（默认关闭，开启后在 WorkflowDag CONDITION 节点激活 CEL 引擎）
+        enabled: ${ATENG_JOB_EXPR_CEL_ENABLED:false}
+        max-expression-length: ${ATENG_JOB_EXPR_CEL_MAX_EXPRESSION_LENGTH:4096}
+        max-parse-recursion-depth: ${ATENG_JOB_EXPR_CEL_MAX_PARSE_RECURSION_DEPTH:32}
+        max-ast-depth: ${ATENG_JOB_EXPR_CEL_MAX_AST_DEPTH:32}
+        max-ast-node-count: ${ATENG_JOB_EXPR_CEL_MAX_AST_NODE_COUNT:256}
+        max-comprehension-nesting: ${ATENG_JOB_EXPR_CEL_MAX_COMPREHENSION_NESTING:2}
+        max-comprehension-iterations: ${ATENG_JOB_EXPR_CEL_MAX_COMPREHENSION_ITERATIONS:1000}
+        max-evaluation-steps: ${ATENG_JOB_EXPR_CEL_MAX_EVALUATION_STEPS:2000}
+        max-regex-program-size: ${ATENG_JOB_EXPR_CEL_MAX_REGEX_PROGRAM_SIZE:1000}
+        max-compile-cache-size: ${ATENG_JOB_EXPR_CEL_MAX_COMPILE_CACHE_SIZE:1024}
     event:
       webhook:
         enabled: ${ATENG_JOB_EVENT_WEBHOOK_ENABLED:false}

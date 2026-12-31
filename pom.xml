@@ -49,6 +49,7 @@
     <module>samples/sample-embedded-cluster</module>
     <module>samples/sample-host-integration</module>
     <module>samples/sample-distributed-cluster</module>
+    <module>samples/sample-m3-orchestration</module>
   </modules>
 
   <properties>

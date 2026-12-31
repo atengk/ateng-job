@@ -1,16 +1,25 @@
 package io.github.atengk.job.server;
 
 import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.model.ConditionExpressionType;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.LoggingAlertExecutionEventSink;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.SearchableJobLogStore;
+import io.github.atengk.job.core.spi.WorkflowConditionEvaluator;
 import io.github.atengk.job.core.store.RetentionStore;
 import io.github.atengk.job.plugin.event.kafka.KafkaExecutionEventSink;
 import io.github.atengk.job.plugin.event.rabbitmq.RabbitMqExecutionEventSink;
 import io.github.atengk.job.plugin.event.rocketmq.RocketMqExecutionEventSink;
 import io.github.atengk.job.plugin.event.webhook.WebhookExecutionEventSink;
+import io.github.atengk.job.plugin.expr.cel.CelWorkflowConditionEvaluator;
+import io.github.atengk.job.plugin.log.clickhouse.ClickHouseJobLogStore;
+import io.github.atengk.job.plugin.log.clickhouse.ClickHouseLogStoreConfig;
+import io.github.atengk.job.plugin.log.clickhouse.spring.AtengJobClickHouseLogProperties;
+import io.github.atengk.job.plugin.log.es.EsJobLogStore;
+import io.github.atengk.job.plugin.log.es.EsLogStoreConfig;
 import io.github.atengk.job.plugin.log.loki.LokiJobLogStore;
 import io.github.atengk.job.plugin.log.s3.S3ArchivingRetentionStore;
 import io.github.atengk.job.plugin.log.s3.S3JobLogStore;
@@ -42,16 +51,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@code ateng-job-server} 全量内置 M2 插件（接缝一跨库传输、接缝二 Redis 唤醒、接缝三 Loki/S3 日志、
- * 接缝四 4 类旁路事件与内置 {@code HttpJob}）按需装配、默认全关与冲突守卫集成测试：
+ * {@code ateng-job-server} 全量内置 M2/M3 插件（接缝一跨库传输、接缝二 Redis 唤醒、接缝三 Loki/S3/ES/ClickHouse 日志、
+ * 接缝四 4 类旁路事件、内置 {@code HttpJob} 与 {@code cel-java} 沙箱表达式）按需装配、默认全关与冲突守卫集成测试：
  * <ol>
- *   <li>零外部中间件默认启动时，全部 M2 插件（含 {@code /internal/worker/*}）均处于关闭态且就绪探针为 {@code UP}；</li>
+ *   <li>零外部中间件默认启动时，全部 M2/M3 插件（含 {@code /internal/worker/*} 与 {@code cel-java}）均处于关闭态，
+ *       {@code /bootstrap} 下发 {@code logSearch=false} 与 {@code celExpression=false} 且就绪探针为 {@code UP}；</li>
  *   <li>通过标准 {@code ATENG_JOB_*} 环境变量一键组合开启跨库传输 + Redis 唤醒 + Loki 日志 + 4 类旁路事件 + HttpJob，
  *       确认全部 Bean 零冲突同时装配并在就绪探针明细准确上报；</li>
  *   <li>切换 S3/MinIO 热缓冷归日志 + 旁路事件，确认 {@link S3JobLogStore}、{@link S3ArchivingRetentionStore}
  *       协同装配且健康明细准确标识 {@code s3-archive}（零 JVM Lambda 合成类名泄漏）；</li>
- *   <li>验证 RabbitMQ 仅配置内嵌凭据的 URI 时不被空串占位符静默覆盖；</li>
- *   <li>同时开启互斥的 Loki 与 S3 日志存储插件时启动期快速失败，杜绝依赖类路径顺序的静默覆盖。</li>
+ *   <li>分别按标准 {@code ATENG_JOB_LOG_ES_*}、{@code ATENG_JOB_LOG_CLICKHOUSE_*} 与 {@code ATENG_JOB_EXPR_CEL_*}
+ *       环境变量激活 M3 三款插件，确认 {@link SearchableJobLogStore}、{@link CelWorkflowConditionEvaluator}、
+ *       {@code /bootstrap} 能力发现与 {@code POST /workflows/validate} CEL 校验全部闭环生效；</li>
+ *   <li>同时开启任意两款及以上外置日志存储插件（Loki / S3 / ES / ClickHouse）时启动期立即快失败阻断。</li>
  * </ol>
  *
  * @author Ateng
@@ -73,9 +85,11 @@ class ServerBuiltInPluginsIntegrationTest {
         )) {
             assertThat(ctx.getBean(ScheduleWakeupNotifier.class)).isInstanceOf(InMemoryScheduleWakeupNotifier.class);
             assertThat(ctx.getBean(JobLogStore.class)).isInstanceOf(JdbcJobLogStore.class);
+            assertThat(ctx.getBean(JobLogStore.class)).isNotInstanceOf(SearchableJobLogStore.class);
             assertThat(ctx.getBean(RetentionStore.class)).isInstanceOf(JdbcRetentionStore.class);
             assertThat(ctx.getBeansOfType(HttpJobHandler.class)).isEmpty();
             assertThat(ctx.getBeansOfType(WorkerTransportService.class)).isEmpty();
+            assertThat(ctx.getBeansOfType(CelWorkflowConditionEvaluator.class)).isEmpty();
 
             // 确认默认启动时未挂载 /internal/worker/*，防止 M1 零改动升级后裸露免鉴权机器端点
             int port = Integer.parseInt(ctx.getBean(Environment.class).getRequiredProperty("local.server.port"));
@@ -87,6 +101,22 @@ class ServerBuiltInPluginsIntegrationTest {
                     HttpResponse.BodyHandlers.ofString());
             assertThat(claimResp.statusCode()).isEqualTo(404);
 
+            // 确认默认零插件启动时 /bootstrap 下发 capabilities.logSearch=false 与 capabilities.celExpression=false
+            HttpResponse<String> bootResp = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/bootstrap"))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(bootResp.statusCode()).isEqualTo(200);
+            assertThat(bootResp.body())
+                    .contains("\"celExpression\":false")
+                    .contains("\"logSearch\":false");
+
+            // 默认未激活 CEL 插件时，含 CEL 表达式的 DAG 预校验须快速失败（400 EXPRESSION_ENGINE_UNAVAILABLE）
+            HttpResponse<String> celValidateResp = sendCelValidateRequest(port);
+            assertThat(celValidateResp.statusCode()).isEqualTo(400);
+            assertThat(celValidateResp.body()).contains("EXPRESSION_ENGINE_UNAVAILABLE");
+
             Map<String, ExecutionEventSink> sinks = ctx.getBeansOfType(ExecutionEventSink.class);
             assertThat(sinks.values())
                     .hasSize(1)
@@ -95,6 +125,8 @@ class ServerBuiltInPluginsIntegrationTest {
             Map<String, Object> plugins = extractPlugins(ctx);
             assertThat(plugins.get("wakeup")).isEqualTo("in-memory");
             assertThat(plugins.get("logStore")).isEqualTo("jdbc");
+            assertThat(plugins.get("logSearch")).isEqualTo(false);
+            assertThat(plugins.get("celExpression")).isEqualTo(false);
             assertThat(plugins.get("workerTransport")).isEqualTo(false);
             assertThat(plugins.get("httpJob")).isEqualTo(false);
         }
@@ -281,23 +313,263 @@ class ServerBuiltInPluginsIntegrationTest {
     }
 
     @Test
-    void failsFastWhenBothLokiAndS3LogPluginsAreEnabledSimultaneously() {
-        String dbUrl = "jdbc:h2:mem:server_plugins_log_conflict_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
-        assertThatThrownBy(() -> new SpringApplication(AtengJobServerApplication.class).run(
+    void activatesOnlyEsLogPluginViaStandardEnvVarsWithoutEnablingCel() throws Exception {
+        String dbUrl = "jdbc:h2:mem:server_plugins_es_only_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext ctx = new SpringApplication(AtengJobServerApplication.class).run(
                 "--server.port=0",
                 "--spring.datasource.url=" + dbUrl,
                 "--ateng.job.retention.enabled=false",
-                "--ATENG_JOB_LOG_LOKI_ENABLED=true",
-                "--ATENG_JOB_LOG_LOKI_ENDPOINT=http://127.0.0.1:3100",
-                "--ATENG_JOB_LOG_S3_ENABLED=true",
-                "--ATENG_JOB_LOG_S3_ENDPOINT=http://127.0.0.1:9000",
-                "--ATENG_JOB_LOG_S3_BUCKET=ateng-job-logs",
-                "--ATENG_JOB_LOG_S3_ACCESS_KEY=YOUR_S3_ACCESS_KEY",
-                "--ATENG_JOB_LOG_S3_SECRET_KEY=YOUR_S3_SECRET_KEY"
-        ))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Loki")
-                .hasMessageContaining("S3");
+                "--ATENG_JOB_LOG_ES_ENABLED=true",
+                "--ATENG_JOB_LOG_ES_ENDPOINTS=http://127.0.0.1:19200,http://127.0.0.1:19201",
+                "--ATENG_JOB_LOG_ES_AUTH_MODE=API_KEY",
+                "--ATENG_JOB_LOG_ES_API_KEY=YOUR_ES_ENCODED_API_KEY",
+                "--ATENG_JOB_LOG_ES_INDEX_PREFIX=ateng-m3-logs",
+                "--ATENG_JOB_LOG_ES_AUTO_CREATE_TEMPLATE=false"
+        )) {
+            JobLogStore logStore = ctx.getBean(JobLogStore.class);
+            assertThat(logStore).isInstanceOf(EsJobLogStore.class);
+            assertThat(logStore).isInstanceOf(SearchableJobLogStore.class);
+            EsJobLogStore esStore = (EsJobLogStore) logStore;
+            assertThat(esStore.config().endpoints()).containsExactly(
+                    "http://127.0.0.1:19200",
+                    "http://127.0.0.1:19201");
+            assertThat(esStore.config().authMode()).isEqualTo(EsLogStoreConfig.AuthMode.API_KEY);
+            assertThat(esStore.config().indexPrefix()).isEqualTo("ateng-m3-logs");
+            assertThat(ctx.getBeansOfType(CelWorkflowConditionEvaluator.class)).isEmpty();
+
+            Map<String, ExecutionEventSink> sinks = ctx.getBeansOfType(ExecutionEventSink.class);
+            assertThat(sinks).containsKey("atengJobEsLogFlushEventSink");
+
+            Map<String, Object> plugins = extractPlugins(ctx);
+            assertThat(plugins.get("logStore")).isEqualTo("es");
+            assertThat(plugins.get("logSearch")).isEqualTo(true);
+            assertThat(plugins.get("celExpression")).isEqualTo(false);
+            List<String> eventSinks = extractEventSinks(plugins);
+            assertThat(eventSinks).contains("logging-alert", "es-flush");
+            assertThat(eventSinks).noneMatch(name -> name.contains("$$"));
+
+            int port = Integer.parseInt(ctx.getBean(Environment.class).getRequiredProperty("local.server.port"));
+            HttpResponse<String> bootResp = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/bootstrap"))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(bootResp.statusCode()).isEqualTo(200);
+            assertThat(bootResp.body())
+                    .contains("\"celExpression\":false")
+                    .contains("\"logSearch\":true");
+        }
+    }
+
+    @Test
+    void activatesOnlyClickHouseLogPluginViaStandardEnvVarsAndKeyAlias() throws Exception {
+        String dbUrl = "jdbc:h2:mem:server_plugins_ch_only_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext ctx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.retention.enabled=false",
+                "--ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true",
+                "--ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT=http://127.0.0.1:18123",
+                "--ATENG_JOB_LOG_CLICKHOUSE_AUTH_MODE=CLICKHOUSE_KEY",
+                "--ATENG_JOB_LOG_CLICKHOUSE_USERNAME=ateng_writer",
+                "--ATENG_JOB_LOG_CLICKHOUSE_KEY=YOUR_CLICKHOUSE_API_KEY",
+                "--ATENG_JOB_LOG_CLICKHOUSE_DATABASE=observability",
+                "--ATENG_JOB_LOG_CLICKHOUSE_TABLE=job_logs",
+                "--ATENG_JOB_LOG_CLICKHOUSE_AUTO_CREATE_TABLE=false",
+                "--ATENG_JOB_LOG_CLICKHOUSE_TTL_DAYS=14"
+        )) {
+            JobLogStore logStore = ctx.getBean(JobLogStore.class);
+            assertThat(logStore).isInstanceOf(ClickHouseJobLogStore.class);
+            assertThat(logStore).isInstanceOf(SearchableJobLogStore.class);
+            ClickHouseJobLogStore chStore = (ClickHouseJobLogStore) logStore;
+            assertThat(chStore.config().endpoints()).containsExactly("http://127.0.0.1:18123");
+            assertThat(chStore.config().authMode()).isEqualTo(ClickHouseLogStoreConfig.AuthMode.CLICKHOUSE_KEY);
+            AtengJobClickHouseLogProperties chProps = ctx.getBean(AtengJobClickHouseLogProperties.class);
+            assertThat(chProps.getUsername()).isEqualTo("ateng_writer");
+            assertThat(chProps.getClickhouseKey()).isEqualTo("YOUR_CLICKHOUSE_API_KEY");
+            assertThat(chStore.config().qualifiedTable()).isEqualTo("`observability`.`job_logs`");
+            assertThat(chStore.config().ttlDays()).isEqualTo(14);
+            assertThat(ctx.getBeansOfType(CelWorkflowConditionEvaluator.class)).isEmpty();
+
+            Map<String, ExecutionEventSink> sinks = ctx.getBeansOfType(ExecutionEventSink.class);
+            assertThat(sinks).containsKey("atengJobClickHouseLogFlushEventSink");
+
+            Map<String, Object> plugins = extractPlugins(ctx);
+            assertThat(plugins.get("logStore")).isEqualTo("clickhouse");
+            assertThat(plugins.get("logSearch")).isEqualTo(true);
+            assertThat(plugins.get("celExpression")).isEqualTo(false);
+            List<String> eventSinks = extractEventSinks(plugins);
+            assertThat(eventSinks).contains("logging-alert", "clickhouse-flush");
+            assertThat(eventSinks).noneMatch(name -> name.contains("$$"));
+
+            int port = Integer.parseInt(ctx.getBean(Environment.class).getRequiredProperty("local.server.port"));
+            HttpResponse<String> bootResp = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/bootstrap"))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(bootResp.statusCode()).isEqualTo(200);
+            assertThat(bootResp.body())
+                    .contains("\"celExpression\":false")
+                    .contains("\"logSearch\":true");
+        }
+    }
+
+    @Test
+    void activatesOnlyCelExpressionPluginViaStandardEnvVarsWithJdbcLogStore() throws Exception {
+        String dbUrl = "jdbc:h2:mem:server_plugins_cel_only_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext ctx = new SpringApplication(AtengJobServerApplication.class).run(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.retention.enabled=false",
+                "--ATENG_JOB_EXPR_CEL_ENABLED=true",
+                "--ATENG_JOB_EXPR_CEL_MAX_EVALUATION_STEPS=1500"
+        )) {
+            assertThat(ctx.getBean(JobLogStore.class)).isInstanceOf(JdbcJobLogStore.class);
+            assertThat(ctx.getBeansOfType(CelWorkflowConditionEvaluator.class)).hasSize(1);
+            assertThat(ctx.getBeansOfType(WorkflowConditionEvaluator.class).values())
+                    .anyMatch(eval -> eval.supportedType() == ConditionExpressionType.CEL);
+
+            Map<String, Object> plugins = extractPlugins(ctx);
+            assertThat(plugins.get("logStore")).isEqualTo("jdbc");
+            assertThat(plugins.get("logSearch")).isEqualTo(false);
+            assertThat(plugins.get("celExpression")).isEqualTo(true);
+
+            int port = Integer.parseInt(ctx.getBean(Environment.class).getRequiredProperty("local.server.port"));
+            HttpResponse<String> bootResp = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/bootstrap"))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(bootResp.statusCode()).isEqualTo(200);
+            assertThat(bootResp.body())
+                    .contains("\"celExpression\":true")
+                    .contains("\"logSearch\":false");
+
+            // 单开 CEL 插件后，含合法 CEL 表达式的 DAG 预校验放行，未开启 ES/ClickHouse 时全局日志检索仍返回 501
+            HttpResponse<String> celValidateResp = sendCelValidateRequest(port);
+            assertThat(celValidateResp.statusCode()).isEqualTo(200);
+            assertThat(celValidateResp.body()).contains("\"valid\":true");
+
+            HttpResponse<String> logSearchResp = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/logs/search"))
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(logSearchResp.statusCode()).isEqualTo(501);
+        }
+    }
+
+    @Test
+    void failsFastWhenTwoOrMoreExternalLogPluginsAreEnabledSimultaneously() {
+        // 1. Loki + S3
+        assertLogConflictFailsFast(
+                new String[]{
+                        "--ATENG_JOB_LOG_LOKI_ENABLED=true",
+                        "--ATENG_JOB_LOG_LOKI_ENDPOINT=http://127.0.0.1:3100",
+                        "--ATENG_JOB_LOG_S3_ENABLED=true",
+                        "--ATENG_JOB_LOG_S3_ENDPOINT=http://127.0.0.1:9000",
+                        "--ATENG_JOB_LOG_S3_BUCKET=ateng-job-logs",
+                        "--ATENG_JOB_LOG_S3_ACCESS_KEY=YOUR_S3_ACCESS_KEY",
+                        "--ATENG_JOB_LOG_S3_SECRET_KEY=YOUR_S3_SECRET_KEY"
+                },
+                "Loki", "S3"
+        );
+
+        // 2. ES + ClickHouse
+        assertLogConflictFailsFast(
+                new String[]{
+                        "--ATENG_JOB_LOG_ES_ENABLED=true",
+                        "--ATENG_JOB_LOG_ES_ENDPOINT=http://127.0.0.1:9200",
+                        "--ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true",
+                        "--ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT=http://127.0.0.1:8123"
+                },
+                "Elasticsearch/OpenSearch", "ClickHouse"
+        );
+
+        // 3. Loki + ES
+        assertLogConflictFailsFast(
+                new String[]{
+                        "--ATENG_JOB_LOG_LOKI_ENABLED=true",
+                        "--ATENG_JOB_LOG_ES_ENABLED=true"
+                },
+                "Loki", "Elasticsearch/OpenSearch"
+        );
+
+        // 4. S3 + ClickHouse
+        assertLogConflictFailsFast(
+                new String[]{
+                        "--ATENG_JOB_LOG_S3_ENABLED=true",
+                        "--ATENG_JOB_LOG_S3_BUCKET=ateng-job-logs",
+                        "--ATENG_JOB_LOG_S3_ACCESS_KEY=YOUR_S3_ACCESS_KEY",
+                        "--ATENG_JOB_LOG_S3_SECRET_KEY=YOUR_S3_SECRET_KEY",
+                        "--ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true"
+                },
+                "S3", "ClickHouse"
+        );
+
+        // 5. 三外置日志插件同时激活（Loki + ES + ClickHouse）
+        assertLogConflictFailsFast(
+                new String[]{
+                        "--ATENG_JOB_LOG_LOKI_ENABLED=true",
+                        "--ATENG_JOB_LOG_ES_ENABLED=true",
+                        "--ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true"
+                },
+                "Loki", "Elasticsearch/OpenSearch", "ClickHouse"
+        );
+    }
+
+    private static void assertLogConflictFailsFast(String[] extraArgs, String... expectedKeywords) {
+        String dbUrl = "jdbc:h2:mem:server_plugins_log_conflict_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        List<String> args = new java.util.ArrayList<>(List.of(
+                "--server.port=0",
+                "--spring.datasource.url=" + dbUrl,
+                "--ateng.job.retention.enabled=false"
+        ));
+        args.addAll(List.of(extraArgs));
+        var assertion = assertThatThrownBy(() -> new SpringApplication(AtengJobServerApplication.class)
+                .run(args.toArray(String[]::new)))
+                .isInstanceOf(IllegalStateException.class);
+        for (String keyword : expectedKeywords) {
+            assertion.hasMessageContaining(keyword);
+        }
+    }
+
+    private static HttpResponse<String> sendCelValidateRequest(int port) throws Exception {
+        String body = """
+                {
+                  "dag": {
+                    "nodes": [
+                      {
+                        "id": "route",
+                        "type": "CONDITION",
+                        "matchMode": "FIRST_MATCH",
+                        "branches": [
+                          {
+                            "name": "high",
+                            "expressionType": "CEL",
+                            "expression": "workflow.input.amount >= 100",
+                            "targetNodeId": "wait_ok"
+                          }
+                        ],
+                        "defaultTargetNodeId": "wait_default"
+                      },
+                      {"id": "wait_ok", "type": "DELAY", "delayMs": 1000},
+                      {"id": "wait_default", "type": "DELAY", "delayMs": 1000}
+                    ],
+                    "edges": [
+                      {"from": "route", "to": "wait_ok"},
+                      {"from": "route", "to": "wait_default"}
+                    ]
+                  }
+                }
+                """;
+        return HTTP.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/workflows/validate"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     @SuppressWarnings("unchecked")

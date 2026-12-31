@@ -122,6 +122,10 @@ jobs:
             bash -n samples/sample-distributed-cluster/smoke-cluster.sh
             shellcheck --severity=warning samples/sample-distributed-cluster/smoke-cluster.sh
           fi
+          if [ -f samples/sample-m3-orchestration/smoke-orchestration.sh ]; then
+            bash -n samples/sample-m3-orchestration/smoke-orchestration.sh
+            shellcheck --severity=warning samples/sample-m3-orchestration/smoke-orchestration.sh
+          fi
           if [ -f benchmarks/run-benchmarks.sh ]; then
             bash -n benchmarks/run-benchmarks.sh
             shellcheck --severity=warning benchmarks/run-benchmarks.sh
@@ -388,7 +392,8 @@ jobs:
           curl -fsS http://127.0.0.1:18080/ateng-job/ | grep -q '<div id="root">'
           curl -fsS http://127.0.0.1:18080/ateng-job/embed-sdk.js | grep -q 'AtengJobEmbed'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "401"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "200"
+          curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap | grep -q '"logSearch":false'
+          curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/workflows | grep -q '"items":\[\]'
           kill -TERM "$SERVER_PID"
           WAIT_RC=0
           wait "$SERVER_PID" || WAIT_RC=$?
@@ -435,6 +440,8 @@ jobs:
           POSTGRES_PASSWORD=ci-check-placeholder \
             docker compose -f samples/sample-embedded-cluster/docker-compose.yml config -q
           docker compose -f samples/sample-distributed-cluster/docker-compose.yml config -q
+          docker compose -f samples/sample-m3-orchestration/docker-compose.yml config -q
+          docker compose -f samples/sample-m3-orchestration/docker-compose.yml -f samples/sample-m3-orchestration/docker-compose.es.yml config -q
           helm lint deploy/helm/ateng-job-server
           helm template ateng-job deploy/helm/ateng-job-server >/dev/null
           helm template ateng-job deploy/helm/ateng-job-server \
@@ -446,10 +453,22 @@ jobs:
             --set config.plugins.kafkaEvent.enabled=true \
             --set config.plugins.rabbitMqEvent.enabled=true \
             --set config.plugins.rocketMqEvent.enabled=true >/dev/null
+          helm template ateng-job deploy/helm/ateng-job-server \
+            --set config.plugins.esLog.enabled=true \
+            --set config.plugins.celExpr.enabled=true >/dev/null
+          helm template ateng-job deploy/helm/ateng-job-server \
+            --set config.plugins.clickHouseLog.enabled=true \
+            --set config.plugins.celExpr.enabled=true >/dev/null
           if helm template ateng-job deploy/helm/ateng-job-server \
             --set config.plugins.lokiLog.enabled=true \
             --set config.plugins.s3Log.enabled=true >/dev/null 2>&1; then
             echo "::error::Helm Chart 应拦截同时开启 lokiLog 与 s3Log 的冲突配置！"
+            exit 1
+          fi
+          if helm template ateng-job deploy/helm/ateng-job-server \
+            --set config.plugins.esLog.enabled=true \
+            --set config.plugins.clickHouseLog.enabled=true >/dev/null 2>&1; then
+            echo "::error::Helm Chart 应拦截同时开启 esLog 与 clickHouseLog 的冲突配置！"
             exit 1
           fi
           python3 -c "
@@ -464,6 +483,7 @@ jobs:
           "
           bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
           bash samples/sample-distributed-cluster/smoke-cluster.sh --dry-run
+          bash samples/sample-m3-orchestration/smoke-orchestration.sh --dry-run
           bash scripts/verify-release-manifest.sh
           docker compose -f benchmarks/docker-compose.yml config -q
           bash benchmarks/run-benchmarks.sh --dry-run

@@ -1,12 +1,12 @@
 # ==============================================================================
 # ateng-job-server 多架构生产镜像 (linux/amd64 + linux/arm64)
 # 构建命令（先执行 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,ateng-job-server -am package -DskipTests）:
-#   docker build -f deploy/docker/Dockerfile -t ghcr.io/atengk/ateng-job-server:0.2.0 .
+#   docker build -f deploy/docker/Dockerfile -t ghcr.io/atengk/ateng-job-server:0.3.0 .
 # ==============================================================================
 FROM eclipse-temurin:21-jre-alpine
 
 LABEL org.opencontainers.image.title="ateng-job-server" \
-      org.opencontainers.image.description="AtengJob 现代 Java 任务调度平台独立云原生分布式服务端（内置全量 M2 官方插件，按需环境变量激活）" \
+      org.opencontainers.image.description="AtengJob 现代 Java 任务调度平台独立云原生分布式服务端（内置全量 M2/M3 官方插件，按需环境变量激活）" \
       org.opencontainers.image.source="https://github.com/atengk/ateng-job" \
       org.opencontainers.image.licenses="Apache-2.0"
 

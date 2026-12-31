@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-parent</artifactId>
+    <version>0.3.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>sample-m3-orchestration</artifactId>
+  <name>ateng-job Sample M3 Orchestration</name>
+  <description>M3 高阶编排与计算综合一键示例：零 DB 跨组微服务（etl/risk/settlement）对接 ateng-job-server + ClickHouse/ES 全文检索 + CEL 表达式沙箱</description>
+
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <ateng.job.publish.skip>true</ateng.job.publish.skip>
+    <!-- 仅放行纯 JDK 远程 Worker Starter；继续严格执行 allow-netty=false、allow-cel-deps=false、allow-plugins=false 与零 DB 红线 -->
+    <ateng.job.enforcer.allow-remote-transport>true</ateng.job.enforcer.allow-remote-transport>
+  </properties>
+
+  <dependencies>
+    <!-- 零 DataSource、零 spring-jdbc、零 Netty、零 CEL 依赖的跨库轻量执行端 Starter -->
+    <dependency>
+      <groupId>io.github.atengk</groupId>
+      <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <version>${spring-boot.version}</version>
+        <executions>
+          <execution>
+            <id>repackage</id>
+            <goals>
+              <goal>repackage</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

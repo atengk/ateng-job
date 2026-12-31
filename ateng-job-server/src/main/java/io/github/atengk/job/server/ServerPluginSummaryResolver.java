@@ -1,15 +1,20 @@
 package io.github.atengk.job.server;
 
 import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.model.ConditionExpressionType;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.LoggingAlertExecutionEventSink;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
+import io.github.atengk.job.core.spi.SearchableJobLogStore;
+import io.github.atengk.job.core.spi.WorkflowConditionEvaluator;
 import io.github.atengk.job.plugin.event.kafka.KafkaExecutionEventSink;
 import io.github.atengk.job.plugin.event.rabbitmq.RabbitMqExecutionEventSink;
 import io.github.atengk.job.plugin.event.rocketmq.RocketMqExecutionEventSink;
 import io.github.atengk.job.plugin.event.webhook.WebhookExecutionEventSink;
+import io.github.atengk.job.plugin.log.clickhouse.ClickHouseJobLogStore;
+import io.github.atengk.job.plugin.log.es.EsJobLogStore;
 import io.github.atengk.job.plugin.log.loki.LokiJobLogStore;
 import io.github.atengk.job.plugin.log.s3.S3JobLogStore;
 import io.github.atengk.job.plugin.wakeup.redis.RedisScheduleWakeupNotifier;
@@ -34,6 +39,8 @@ import java.util.Map;
 final class ServerPluginSummaryResolver {
 
     private static final String S3_ARCHIVE_SINK_BEAN_NAME = "atengJobS3ArchiveEventSink";
+    private static final String ES_FLUSH_SINK_BEAN_NAME = "atengJobEsLogFlushEventSink";
+    private static final String CLICKHOUSE_FLUSH_SINK_BEAN_NAME = "atengJobClickHouseLogFlushEventSink";
 
     private ServerPluginSummaryResolver() {
     }
@@ -43,9 +50,12 @@ final class ServerPluginSummaryResolver {
                                        ObjectProvider<JobLogStore> logStoreProvider,
                                        ObjectProvider<HttpJobHandler> httpJobHandlerProvider,
                                        ObjectProvider<WorkerTransportService> workerTransportServiceProvider) {
+        JobLogStore logStore = logStoreProvider.getIfAvailable();
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("wakeup", classifyWakeup(wakeupNotifierProvider.getIfAvailable()));
-        summary.put("logStore", classifyLogStore(logStoreProvider.getIfAvailable()));
+        summary.put("logStore", classifyLogStore(logStore));
+        summary.put("logSearch", logStore instanceof SearchableJobLogStore);
+        summary.put("celExpression", hasCelEvaluator(beanFactory));
         summary.put("eventSinks", classifyEventSinks(beanFactory.getBeansOfType(ExecutionEventSink.class)));
         summary.put("workerTransport", workerTransportServiceProvider.getIfAvailable() != null);
         summary.put("httpJob", httpJobHandlerProvider.getIfAvailable() != null);
@@ -72,10 +82,25 @@ final class ServerPluginSummaryResolver {
         if (logStore instanceof S3JobLogStore) {
             return "s3";
         }
+        if (logStore instanceof EsJobLogStore) {
+            return "es";
+        }
+        if (logStore instanceof ClickHouseJobLogStore) {
+            return "clickhouse";
+        }
         if (logStore instanceof JdbcJobLogStore || logStore == null) {
             return "jdbc";
         }
         return sanitizeClassName(logStore.getClass());
+    }
+
+    private static boolean hasCelEvaluator(ListableBeanFactory beanFactory) {
+        for (WorkflowConditionEvaluator evaluator : beanFactory.getBeansOfType(WorkflowConditionEvaluator.class).values()) {
+            if (evaluator != null && evaluator.supportedType() == ConditionExpressionType.CEL) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<String> classifyEventSinks(Map<String, ExecutionEventSink> sinkBeans) {
@@ -90,6 +115,10 @@ final class ServerPluginSummaryResolver {
                 names.add("logging-alert");
             } else if (S3_ARCHIVE_SINK_BEAN_NAME.equals(beanName)) {
                 names.add("s3-archive");
+            } else if (ES_FLUSH_SINK_BEAN_NAME.equals(beanName)) {
+                names.add("es-flush");
+            } else if (CLICKHOUSE_FLUSH_SINK_BEAN_NAME.equals(beanName)) {
+                names.add("clickhouse-flush");
             } else if (sink instanceof WebhookExecutionEventSink) {
                 names.add("webhook");
             } else if (sink instanceof KafkaExecutionEventSink) {
