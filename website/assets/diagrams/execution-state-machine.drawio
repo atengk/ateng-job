@@ -1,41 +1,41 @@
-<mxfile host="app.diagrams.net" modified="2026-12-30T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
-  <diagram id="execution-state-machine" name="AtengJob 6 态不可变 JobExecution 与广播父子状态机">
-    <mxGraphModel dx="1440" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1420" pageHeight="830" background="#FFFFFF" math="0" shadow="0">
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="execution-state-machine" name="AtengJob 6 态不可变 JobExecution 状态机（含广播、切片与工作流节点）">
+    <mxGraphModel dx="1440" dy="880" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1420" pageHeight="860" background="#FFFFFF" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
         <!-- 标题栏 -->
-        <mxCell id="title" value="AtengJob 6 态不可变 JobExecution 状态机（含排除日历与 BROADCAST 父子轻聚合）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="AtengJob 6 态不可变 JobExecution 状态机（统一承载广播、动态切片与工作流节点）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="1340" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="subtitle" value="2 个活跃态驻留热表（ateng_job_execution_active）  ·  4 个不可变终态定格冷表（ateng_job_execution）  ·  人工重跑永远派生新 execution_id" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="2 个活跃态驻留热表（ateng_job_execution_active）  ·  4 个不可变终态定格冷表（ateng_job_execution）  ·  人工重跑与失败分片续跑永远派生新 execution_id" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#475569;" vertex="1" parent="1">
           <mxGeometry x="40" y="54" width="1340" height="22" as="geometry"/>
         </mxCell>
 
         <!-- 左上：触发入口与排除日历拦截 -->
-        <mxCell id="trigger-entry" value="&lt;b&gt;任务触发入口&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.55;&quot;&gt;· 周期调度 &lt;b&gt;SCHEDULED&lt;/b&gt;&lt;br&gt;&amp;nbsp;&amp;nbsp;（先经 ExclusionCalendar 跳过排除窗）&lt;br&gt;· 人工触发 &lt;b&gt;MANUAL&lt;/b&gt;&lt;br&gt;· 同事务入队 &lt;b&gt;ONE_SHOT&lt;/b&gt;&lt;br&gt;· 人工派生重跑 &lt;b&gt;RERUN&lt;/b&gt;&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#0f172a;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="1">
-          <mxGeometry x="36" y="128" width="244" height="170" as="geometry"/>
+        <mxCell id="trigger-entry" value="&lt;b&gt;任务触发入口&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.55;&quot;&gt;· 周期调度 &lt;b&gt;SCHEDULED&lt;/b&gt;&lt;br&gt;&amp;nbsp;&amp;nbsp;（先经 ExclusionCalendar 跳过排除窗）&lt;br&gt;· 人工触发 &lt;b&gt;MANUAL&lt;/b&gt;&lt;br&gt;· 同事务入队 &lt;b&gt;ONE_SHOT&lt;/b&gt;&lt;br&gt;· 派生重跑 / 续跑 &lt;b&gt;RERUN&lt;/b&gt;&lt;br&gt;· 工作流下推 &lt;b&gt;WORKFLOW_NODE&lt;/b&gt;&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#0f172a;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="1">
+          <mxGeometry x="36" y="122" width="252" height="196" as="geometry"/>
         </mxCell>
 
         <!-- 活跃态热表容器 -->
         <mxCell id="active-zone" value="活跃态热表区（ateng_job_execution_active + ateng_job_execution 双写 · DIRECT_JDBC 与 HTTP_PULL 共享）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f0f9ff;strokeColor=#0284c7;strokeWidth=1.8;dashed=1;dashPattern=6 4;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12;fontStyle=1;fontColor=#0369a1;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="380" y="96" width="1004" height="330" as="geometry"/>
+          <mxGeometry x="380" y="96" width="1004" height="352" as="geometry"/>
         </mxCell>
 
         <!-- 状态 1：PENDING -->
-        <mxCell id="st-pending" value="&lt;b style=&quot;font-size:14px;&quot;&gt;PENDING&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#0369a1;&quot;&gt;待执行（已入队）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 写入热冷双表与 active_biz_key_hash&lt;br&gt;· 等待到期（scheduled_at）与 Worker 认领&lt;br&gt;· 支持按 bizKey 改期或即时取消&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="active-zone">
-          <mxGeometry x="30" y="48" width="296" height="128" as="geometry"/>
+        <mxCell id="st-pending" value="&lt;b style=&quot;font-size:14px;&quot;&gt;PENDING&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#0369a1;&quot;&gt;待执行（已入队）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 写入热冷双表与 active_biz_key_hash&lt;br&gt;· 等待到期（scheduled_at）与两趟防饥饿认领&lt;br&gt;· 支持按 bizKey 改期或即时取消&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="active-zone">
+          <mxGeometry x="30" y="46" width="296" height="128" as="geometry"/>
         </mxCell>
 
         <!-- 状态 2：RUNNING -->
-        <mxCell id="st-running" value="&lt;b style=&quot;font-size:14px;&quot;&gt;RUNNING&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#1d4ed8;&quot;&gt;运行中（持有独占租约）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 持有 ExecutionLease 周期批量心跳续期&lt;br&gt;· 按 attempt 分段写入 SSE / Loki / S3 日志&lt;br&gt;· 通过 ctx.isCancelled() 感知协作取消&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=2.2;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="active-zone">
-          <mxGeometry x="646" y="48" width="324" height="128" as="geometry"/>
+        <mxCell id="st-running" value="&lt;b style=&quot;font-size:14px;&quot;&gt;RUNNING&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#1d4ed8;&quot;&gt;运行中（持有独占租约）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 持有 ExecutionLease 周期批量心跳续期&lt;br&gt;· 按 attempt 分段写入 SSE/Loki/S3/ES/CH 日志&lt;br&gt;· 通过 ctx.isCancelled() 感知协作取消&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=2.2;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="active-zone">
+          <mxGeometry x="646" y="46" width="324" height="128" as="geometry"/>
         </mxCell>
 
-        <!-- M2 广播父子轻聚合子块 -->
-        <mxCell id="broadcast-bar" value="&lt;b&gt;BROADCAST 父子轻聚合联动（M2）&lt;/b&gt;：触发时生成 1 条 &lt;b&gt;BROADCAST_PARENT&lt;/b&gt; 驻热表（占 1 个 running_count 防重叠，lease=NULL 不被认领）→ 按在线节点快照扇出 N 条定向 &lt;b&gt;BROADCAST_CHILD (target_node_id)&lt;/b&gt; 走统一 PENDING→RUNNING 状态机 → 全子终态汇总收口父实例；目标节点离线直接置 &lt;b&gt;FAILED (TARGET_NODE_OFFLINE)&lt;/b&gt; 严禁跨节点漂移" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;spacing=8;" vertex="1" parent="active-zone">
-          <mxGeometry x="30" y="218" width="940" height="86" as="geometry"/>
+        <!-- M2/M3 父子协同与工作流联动块 -->
+        <mxCell id="broadcast-bar" value="&lt;b&gt;父子协同与编排形态统一复用&lt;/b&gt;：&lt;br&gt;· &lt;b&gt;BROADCAST&lt;/b&gt;：1 条 BROADCAST_PARENT 驻热表占 1 槽位 → 扇出 N 条定向 BROADCAST_CHILD（离线即 TARGET_NODE_OFFLINE 绝不漂移）&lt;br&gt;· &lt;b&gt;DynamicSharding&lt;/b&gt;：1 条 SHARD_PARENT → 依次推进 SHARD_MAP / N × SHARD_TASK（受配额限流）/ 可选 SHARD_REDUCE 游标汇总&lt;br&gt;· &lt;b&gt;WorkflowDag&lt;/b&gt;：每个 TASK 节点落地为标准 WORKFLOW_NODE，终态回写 output_json 驱动下游条件分支与汇聚" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;spacing=8;align=left;" vertex="1" parent="active-zone">
+          <mxGeometry x="30" y="212" width="940" height="114" as="geometry"/>
         </mxCell>
 
         <!-- PENDING -> RUNNING -->
@@ -54,11 +54,11 @@
 
         <!-- 终态区容器 -->
         <mxCell id="terminal-zone" value="" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#64748b;strokeWidth=1.6;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=12.5;fontStyle=1;fontColor=#334155;" vertex="1" parent="1">
-          <mxGeometry x="36" y="546" width="1348" height="184" as="geometry"/>
+          <mxGeometry x="36" y="568" width="1348" height="186" as="geometry"/>
         </mxCell>
 
         <mxCell id="terminal-zone-title" value="不可变终态冷表区（热表同事务 DELETE · 冷表 ateng_job_execution 永久定格 · 触发 ExecutionEventSink 异步广播）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontStyle=1;fontColor=#334155;" vertex="1" parent="terminal-zone">
-          <mxGeometry x="220" y="150" width="908" height="24" as="geometry"/>
+          <mxGeometry x="220" y="152" width="908" height="24" as="geometry"/>
         </mxCell>
 
         <!-- 4 终态 -->
@@ -66,20 +66,20 @@
           <mxGeometry x="24" y="20" width="302" height="120" as="geometry"/>
         </mxCell>
 
-        <mxCell id="st-cancelled" value="&lt;b style=&quot;font-size:13.5px;&quot;&gt;CANCELLED&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#b45309;&quot;&gt;已取消（主动终止）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 待执行态即时删热表；运行态协作收口&lt;br&gt;· 取消广播父实例自动级联取消全子实例&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="terminal-zone">
+        <mxCell id="st-cancelled" value="&lt;b style=&quot;font-size:13.5px;&quot;&gt;CANCELLED&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#b45309;&quot;&gt;已取消（主动终止）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 待执行态即时删热表；运行态协作收口&lt;br&gt;· 取消广播/切片父实例或工作流自动级联取消子实例&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="terminal-zone">
           <mxGeometry x="356" y="20" width="302" height="120" as="geometry"/>
         </mxCell>
 
-        <mxCell id="st-failed" value="&lt;b style=&quot;font-size:13.5px;&quot;&gt;FAILED&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#be123c;&quot;&gt;执行失败（进入告警）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 耗尽重试 / 致命异常 / TIMEOUT / SSRF_BLOCKED&lt;br&gt;· 广播节点离线 TARGET_NODE_OFFLINE（父聚合告警）&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="terminal-zone">
+        <mxCell id="st-failed" value="&lt;b style=&quot;font-size:13.5px;&quot;&gt;FAILED&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#be123c;&quot;&gt;执行失败（进入告警）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 耗尽重试 / TIMEOUT / SSRF_BLOCKED / OUTPUT_LIMIT&lt;br&gt;· 广播节点离线或分片失败仅由父/工作流聚合告警&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.8;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="terminal-zone">
           <mxGeometry x="688" y="20" width="302" height="120" as="geometry"/>
         </mxCell>
 
-        <mxCell id="st-succeeded" value="&lt;b style=&quot;font-size:13.5px;&quot;&gt;SUCCEEDED&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#047857;&quot;&gt;执行成功（正常收口）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 记录 result_summary 与耗时分布&lt;br&gt;· 清零失败计数并发出 ALERT_RECOVERED&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="terminal-zone">
+        <mxCell id="st-succeeded" value="&lt;b style=&quot;font-size:13.5px;&quot;&gt;SUCCEEDED&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#047857;&quot;&gt;执行成功（正常收口）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 记录 result_summary 与受控 output_json（≤64 KiB）&lt;br&gt;· 清零失败计数并发出 ALERT_RECOVERED&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=2;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=9;" vertex="1" parent="terminal-zone">
           <mxGeometry x="1020" y="20" width="302" height="120" as="geometry"/>
         </mxCell>
 
-        <!-- 全局流转连线（完全通道隔离，零压框） -->
-        <mxCell id="e-in-pend" value="入队建档" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=2;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=11;fontStyle=1;fontColor=#0369a1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.47;entryX=0;entryY=0.5;" edge="1" parent="1" source="trigger-entry" target="st-pending">
+        <!-- 全局流转连线 -->
+        <mxCell id="e-in-pend" value="入队建档" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=2;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=11;fontStyle=1;fontColor=#0369a1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.43;entryX=0;entryY=0.5;" edge="1" parent="1" source="trigger-entry" target="st-pending">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
 
@@ -91,17 +91,17 @@
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
 
-        <mxCell id="e-act-fail" value="达 maxRetries / 致命异常 / TIMEOUT / 节点离线" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#e11d48;strokeWidth=1.8;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#be123c;labelBackgroundColor=#FFFFFF;exitX=0.495;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="active-zone" target="st-failed">
+        <mxCell id="e-act-fail" value="达 maxRetries / 致命异常 / TIMEOUT / 超限熔断" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#e11d48;strokeWidth=1.8;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#be123c;labelBackgroundColor=#FFFFFF;exitX=0.495;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="active-zone" target="st-failed">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
 
-        <mxCell id="e-act-ok" value="执行成功 / 广播全子成功收口" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontStyle=1;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=0.825;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="active-zone" target="st-succeeded">
+        <mxCell id="e-act-ok" value="执行成功 / 广播与切片全子收口" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontStyle=1;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=0.825;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="active-zone" target="st-succeeded">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
 
         <!-- 底部不可变与重跑原则通栏 -->
-        <mxCell id="immutable-bar" value="不可变终态与派生重跑原则：任一终态落盘永久只读；重跑普通/广播父实例派生新 execution_id（父重跑按最新在线节点重扇出）；单子定向重跑沿用原 target_node_id，节点离线拦截 409 TARGET_NODE_OFFLINE" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0f172a;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
-          <mxGeometry x="36" y="754" width="1348" height="50" as="geometry"/>
+        <mxCell id="immutable-bar" value="不可变终态与派生续跑原则：任一终态永久只读；重跑广播父实例按最新节点重扇出；失败分片续跑跳过 MAP 复用成功快照仅补跑失败片；工作流断点续跑零重算已成功节点" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0f172a;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="36" y="782" width="1348" height="50" as="geometry"/>
         </mxCell>
       </root>
     </mxGraphModel>

@@ -12,7 +12,7 @@
   caption="图：9 容器跨库分布式集群拓扑——零 DB 微服务单向出站 HTTP 长轮询 + HMAC_SHA256 接入双副本 ateng-job-server，中心组合 PG 16、Redis 7 与 Loki / MinIO 日志后端"
 />
 
-- **双副本 `ateng-job-server`**：原位内置全部 M2 官方插件，编排默认按需激活 Redis 唤醒、Grafana Loki 3.7 日志、`/internal/worker/*` 按 `WorkerGroup` 隔离的 `HMAC_SHA256` 机器鉴权以及独立 `http-egress` 出口工作组的 `HttpJob (ateng.http)`；
+- **双副本 `ateng-job-server`**：原位内置全部 10 个 M2/M3 官方插件，编排默认按需激活 Redis 唤醒、Grafana Loki 3.7 日志、`/internal/worker/*` 按 `WorkerGroup` 隔离的 `HMAC_SHA256` 机器鉴权以及独立 `http-egress` 出口工作组的 `HttpJob (ateng.http)`；
 - **零 DB 依赖业务微服务（`worker-orders` / `worker-billing`）**：仅引入 `ateng-job-worker-spring-boot-starter`（零 `DataSource`、零 `spring-jdbc`、零 Netty），分别持有独立工作组密钥并演示跨组安全隔离；
 - **Nginx L7 反向代理**：同时对 `/logs/stream` 关闭 SSE 响应缓冲、对 `/internal/worker/` 放宽长轮询读超时至 `90s` 并启用 `proxy_next_upstream` 故障摘除切流。
 

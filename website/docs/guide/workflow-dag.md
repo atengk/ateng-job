@@ -18,21 +18,13 @@ AtengJob 聚焦**任务级技术编排**，严格守住两条边界：
 | **`CONDITION`** | 纯内存零执行器占用的条件路由网关（支持 `FIRST_MATCH` 单路排他与 `ALL_MATCH` 多路并发） | `matchMode`、`branches`（`RULE_TREE` 或 `CEL`）、`defaultTargetNodeId` |
 | **`DELAY`** | 持久化的非阻塞定时等待节点（不占用任何 Worker 并发槽位与线程） | `delayMs`（正整数，上限 366 天；运行至此时进入 `WAITING_DELAY` 按 `resume_at` 唤醒） |
 
-典型跨 3 微服务菱形条件工作流拓扑（对应官方示例 `sample-m3-orchestration`）：
+典型跨 3 微服务菱形条件工作流集中状态机、条件双引擎与零重算断点续跑全景（对应官方示例 `sample-m3-orchestration`）：
 
-```mermaid
-flowchart LR
-    Extract["extract (TASK · etl)"] --> RouteChannel{"route_channel (CONDITION)\nRULE_TREE"}
-    RouteChannel -->|"amount >= 100000"| RiskEval["risk_eval (TASK · risk)"]
-    RouteChannel -->|"default"| SmallSettle["small_auto_settle (TASK · settlement)"]
-    RiskEval --> RouteRisk{"route_risk (CONDITION)\nCEL 沙箱"}
-    RouteRisk -->|"riskScore >= 70 && exists"| Compliance["compliance_review (TASK · risk)"]
-    RouteRisk -->|"default"| FastSettle["fast_settle (TASK · settlement)"]
-    Compliance --> Payout["settle_payout (TASK · settlement)"]
-    SmallSettle --> FinalReport["final_report (TASK · settlement)\nALL_ACTIVE_SUCCESS 菱形汇聚"]
-    FastSettle --> FinalReport
-    Payout --> FinalReport
-```
+<DocDiagram
+  src="/images/diagrams/workflow-dag-orchestration.svg"
+  alt="AtengJob M3 WorkflowDag 数据库集中状态机、条件双引擎与断点续跑架构图"
+  caption="图 1：跨 3 个 WorkerGroup 的菱形条件工作流集中状态机、RULE_TREE + CEL 双条件引擎、ALL_ACTIVE_SUCCESS 汇聚与零重算断点续跑架构"
+/>
 
 ---
 
@@ -75,6 +67,13 @@ flowchart LR
 | **`CEL`**（可选插件） | 装配并开启 `ateng-job-plugin-expr-cel`（`ateng.job.expr.cel.enabled=true`） | Apache-2.0 `dev.cel:cel` 沙箱，支持跨字段算术、集合推导（`all`/`exists`/`filter`/`map`）与 RE2 线性正则；强制 AST 深度/节点数/推导迭代/步数预算，仅暴露只读 `workflow` 与 `nodes`；未启用时保存与执行均快速失败返回 `EXPRESSION_ENGINE_UNAVAILABLE` |
 
 > 同一 `CONDITION` 节点的不同分支支持 `RULE_TREE` 与 `CEL` 自由混排；独立服务端 `ateng-job-server` 已内置 `ateng-job-plugin-expr-cel`（默认关闭），通过环境变量 `ATENG_JOB_EXPR_CEL_ENABLED=true` 即可零重打包激活。
+
+<DocShot
+  src="/images/screenshots/workflow-editor-light.png"
+  dark-src="/images/screenshots/workflow-editor-dark.png"
+  alt="AtengJob 控制台 @xyflow/react 工作流编排画布（亮/暗双主题）"
+  caption="图 2：按需懒加载的 @xyflow/react 工作流可视化编排画布——支持 9 节点菱形自动排版、服务端预检与右侧 RULE_TREE / CEL 双引擎条件检查器（亮/暗双主题）"
+/>
 
 ---
 
@@ -239,7 +238,21 @@ curl -X POST \
 - **变更审计与一键回滚**：`WorkflowDefinition` 的每次 `CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK` 均同事务追加 `ateng_job_workflow_revision`（含字段与拓扑节点/边级 `dagDiff`），支持携带乐观锁 `version` 一键追加式回滚至任意历史修订版本；
 - **引用完整性保护**：仍被任意 `WorkflowDefinition` `TASK` 节点引用的 `JobDefinition` 禁止删除（返回 `409 DEFINITION_IN_USE_BY_WORKFLOW`）；仍被工作流绑定的 `ExclusionCalendar` 同样禁止删除（返回 `409 CALENDAR_IN_USE`）；存在活跃运行实例的 `WorkflowDefinition` 禁止删除（返回 `409 ACTIVE_WORKFLOW_RUNS_EXIST`）。
 
-### 5.2 跨 `WorkerGroup` 全包含权限裁决
+### 5.2 控制台 7 态运行追踪与「断点续跑」实景
+
+<DocShot
+  src="/images/screenshots/workflow-run-resumed-light.png"
+  alt="浅色模式断点续跑成功的 WorkflowRun 运行追踪抽屉"
+  caption="图 3：断点续跑成功的 WorkflowRun 追踪——顶部「溯源原运行」胶囊、画布内紫色「复用快照」徽标、节点结构化 output_json 面板与底部 DAG 拓扑序明细表"
+/>
+
+<DocShot
+  src="/images/screenshots/workflow-run-failed-dark.png"
+  alt="深色模式首轮失败的 WorkflowRun 追踪画布"
+  caption="图 4：深色模式下首轮失败 WorkflowRun 追踪——清晰高亮 FAILED 节点错误码、SKIPPED 互斥条件支与右上角一键「断点续跑」按钮"
+/>
+
+### 5.3 跨 `WorkerGroup` 全包含权限裁决
 
 当工作流 `TASK` 节点横跨多个 `WorkerGroup`（例如 `etl`、`risk`、`settlement`）时：
 - **控制面 RBAC（`allowedWorkerGroups`）**：若当前操作主体的 `allowedWorkerGroups` 非空，必须**全包含**该工作流中全部 `TASK` 节点关联的 `WorkerGroup` 集合，方可执行查看、编辑、触发、取消或断点续跑；任一工作组不在授权集合内即拦截返回 `403 WORKER_GROUP_FORBIDDEN`；

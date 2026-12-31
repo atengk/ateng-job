@@ -147,7 +147,7 @@ curl "http://localhost:8080/demo/orders/job-schema"
   src="/images/screenshots/definitions-light.png"
   dark-src="/images/screenshots/definitions-dark.png"
   alt="任务定义列表控制台预览"
-  caption="图 2：任务定义页——支持多选批量启停、CRON / ONE_SHOT / 已暂停筛选，并对代码已移除的孤儿定义高亮「处理器未注册」告警徽标"
+  caption="图 2：任务定义页——支持多选批量启停、CRON / ONE_SHOT / 已暂停筛选与 SHARDING / BROADCAST / HttpJob 模式徽标，并对代码已移除或无在线 Worker 的定义分级高亮告警"
 />
 
 ## 下一步按场景直达

@@ -10,15 +10,15 @@
 
 ```mermaid
 flowchart LR
-    Console["React 19 M3 控制台 / API\n(:18180/ateng-job/)"] --> Server["ateng-job-server\n(Scheduler + Console + CEL + Redis Wakeup)"]
-    Etl1["worker-etl-1 (etl · :18301)\n零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
-    Etl2["worker-etl-2 (etl · :18302)\n零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
-    Risk["worker-risk (risk · :18303)\n零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
-    Settle["worker-settlement (settlement · :18304)\n零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
-    Server --> PG[("PostgreSQL 16\nV001->V002->V003")]
+    Console["React 19 M3 控制台 / API<br/>(:18180/ateng-job/)"] --> Server["ateng-job-server<br/>Scheduler · Console<br/>CEL · Redis Wakeup"]
+    Etl1["worker-etl-1 (etl · :18301)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
+    Etl2["worker-etl-2 (etl · :18302)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
+    Risk["worker-risk (risk · :18303)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
+    Settle["worker-settlement (settlement · :18304)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
+    Server --> PG[("PostgreSQL 16<br/>V001 → V002 → V003")]
     Server <-->|"Pub/Sub 毫秒唤醒"| Redis[("Redis 7")]
-    Server -->|"默认列存日志与检索"| CH[("ClickHouse 26.8\n(:18123)")]
-    Server -.->|"叠加 docker-compose.es.yml 切换"| ES[("Elasticsearch 8.17\n(:19200)")]
+    Server -->|"默认列存日志与检索"| CH[("ClickHouse 26.8<br/>(:18123)")]
+    Server -.->|"叠加 docker-compose.es.yml 切换"| ES[("Elasticsearch 8.17<br/>(:19200)")]
 ```
 
 内置编排的跨 3 个 `WorkerGroup`（`etl` / `risk` / `settlement`）菱形条件工作流 `cross-group-settlement-dag`：
@@ -26,6 +26,12 @@ flowchart LR
 - `extract`（`etl` 组）→ `route_channel`（内核零反射 `RULE_TREE`，按 `amount >= 100000` 路由大额通道或默认小额直通 `small_auto_settle`）；
 - `risk_eval`（`risk` 组）→ `route_risk`（`CEL` 沙箱，按 `nodes.risk_eval.output.riskScore >= 70 && nodes.extract.output.items.exists(x, x.score >= 90)` 路由深度合规复核 `compliance_review` 或极速结算 `fast_settle`）；
 - `compliance_review` → `settle_payout`（支持首轮故障注入模拟）→ 与 `small_auto_settle` / `fast_settle` 在 `final_report`（`WorkflowJoinPolicy.ALL_ACTIVE_SUCCESS`）完成菱形汇聚收口。
+
+<DocDiagram
+  src="/images/diagrams/workflow-dag-orchestration.svg"
+  alt="sample-m3-orchestration 跨 3 微服务菱形条件工作流与断点续跑架构图"
+  caption="图 1：跨 etl / risk / settlement 三个零 DB 微服务的菱形条件工作流拓扑、双引擎求值与断点续跑全景"
+/>
 
 ---
 
@@ -77,6 +83,22 @@ bash samples/sample-m3-orchestration/smoke-orchestration.sh
 3. **跨 3 组菱形条件 `WorkflowDag`（`RULE_TREE` + `CEL`）与断点续跑**：大额高风险批次依次命中 `RULE_TREE` 与 `CEL` 分支，未命中分支自动 `SKIPPED`；下游 `settle_payout` 注入首次失败后调用 `POST /workflow-runs/{runId}/resume` 派生新 `WorkflowRun`，上游已成功的 `extract`/`risk_eval`/`compliance_review` 均携带 `reusedFromExecutionId` 零重算，`final_report` 经 `ALL_ACTIVE_SUCCESS` 菱形汇聚收口 `SUCCEEDED`；
 4. **跨执行全局全文日志检索**：调用 `GET /ateng-job/api/v1/logs/search?keyword=<批次号>` 一次性跨分片与跨 `etl`/`risk`/`settlement` 三个工作组命中原始执行日志，并可直接携 `executionId`/`attempt`/`seq` 钻取定位到日志终端行；
 5. **四日志后端启动期互斥守卫**：在 `ateng-job-server` 中任意同时开启两个外置日志后端（如 `ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true` 与 `ATENG_JOB_LOG_ES_ENABLED=true`）将直接触发启动期快速失败，杜绝隐式覆盖。
+
+### 控制台端到端验收实拍画面
+
+<DocShot
+  src="/images/screenshots/workflow-run-resumed-light.png"
+  dark-src="/images/screenshots/workflow-run-failed-dark.png"
+  alt="M3 跨 3 微服务工作流运行追踪与断点续跑控制台画面"
+  caption="图 2：控制台工作流运行追踪——首轮下游失败（深色）与断点续跑零重算汇聚成功（浅色）对比"
+/>
+
+<DocShot
+  src="/images/screenshots/log-search-light.png"
+  dark-src="/images/screenshots/log-search-dark.png"
+  alt="ClickHouse / Elasticsearch 跨工作组全局全文日志检索控制台画面"
+  caption="图 3：全局日志检索——按批次关键字一次性跨越 settlement / risk / etl 三个工作组命中并 <mark> 高亮，支持直达 SSE 日志上下文（亮/暗双主题）"
+/>
 
 ---
 

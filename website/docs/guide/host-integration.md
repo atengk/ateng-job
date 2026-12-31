@@ -26,7 +26,7 @@ flowchart LR
     S5 --> Core
     E3 --> Core
     E4 --> Core
-    Core --> API["控制面 REST / SSE (54 端点)<br/>越权返回 RFC 9457 401 / 403"]
+    Core --> API["控制面 REST / SSE (55 端点)<br/>越权返回 RFC 9457 401 / 403"]
 ```
 
 ### 两种部署形态的认证与权限对照
@@ -95,7 +95,7 @@ http.headers(headers -> headers.frameOptions(frame -> frame.disable()));
 
 ## 4. 嵌入式接入：Sa-Token / Shiro / 自定义 RBAC SPI
 
-非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 54 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
+非 Spring Security 宿主只需注册 `AtengJobAuthProvider` Bean（可选覆写 `mode()` 返回展示名，默认 `"custom-spi"`），即可将全部 55 个控制面端点 100% 委派给业务系统鉴权（完整双模式可运行代码见 [samples/sample-host-integration](https://github.com/atengk/ateng-job/tree/main/samples/sample-host-integration)）：
 
 ```java
 import io.github.atengk.job.admin.security.AtengJobAuthProvider;

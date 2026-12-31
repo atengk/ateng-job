@@ -1,27 +1,27 @@
-<mxfile host="app.diagrams.net" modified="2026-12-30T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
   <diagram id="deploy-topologies" name="三大生产部署拓扑对比">
-    <mxGraphModel dx="1440" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="720" background="#FFFFFF" math="0" shadow="0">
+    <mxGraphModel dx="1440" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="730" background="#FFFFFF" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
-        <mxCell id="title" value="AtengJob 三大生产部署拓扑对比（Active-Active 无选主多活 · 平滑演进）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="AtengJob 三大生产部署拓扑对比（Active-Active 无选主多活 · 平滑演进 · v0.3.0）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="1360" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="subtitle" value="同一套纯 Java 调度内核与 8 张表（V002）：从零独立进程嵌入式起步，按需零代码改造升维至跨库云原生分布式中心" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="同一套纯 Java 调度内核与 12 张表（V003）：从零独立进程嵌入式起步，按需零代码改造升维至跨库云原生分布式编排中心" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
           <mxGeometry x="40" y="54" width="1360" height="22" as="geometry"/>
         </mxCell>
 
         <!-- 形态一：嵌入式 P2P 集群 -->
         <mxCell id="col-1" value="形态一：嵌入式 P2P 多副本集群" style="rounded=1;whiteSpace=wrap;html=1;arcSize=4;fillColor=#f0f9ff;strokeColor=#0284c7;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#075985;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="40" y="92" width="430" height="588" as="geometry"/>
+          <mxGeometry x="40" y="92" width="430" height="598" as="geometry"/>
         </mxCell>
 
         <mxCell id="c1-portal" value="&lt;b&gt;企业宿主管理后台（Vue / React / SSR）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#475569;&quot;&gt;@atengk/job-embed 免登 iframe · 内存态 Token 续期&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#4c1d95;" vertex="1" parent="col-1">
           <mxGeometry x="25" y="46" width="380" height="56" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c1-n1" value="&lt;b&gt;业务副本 #1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#0369a1;&quot;&gt;SCHED · WORKER · UI&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#475569;&quot;&gt;同事务延迟入队&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;" vertex="1" parent="col-1">
+        <mxCell id="c1-n1" value="&lt;b&gt;业务副本 #1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#0369a1;&quot;&gt;SCHED · WORKER · UI&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#475569;&quot;&gt;同事务延迟 + 切片/DAG&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;" vertex="1" parent="col-1">
           <mxGeometry x="20" y="148" width="122" height="84" as="geometry"/>
         </mxCell>
         <mxCell id="c1-n2" value="&lt;b&gt;业务副本 #2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#0369a1;&quot;&gt;SCHED · WORKER · UI&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:9.5px;color:#475569;&quot;&gt;均衡抢占 · 心跳&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;" vertex="1" parent="col-1">
@@ -31,15 +31,15 @@
           <mxGeometry x="288" y="148" width="122" height="84" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c1-db" value="&lt;b&gt;业务关系数据库（唯一事实源）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#e2e8f0;&quot;&gt;业务表 + 8 张 ateng_job_* 表同库共事务&lt;br&gt;PG / MySQL 8 / MariaDB / DM8 / 金仓 / Oracle&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#f8fafc;" vertex="1" parent="col-1">
+        <mxCell id="c1-db" value="&lt;b&gt;业务关系数据库（唯一事实源）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#e2e8f0;&quot;&gt;业务表 + 12 张 ateng_job_* 表同库共事务（V003）&lt;br&gt;PG / MySQL 8 / MariaDB / DM8 / 金仓 / Oracle&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#f8fafc;" vertex="1" parent="col-1">
           <mxGeometry x="45" y="294" width="340" height="106" as="geometry"/>
         </mxCell>
 
         <mxCell id="c1-badge" value="零独立进程 · 零 RPC · 共享宿主事务与权限 · 控制台随业务 JAR 升级" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#38bdf8;strokeWidth=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0c4a6e;" vertex="1" parent="col-1">
-          <mxGeometry x="25" y="436" width="380" height="44" as="geometry"/>
+          <mxGeometry x="25" y="438" width="380" height="44" as="geometry"/>
         </mxCell>
         <mxCell id="c1-sample" value="适用：单体 / 中小微服务 / 强同事务延迟入队&#xa;示例：samples/sample-embedded-cluster" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0369a1;" vertex="1" parent="col-1">
-          <mxGeometry x="20" y="500" width="390" height="46" as="geometry"/>
+          <mxGeometry x="20" y="504" width="390" height="52" as="geometry"/>
         </mxCell>
 
         <mxCell id="c1e1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.5;endArrow=block;endFill=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="col-1" source="c1-portal" target="c1-n2">
@@ -57,7 +57,7 @@
 
         <!-- 形态二：独立 ateng-job-server 共享库集群 -->
         <mxCell id="col-2" value="形态二：独立 Server 共享库集群" style="rounded=1;whiteSpace=wrap;html=1;arcSize=4;fillColor=#f5f3ff;strokeColor=#7c3aed;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#4c1d95;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="505" y="92" width="430" height="588" as="geometry"/>
+          <mxGeometry x="505" y="92" width="430" height="598" as="geometry"/>
         </mxCell>
 
         <mxCell id="c2-lb" value="&lt;b&gt;Nginx / K8s Ingress 入口&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#475569;&quot;&gt;proxy_buffering off（SSE 不断链） · SSO 网关&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#065f46;" vertex="1" parent="col-2">
@@ -71,15 +71,15 @@
           <mxGeometry x="225" y="148" width="185" height="84" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c2-db" value="&lt;b&gt;共享关系数据库（唯一事实源）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#e2e8f0;&quot;&gt;8 张 ateng_job_* 核心表（V002）&lt;br&gt;控制面与计算面解耦 · 仍支持同事务入队&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#f8fafc;" vertex="1" parent="col-2">
+        <mxCell id="c2-db" value="&lt;b&gt;共享关系数据库（唯一事实源）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#e2e8f0;&quot;&gt;12 张 ateng_job_* 核心表（V003）&lt;br&gt;控制面与计算面解耦 · 仍支持同事务入队&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#f8fafc;" vertex="1" parent="col-2">
           <mxGeometry x="45" y="294" width="340" height="106" as="geometry"/>
         </mxCell>
 
         <mxCell id="c2-badge" value="独立 Fat Jar / Docker / Helm · 非 root 10001 · 外挂 ./drivers,./plugins" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#a78bfa;strokeWidth=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;" vertex="1" parent="col-2">
-          <mxGeometry x="25" y="436" width="380" height="44" as="geometry"/>
+          <mxGeometry x="25" y="438" width="380" height="44" as="geometry"/>
         </mxCell>
         <mxCell id="c2-sample" value="适用：运维统一管控面 + 允许直连同库的业务服务&#xa;资产：deploy/docker/ · deploy/helm/ateng-job-server" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#6d28d9;" vertex="1" parent="col-2">
-          <mxGeometry x="20" y="500" width="390" height="46" as="geometry"/>
+          <mxGeometry x="20" y="504" width="390" height="52" as="geometry"/>
         </mxCell>
 
         <mxCell id="c2e1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.5;endArrow=block;endFill=1;exitX=0.32;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="col-2" source="c2-lb" target="c2-s1">
@@ -92,32 +92,32 @@
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
 
-        <!-- 形态三：跨库零 DB 微服务云原生分布式集群（M2） -->
-        <mxCell id="col-3" value="形态三：跨库零 DB 云原生集群（M2）" style="rounded=1;whiteSpace=wrap;html=1;arcSize=4;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#065f46;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="970" y="92" width="430" height="588" as="geometry"/>
+        <!-- 形态三：跨库零 DB 微服务云原生分布式编排集群 -->
+        <mxCell id="col-3" value="形态三：跨库零 DB 云原生编排集群" style="rounded=1;whiteSpace=wrap;html=1;arcSize=4;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#065f46;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="970" y="92" width="430" height="598" as="geometry"/>
         </mxCell>
 
         <mxCell id="c3-workers" value="&lt;b&gt;零 DB 业务微服务集群（多 WorkerGroup）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;ateng-job-worker-spring-boot-starter（零 DataSource / 零入站端口）&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#064e3b;" vertex="1" parent="col-3">
           <mxGeometry x="20" y="46" width="390" height="56" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c3-hub" value="&lt;b&gt;Nginx L7 + 多副本 ateng-job-server&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;/internal/worker/* 非阻塞长轮询 + HMAC 按组鉴权&lt;br&gt;控制台 35 端点 · http-egress 零代码 HttpJob&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0c4a6e;" vertex="1" parent="col-3">
+        <mxCell id="c3-hub" value="&lt;b&gt;Nginx L7 + 多副本 ateng-job-server&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;/internal/worker/* 长轮询 + HMAC + 切片与 DAG 状态机&lt;br&gt;55 个 REST/SSE 端点 · 7 视图（@xyflow/react + 日志检索）&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0c4a6e;" vertex="1" parent="col-3">
           <mxGeometry x="20" y="148" width="390" height="84" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c3-db" value="&lt;b&gt;调度中心 RDBMS&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#e2e8f0;&quot;&gt;8 张表唯一事实源&lt;br&gt;（业务微服务不可见）&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;" vertex="1" parent="col-3">
-          <mxGeometry x="20" y="294" width="180" height="106" as="geometry"/>
+        <mxCell id="c3-db" value="&lt;b&gt;调度中心 RDBMS&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#e2e8f0;&quot;&gt;12 张表唯一事实源&lt;br&gt;（业务微服务不可见）&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;" vertex="1" parent="col-3">
+          <mxGeometry x="20" y="294" width="174" height="114" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c3-plugins" value="&lt;b&gt;按需激活云原生插件&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#9a3412;&quot;&gt;· Redis 7 无状态唤醒&lt;br&gt;· Loki 3.0+ 或 S3 冷归档&lt;br&gt;· Webhook / Kafka / RabbitMQ / RocketMQ 5.x&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;" vertex="1" parent="col-3">
-          <mxGeometry x="216" y="294" width="194" height="106" as="geometry"/>
+        <mxCell id="c3-plugins" value="&lt;b&gt;10 大按需激活官方插件&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#9a3412;&quot;&gt;· Redis 7 无状态唤醒&lt;br&gt;· Loki / S3 / ES / ClickHouse&lt;br&gt;· 4 类旁路事件 + CEL 沙箱&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#7c2d12;" vertex="1" parent="col-3">
+          <mxGeometry x="210" y="294" width="200" height="114" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c3-badge" value="跨库隔离 · 单向出站穿透防火墙 · 空轮询 -98.2% · 日志 24.8x 压缩" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#10b981;strokeWidth=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;" vertex="1" parent="col-3">
-          <mxGeometry x="20" y="436" width="390" height="44" as="geometry"/>
+        <mxCell id="c3-badge" value="跨库隔离 · 跨组编排与切片 · 空轮询 -98.2% · 全文日志检索" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#10b981;strokeWidth=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;" vertex="1" parent="col-3">
+          <mxGeometry x="20" y="438" width="390" height="44" as="geometry"/>
         </mxCell>
-        <mxCell id="c3-sample" value="适用：大型独立建库微服务矩阵 / 海量日志与多路事件&#xa;示例：samples/sample-distributed-cluster（9 容器一键栈）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#047857;" vertex="1" parent="col-3">
-          <mxGeometry x="20" y="500" width="390" height="46" as="geometry"/>
+        <mxCell id="c3-sample" value="适用：大型独立建库微服务 / 动态切片 / 跨组 DAG 与全局日志检索&#xa;示例：sample-distributed-cluster · sample-m3-orchestration" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#047857;" vertex="1" parent="col-3">
+          <mxGeometry x="20" y="504" width="390" height="52" as="geometry"/>
         </mxCell>
 
         <mxCell id="c3e1" value="单向出站长轮询 + HMAC" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#047857;labelBackgroundColor=#ecfdf5;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="col-3" source="c3-workers" target="c3-hub">

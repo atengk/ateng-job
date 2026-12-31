@@ -317,6 +317,10 @@ html.dark .vp-diagram-board:not(.is-force-light) .vp-board-footnote {
   background: rgba(15, 23, 42, 0.72);
 }
 
+.vp-diagram-board.is-force-light .vp-board-viewport {
+  color-scheme: light;
+}
+
 .vp-drawio-svg {
   display: block;
   width: 100%;
@@ -324,6 +328,7 @@ html.dark .vp-diagram-board:not(.is-force-light) .vp-board-footnote {
   margin: 0 auto;
   border-radius: 8px;
   background: #ffffff;
+  color-scheme: light;
 }
 
 .vp-mermaid-svg {
@@ -335,6 +340,15 @@ html.dark .vp-diagram-board:not(.is-force-light) .vp-board-footnote {
 .vp-mermaid-svg svg {
   max-width: 100%;
   height: auto;
+}
+
+/* 阻断 VitePress .vp-doc p (line-height: 28px / margin: 16px 0) 污染 Mermaid foreignObject，根治多行节点底部截断 */
+.vp-doc .vp-mermaid-svg p,
+.vp-mermaid-svg p,
+.vp-lightbox-inline-svg p {
+  margin: 0 !important;
+  padding: 0;
+  line-height: 1.45 !important;
 }
 
 .vp-board-source {
@@ -572,6 +586,7 @@ dialog.vp-image-lightbox[open]::backdrop {
 
 .vp-lightbox-media-frame.is-light-canvas {
   background: #ffffff;
+  color-scheme: light;
   padding: 20px;
   box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.45);
 }
@@ -1152,4 +1167,134 @@ html.dark .vp-table-modal-close:hover {
   font-size: 11.5px;
   color: var(--vp-c-text-2);
   flex-shrink: 0;
+}
+
+/* ============================================================================
+ * 首页 M3 核心可视化能力展示区（响应亮/暗主题与窄屏自动单列）
+ * ============================================================================ */
+.home-section {
+  max-width: 1152px;
+  margin: 2.75rem auto 1rem;
+  padding: 0 24px;
+}
+
+.home-section > h2 {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.35rem, 2.2vw, 1.65rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--vp-c-text-1);
+  border-top: 1px solid var(--vp-c-divider);
+  padding-top: 2rem;
+}
+
+.home-section-lead {
+  margin: 0 0 1.25rem;
+  font-size: 0.96rem;
+  line-height: 1.65;
+  color: var(--vp-c-text-2);
+}
+
+.home-m3-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.home-m3-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.home-m3-card:hover {
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 52%, var(--vp-c-divider));
+  box-shadow: 0 16px 36px -22px rgba(2, 132, 199, 0.28);
+}
+
+.home-m3-card--featured {
+  grid-column: 1 / -1;
+}
+
+.home-m3-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 6px;
+}
+
+.home-m3-card-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.home-m3-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  white-space: nowrap;
+}
+
+.home-m3-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.home-m3-link {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--vp-c-brand-1);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.home-m3-link:hover {
+  text-decoration: underline;
+}
+
+.home-m3-card-desc {
+  margin: 0 0 8px;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+
+.home-m3-card .doc-figure {
+  margin: 8px 0 0;
+}
+
+.home-m3-card .doc-shot {
+  margin: 0 0 6px;
+}
+
+@media (max-width: 768px) {
+  .home-section {
+    margin-top: 2rem;
+    padding: 0 16px;
+  }
+
+  .home-m3-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .home-m3-card {
+    padding: 14px 14px 12px;
+  }
 }

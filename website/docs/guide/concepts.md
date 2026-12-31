@@ -2,17 +2,17 @@
 
 > **场景痛点**：团队在协作与排查问题时，常因混用 `JobInfo`、`JobLog`、`Executor` 等历史别名产生语义歧义，或在未理解热冷分表与 DB-Wins 规则前误判“重启为什么没覆盖在线改过的 Cron”。
 
-本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **15 个核心领域术语**，并解释 AtengJob 的分层架构、12 表热冷分离持久化（`V001 → V002 → V003`）与不可变执行状态机。
+本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **18 个核心领域术语**，并解释 AtengJob 的分层架构、12 表热冷分离持久化（`V001 → V002 → V003`）与不可变执行状态机。
 
 ## 整体三层架构与四大插件接缝
 
 <DocDiagram
   src="/images/diagrams/architecture-overview.svg"
   alt="AtengJob 三层物理依赖隔离与四大插件接缝架构图"
-  caption="图 1：三层物理依赖隔离与四大插件接缝（M1 嵌入式内核 + M2 跨库与 7 大云原生插件 + M3 动态切片、轻量工作流 DAG、ES/ClickHouse 日志与 CEL 沙箱已全量交付）"
+  caption="图 1：三层物理依赖隔离与四大插件接缝（M1 嵌入式内核 + M2/M3 跨库与 10 大官方插件 + 动态切片与轻量工作流 DAG 全量交付）"
 />
 
-## 15 项核心领域术语表
+## 18 项核心领域术语表
 
 | 规范术语 | 领域定义 | 建议规避词 |
 | :--- | :--- | :--- |
@@ -29,8 +29,11 @@
 | **`ExclusionCalendar`** | 挂接于 `JobDefinition` 的业务排除时间规则集合（支持固定日期、精确区间、星期、每日跨午夜时段 4 类规则与 `global` 公共域只读复用，M2 已交付）。 | ~~HolidayRule / BlackoutWindow / CronFilter~~ |
 | **`DefinitionRevision`** | 同事务 Append-Only 持久化记录 `JobDefinition` 受管配置变更（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`）的不可变审计快照，支持字段级 Diff 与乐观锁一键追加式回滚（M2 已交付）。 | ~~JobAuditLog / DefinitionHistory / ConfigChangeLog~~ |
 | **`HttpJob`** | 内置受管零代码 HTTP 回调处理器（固定 `handlerName = "ateng.http"`，默认关闭），集成防 SSRF 四层护栏、`${ENV_VAR}` 内存密钥替换与 10 类确定性 JSONPath 断言（M2 已交付）。 | ~~HttpCallbackTask / WebhookJob / RestTask~~ |
-| **`DynamicSharding`** | 由父 `JobExecution`（`SHARD_PARENT`）通过三阶段数据库集中 Pull 状态机（`SHARD_MAP` → `N × SHARD_TASK` → 可选 `SHARD_REDUCE`）动态拆分子分片供集群并发认领的批处理模式，支持流式汇聚与不可变续跑失败分片（M3 已交付，详见 [动态切片批处理](./dynamic-sharding.md)）。 | ~~MapReduceEngine / StaticShard / PartitionTask~~ |
-| **`WorkflowDag`** | 面向多任务依赖编排的轻量无环有向图定义（支持 `TASK`/`CONDITION`/`DELAY`、`RULE_TREE` + 可选 `CEL` 沙箱、菱形汇聚与不可变断点续跑，前端按需懒加载 `@xyflow/react`，M3 已交付，详见 [轻量工作流 DAG](./workflow-dag.md)）。 | ~~ApprovalFlow / BpmnProcess / PipelineScript~~ |
+| **`DynamicSharding`** | 由父 `JobExecution`（`SHARD_PARENT`）通过三阶段数据库集中 Pull 状态机（`SHARD_MAP` → `N × SHARD_TASK` → 可选 `SHARD_REDUCE`）动态拆分子分片供集群并发认领的批处理模式，支持流式汇聚与不可变续跑失败分片（M3 已交付，详见 [动态切片批处理](./dynamic-sharding.md)）。 | ~~MapReduceEngine / StaticShard / PartitionTask / SubJobBatch~~ |
+| **`WorkflowDag`** | 面向多任务依赖编排的轻量无环有向图拓扑模型，由 `TASK`/`CONDITION`/`DELAY` 三类节点、并行汇聚与条件分支（`RULE_TREE` + 可选 `CEL` 沙箱）组成，支持上下文传递与失败节点断点续跑（M3 已交付，详见 [轻量工作流 DAG](./workflow-dag.md)）。 | ~~ApprovalFlow / BpmnProcess / PipelineScript / OrchestrationEngine~~ |
+| **`WorkflowDefinition`** | 承载 `WorkflowDag` 及其触发计划、排除日历、并发防重叠策略与租户归属的一等受管工作流配置，可跨多个 `WorkerGroup` 编排已注册的 `JobDefinition`（M3 已交付）。 | ~~DagConfig / FlowTemplate / PipelineSpec / WorkflowJob~~ |
+| **`WorkflowRevision`** | `WorkflowDefinition` 受管配置与拓扑每次人工或 API 变更产生的不可变 Append-Only 顺序快照记录，承载配置与 DAG 全量快照、`dagDiff` 与操作归因，支持追加式回滚（M3 已交付）。 | ~~WorkflowAuditLog / DagHistory / FlowVersion / WorkflowSnapshot~~ |
+| **`WorkflowRun`** | 某条 `WorkflowDefinition` 单次触发或断点续跑产生的不可变运行实例，固化 `dag_snapshot_json`，独立记录全局入参、7 态节点快照、流转上下文与聚合终态，任务节点关联标准 `JobExecution`（M3 已交付）。 | ~~DagInstance / FlowExecution / PipelineRun / WorkflowInstance~~ |
 
 ## 为什么不引入 `Namespace`？二维隔离模型与竞品概念对照
 

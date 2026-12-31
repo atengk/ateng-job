@@ -38,7 +38,7 @@ export default withMermaid(
   defineConfig({
     lang: 'zh-CN',
     title: 'AtengJob',
-    description: '嵌入式极简起步、插件化云原生升维的现代 Java 任务调度平台：仅需关系数据库即可运行，内置动态切片、轻量工作流 DAG 断点续跑，并按需扩展跨库分布式集群、Redis 唤醒、Loki/S3/ES/ClickHouse 日志与 CEL 沙箱',
+    description: '现代 Java 任务调度与轻量编排平台｜仅需关系数据库即可嵌入式多活运行，内置 React 19 控制台、动态切片与工作流 DAG 断点续跑；按需零重构升维跨库分布式集群、Redis 唤醒、Loki/S3/ES/ClickHouse 日志与免登 iframe 嵌入',
     base: SITE_BASE,
     cleanUrls: false,
     ignoreDeadLinks: false,

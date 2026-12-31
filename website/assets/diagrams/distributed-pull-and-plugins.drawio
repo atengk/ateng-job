@@ -1,79 +1,83 @@
-<mxfile host="app.diagrams.net" modified="2026-12-30T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
-  <diagram id="distributed-pull-and-plugins" name="M2 跨库零 DB 单向长轮询与云原生插件协同全景">
-    <mxGraphModel dx="1440" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="790" background="#FFFFFF" math="0" shadow="0">
+<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="distributed-pull-and-plugins" name="跨库零 DB 单向长轮询与 10 大云原生及表达式插件协同全景">
+    <mxGraphModel dx="1440" dy="920" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="860" background="#FFFFFF" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
-        <mxCell id="title" value="M2 跨库零 DB 微服务单向长轮询与云原生插件协同全景" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="跨库零 DB 微服务单向长轮询与 10 大云原生/表达式插件协同全景（v0.3.0）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="1360" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="subtitle" value="业务微服务零 DataSource / 零入站端口穿透防火墙  ·  RDBMS 唯一事实源  ·  Redis 与 MQ 严禁介入派发主链路" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="业务微服务零 DataSource / 零入站端口 / 零 cel-java 与日志 SDK 侵入  ·  RDBMS 唯一事实源（12 表 V003）  ·  Redis 与 MQ 严禁介入派发主链路" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#475569;" vertex="1" parent="1">
           <mxGeometry x="40" y="54" width="1360" height="22" as="geometry"/>
         </mxCell>
 
         <!-- 左侧：零 DB 业务微服务集群 -->
         <mxCell id="zone-workers" value="业务微服务域（零 DB · 零入站端口）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#065f46;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="36" y="96" width="320" height="584" as="geometry"/>
+          <mxGeometry x="36" y="96" width="320" height="656" as="geometry"/>
         </mxCell>
 
-        <mxCell id="w-orders" value="&lt;b&gt;worker-orders（订单微服务）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;WorkerGroup: orders · HMAC 专属密钥&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· ateng-job-worker-spring-boot-starter&lt;br&gt;· 零 DataSource / 零 spring-jdbc / 零 Netty&lt;br&gt;· 原 @AtengJob 与 DTO Schema 零改造&lt;br&gt;· HttpJobClient 非同事务入队 (+ bizKey)&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-workers">
-          <mxGeometry x="20" y="48" width="280" height="162" as="geometry"/>
+        <mxCell id="w-orders" value="&lt;b&gt;worker-etl / orders（批处理与订单组）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;WorkerGroup 独立 HMAC 密钥&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· ateng-job-worker-spring-boot-starter&lt;br&gt;· 零 DataSource / 零 spring-jdbc / 零 Netty&lt;br&gt;· 原 @AtengJob 与 ShardingJobHandler 零改造&lt;br&gt;· HttpJobClient + HttpWorkflowClient 对称门面&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-workers">
+          <mxGeometry x="20" y="48" width="280" height="174" as="geometry"/>
         </mxCell>
 
-        <mxCell id="w-billing" value="&lt;b&gt;worker-billing（账务微服务）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;WorkerGroup: billing · 独立 HMAC 密钥&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 强按组隔离：跨组访问立即 403 拦截&lt;br&gt;· 纯 JDK HttpClient 单向长轮询 (20s)&lt;br&gt;· 批量心跳续期 + gzip 日志归口上报&lt;br&gt;· 多 Hub 短熔断自动切流 + 幂等重试&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-workers">
-          <mxGeometry x="20" y="232" width="280" height="162" as="geometry"/>
+        <mxCell id="w-billing" value="&lt;b&gt;worker-risk / settlement（风控与结算组）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;跨组工作流按组强隔离（跨组 403）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· 纯 JDK HttpClient 单向长轮询 (20s)&lt;br&gt;· 批量心跳续期 + gzip 日志归口上报&lt;br&gt;· 回传 ≤ 64 KiB output_json 驱动 DAG&lt;br&gt;· 多 Hub 短熔断自动切流 + 幂等重试&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-workers">
+          <mxGeometry x="20" y="246" width="280" height="174" as="geometry"/>
         </mxCell>
 
-        <mxCell id="w-proto" value="&lt;b&gt;/internal/worker/* 协议端点&lt;/b&gt;&lt;br&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;color:#064e3b;&quot;&gt;· /handlers/register（元数据 + Schema 上报）&lt;br&gt;· /claim（DeferredResult 非阻塞长轮询）&lt;br&gt;· /heartbeat /complete /retry /logs(gzip)&lt;br&gt;· /client/*（远程 HttpJobClient 控制面）&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#10b981;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;spacing=8;" vertex="1" parent="zone-workers">
-          <mxGeometry x="20" y="420" width="280" height="142" as="geometry"/>
+        <mxCell id="w-proto" value="&lt;b&gt;/internal/worker/* 协议端点&lt;/b&gt;&lt;br&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.55;color:#064e3b;&quot;&gt;· /handlers/register（元数据 + Schema 上报）&lt;br&gt;· /claim（DeferredResult 非阻塞长轮询）&lt;br&gt;· /heartbeat /complete(output) /logs(gzip)&lt;br&gt;· /shards/dispatch &amp;amp; /shards/outputs（流式游标）&lt;br&gt;· /client/*（HttpJobClient / HttpWorkflowClient）&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#d1fae5;strokeColor=#10b981;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;spacing=8;" vertex="1" parent="zone-workers">
+          <mxGeometry x="20" y="446" width="280" height="184" as="geometry"/>
         </mxCell>
 
         <!-- 中央：控制台 + L7 网关 + 双活中心 + RDBMS -->
-        <mxCell id="zone-center" value="集中控制与调度域（Active-Active 多活）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f0f9ff;strokeColor=#0284c7;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#075985;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="456" y="96" width="440" height="584" as="geometry"/>
+        <mxCell id="zone-center" value="集中控制与编排调度域（Active-Active 多活）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#f0f9ff;strokeColor=#0284c7;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#075985;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="456" y="96" width="440" height="656" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c-ui" value="&lt;b&gt;React 19 控制台 / 免登 iframe&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#4c1d95;&quot;&gt;人机鉴权（STATIC_TOKEN / TRUSTED_HEADER）与机器密钥彻底隔离&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;spacing=6;" vertex="1" parent="zone-center">
-          <mxGeometry x="24" y="46" width="392" height="54" as="geometry"/>
+        <mxCell id="c-ui" value="&lt;b&gt;React 19 控制台（7 视图 · @xyflow/react + 日志检索）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#4c1d95;&quot;&gt;人机鉴权（STATIC_TOKEN / TRUSTED_HEADER）与机器密钥彻底隔离&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#4c1d95;spacing=6;" vertex="1" parent="zone-center">
+          <mxGeometry x="24" y="48" width="392" height="58" as="geometry"/>
         </mxCell>
 
         <mxCell id="c-lb" value="&lt;b&gt;Nginx / K8s Ingress L7 网关&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;· /internal/worker/ 读超时 90s + 故障摘除切流&lt;br&gt;· /logs/stream 关闭缓冲（proxy_buffering off）护航 SSE&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=6;" vertex="1" parent="zone-center">
-          <mxGeometry x="24" y="130" width="392" height="66" as="geometry"/>
+          <mxGeometry x="24" y="138" width="392" height="68" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c-s1" value="&lt;b&gt;ateng-job-server-1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;SCHED · CONSOLE · http-egress&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· DeferredResult 长轮询挂起&lt;br&gt;· 独立机器鉴权 HMAC_SHA256&lt;br&gt;· DatabaseSyncedClock 单一时钟&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-center">
-          <mxGeometry x="24" y="236" width="188" height="150" as="geometry"/>
+        <mxCell id="c-s1" value="&lt;b&gt;ateng-job-server-1&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;SCHED · CONSOLE · http-egress&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· DeferredResult 长轮询挂起&lt;br&gt;· 独立机器鉴权 HMAC_SHA256&lt;br&gt;· Sharding + DAG 状态机推进&lt;br&gt;· DatabaseSyncedClock 时钟&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-center">
+          <mxGeometry x="24" y="252" width="188" height="170" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c-s2" value="&lt;b&gt;ateng-job-server-2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;SCHED · CONSOLE · http-egress&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· 内置 7 大 M2 插件(默认关)&lt;br&gt;· 环境变量一键按需激活&lt;br&gt;· 单节点宕机无缝切流&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-center">
-          <mxGeometry x="228" y="236" width="188" height="150" as="geometry"/>
+        <mxCell id="c-s2" value="&lt;b&gt;ateng-job-server-2&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;SCHED · CONSOLE · http-egress&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 内置全量 10 大 M2/M3 插件&lt;br&gt;· 默认全关，环境变量一键激活&lt;br&gt;· /bootstrap 动态能力发现&lt;br&gt;· 单节点宕机无缝切流&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-center">
+          <mxGeometry x="228" y="252" width="188" height="170" as="geometry"/>
         </mxCell>
 
-        <mxCell id="c-db" value="&lt;b&gt;关系数据库（唯一事实源 · 8 张表 V002）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#e2e8f0;&quot;&gt;PostgreSQL / MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle&lt;br&gt;承载定义、热冷执行状态机、租约、日历与修订审计&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#f8fafc;" vertex="1" parent="zone-center">
-          <mxGeometry x="24" y="440" width="392" height="118" as="geometry"/>
+        <mxCell id="c-db" value="&lt;b&gt;关系数据库（唯一事实源 · 12 张表 V003）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10.5px;color:#e2e8f0;&quot;&gt;PostgreSQL / MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle&lt;br&gt;承载定义、热冷执行、切片与 4 张工作流编排状态表&lt;/font&gt;" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#0f172a;strokeColor=#334155;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#f8fafc;" vertex="1" parent="zone-center">
+          <mxGeometry x="24" y="492" width="392" height="134" as="geometry"/>
         </mxCell>
 
-        <!-- 右侧：三大可选云原生中间件插件域 -->
-        <mxCell id="zone-plugins" value="云原生可选中间件插件域（默认全关 · 按需激活）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#9a3412;spacingTop=10;" vertex="1" parent="1">
-          <mxGeometry x="996" y="96" width="408" height="584" as="geometry"/>
+        <!-- 右侧：10 大官方可选云原生与表达式插件域 -->
+        <mxCell id="zone-plugins" value="10 大云原生与表达式可选插件域（默认全关 · 按需激活）" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;strokeWidth=1.8;verticalAlign=top;fontFamily=Microsoft YaHei;fontSize=13;fontStyle=1;fontColor=#9a3412;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="996" y="96" width="408" height="656" as="geometry"/>
         </mxCell>
 
-        <mxCell id="p-redis" value="&lt;b&gt;接缝二 · Redis 7 无状态唤醒&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#9a3412;&quot;&gt;ateng-job-plugin-wakeup-redis（MIT Lettuce）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· Pub/Sub 跨中心即时打断长轮询挂起&lt;br&gt;· 实测 DB 空轮询 QPS &lt;b&gt;-98.2%&lt;/b&gt;，P99 &lt;b&gt;-87.8%&lt;/b&gt;&lt;br&gt;· 宕机自动静默回退 DB 轮询，&lt;b&gt;零丢任务&lt;/b&gt;&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-plugins">
-          <mxGeometry x="20" y="48" width="368" height="146" as="geometry"/>
+        <mxCell id="p-redis" value="&lt;b&gt;接缝二 · Redis 7 无状态唤醒&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#9a3412;&quot;&gt;ateng-job-plugin-wakeup-redis（MIT Lettuce）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· Pub/Sub 即时打断长轮询挂起，空轮询 QPS &lt;b&gt;-98.2%&lt;/b&gt;&lt;br&gt;· 宕机自动静默回退 DB 轮询，&lt;b&gt;零丢任务&lt;/b&gt;&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-plugins">
+          <mxGeometry x="20" y="46" width="368" height="114" as="geometry"/>
         </mxCell>
 
-        <mxCell id="p-logs" value="&lt;b&gt;接缝三 · 云原生日志后端（启动期二选一互斥）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;Worker 零日志凭据暴露，统一经 Server 归口写入&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· &lt;b&gt;Grafana Loki 3.0+&lt;/b&gt;：纯 JDK 零 SDK + Structured Metadata，主库 0 写入，WS 尾看受阻降级短轮询&lt;br&gt;· &lt;b&gt;S3 / MinIO&lt;/b&gt;：纯 JDK SigV4，多副本 JDBC 短命热缓 + 终态 .jsonl.gz 冷归档（&lt;b&gt;24.8x 压缩&lt;/b&gt;）+ 兜底补归&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-plugins">
-          <mxGeometry x="20" y="216" width="368" height="164" as="geometry"/>
+        <mxCell id="p-logs" value="&lt;b&gt;接缝三 · 云原生日志后端（启动期四选一互斥）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;全量纯 JDK 零 SDK · Worker 零凭据，统一经 Server 归口&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· &lt;b&gt;Loki 3.0+&lt;/b&gt;：Structured Metadata，主库 0 写，WS 尾看降级&lt;br&gt;· &lt;b&gt;S3 / MinIO&lt;/b&gt;：SigV4 热缓冷归 .jsonl.gz（&lt;b&gt;24.8x 压缩&lt;/b&gt;）&lt;br&gt;· &lt;b&gt;ES 8/9 &amp;amp; OpenSearch 2/3&lt;/b&gt;：异步 _bulk + &lt;b&gt;跨执行全文检索&lt;/b&gt;&lt;br&gt;· &lt;b&gt;ClickHouse&lt;/b&gt;：MergeTree+TTL 列存 + &lt;b&gt;跨执行全文检索&lt;/b&gt;&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-plugins">
+          <mxGeometry x="20" y="178" width="368" height="174" as="geometry"/>
         </mxCell>
 
-        <mxCell id="p-events" value="&lt;b&gt;接缝四 · 只读旁路事件总线（可任意多路叠加）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#6d28d9;&quot;&gt;共享 AsyncExecutionEventSink 有界队列 + 6 项背压指标&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10.5px;line-height:1.5;&quot;&gt;· &lt;b&gt;Webhook&lt;/b&gt;（纯 JDK 防 SSRF + HMAC-SHA256）&lt;br&gt;· &lt;b&gt;Apache Kafka&lt;/b&gt; / &lt;b&gt;RabbitMQ&lt;/b&gt;（模板路由 + Confirms）&lt;br&gt;· &lt;b&gt;Apache RocketMQ 5.x Proxy&lt;/b&gt;（Shaded gRPC，零黑名单）&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="zone-plugins">
-          <mxGeometry x="20" y="402" width="368" height="160" as="geometry"/>
+        <mxCell id="p-events" value="&lt;b&gt;接缝四 · 只读旁路事件总线（可任意多路叠加）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#6d28d9;&quot;&gt;13 类任务/工作流事件 · AsyncExecutionEventSink 有界队列&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· &lt;b&gt;Webhook&lt;/b&gt;（防 SSRF + HMAC-SHA256）&lt;br&gt;· &lt;b&gt;Kafka&lt;/b&gt; / &lt;b&gt;RabbitMQ&lt;/b&gt; / &lt;b&gt;RocketMQ 5.x Proxy&lt;/b&gt;（Shaded gRPC）&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7c3aed;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-plugins">
+          <mxGeometry x="20" y="370" width="368" height="122" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="p-cel" value="&lt;b&gt;工作流扩展 · CEL 表达式沙箱（M3）&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;ateng-job-plugin-expr-cel（Apache-2.0 dev.cel:cel）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· 扩展 CONDITION 节点：跨字段算术、集合推导与 RE2 正则&lt;br&gt;· 步数/AST 深度预算 + 零反射 RCE；Enforcer 定点隔离&lt;/div&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#0284c7;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=7;" vertex="1" parent="zone-plugins">
+          <mxGeometry x="20" y="510" width="368" height="122" as="geometry"/>
         </mxCell>
 
         <!-- 底部核心红线说明 -->
-        <mxCell id="guard-bar" value="安全与架构不变量：RDBMS 永远是任务状态与租约唯一事实源 · Redis 与 4 类 MQ 插件完全宕机不影响任务可靠执行 · 人机控制台令牌与 /internal/worker/* 机器密钥双向拒绝混用" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#1e293b;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
-          <mxGeometry x="36" y="706" width="1368" height="50" as="geometry"/>
+        <mxCell id="guard-bar" value="安全与架构不变量：RDBMS 永远是任务、切片与工作流状态唯一事实源 · 四款外置日志启动期严格互斥 · ES/ClickHouse 激活后自动下发 capabilities.logSearch=true" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#1e293b;strokeColor=#0f172a;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#f8fafc;spacingLeft=16;spacingRight=16;" vertex="1" parent="1">
+          <mxGeometry x="36" y="778" width="1368" height="50" as="geometry"/>
         </mxCell>
 
         <!-- 域内连线 -->
@@ -94,18 +98,21 @@
         </mxCell>
 
         <!-- 跨域连线 -->
-        <mxCell id="e-w-lb" value="出站长轮询&lt;br&gt;+ HMAC" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontStyle=1;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.28;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-workers" target="c-lb">
+        <mxCell id="e-w-lb" value="出站长轮询&lt;br&gt;+ HMAC" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10.5;fontStyle=1;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.26;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-workers" target="c-lb">
           <mxGeometry x="-0.15" relative="1" as="geometry">
             <mxPoint as="offset"/>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-c-redis" value="Pub/Sub&lt;br&gt;双向唤醒" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ea580c;strokeWidth=1.7;startArrow=block;startFill=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#c2410c;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.2;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-redis">
+        <mxCell id="e-c-redis" value="Pub/Sub&lt;br&gt;双向唤醒" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#ea580c;strokeWidth=1.7;startArrow=block;startFill=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#c2410c;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.16;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-redis">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="e-c-logs" value="归口写/查&lt;br&gt;SSE 尾看" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.51;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-logs">
+        <mxCell id="e-c-logs" value="归口写/查&lt;br&gt;全文检索" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=1.7;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#047857;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.41;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-logs">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="e-c-events" value="只读异步&lt;br&gt;终态/告警" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.7;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#6d28d9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.82;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-events">
+        <mxCell id="e-c-events" value="只读异步&lt;br&gt;终态/告警" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7c3aed;strokeWidth=1.7;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#6d28d9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.66;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-events">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-c-cel" value="CONDITION&lt;br&gt;沙箱求值" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284c7;strokeWidth=1.6;dashed=1;endArrow=block;endFill=1;fontFamily=Microsoft YaHei;fontSize=10;fontColor=#0369a1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.87;entryX=0;entryY=0.5;" edge="1" parent="1" source="zone-center" target="p-cel">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
       </root>

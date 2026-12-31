@@ -8,8 +8,8 @@
 
 <DocDiagram
   src="/images/diagrams/distributed-pull-and-plugins.svg"
-  alt="AtengJob M2 跨库 HTTP 长轮询与云原生插件全链路拓扑图"
-  caption="图：零 DB 业务微服务通过单向出站 HTTP/1.1 长轮询 + HMAC_SHA256 接入双副本 ateng-job-server 调度中心，中心按需装配 Redis 唤醒、Loki/S3 日志与旁路事件插件"
+  alt="AtengJob 跨库 HTTP 长轮询与云原生插件全链路拓扑图"
+  caption="图：零 DB 业务微服务通过单向出站 HTTP/1.1 长轮询 + HMAC_SHA256 接入双副本 ateng-job-server 调度中心，中心按需装配 Redis 唤醒、Loki/S3/ES/ClickHouse 日志、CEL 沙箱与旁路事件插件"
 />
 
 - **零数据库与零 Netty 依赖**：`ateng-job-worker-spring-boot-starter` 基于纯 JDK 17 `java.net.http.HttpClient` 实现 `HttpPullTransport`、`HttpJobClient` 与 `HttpWorkflowClient`，通过 Maven Enforcer 硬拦截 `io.netty:*`、`ateng-job-storage-jdbc` 与全部中间件插件，绝不污染业务微服务的依赖树；
