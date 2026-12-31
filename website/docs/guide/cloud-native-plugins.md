@@ -6,20 +6,20 @@
 
 ## 1. 四大接缝与工作流扩展官方插件全景
 
-AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 17 + `slf4j-api`**。以下全部独立插件均物理隔离在 `ateng-job-plugins/` 独立模块中（绝不经默认嵌入式 Starter 或 Worker Starter 隐式传递）；其中 7 个 M2 中间件插件已预置内置于 `ateng-job-server`（默认全关，凭环境变量零重打包按需激活），M3 的 `ateng-job-plugin-log-es`、`ateng-job-plugin-log-clickhouse` 与 `ateng-job-plugin-expr-cel` 支持按需独立声明引入并由开关显式激活：
+AtengJob 内核层（`core` / `storage-jdbc` / `engine`）永远只依赖 **JDK 17 + `slf4j-api`**。以下全部独立插件均物理隔离在 `ateng-job-plugins/` 独立模块中（绝不经默认嵌入式 Starter 或 Worker Starter 隐式传递）；全部 **10 个** M2/M3 官方中间件与表达式插件均已预置内置于 `ateng-job-server`（默认全关，凭标准 `ATENG_JOB_*` 环境变量零重打包按需激活），嵌入式 Spring Boot 工程按需单独声明对应依赖并开启开关即可：
 
 | 插件接缝 | Maven 坐标 (`io.github.atengk:*`) | 底层依赖与协议 | 故障降级 / 架构边界 | `ateng-job-server` 内置开关 |
 | :--- | :--- | :--- | :--- | :--- |
 | **接缝二：无状态唤醒** | `ateng-job-plugin-wakeup-redis` | `Lettuce` (MIT) | 仅做无状态 Pub/Sub 唤醒；Redis 宕机自动退回 DB 轮询，**零丢任务** | `ATENG_JOB_WAKEUP_REDIS_ENABLED` |
 | **接缝三：云原生日志** | `ateng-job-plugin-log-loki` | **纯 JDK 17**（零 SDK） | 适配 Loki 3.0+ Structured Metadata；WS 尾看受阻自动降级短轮询 | `ATENG_JOB_LOG_LOKI_ENABLED` |
 | **接缝三：冷归档日志** | `ateng-job-plugin-log-s3` | **纯 JDK 17**（零 SDK，自研 SigV4） | 运行期短命热缓 + 终态 `.jsonl.gz` 归档 + Retention 兜底补归（与其余外置日志后端互斥） | `ATENG_JOB_LOG_S3_ENABLED` |
-| **接缝三：全文检索日志** | `ateng-job-plugin-log-es` | **纯 JDK 17**（零 SDK） | 双兼容 Elasticsearch 8/9 与 OpenSearch 2/3；有界异步 `_bulk` + `search_after` + 跨执行全文检索（零 JDBC 热表双写） | 按需引入 + `ateng.job.log.es.enabled` |
-| **接缝三：列存检索日志** | `ateng-job-plugin-log-clickhouse` | **纯 JDK 17**（零 SDK） | 自动幂等建 `MergeTree` 表（租户/时间分区 + 表级 `TTL`）；GZIP `JSONEachRow` 异步批刷 + `param_*` 防注入查询与跨执行检索（零 JDBC 热表双写） | 按需引入 + `ateng.job.log.clickhouse.enabled` |
+| **接缝三：全文检索日志** | `ateng-job-plugin-log-es` | **纯 JDK 17**（零 SDK） | 双兼容 Elasticsearch 8/9 与 OpenSearch 2/3；有界异步 `_bulk` + `search_after` + 跨执行全文检索（零 JDBC 热表双写） | `ATENG_JOB_LOG_ES_ENABLED` |
+| **接缝三：列存检索日志** | `ateng-job-plugin-log-clickhouse` | **纯 JDK 17**（零 SDK） | 自动幂等建 `MergeTree` 表（租户/时间分区 + 表级 `TTL`）；GZIP `JSONEachRow` 异步批刷 + `param_*` 防注入查询与跨执行检索（零 JDBC 热表双写） | `ATENG_JOB_LOG_CLICKHOUSE_ENABLED` |
 | **接缝四：Webhook 事件** | `ateng-job-plugin-event-webhook` | **纯 JDK 17**（零 SDK） | 有界异步背压队列 + 防 SSRF 护栏 + HMAC 签名，绝不阻塞主调度 | `ATENG_JOB_EVENT_WEBHOOK_ENABLED` |
 | **接缝四：Kafka 事件** | `ateng-job-plugin-event-kafka` | `kafka-clients` (Apache-2.0) | 只读单向终态/告警广播，支持 `DEFINITION_KEY`/`EXECUTION_ID`/`TENANT_ID` 分区键 | `ATENG_JOB_EVENT_KAFKA_ENABLED` |
 | **接缝四：RabbitMQ 事件** | `ateng-job-plugin-event-rabbitmq` | `amqp-client` (Apache-2.0) | 模板化 Routing Key 与 Publisher Confirms，仅单向广播不介入派发 | `ATENG_JOB_EVENT_RABBITMQ_ENABLED` |
 | **接缝四：RocketMQ 事件** | `ateng-job-plugin-event-rocketmq` | `rocketmq-client-java` 5.x Shaded (Apache-2.0) | **仅适用 Apache RocketMQ 5.x Proxy（gRPC）**，不兼容 4.x NameServer；零黑名单泄漏 | `ATENG_JOB_EVENT_ROCKETMQ_ENABLED` |
-| **工作流条件扩展：CEL 沙箱** | `ateng-job-plugin-expr-cel` | `dev.cel:cel` (Apache-2.0，Enforcer 定点隔离) | `WorkflowConditionEvaluator` SPI 的 `CEL` 表达式模式；强制 AST 深度/推导迭代/步数上限，零反射 RCE | 按需引入 + `ateng.job.expr.cel.enabled` |
+| **工作流条件扩展：CEL 沙箱** | `ateng-job-plugin-expr-cel` | `dev.cel:cel` (Apache-2.0，Enforcer 定点隔离) | `WorkflowConditionEvaluator` SPI 的 `CEL` 表达式模式；强制 AST 深度/推导迭代/步数上限，零反射 RCE | `ATENG_JOB_EXPR_CEL_ENABLED` |
 
 > **核心不变量红线**：Redis 与全部 MQ 插件均**严格不介入任务持久化与派发主链路**。RDBMS 永远是任务定义、状态机与活跃租约的唯一事实源；即使 Redis 或 MQ 集群完全不可用，任务也不会丢失或重复执行。
 
@@ -95,8 +95,13 @@ ATENG_JOB_EVENT_KAFKA_ENABLED=true \
 ATENG_JOB_EVENT_KAFKA_BOOTSTRAP_SERVERS="127.0.0.1:9092" \
 ATENG_JOB_EVENT_ROCKETMQ_ENABLED=true \
 ATENG_JOB_EVENT_ROCKETMQ_ENDPOINTS="127.0.0.1:8081" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+ATENG_JOB_EXPR_CEL_ENABLED=true \
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
+
+> 如需启用跨执行全文日志检索（四日志后端仅可单选其一），关闭 `ATENG_JOB_LOG_LOKI_ENABLED=false` 后任选其一即可：
+> - **ClickHouse 列存检索**：`ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true`、`ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT="http://127.0.0.1:8123"`
+> - **Elasticsearch / OpenSearch 全文检索**：`ATENG_JOB_LOG_ES_ENABLED=true`、`ATENG_JOB_LOG_ES_ENDPOINT="http://127.0.0.1:9200"`
 
 ### 嵌入式 Spring Boot 按需引入单个或多个插件
 
@@ -174,3 +179,4 @@ ateng:
 - 查阅全部 10 个官方插件的逐字段属性表与默认值 → [全量配置参考](../reference/configuration.md)
 - 查看 Redis 唤醒降载、Loki 与 S3 实测吞吐与体积对比 → [公开性能基准报告](../reference/benchmarks.md)
 - 体验一键切换 Loki / MinIO S3 的 9 容器完整集群 → [跨库云原生分布式集群实战](../deploy/distributed-cluster.md)
+- 体验一键切换 ClickHouse / Elasticsearch + CEL 沙箱与跨微服务工作流 → [M3 编排与全局检索集群实战](../deploy/m3-orchestration.md)

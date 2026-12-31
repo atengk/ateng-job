@@ -28,14 +28,14 @@ kubectl -n ateng-job create secret generic ateng-job-server-secret \
 
 ```bash
 # 1. 导出并查看完整默认 values.yaml
-helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.2.0 > values.yaml
+helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.3.0 > values.yaml
 
 # 2. 直接从 GHCR OCI 仓库幂等安装或滚动升级（推荐）
 helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
-  --version 0.2.0 \
+  --version 0.3.0 \
   --namespace ateng-job --create-namespace \
   --set image.repository="ghcr.io/atengk/ateng-job-server" \
-  --set image.tag="0.2.0" \
+  --set image.tag="0.3.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
   --set config.authMode="STATIC_TOKEN" \
@@ -43,8 +43,8 @@ helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-se
   --set serviceMonitor.enabled=true
 
 # 3. 内网 / 政企离线环境：先在外网拉取离线 .tgz 包，再拷贝至内网集群安装
-helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.2.0
-helm upgrade --install ateng-job-server ./ateng-job-server-0.2.0.tgz \
+helm pull oci://ghcr.io/atengk/charts/ateng-job-server --version 0.3.0
+helm upgrade --install ateng-job-server ./ateng-job-server-0.3.0.tgz \
   --namespace ateng-job --create-namespace \
   -f values-offline.yaml
 
@@ -52,7 +52,7 @@ helm upgrade --install ateng-job-server ./ateng-job-server-0.2.0.tgz \
 helm lint deploy/helm/ateng-job-server
 helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
   --namespace ateng-job --create-namespace \
-  --set image.tag="0.2.0" \
+  --set image.tag="0.3.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
   --set config.authMode="STATIC_TOKEN" \
@@ -71,7 +71,7 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
 | `config.consoleBasePath` / `consoleFrameAncestors` | `"/ateng-job"` / `"'self'"` | 控制台挂载路径与 `CSP frame-ancestors` 白名单 |
 | `config.authMode` / `multiTenantEnabled` | `"STATIC_TOKEN"` / `"false"` | 鉴权模式（`STATIC_TOKEN`/`TRUSTED_HEADER`/`NONE`）与多租户开关 |
 | `config.workerAuthMode` / `workerTransport*` | `"NONE"` / `20s..30s` | M2 跨库 `/internal/worker/*` 独立机器鉴权（生产建议 `HMAC_SHA256`）与长轮询参数 |
-| `config.httpJob.*` / `config.plugins.*` | 全部默认 `"false"` | 一键按需启用内置 `HttpJob`、Redis 唤醒、Loki/S3 日志（模板内置互斥校验）与 Webhook/Kafka/RabbitMQ/RocketMQ 5.x 旁路事件 |
+| `config.httpJob.*` / `config.plugins.*` | 全部默认 `"false"` | 一键按需启用内置 `HttpJob`、Redis 唤醒、Loki/S3/ES/ClickHouse 四日志（模板内置任意两两冲突互斥拦截）、`celExpr` 沙箱与 Webhook/Kafka/RabbitMQ/RocketMQ 5.x 旁路事件 |
 | `config.javaOpts` | `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` | JVM 内存与 OOM 退出参数 |
 | `config.extraEnv` | `[]` | 透传任意附加环境变量（如 `ATENG_JOB_STORAGE_DIALECT`、按 `WorkerGroup` 隔离的 `ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_*` 等） |
 | `secret.existingSecret` | `""` | 引用外部 Secret（均按 `optional: true` 挂载，100% 兼容既有 M1 三键 `datasource-password`/`static-token`/`trusted-secret`，并支持增量扩展 `worker-hmac-global-secret` 及各插件凭据键） |
@@ -91,7 +91,7 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
 - **搭配官方 Helm Chart（推荐不可变衍生镜像）**：通过 3 行 `Dockerfile` 将审批通过的 JDBC 驱动与方言插件打入企业私有镜像，再通过 `--set image.repository=<私仓镜像>` 安装，兼顾只读根文件系统与零模板侵入：
 
 ```dockerfile
-FROM ghcr.io/atengk/ateng-job-server:0.2.0
+FROM ghcr.io/atengk/ateng-job-server:0.3.0
 COPY --chown=10001:10001 drivers/*.jar /app/drivers/
 ```
 

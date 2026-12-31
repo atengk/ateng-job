@@ -51,7 +51,7 @@ ateng:
     storage:
       dialect: auto               # 已知 8 库自动识别；协议兼容库显式填 mysql / postgresql / oracle / ansi
     schema:
-      auto-migrate: false         # 生产关闭自动 DDL，仅保留 8 张表最小 DML 权限
+      auto-migrate: false         # 生产关闭自动 DDL，仅保留 12 张表最小 DML 权限
     scheduler:
       enabled: true
       scan-interval: 500ms
@@ -156,7 +156,7 @@ ATENG_JOB_CONSOLE_BASE_PATH="/ateng-job" \
 ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS="100" \
 ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 #### 配套业务执行端（Worker-Only，共享同库接入）
@@ -208,7 +208,7 @@ ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER="X-Ateng-Job-Proxy-Secret" \
 ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
 ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
 ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS="default,tenant-alpha,tenant-beta,global" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 ### 场景 6：高并发虚拟线程与全链路可观测调优（JDK 21 / 25）
@@ -242,7 +242,7 @@ ateng:
 适用于微服务按业务域独立建库、禁止直连调度库，且需要 Redis 毫秒级无状态唤醒、Grafana Loki（或 MinIO/S3）外置日志、旁路事件广播与 `HttpJob` 出口隔离的中大型集群（一键 Docker 复现见 [跨库云原生分布式集群实战](../deploy/distributed-cluster.md)）：
 
 ```bash
-# 调度中心（ateng-job-server 原位内置全部 7 个官方插件，按环境变量零重打包激活）
+# 调度中心（ateng-job-server 原位内置全部 10 个 M2/M3 官方插件，按环境变量零重打包激活）
 SERVER_PORT=8080 \
 SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
 SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
@@ -264,7 +264,7 @@ ATENG_JOB_EVENT_WEBHOOK_SIGNING_SECRET="YOUR_WEBHOOK_HMAC_SECRET_32" \
 ATENG_JOB_HTTP_JOB_ENABLED="true" \
 ATENG_JOB_HTTP_JOB_WORKER_GROUP="http-egress" \
 ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS="*.svc.cluster.local" \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.2.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 ```yaml
@@ -507,7 +507,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 
 ### 6. 独立服务端 `ateng-job-server` 完整环境变量映射表
 
-独立服务端 `ateng-job-server` 在 `application.yml` 中预置了全量核心与 M2 内置插件环境变量绑定（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker-transport.enabled=false` 以及 Redis / Loki / S3 / 四类旁路事件插件全部默认 `false`，`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` 与按工作组隔离 HMAC 密钥前缀：
+独立服务端 `ateng-job-server` 在 `application.yml` 中预置了全量核心与 **10 个 M2/M3 内置插件** 环境变量绑定（默认 `worker.enabled=false`、`http-job.enabled=false`、`worker-transport.enabled=false` 以及 Redis / Loki / S3 / ES / ClickHouse / 四类旁路事件 / `cel-java` 沙箱插件全部默认 `false`，`worker.max-concurrency=8`、`worker.shutdown-timeout=20s`、`timeout-per-shutdown-phase=30s`），下表一并列出高频 Relaxed Binding 项 `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` 与按工作组隔离 HMAC 密钥前缀：
 
 | 环境变量 | 映射配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -541,6 +541,10 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ATENG_JOB_SHARDING_MAX_SHARD_PAYLOAD_BYTES` | `ateng.job.sharding.max-shard-payload-bytes` | `16384` | `DynamicSharding` 单个分片入参 JSON 最大 UTF-8 字节上限 |
 | `ATENG_JOB_SHARDING_DISPATCH_BATCH_SIZE` | `ateng.job.sharding.dispatch-batch-size` | `500` | `SHARD_MAP` 分批幂等落盘单批条数 |
 | `ATENG_JOB_SHARDING_REDUCE_PAGE_SIZE` | `ateng.job.sharding.reduce-page-size` | `200` | `SHARD_REDUCE` 游标分页流式读取默认每页条数（上限 `1000`） |
+| `ATENG_JOB_WORKFLOW_MAX_NODES` | `ateng.job.workflow.max-nodes` | `200` | 单张 `WorkflowDag` 允许的最大节点数硬上限 |
+| `ATENG_JOB_LOG_ES_ENABLED` | `ateng.job.log.es.enabled` | `false` | 内置 ES/OpenSearch 纯 JDK 日志与全局检索开关（四日志后端互斥；配套 `ATENG_JOB_LOG_ES_ENDPOINT` 等见第 19 节） |
+| `ATENG_JOB_LOG_CLICKHOUSE_ENABLED` | `ateng.job.log.clickhouse.enabled` | `false` | 内置 ClickHouse 纯 JDK 列存日志与全局检索开关（四日志后端互斥；配套 `ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT` 等见第 20 节） |
+| `ATENG_JOB_EXPR_CEL_ENABLED` | `ateng.job.expr.cel.enabled` | `false` | 内置 `cel-java` 工作流条件表达式沙箱开关（激活 `capabilities.celExpression=true`，上限护栏见第 18 节） |
 | `ATENG_JOB_CONSOLE_ENABLED` | `ateng.job.console.enabled` | `true` | 控制台 REST/SSE 与 SPA 开关 |
 | `ATENG_JOB_CONSOLE_BASE_PATH` | `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径 |
 | `ATENG_JOB_CONSOLE_OPENAPI_ENABLED` | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
@@ -581,7 +585,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 >   SPRING_APPLICATION_JSON='{"ateng":{"job":{"server":{"worker-auth":{"hmac":{"group-secrets":{"combo-workers":"YOUR_COMBO_WORKERS_HMAC_SECRET_32","combo_workers":"YOUR_LEGACY_UNDERSCORE_SECRET_32"}}}}}}}'
 >   ```
 
-> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~19 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
+> **Spring Boot Relaxed Binding 通用环境变量规则**：除上述显式绑定外，表中第 1~4 及第 8~20 节的**任意 `ateng.job.*` 配置项**均可直接通过大写下划线环境变量覆写——将 `.` 与 `-` 替换为 `_` 即可。例如 `ateng.job.retention.execution-retention` 对应 `ATENG_JOB_RETENTION_EXECUTION_RETENTION=14d`，`ateng.job.wakeup.postgres-listen-enabled` 对应 `ATENG_JOB_WAKEUP_POSTGRES_LISTEN_ENABLED=true`。
 
 ### 7. 纯 Java `JobEngineConfig` 参数对照（38 项）
 

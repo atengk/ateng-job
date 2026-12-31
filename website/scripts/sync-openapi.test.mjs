@@ -44,6 +44,19 @@ const SAMPLE_SPEC = {
         },
       },
     },
+    '/workflow-runs/{runId}/resume': {
+      post: {
+        operationId: 'resumeWorkflowRun',
+        summary: '不可变断点续跑',
+        'x-required-permission': 'ateng-job:execution:trigger',
+        parameters: [{ name: 'runId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '201': {
+            description: '续跑实例已派生',
+          },
+        },
+      },
+    },
     '/executions/{id}/logs/stream': {
       get: {
         operationId: 'streamExecutionLogs',
@@ -94,6 +107,14 @@ test('groupOperation 按路径前缀将无 tag 端点确定性分组', () => {
   assert.equal(groupOperation('/calendars'), 'calendars');
   assert.equal(groupOperation('/calendars/import'), 'calendars');
   assert.equal(groupOperation('/executions/{id}/logs/stream'), 'executions');
+  assert.equal(groupOperation('/executions/{id}/shards'), 'executions');
+  assert.equal(groupOperation('/executions/{id}/resume-failed-shards'), 'executions');
+  assert.equal(groupOperation('/logs/search'), 'executions');
+  assert.equal(groupOperation('/workflows'), 'workflows');
+  assert.equal(groupOperation('/workflows/validate'), 'workflows');
+  assert.equal(groupOperation('/workflows/{key}/revisions/{revisionNo}/rollback'), 'workflows');
+  assert.equal(groupOperation('/workflow-runs'), 'workflows');
+  assert.equal(groupOperation('/workflow-runs/{runId}/resume'), 'workflows');
   assert.equal(groupOperation('/nodes'), 'cluster');
   assert.equal(groupOperation('/openapi.json'), 'openapi');
 });
@@ -106,6 +127,8 @@ test('buildApiMarkdown 输出包含权限字典、端点详情、占位 Token cu
   assert.ok(md.includes('/ateng-job/api/v1/bootstrap'));
   assert.ok(md.includes('GET /executions/{id}/logs/stream'));
   assert.ok(md.includes('/ateng-job/api/v1/executions/01940000-0000-7000-8000-000000000001/logs/stream'));
+  assert.ok(md.includes('/ateng-job/api/v1/workflow-runs/01940000-0000-7000-8000-000000000002/resume'));
+  assert.ok(!md.includes('{runId}"'), 'curl 示例中不应残留未替换的 {runId} 占位符');
   assert.ok(md.includes('(/openapi/ateng-job-admin-v1.json){target="_blank"}'));
   assert.ok(md.includes('Last-Event-ID'));
   assert.ok(!md.includes('\r\n'), '必须固定 LF 换行');

@@ -6,18 +6,18 @@
 
 每次版本发布流水线均自动构建并推送 `linux/amd64` 与 `linux/arm64` 双架构公开镜像（无需登录即可匿名拉取）：
 
-- **Tag 规则**：正式稳定版（如 `v0.2.0`）同步推送 `:0.2.0` 与 `:latest`；预发版（如 `v0.2.0-rc.1`）仅推送 `:0.2.0-rc.1`，绝不覆写 `:latest`；
+- **Tag 规则**：正式稳定版（如 `v0.3.0`）同步推送 `:0.3.0` 与 `:latest`；预发版（如 `v0.3.0-rc.1`）仅推送 `:0.3.0-rc.1`，绝不覆写 `:latest`；
 - **全量制品总览**：见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ```bash
 # GitHub Container Registry（海外与 CI 环境推荐）
-docker pull ghcr.io/atengk/ateng-job-server:0.2.0
+docker pull ghcr.io/atengk/ateng-job-server:0.3.0
 
 # 阿里云容器镜像服务 ACR（国内网络加速推荐）
-docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.2.0
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.3.0
 
 # 核验多架构索引（确认同时包含 linux/amd64 与 linux/arm64）
-docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.2.0
+docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.3.0
 ```
 
 镜像默认以非 root 用户 `10001` 运行，工作目录为 `/app`，内置 `./drivers` 与 `./plugins` 两个外置扩展目录（默认对应相对路径 `-Dloader.path=./drivers,./plugins`，可通过 `LOADER_PATH` 覆盖）；容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动、自定义 `SqlDialectProvider` SPI JAR 及三方扩展插件。
@@ -35,7 +35,7 @@ docker run -d --name ateng-job-server \
   -e ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
   -e ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
   -v "$(pwd)/drivers:/app/drivers:ro" \
-  ghcr.io/atengk/ateng-job-server:0.2.0
+  ghcr.io/atengk/ateng-job-server:0.3.0
 ```
 
 ## 2. 一键启动单机与双副本 Nginx SSE 集群
@@ -58,8 +58,8 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.clu
 以下 6 项变量由官方 `docker-compose.yml` 与 `docker-compose.cluster.yml` 原生引用（内置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN`）：
 
 ```bash
-# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.2.0）
-ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.2.0
+# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.3.0）
+ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.3.0
 POSTGRES_DB=ateng_job
 POSTGRES_USER=ateng_job
 POSTGRES_PASSWORD=YOUR_DB_PASSWORD
@@ -67,7 +67,7 @@ ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS
 ATENG_JOB_SERVER_HOST_PORT=8080
 ```
 
-> 双副本集群内置 [`deploy/docker/nginx.cluster.conf`](https://github.com/atengk/ateng-job/blob/main/deploy/docker/nginx.cluster.conf)，已为 `/api/v1/executions/*/logs/stream` 关闭响应缓冲（`proxy_buffering off` / `proxy_cache off`、`proxy_read_timeout 3600s`）护航 SSE 实时日志流，同时为 `/internal/worker/` 跨库长轮询预置 `proxy_read_timeout 90s`、`client_max_body_size 10m` 与上游故障自动摘除切流。`deploy/docker/.env.example` 与两套 Compose 编排保持对 M1 变量 100% 向后兼容，并增量预置 `/internal/worker/*` 独立机器鉴权、Redis 唤醒、Loki/S3 日志与 4 类旁路事件插件环境变量（默认全关，按需开启）；如需一键拉起含 Redis + Loki + MinIO + 双组零 DB 微服务的完整分布式演示环境，请参阅 [跨库云原生分布式集群实战](./distributed-cluster.md)。
+> 双副本集群内置 [`deploy/docker/nginx.cluster.conf`](https://github.com/atengk/ateng-job/blob/main/deploy/docker/nginx.cluster.conf)，已为 `/api/v1/executions/*/logs/stream` 关闭响应缓冲（`proxy_buffering off` / `proxy_cache off`、`proxy_read_timeout 3600s`）护航 SSE 实时日志流，同时为 `/internal/worker/` 跨库长轮询预置 `proxy_read_timeout 90s`、`client_max_body_size 10m` 与上游故障自动摘除切流。`deploy/docker/.env.example` 与两套 Compose 编排保持对既有变量 100% 向后兼容，并增量预置 `/internal/worker/*` 独立机器鉴权、Redis 唤醒、Loki/S3/ES/ClickHouse 日志、CEL 沙箱与 4 类旁路事件插件环境变量（默认全关，按需开启）；如需一键拉起完整分布式演示环境，请参阅 [跨库云原生分布式集群实战](./distributed-cluster.md) 或 [M3 编排与全局检索集群实战](./m3-orchestration.md)。
 
 ### 挂载外置 JDBC 驱动或自定义方言 JAR
 

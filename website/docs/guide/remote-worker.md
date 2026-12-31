@@ -31,7 +31,7 @@
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>0.2.0</version>
+      <version>0.3.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -48,7 +48,7 @@
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:0.2.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:0.3.0"))
     implementation("io.github.atengk:ateng-job-worker-spring-boot-starter")
 }
 ```
@@ -308,5 +308,6 @@ INFO  AtengJobWorkerStartupDiagnosticReporter : [AtengJob][Worker] 零 DB 跨库
 ## 下一步
 
 - 一键运行包含双中心 + 双零 DB 业务微服务的完整 9 容器集群 → [跨库云原生分布式集群实战](../deploy/distributed-cluster.md)
-- 按需叠加 Redis 无状态唤醒、Loki/S3 日志与旁路事件插件 → [官方云原生中间件插件指南](./cloud-native-plugins.md)
+- 一键体验跨 3 组零 DB 微服务菱形工作流、动态切片与全局日志检索 → [M3 编排与全局检索集群实战](../deploy/m3-orchestration.md)
+- 按需叠加 Redis 无状态唤醒、Loki/S3/ES/ClickHouse 日志、CEL 沙箱与旁路事件插件 → [官方云原生中间件插件指南](./cloud-native-plugins.md)
 - 查阅 `ateng.job.remote.*` 全部配置项 → [全量配置参考](../reference/configuration.md)

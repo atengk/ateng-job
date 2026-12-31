@@ -2,12 +2,14 @@
 # ==============================================================================
 # 国产信创与 Oracle 本地 Docker 兼容性验证剧本（DM8 / KingbaseES / Oracle）
 #
-# 五阶段验证契约：
-#   1. 先应用 V001 基线并写入存量记录，再连续两次执行 V002 增量脚本（验证 V001->V002 平滑升级、默认值生效、幂等与校验和）；
+# 六阶段验证契约（完整覆盖 V001 -> V002 -> V003 平滑升级与全量直建一致性）：
+#   1. 先应用 V001 基线并写入存量记录，再连续两次执行 V002 增量并写入活跃广播子行，
+#      随后连续两次执行 V003 增量脚本（验证平滑升级、默认值生效、热表字段回填、幂等与三版本 SHA-256 校验和）；
 #   2. 验证热表复合空 bizKey 共存（两行 NULL）与非空重复 active_biz_key_hash 唯一约束拦截；
-#   3. 验证标准 ANSI 乐观锁 version CAS 抢占（仅首次更新返回 1 行）；
+#   3. 验证标准 ANSI 乐观锁 version CAS 抢占（双连接并发仅首次更新返回 1 行）；
 #   4. 验证 TransactionalEnqueue 冲突 SAVEPOINT 局部回滚（外层业务事务不中止、冷表零孤儿）；
-#   5. 验证 V002 两张新表（ateng_job_calendar 与 ateng_job_definition_revision）唯一约束与查询索引可用。
+#   5. 验证 V002 两表与 V003 四表（含分片幂等键、工作流定义/修订/运行/节点运行）唯一约束与查询索引可用；
+#   6. 验证全量 V003 直建 DDL 与 V001->V002->V003 增量升级表结构、关键列集合及版本账本校验和完全一致。
 #
 # 说明：脚本不包含任何真实凭据，所有镜像地址与临时测试口令均可通过环境变量覆写。
 #
@@ -56,7 +58,7 @@ print_help() {
 
 选项:
   --target <dm8|kingbase|oracle|all>  目标数据库（默认 all）
-  --dry-run                           仅导出三套 V001/V002 DDL 并预览五阶段验证剧本，不启动 Docker 容器
+  --dry-run                           仅导出三套 V001/V002/V003 DDL、核验校验和与 12 表契约并预览六阶段剧本，不启动 Docker 容器
   --keep-container                    验证完成后保留测试容器以便人工排查
   --driver-jar <path>                 指定目标数据库官方 JDBC 驱动 JAR 路径（直连验证模式）
   --jdbc-url <url>                    复用外部已启动数据库的 JDBC URL（需配合 --driver-jar）
@@ -164,6 +166,65 @@ default_jdbc_url_for() {
   esac
 }
 
+extract_ddl_checksum() {
+  local ddl_file="$1"
+  local version="$2"
+  awk -v ver="${version}" '
+    $0 ~ ("^-- >>> 迁移版本: " ver " ") { in_sec = 1; next }
+    in_sec && /^-- >>> SHA-256:/ {
+      sub(/^-- >>> SHA-256:[ \t]*/, "", $0)
+      gsub(/[ \t\r]+$/, "", $0)
+      print $0
+      exit
+    }
+  ' "${ddl_file}"
+}
+
+verify_exported_ddl_consistency() {
+  local dialect="$1"
+  local v1_file="$2"
+  local v2_file="$3"
+  local v3_file="$4"
+  local full_file="$5"
+
+  local c1 c2 c3 f1 f2 f3
+  c1="$(extract_ddl_checksum "${v1_file}" "V001")"
+  c2="$(extract_ddl_checksum "${v2_file}" "V002")"
+  c3="$(extract_ddl_checksum "${v3_file}" "V003")"
+  f1="$(extract_ddl_checksum "${full_file}" "V001")"
+  f2="$(extract_ddl_checksum "${full_file}" "V002")"
+  f3="$(extract_ddl_checksum "${full_file}" "V003")"
+
+  if [ -z "${c1}" ] || [ -z "${c2}" ] || [ -z "${c3}" ]; then
+    echo "[ERROR] ${dialect} 增量/基线 DDL 缺少 SHA-256 校验和头" >&2
+    exit 1
+  fi
+  if [ "${c1}" != "${f1}" ] || [ "${c2}" != "${f2}" ] || [ "${c3}" != "${f3}" ]; then
+    echo "[ERROR] ${dialect} 全量 V003 DDL 与分版本 DDL 校验和不一致！" >&2
+    exit 1
+  fi
+
+  local table
+  for table in \
+    ateng_job_schema_version \
+    ateng_job_definition \
+    ateng_job_execution_active \
+    ateng_job_execution \
+    ateng_job_execution_log \
+    ateng_job_worker_node \
+    ateng_job_calendar \
+    ateng_job_definition_revision \
+    ateng_job_workflow \
+    ateng_job_workflow_revision \
+    ateng_job_workflow_run \
+    ateng_job_workflow_node_run; do
+    if ! grep -Fq "${table}" "${full_file}"; then
+      echo "[ERROR] ${dialect} 全量 V003 DDL 缺少核心表定义: ${table}" >&2
+      exit 1
+    fi
+  done
+}
+
 generate_probe_java() {
   local out_file="$1"
   cat > "${out_file}" <<'EOF'
@@ -171,6 +232,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -178,17 +240,38 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 信创与 Oracle 五阶段兼容性探针（V001->V002 平滑升级与幂等 / 双空 bizKey / 并发 CAS 抢占 / Savepoint 局部回滚 / V002 新表约束）。
+ * 信创与 Oracle 六阶段兼容性探针（V001->V002->V003 平滑升级与幂等 / 双空 bizKey / 并发 CAS 抢占 /
+ * Savepoint 局部回滚 / V002+V003 新表唯一约束 / 全量直建 V003 与增量升级 12 表一致性校验）。
  *
  * @author Ateng
  * @since 2026-12-27
  */
 public class XinchuangProbe {
+
+    private static final List<String> ALL_TWELVE_TABLES = List.of(
+            "ateng_job_schema_version",
+            "ateng_job_definition",
+            "ateng_job_execution_active",
+            "ateng_job_execution",
+            "ateng_job_execution_log",
+            "ateng_job_worker_node",
+            "ateng_job_calendar",
+            "ateng_job_definition_revision",
+            "ateng_job_workflow",
+            "ateng_job_workflow_revision",
+            "ateng_job_workflow_run",
+            "ateng_job_workflow_node_run"
+    );
 
     public static void main(String[] args) throws Exception {
         String dialect = args[0];
@@ -197,7 +280,9 @@ public class XinchuangProbe {
         String pass = args[3];
         Path v1DdlPath = Path.of(args[4]);
         Path v2IncDdlPath = Path.of(args[5]);
-        boolean waitReady = args.length > 6 && Boolean.parseBoolean(args[6]);
+        Path v3IncDdlPath = Path.of(args[6]);
+        Path v3FullDdlPath = Path.of(args[7]);
+        boolean waitReady = args.length > 8 && Boolean.parseBoolean(args[8]);
 
         if (waitReady) {
             waitForDatabaseReady(url, user, pass, 120_000L);
@@ -205,24 +290,36 @@ public class XinchuangProbe {
 
         String v1Ddl = Files.readString(v1DdlPath, StandardCharsets.UTF_8);
         String v2IncDdl = Files.readString(v2IncDdlPath, StandardCharsets.UTF_8);
+        String v3IncDdl = Files.readString(v3IncDdlPath, StandardCharsets.UTF_8);
+        String v3FullDdl = Files.readString(v3FullDdlPath, StandardCharsets.UTF_8);
+
         try (Connection conn = DriverManager.getConnection(url, user, pass)) {
             conn.setAutoCommit(true);
 
-            // 1. 先执行 V001 基线并写入存量记录，再连续两次执行 V002 增量脚本验证平滑升级、默认值生效与幂等入账
+            // 1. V001 基线 -> V002 两次幂等增量 -> V003 两次幂等增量，验证默认值、热表回填与三版本校验和
             executeDdlOnce(conn, dialect, v1Ddl);
-            cleanupProbeRows(conn, false);
+            cleanupProbeRows(conn, false, false);
             insertLegacyV1Rows(conn);
+
             executeDdlOnce(conn, dialect, v2IncDdl);
             executeDdlOnce(conn, dialect, v2IncDdl);
             String expectedV1Checksum = extractChecksumHeader(v1Ddl, "V001");
             String expectedV2Checksum = extractChecksumHeader(v2IncDdl, "V002");
             verifySchemaVersionRow(conn, "V001", expectedV1Checksum);
             verifySchemaVersionRow(conn, "V002", expectedV2Checksum);
-            verifyLegacyDefaultsAfterUpgrade(conn);
-            System.out.println("[PASS] 阶段 1: " + dialect + " V001 -> V002 增量平滑升级、存量默认值、校验和与两次幂等执行全部成功");
+            verifyLegacyDefaultsAfterV2Upgrade(conn);
+
+            insertLegacyV2ActiveChildRow(conn);
+            executeDdlOnce(conn, dialect, v3IncDdl);
+            executeDdlOnce(conn, dialect, v3IncDdl);
+            String expectedV3Checksum = extractChecksumHeader(v3IncDdl, "V003");
+            verifySchemaVersionRow(conn, "V003", expectedV3Checksum);
+            verifyLegacyDefaultsAndBackfillAfterV3Upgrade(conn);
+            System.out.println("[PASS] 阶段 1: " + dialect
+                    + " V001 -> V002 -> V003 增量平滑升级、存量默认值、热表回填、校验和与两次幂等执行全部成功");
 
             // 2. 复合空 bizKey 共存 + 非空重复唯一键拦截
-            cleanupProbeRows(conn, true);
+            cleanupProbeRows(conn, true, true);
             insertActive(conn, "xc-probe-null-1", null);
             insertActive(conn, "xc-probe-null-2", null);
             String dupHash = "a".repeat(64);
@@ -286,7 +383,7 @@ public class XinchuangProbe {
                 Savepoint sp = conn.setSavepoint();
                 try {
                     insertActive(conn, "xc-probe-sp-dup", dupHash);
-                    insertCold(conn, "xc-probe-sp-dup");
+                    insertCold(conn, "xc-probe-sp-dup", null);
                     throw new IllegalStateException("阶段 4 失败: 保存点内重复插入未触发约束冲突");
                 } catch (SQLException expected) {
                     conn.rollback(sp);
@@ -316,10 +413,29 @@ public class XinchuangProbe {
             }
             System.out.println("[PASS] 阶段 4: " + dialect + " SAVEPOINT 冲突局部回滚成功，宿主事务完整提交且冷表零孤儿");
 
-            // 5. 验证 V002 两张新表（ateng_job_calendar 与 ateng_job_definition_revision）唯一约束与查询索引
+            // 5. 验证 V002 两表与 V003 四表 + 分片去重唯一约束及查询索引
             verifyV2TablesAndConstraints(conn);
-            cleanupProbeRows(conn, true);
-            System.out.println("[PASS] 阶段 5: " + dialect + " ateng_job_calendar 与 ateng_job_definition_revision 唯一约束与索引验证通过");
+            verifyV3TablesAndConstraints(conn);
+            cleanupProbeRows(conn, true, true);
+            System.out.println("[PASS] 阶段 5: " + dialect
+                    + " V002（日历/定义修订）与 V003（分片去重/工作流四表）唯一约束与查询索引验证通过");
+
+            // 6. 验证全量 V003 直建脚本与 V001->V002->V003 升级后表结构及校验和一致性
+            String fullV1Checksum = extractChecksumHeader(v3FullDdl, "V001");
+            String fullV2Checksum = extractChecksumHeader(v3FullDdl, "V002");
+            String fullV3Checksum = extractChecksumHeader(v3FullDdl, "V003");
+            if (!expectedV1Checksum.equals(fullV1Checksum)
+                    || !expectedV2Checksum.equals(fullV2Checksum)
+                    || !expectedV3Checksum.equals(fullV3Checksum)) {
+                throw new IllegalStateException("阶段 6 失败: 全量 V003 DDL 校验和与增量脚本不一致");
+            }
+            executeDdlOnce(conn, dialect, v3FullDdl);
+            verifySchemaVersionRow(conn, "V001", fullV1Checksum);
+            verifySchemaVersionRow(conn, "V002", fullV2Checksum);
+            verifySchemaVersionRow(conn, "V003", fullV3Checksum);
+            verifyTwelveTablesAndKeyColumns(conn);
+            System.out.println("[PASS] 阶段 6: " + dialect
+                    + " 全量 V003 直建幂等重放与 12 表结构/关键列/版本账本校验和一致性全部通过");
         }
     }
 
@@ -366,13 +482,19 @@ public class XinchuangProbe {
     }
 
     private static String extractChecksumHeader(String ddl, String version) {
+        boolean inTargetSection = false;
+        String marker = "-- >>> 迁移版本: " + version + " ";
         for (String line : ddl.split("\\R")) {
             String trimmed = line.trim();
-            if (trimmed.startsWith("-- >>> SHA-256:")) {
+            if (trimmed.startsWith("-- >>> 迁移版本:")) {
+                inTargetSection = trimmed.startsWith(marker);
+                continue;
+            }
+            if (inTargetSection && trimmed.startsWith("-- >>> SHA-256:")) {
                 return trimmed.substring("-- >>> SHA-256:".length()).trim();
             }
         }
-        throw new IllegalStateException("阶段 1 失败: 导出脚本缺少 " + version + " SHA-256 校验和头");
+        throw new IllegalStateException("阶段 1/6 失败: 导出脚本缺少 " + version + " SHA-256 校验和头");
     }
 
     private static void verifySchemaVersionRow(Connection conn, String version, String expectedChecksum)
@@ -393,8 +515,15 @@ public class XinchuangProbe {
         }
     }
 
-    private static void cleanupProbeRows(Connection conn, boolean includeV2Tables) throws SQLException {
+    private static void cleanupProbeRows(Connection conn, boolean includeV2Tables, boolean includeV3Tables)
+            throws SQLException {
         try (Statement st = conn.createStatement()) {
+            if (includeV3Tables) {
+                st.executeUpdate("DELETE FROM ateng_job_workflow_node_run WHERE id LIKE 'xc-probe-%'");
+                st.executeUpdate("DELETE FROM ateng_job_workflow_run WHERE id LIKE 'xc-probe-%'");
+                st.executeUpdate("DELETE FROM ateng_job_workflow_revision WHERE id LIKE 'xc-probe-%'");
+                st.executeUpdate("DELETE FROM ateng_job_workflow WHERE id LIKE 'xc-probe-%'");
+            }
             st.executeUpdate("DELETE FROM ateng_job_execution_active WHERE id LIKE 'xc-probe-%'");
             st.executeUpdate("DELETE FROM ateng_job_execution WHERE id LIKE 'xc-probe-%'");
             st.executeUpdate("DELETE FROM ateng_job_worker_node WHERE node_id LIKE 'xc-probe-%'");
@@ -433,7 +562,7 @@ public class XinchuangProbe {
         }
     }
 
-    private static void verifyLegacyDefaultsAfterUpgrade(Connection conn) throws SQLException {
+    private static void verifyLegacyDefaultsAfterV2Upgrade(Connection conn) throws SQLException {
         try (Statement st = conn.createStatement()) {
             try (ResultSet rs = st.executeQuery(
                     "SELECT execution_mode FROM ateng_job_definition WHERE id = 'xc-probe-def-1'")) {
@@ -451,6 +580,48 @@ public class XinchuangProbe {
                     "SELECT transport_mode FROM ateng_job_worker_node WHERE node_id = 'xc-probe-node-v1'")) {
                 if (!rs.next() || !"DIRECT_JDBC".equals(rs.getString(1))) {
                     throw new IllegalStateException("阶段 1 失败: 存量节点 transport_mode 默认值未自动补齐为 DIRECT_JDBC");
+                }
+            }
+        }
+    }
+
+    private static void insertLegacyV2ActiveChildRow(Connection conn) throws SQLException {
+        try (Statement st = conn.createStatement()) {
+            st.executeUpdate("INSERT INTO ateng_job_execution ("
+                    + "id, tenant_id, definition_id, definition_key, worker_group, handler_name, "
+                    + "trigger_source, status, scheduled_at, attempt, max_retries, failover_attempts, "
+                    + "cancel_requested, parent_execution_id, root_execution_id, execution_kind, created_at, updated_at"
+                    + ") VALUES ("
+                    + "'xc-probe-exec-v2-child', 'default', 'xc-probe-def-1', 'xc-probe-job', 'default', 'xc-probe-job', "
+                    + "'MANUAL', 'PENDING', 1500, 1, 0, 0, 0, 'xc-probe-exec-v1', 'xc-probe-exec-v1', "
+                    + "'BROADCAST_CHILD', 1500, 1500)");
+            insertActive(conn, "xc-probe-exec-v2-child", null);
+            insertActive(conn, "xc-probe-active-orphan", null);
+        }
+    }
+
+    private static void verifyLegacyDefaultsAndBackfillAfterV3Upgrade(Connection conn) throws SQLException {
+        try (Statement st = conn.createStatement()) {
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT shard_max_concurrency, shard_fail_fast, shard_reduce_on_partial_failure "
+                            + "FROM ateng_job_definition WHERE id = 'xc-probe-def-1'")) {
+                if (!rs.next() || rs.getInt(1) != 0 || rs.getInt(2) != 0 || rs.getInt(3) != 0) {
+                    throw new IllegalStateException("阶段 1 失败: 存量定义 V003 分片默认值未自动补齐为 0");
+                }
+            }
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT parent_execution_id, execution_kind FROM ateng_job_execution_active "
+                            + "WHERE id = 'xc-probe-exec-v2-child'")) {
+                if (!rs.next()
+                        || !"xc-probe-exec-v1".equals(rs.getString(1))
+                        || !"BROADCAST_CHILD".equals(rs.getString(2))) {
+                    throw new IllegalStateException("阶段 1 失败: V003 热表 parent_execution_id/execution_kind 回填失败");
+                }
+            }
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT execution_kind FROM ateng_job_execution_active WHERE id = 'xc-probe-active-orphan'")) {
+                if (!rs.next() || !"STANDARD".equals(rs.getString(1))) {
+                    throw new IllegalStateException("阶段 1 失败: V003 热表孤立行 execution_kind 默认值未补齐为 STANDARD");
                 }
             }
         }
@@ -492,13 +663,200 @@ public class XinchuangProbe {
                 throw new IllegalStateException("阶段 5 失败: ateng_job_definition_revision 重复 (definition_id, revision_no) 未被拦截");
             }
             try (ResultSet rs = st.executeQuery(
-                    "SELECT COUNT(*) FROM ateng_job_definition_revision WHERE tenant_id = 'default' AND definition_key = 'xc-probe-job' AND revision_no = 1")) {
+                    "SELECT COUNT(*) FROM ateng_job_definition_revision "
+                            + "WHERE tenant_id = 'default' AND definition_key = 'xc-probe-job' AND revision_no = 1")) {
                 rs.next();
                 if (rs.getInt(1) != 1) {
                     throw new IllegalStateException("阶段 5 失败: ateng_job_definition_revision 查询索引返回异常");
                 }
             }
         }
+    }
+
+    private static void verifyV3TablesAndConstraints(Connection conn) throws SQLException {
+        // 5a. ateng_job_execution.shard_dedup_key 双 NULL 共存 + 重复非空拦截
+        insertCold(conn, "xc-probe-shard-null-1", null);
+        insertCold(conn, "xc-probe-shard-null-2", null);
+        String shardDedup = "b".repeat(64);
+        insertCold(conn, "xc-probe-shard-dup-1", shardDedup);
+        boolean shardDupRejected = false;
+        try {
+            insertCold(conn, "xc-probe-shard-dup-2", shardDedup);
+        } catch (SQLException expected) {
+            shardDupRejected = true;
+        }
+        if (!shardDupRejected) {
+            throw new IllegalStateException("阶段 5 失败: ateng_job_execution 重复非空 shard_dedup_key 未被拦截");
+        }
+
+        try (Statement st = conn.createStatement()) {
+            // 5b. ateng_job_workflow 唯一约束 (tenant_id, workflow_key)
+            st.executeUpdate("INSERT INTO ateng_job_workflow ("
+                    + "id, tenant_id, workflow_key, display_name, dag_json, trigger_type, trigger_config, "
+                    + "overlapping_policy, misfire_policy, misfire_threshold_ms, failure_policy, "
+                    + "max_concurrency, max_queue_size, running_count, enabled, consecutive_failures, "
+                    + "alert_failure_threshold, alert_cooldown_ms, suppressed_alert_count, source, "
+                    + "version, created_at, updated_at"
+                    + ") VALUES ("
+                    + "'xc-probe-wf-1', 'default', 'xc-probe-dag', 'XC Workflow', '{\"nodes\":[],\"edges\":[]}', "
+                    + "'MANUAL', '{}', 'SKIP', 'IGNORE', 60000, 'FAIL_FAST', 0, 0, 0, 1, 0, 1, 300000, 0, 'API', "
+                    + "0, 3000, 3000)");
+            boolean wfDupRejected = false;
+            try {
+                st.executeUpdate("INSERT INTO ateng_job_workflow ("
+                        + "id, tenant_id, workflow_key, display_name, dag_json, trigger_type, trigger_config, "
+                        + "overlapping_policy, misfire_policy, misfire_threshold_ms, failure_policy, "
+                        + "max_concurrency, max_queue_size, running_count, enabled, consecutive_failures, "
+                        + "alert_failure_threshold, alert_cooldown_ms, suppressed_alert_count, source, "
+                        + "version, created_at, updated_at"
+                        + ") VALUES ("
+                        + "'xc-probe-wf-2', 'default', 'xc-probe-dag', 'XC Workflow Dup', '{\"nodes\":[],\"edges\":[]}', "
+                        + "'MANUAL', '{}', 'SKIP', 'IGNORE', 60000, 'FAIL_FAST', 0, 0, 0, 1, 0, 1, 300000, 0, 'API', "
+                        + "0, 3001, 3001)");
+            } catch (SQLException expected) {
+                wfDupRejected = true;
+            }
+            if (!wfDupRejected) {
+                throw new IllegalStateException("阶段 5 失败: ateng_job_workflow 重复 (tenant_id, workflow_key) 未被拦截");
+            }
+
+            // 5c. ateng_job_workflow_revision 唯一约束 (workflow_id, revision_no)
+            st.executeUpdate("INSERT INTO ateng_job_workflow_revision ("
+                    + "id, tenant_id, workflow_id, workflow_key, revision_no, action, snapshot_json, created_at"
+                    + ") VALUES ("
+                    + "'xc-probe-wfrev-1', 'default', 'xc-probe-wf-1', 'xc-probe-dag', 1, 'CREATE', '{}', 3000)");
+            boolean wfRevDupRejected = false;
+            try {
+                st.executeUpdate("INSERT INTO ateng_job_workflow_revision ("
+                        + "id, tenant_id, workflow_id, workflow_key, revision_no, action, snapshot_json, created_at"
+                        + ") VALUES ("
+                        + "'xc-probe-wfrev-2', 'default', 'xc-probe-wf-1', 'xc-probe-dag', 1, 'UPDATE', '{}', 3001)");
+            } catch (SQLException expected) {
+                wfRevDupRejected = true;
+            }
+            if (!wfRevDupRejected) {
+                throw new IllegalStateException("阶段 5 失败: ateng_job_workflow_revision 重复 (workflow_id, revision_no) 未被拦截");
+            }
+
+            // 5d. ateng_job_workflow_run 双 NULL active_biz_key_hash 共存 + 非空重复拦截
+            insertWorkflowRun(conn, "xc-probe-wfrun-null-1", null);
+            insertWorkflowRun(conn, "xc-probe-wfrun-null-2", null);
+            String wfBizHash = "c".repeat(64);
+            insertWorkflowRun(conn, "xc-probe-wfrun-dup-1", wfBizHash);
+            boolean wfRunDupRejected = false;
+            try {
+                insertWorkflowRun(conn, "xc-probe-wfrun-dup-2", wfBizHash);
+            } catch (SQLException expected) {
+                wfRunDupRejected = true;
+            }
+            if (!wfRunDupRejected) {
+                throw new IllegalStateException("阶段 5 失败: ateng_job_workflow_run 重复非空 active_biz_key_hash 未被拦截");
+            }
+
+            // 5e. ateng_job_workflow_node_run 唯一约束 (run_id, node_id) 与延迟扫描索引
+            st.executeUpdate("INSERT INTO ateng_job_workflow_node_run ("
+                    + "id, run_id, tenant_id, node_id, node_type, status, resume_at, version, created_at, updated_at"
+                    + ") VALUES ("
+                    + "'xc-probe-wfn-1', 'xc-probe-wfrun-null-1', 'default', 'delay_step', 'DELAY', 'WAITING_DELAY', "
+                    + "4000, 0, 3000, 3000)");
+            boolean wfNodeDupRejected = false;
+            try {
+                st.executeUpdate("INSERT INTO ateng_job_workflow_node_run ("
+                        + "id, run_id, tenant_id, node_id, node_type, status, resume_at, version, created_at, updated_at"
+                        + ") VALUES ("
+                        + "'xc-probe-wfn-2', 'xc-probe-wfrun-null-1', 'default', 'delay_step', 'DELAY', 'WAITING_DELAY', "
+                        + "4001, 0, 3001, 3001)");
+            } catch (SQLException expected) {
+                wfNodeDupRejected = true;
+            }
+            if (!wfNodeDupRejected) {
+                throw new IllegalStateException("阶段 5 失败: ateng_job_workflow_node_run 重复 (run_id, node_id) 未被拦截");
+            }
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT COUNT(*) FROM ateng_job_workflow_node_run "
+                            + "WHERE status = 'WAITING_DELAY' AND resume_at <= 5000 AND id = 'xc-probe-wfn-1'")) {
+                rs.next();
+                if (rs.getInt(1) != 1) {
+                    throw new IllegalStateException("阶段 5 失败: ateng_job_workflow_node_run 延迟扫描索引返回异常");
+                }
+            }
+        }
+    }
+
+    private static void verifyTwelveTablesAndKeyColumns(Connection conn) throws SQLException {
+        Map<String, Set<String>> requiredColumns = new HashMap<>();
+        requiredColumns.put("ateng_job_definition", Set.of(
+                "execution_mode", "shard_max_concurrency", "shard_fail_fast", "shard_reduce_on_partial_failure"));
+        requiredColumns.put("ateng_job_execution", Set.of(
+                "execution_kind", "output_json", "shard_index", "shard_total",
+                "shard_dedup_key", "resumed_from_execution_id", "workflow_node_id"));
+        requiredColumns.put("ateng_job_execution_active", Set.of(
+                "active_biz_key_hash", "parent_execution_id", "execution_kind"));
+        requiredColumns.put("ateng_job_worker_node", Set.of("transport_mode"));
+        requiredColumns.put("ateng_job_calendar", Set.of("calendar_key", "rules_json"));
+        requiredColumns.put("ateng_job_definition_revision", Set.of("revision_no", "snapshot_json"));
+        requiredColumns.put("ateng_job_workflow", Set.of("workflow_key", "dag_json", "failure_policy"));
+        requiredColumns.put("ateng_job_workflow_revision", Set.of("workflow_id", "revision_no", "snapshot_json"));
+        requiredColumns.put("ateng_job_workflow_run", Set.of(
+                "dag_snapshot_json", "active_biz_key_hash", "resumed_from_run_id"));
+        requiredColumns.put("ateng_job_workflow_node_run", Set.of(
+                "run_id", "node_id", "node_type", "reused_from_execution_id", "resume_at", "output_json"));
+
+        DatabaseMetaData meta = conn.getMetaData();
+        String schema = null;
+        try {
+            schema = conn.getSchema();
+        } catch (AbstractMethodError | SQLException ignored) {
+            // 部分旧驱动未实现 getSchema()
+        }
+        for (String table : ALL_TWELVE_TABLES) {
+            Set<String> cols = loadColumnNames(meta, schema, table);
+            if (cols.isEmpty()) {
+                throw new IllegalStateException("阶段 6 失败: 元数据中未检测到表 " + table);
+            }
+            Set<String> expectedCols = requiredColumns.get(table);
+            if (expectedCols != null) {
+                for (String col : expectedCols) {
+                    if (!cols.contains(col)) {
+                        throw new IllegalStateException("阶段 6 失败: 表 " + table + " 缺少关键列 " + col);
+                    }
+                }
+            }
+        }
+    }
+
+    private static Set<String> loadColumnNames(DatabaseMetaData meta, String schema, String tableName)
+            throws SQLException {
+        Set<String> cols = new HashSet<>();
+        String[] candidates = {tableName, tableName.toUpperCase(Locale.ROOT), tableName.toLowerCase(Locale.ROOT)};
+        for (String candidate : candidates) {
+            try (ResultSet rs = meta.getColumns(null, schema, candidate, null)) {
+                while (rs.next()) {
+                    String colName = rs.getString("COLUMN_NAME");
+                    if (colName != null) {
+                        cols.add(colName.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+            if (!cols.isEmpty()) {
+                return cols;
+            }
+        }
+        // 回退不限定 schema 检索，兼容部分驱动 schema 大小写行为差异
+        for (String candidate : candidates) {
+            try (ResultSet rs = meta.getColumns(null, null, candidate, null)) {
+                while (rs.next()) {
+                    String colName = rs.getString("COLUMN_NAME");
+                    if (colName != null) {
+                        cols.add(colName.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+            if (!cols.isEmpty()) {
+                return cols;
+            }
+        }
+        return cols;
     }
 
     private static void createProbeBizTable(Connection conn, String dialect, String tableName) throws SQLException {
@@ -531,15 +889,38 @@ public class XinchuangProbe {
         }
     }
 
-    private static void insertCold(Connection conn, String id) throws SQLException {
+    private static void insertCold(Connection conn, String id, String shardDedupKey) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO ateng_job_execution ("
                         + "id, tenant_id, definition_id, definition_key, worker_group, handler_name, "
                         + "trigger_source, status, scheduled_at, attempt, max_retries, failover_attempts, "
-                        + "cancel_requested, created_at, updated_at"
+                        + "cancel_requested, shard_dedup_key, created_at, updated_at"
                         + ") VALUES (?, 'default', 'xc-def', 'xc-job', 'default', 'xc-job', "
-                        + "'API', 'PENDING', 1000, 1, 0, 0, 0, 1000, 1000)")) {
+                        + "'API', 'PENDING', 1000, 1, 0, 0, 0, ?, 1000, 1000)")) {
             ps.setString(1, id);
+            if (shardDedupKey == null) {
+                ps.setNull(2, java.sql.Types.VARCHAR);
+            } else {
+                ps.setString(2, shardDedupKey);
+            }
+            ps.executeUpdate();
+        }
+    }
+
+    private static void insertWorkflowRun(Connection conn, String id, String activeBizHash) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO ateng_job_workflow_run ("
+                        + "id, tenant_id, workflow_id, workflow_key, trigger_source, status, failure_policy, "
+                        + "scheduled_at, cancel_requested, active_biz_key_hash, dag_snapshot_json, "
+                        + "version, created_at, updated_at"
+                        + ") VALUES (?, 'default', 'xc-probe-wf-1', 'xc-probe-dag', 'API', 'RUNNING', 'FAIL_FAST', "
+                        + "3000, 0, ?, '{\"nodes\":[],\"edges\":[]}', 0, 3000, 3000)")) {
+            ps.setString(1, id);
+            if (activeBizHash == null) {
+                ps.setNull(2, java.sql.Types.VARCHAR);
+            } else {
+                ps.setString(2, activeBizHash);
+            }
             ps.executeUpdate();
         }
     }
@@ -579,7 +960,7 @@ public class XinchuangProbe {
                 continue;
             }
             buf.append(line).append('\n');
-            if (trimmed.endsWith(";") && !buf.toString().trim().toUpperCase().startsWith("BEGIN")) {
+            if (trimmed.endsWith(";") && !buf.toString().trim().toUpperCase(Locale.ROOT).startsWith("BEGIN")) {
                 String stmt = buf.toString().trim();
                 list.add(stmt.substring(0, stmt.length() - 1).trim());
                 buf.setLength(0);
@@ -595,32 +976,38 @@ run_single_target() {
   local dialect="$1"
   local v1_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V001.sql"
   local v2_inc_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V002-incremental.sql"
-  local v2_full_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V002.sql"
+  local v3_inc_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V003-incremental.sql"
+  local v3_full_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V003.sql"
 
-  echo "[INFO] 导出 ${dialect} V001 基线、V002 增量与全量幂等 DDL -> ${TMP_WORK_DIR}"
+  echo "[INFO] 导出 ${dialect} V001 基线、V002/V003 增量与全量 V003 幂等 DDL -> ${TMP_WORK_DIR}"
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V001 --out "${TMP_WORK_DIR}" >/dev/null
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V002 --out "${TMP_WORK_DIR}" >/dev/null
+  bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V003 --out "${TMP_WORK_DIR}" >/dev/null
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --out "${TMP_WORK_DIR}" >/dev/null
 
   local f
-  for f in "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v2_full_ddl_file}"; do
+  for f in "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v3_full_ddl_file}"; do
     if [ ! -s "${f}" ]; then
       echo "[ERROR] DDL 文件为空或未生成: ${f}" >&2
       exit 1
     fi
   done
 
+  verify_exported_ddl_consistency "${dialect}" "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v3_full_ddl_file}"
+
   if [ "${DRY_RUN}" = "true" ]; then
     echo "=================================================================="
     echo "[DRY-RUN] 目标方言: ${dialect}（镜像占位: $(default_image_for "${dialect}")）"
     echo "  V001 基线 DDL: ${v1_ddl_file} ($(wc -l < "${v1_ddl_file}" | tr -d ' ') 行)"
     echo "  V002 增量 DDL: ${v2_inc_ddl_file} ($(wc -l < "${v2_inc_ddl_file}" | tr -d ' ') 行)"
-    echo "  V002 全量 DDL: ${v2_full_ddl_file} ($(wc -l < "${v2_full_ddl_file}" | tr -d ' ') 行)"
-    echo "  验证步骤 1: 执行 V001 + 写入存量行 + 两次执行 V002 增量，校验默认列与版本账本(V001/V002, success=1)"
+    echo "  V003 增量 DDL: ${v3_inc_ddl_file} ($(wc -l < "${v3_inc_ddl_file}" | tr -d ' ') 行)"
+    echo "  V003 全量 DDL: ${v3_full_ddl_file} ($(wc -l < "${v3_full_ddl_file}" | tr -d ' ') 行，12 表与三版本 SHA-256 一致)"
+    echo "  验证步骤 1: 执行 V001 -> 两次 V002 -> 两次 V003 增量升级，校验默认列、热表回填与版本账本(V001/V002/V003, success=1)"
     echo "  验证步骤 2: 插入两行 active_biz_key_hash=NULL 共存 + 重复非空 hash 拦截"
     echo "  验证步骤 3: 执行标准 ANSI version=0 乐观锁 CAS 抢占（1 -> 0）"
     echo "  验证步骤 4: 外层业务事务内 SAVEPOINT 局部回滚冲突并完整提交宿主业务行"
-    echo "  验证步骤 5: 验证 ateng_job_calendar 与 ateng_job_definition_revision 唯一约束及索引查询"
+    echo "  验证步骤 5: 验证 V002 两表与 V003 四表（含分片去重键与工作流定义/修订/运行/节点运行）唯一约束及索引"
+    echo "  验证步骤 6: 验证全量 V003 直建 DDL 幂等重放与增量升级 12 表/关键列/版本账本校验和一致性"
     return 0
   fi
 
@@ -679,13 +1066,16 @@ run_single_target() {
         probe_src="$(cygpath -w "${probe_src}")"
         v1_ddl_file="$(cygpath -w "${v1_ddl_file}")"
         v2_inc_ddl_file="$(cygpath -w "${v2_inc_ddl_file}")"
+        v3_inc_ddl_file="$(cygpath -w "${v3_inc_ddl_file}")"
+        v3_full_ddl_file="$(cygpath -w "${v3_full_ddl_file}")"
       fi
       ;;
   esac
 
   javac -encoding UTF-8 "${probe_src}"
   java -Dfile.encoding=UTF-8 -cp "${classes_dir}${cp_sep}${driver_cp}" \
-    XinchuangProbe "${dialect}" "${url}" "${DB_USER}" "${DB_PASS}" "${v1_ddl_file}" "${v2_inc_ddl_file}" "${wait_ready}"
+    XinchuangProbe "${dialect}" "${url}" "${DB_USER}" "${DB_PASS}" \
+    "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v3_full_ddl_file}" "${wait_ready}"
 }
 
 while IFS= read -r target_dialect; do

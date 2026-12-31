@@ -23,19 +23,20 @@ print_help() {
 用法: bash scripts/export-ddl.sh [选项]
 
 选项:
-  --dialect <name|all>    目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|ansi|<custom>|all，默认 all）
-  --version <all|V001|V002> 导出版本（all=全量 V001+V002，V001=基线，V002=存量增量升级，默认 all）
-  --out <dir>             导出目录（默认 ./ddl）
-  --stdout                直接输出 SQL 到标准输出（不写文件）
-  --list                  列出全部受支持的数据库方言
-  --rebuild               强制重新编译 ateng-job-storage-jdbc 模块后再导出
-  -h, --help              显示帮助信息
+  --dialect <name|all>         目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|ansi|<custom>|all，默认 all）
+  --version <all|V001|V002|V003> 导出版本（all=全量 V001+V002+V003，V001=基线，V002=M2 增量升级，V003=M3 增量升级，默认 all）
+  --out <dir>                  导出目录（默认 ./ddl）
+  --stdout                     直接输出 SQL 到标准输出（不写文件）
+  --list                       列出全部受支持的数据库方言
+  --rebuild                    强制重新编译 ateng-job-storage-jdbc 模块后再导出
+  -h, --help                   显示帮助信息
 
 示例:
   bash scripts/export-ddl.sh --dialect all --out ./ddl
   bash scripts/export-ddl.sh --dialect all --version V002 --out ./ddl
+  bash scripts/export-ddl.sh --dialect all --version V003 --out ./ddl
   bash scripts/export-ddl.sh --dialect oracle --out ./ddl
-  bash scripts/export-ddl.sh --dialect postgresql --version V002 --stdout
+  bash scripts/export-ddl.sh --dialect postgresql --version V003 --stdout
 EOF
 }
 

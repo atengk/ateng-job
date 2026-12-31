@@ -26,7 +26,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 接缝四纯 JDK 17 Webhook 旁路事件推送插件实现（零第三方 HTTP/JSON SDK，零 {@code synchronized}）。
@@ -131,10 +134,39 @@ public final class WebhookExecutionEventSink extends AsyncExecutionEventSink {
             }
 
             HttpResponse<String> response;
+            long requestTimeoutMs = Math.max(1L, config.requestTimeout().toMillis());
+            CompletableFuture<HttpResponse<String>> future =
+                    httpClient.sendAsync(request, WebhookExecutionEventSink::createBoundedBodySubscriber);
             try {
-                response = httpClient.send(request, WebhookExecutionEventSink::createBoundedBodySubscriber);
-            } catch (IOException ex) {
-                throw new IOException(scrubSensitiveText(ex.getMessage(), currentUri), ex);
+                // 使用 sendAsync + get(requestTimeout) 确保响应头到达后的慢速 Body 同样严格受 requestTimeout 约束
+                response = future.get(requestTimeoutMs, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ex) {
+                future.cancel(true);
+                throw new IOException("Webhook 响应超时(" + requestTimeoutMs + "ms): target="
+                        + SsrfGuard.sanitizeUriForMessage(currentUri), ex);
+            } catch (InterruptedException ex) {
+                future.cancel(true);
+                Thread.currentThread().interrupt();
+                throw ex;
+            } catch (ExecutionException ex) {
+                Throwable cause = ex.getCause();
+                if (cause instanceof IOException ioEx) {
+                    throw new IOException(scrubSensitiveText(ioEx.getMessage(), currentUri), ioEx);
+                }
+                if (cause instanceof InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw ie;
+                }
+                if (cause instanceof RuntimeException re) {
+                    throw re;
+                }
+                if (cause instanceof Error err) {
+                    throw err;
+                }
+                throw new IOException(
+                        scrubSensitiveText(cause == null ? ex.getMessage() : cause.getMessage(), currentUri),
+                        cause
+                );
             }
 
             int statusCode = response.statusCode();

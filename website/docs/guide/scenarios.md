@@ -1,8 +1,8 @@
 # 典型业务场景与选型矩阵
 
-> **场景痛点**：任务调度在不同团队与业务线中的诉求差异很大——有的只需要单服务内嵌替代 `@Scheduled`，有的要做电商订单同事务延迟关单，有的要为数百个 SaaS 商户动态建定时任务，还有的要在跨库微服务零 DB 隔离、Redis 毫秒唤醒、Loki/S3 外置日志、全节点缓存广播、节假日排除与信创合规下投产。本页将 AtengJob M1 + M2 全部已落地能力按 **12 大典型真实场景** 拆解，帮你一页找准最佳实践组合。
+> **场景痛点**：任务调度在不同团队与业务线中的诉求差异很大——有的只需要单服务内嵌替代 `@Scheduled`，有的要做电商订单同事务延迟关单，有的要为数百个 SaaS 商户动态建定时任务，还有的要在跨库微服务零 DB 隔离、海量动态切片批处理、跨微服务条件工作流编排、ES/ClickHouse 全局日志检索与信创合规下投产。本页将 AtengJob M1 + M2 + M3 全部已落地能力按 **14 大典型真实场景** 拆解，帮你一页找准最佳实践组合。
 
-## 12 大业务场景速配矩阵
+## 14 大业务场景速配矩阵
 
 | 业务场景 | 推荐部署形态与角色开关 | 核心使用能力 | 推荐配置模板与专题 |
 | :--- | :--- | :--- | :--- |
@@ -13,11 +13,13 @@
 | **5. 多副本业务微服务高可用 + 宕机自动接管** | 嵌入式 P2P 集群（多副本同库 Active-Active） | `SKIP LOCKED` / ANSI CAS、`ExecutionLease` 续期、`failoverMaxRetries`、`WorkerNode` 心跳 | [嵌入式多副本集群](../deploy/embedded-cluster.md) · [并发与自愈](./resilience-and-concurrency.md) |
 | **6. 运维集中控制面 + 同库纯执行器解耦** | 独立 `ateng-job-server`（`worker=false`）+ 业务服务（`scheduler=false, console=false, worker=true`） | 共享同库分工、独立控制台 401 解锁或 SSO 网关 `TRUSTED_HEADER`、多副本 Helm/Docker | [场景模板 4/5](../reference/configuration.md#场景-4-独立-ateng-job-server-static-token) · [部署总览](../deploy/index.md) |
 | **7. 跨库微服务零 DB 集中调度与防火墙穿透** | 双副本 `ateng-job-server` + `ateng-job-worker-spring-boot-starter` | 单向出站 HTTP 长轮询、零 `DataSource`/零入站端口、`HMAC_SHA256` 按组鉴权、远程 `HttpJobClient` | [场景模板 7](../reference/configuration.md#场景-7-跨库云原生分布式集群-云原生插件组合-独立中心-零-db-微服务) · [零 DB 跨库执行器](./remote-worker.md) |
-| **8. 高频亚 20ms 唤醒、海量日志降载与事件广播** | `ateng-job-server` 或嵌入式按需开启官方云原生插件 | Redis 无状态唤醒（空轮询降载 98%）、Loki 3.0+ 零主库写入或 S3 24.8x 冷归档、Webhook/Kafka/RabbitMQ/RocketMQ 5.x | [官方云原生插件](./cloud-native-plugins.md) · [公开性能基准](../reference/benchmarks.md) |
+| **8. 高频亚 20ms 唤醒、海量日志降载与全局全文检索** | `ateng-job-server` 或嵌入式按需开启官方云原生插件 | Redis 无状态唤醒、Loki 3.0+ / S3 冷归档 / ES 8-9 与 OpenSearch / ClickHouse 全局检索（四日志互斥）、4 类旁路事件 | [官方云原生插件](./cloud-native-plugins.md) · [公开性能基准](../reference/benchmarks.md) |
 | **9. 缓存广播、节假日跳过、审计回滚与零代码 HTTP** | 全形态开箱内置（`V002`） | `BROADCAST` 父子广播、`ExclusionCalendar` 4 类规则、`DefinitionRevision` Diff 回滚、`HttpJob` 防 SSRF 与 10 类 JSONPath 断言 | [广播、日历、审计与 `HttpJob`](./m2-governance-features.md) |
 | **10. 把调度台免登无缝嵌入现有企业后台门户** | 嵌入式或独立控制面 + `@atengk/job-embed` | 8 消息安全握手、内存态 Token 静默续期、`sidebar: 'hidden'` 隐藏双侧栏、`setToken(..., tenantId)` 原子切租户 | [宿主权限与多租户](./host-integration.md) · [免登 `iframe` 与 SDK](./embed-sdk.md) |
 | **11. 纯 Java 批处理 CLI / 非 Spring 框架（Vert.x / Javalin 等）** | 仅引 `ateng-job-engine` + `ateng-job-storage-jdbc`（或 `ateng-job-transport-http`） | `JobEngine.builder()`、`ThreadBoundConnectionProvider`、`DatabaseSyncedClock`、虚拟线程 | [纯 Java 零 Spring 嵌入](./pure-java.md) |
-| **12. 国产信创数据库 + DBA 零 DDL 审批生产规范** | 嵌入式或 `ateng-job-server` + `-Dloader.path=./drivers` | 达梦 DM8 / 人大金仓 / Oracle / `ansi` / `SqlDialectProvider` SPI、`export-ddl.sh`、`verify-xinchuang.sh` | [多库方言、扩展与 DBA 运维](./databases-and-dba.md) |
+| **12. 国产信创数据库 + DBA 零 DDL 审批生产规范** | 嵌入式或 `ateng-job-server` + `-Dloader.path=./drivers` | 达梦 DM8 / 人大金仓 / Oracle / `ansi` / `SqlDialectProvider` SPI、`export-ddl.sh`、`verify-xinchuang.sh`（六阶段 `V003`） | [多库方言、扩展与 DBA 运维](./databases-and-dba.md) |
+| **13. 日终百万级账单/对账动态切片与失败片续跑** | 嵌入式多副本或跨库零 DB 集群（`V003` 开箱可用） | `ShardingJobHandler` 三阶段 Pull、`shardMaxConcurrency` 公平配额、流式 `ShardReduceContext`、一键「续跑失败分片」 | [动态切片批处理](./dynamic-sharding.md) · [M3 编排集群实战](../deploy/m3-orchestration.md) |
+| **14. 跨微服务多步条件编排与零重算断点续跑** | 嵌入式或独立中心 + 零 DB 微服务（按需开 `CEL`） | `WorkflowDag`（`TASK`/`CONDITION`/`DELAY`）、零反射 `RULE_TREE` + `CEL` 沙箱、`ALL_ACTIVE_SUCCESS` 菱形汇聚与断点续跑 | [轻量工作流 DAG](./workflow-dag.md) · [M3 编排集群实战](../deploy/m3-orchestration.md) |
 
 ---
 
@@ -75,6 +77,6 @@
 **推荐落地方案**：
 1. 关闭 `ateng.job.schema.auto-migrate: false`，使用 `bash scripts/export-ddl.sh --dialect <方言名> --out ./ddl` 导出带 64 位 SHA-256 校验账本的幂等 SQL 交 DBA 审批执行；
 2. 内置 8 库之外的协议兼容库通过 `ateng.job.storage.dialect` 显式映射（`mysql`/`postgresql`/`oracle`/`ansi`），差异较大的专有库继承 `AbstractAnsiSqlDialect` 并实现 `SqlDialectProvider` SPI 打包放入外置 `./drivers` 目录；
-3. 上线前使用 `bash scripts/verify-xinchuang.sh` 四阶段剧本验证幂等建表、双空 `bizKey`、并发 CAS 抢占与 `SAVEPOINT` 局部回滚。
+3. 上线前使用 `bash scripts/verify-xinchuang.sh` 六阶段剧本验证 `V001 → V002 → V003` 平滑升级与幂等重入、双空 `bizKey`、并发 CAS 抢占、`SAVEPOINT` 局部回滚及 12 表直建一致性。
 
 详见：[多库方言、扩展与 DBA 运维](./databases-and-dba.md)。

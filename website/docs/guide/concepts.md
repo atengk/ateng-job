@@ -2,14 +2,14 @@
 
 > **场景痛点**：团队在协作与排查问题时，常因混用 `JobInfo`、`JobLog`、`Executor` 等历史别名产生语义歧义，或在未理解热冷分表与 DB-Wins 规则前误判“重启为什么没覆盖在线改过的 Cron”。
 
-本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **15 个核心领域术语**，并解释 AtengJob 的分层架构、8 表热冷分离持久化与不可变执行状态机。
+本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **15 个核心领域术语**，并解释 AtengJob 的分层架构、12 表热冷分离持久化（`V001 → V002 → V003`）与不可变执行状态机。
 
 ## 整体三层架构与四大插件接缝
 
 <DocDiagram
   src="/images/diagrams/architecture-overview.svg"
   alt="AtengJob 三层物理依赖隔离与四大插件接缝架构图"
-  caption="图 1：三层物理依赖隔离与四大插件接缝（M1 嵌入式内核 + M2 跨库传输与 7 大云原生插件已全量交付，M3 沿预留接缝平滑演进）"
+  caption="图 1：三层物理依赖隔离与四大插件接缝（M1 嵌入式内核 + M2 跨库与 7 大云原生插件 + M3 动态切片、轻量工作流 DAG、ES/ClickHouse 日志与 CEL 沙箱已全量交付）"
 />
 
 ## 15 项核心领域术语表
@@ -29,8 +29,8 @@
 | **`ExclusionCalendar`** | 挂接于 `JobDefinition` 的业务排除时间规则集合（支持固定日期、精确区间、星期、每日跨午夜时段 4 类规则与 `global` 公共域只读复用，M2 已交付）。 | ~~HolidayRule / BlackoutWindow / CronFilter~~ |
 | **`DefinitionRevision`** | 同事务 Append-Only 持久化记录 `JobDefinition` 受管配置变更（`CREATE` / `UPDATE` / `ENABLE` / `DISABLE` / `ROLLBACK`）的不可变审计快照，支持字段级 Diff 与乐观锁一键追加式回滚（M2 已交付）。 | ~~JobAuditLog / DefinitionHistory / ConfigChangeLog~~ |
 | **`HttpJob`** | 内置受管零代码 HTTP 回调处理器（固定 `handlerName = "ateng.http"`，默认关闭），集成防 SSRF 四层护栏、`${ENV_VAR}` 内存密钥替换与 10 类确定性 JSONPath 断言（M2 已交付）。 | ~~HttpCallbackTask / WebhookJob / RestTask~~ |
-| **`DynamicSharding`** | 由父 `JobExecution` 动态拆分子分片供集群并发认领的批处理模式（已预留父子关联列，M3 交付）。 | ~~MapReduceEngine / StaticShard / PartitionTask~~ |
-| **`WorkflowDag`** | 面向多任务依赖编排的轻量无环有向图定义（M3 交付，前端按需懒加载 `@xyflow/react`）。 | ~~ApprovalFlow / BpmnProcess / PipelineScript~~ |
+| **`DynamicSharding`** | 由父 `JobExecution`（`SHARD_PARENT`）通过三阶段数据库集中 Pull 状态机（`SHARD_MAP` → `N × SHARD_TASK` → 可选 `SHARD_REDUCE`）动态拆分子分片供集群并发认领的批处理模式，支持流式汇聚与不可变续跑失败分片（M3 已交付，详见 [动态切片批处理](./dynamic-sharding.md)）。 | ~~MapReduceEngine / StaticShard / PartitionTask~~ |
+| **`WorkflowDag`** | 面向多任务依赖编排的轻量无环有向图定义（支持 `TASK`/`CONDITION`/`DELAY`、`RULE_TREE` + 可选 `CEL` 沙箱、菱形汇聚与不可变断点续跑，前端按需懒加载 `@xyflow/react`，M3 已交付，详见 [轻量工作流 DAG](./workflow-dag.md)）。 | ~~ApprovalFlow / BpmnProcess / PipelineScript~~ |
 
 ## 为什么不引入 `Namespace`？二维隔离模型与竞品概念对照
 
@@ -63,13 +63,13 @@ AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://githu
 
 <DocDiagram
   src="/images/diagrams/hot-cold-storage.svg"
-  alt="AtengJob 8 张表热冷物理分表与高并发抢占架构图"
-  caption="图 2：8 张核心表热冷分离与 V002 治理表设计——调度抢占与心跳恒定扫描活跃集，外置 Loki / S3 日志与审计表互不干扰"
+  alt="AtengJob 热冷物理分表与高并发抢占架构图"
+  caption="图 2：热冷分离与多版本演进表设计——调度抢占与心跳恒定扫描活跃集，V002 治理表与 V003 四张工作流表及外置 Loki / S3 / ES / ClickHouse 日志互不干扰"
 />
 
-关键底层不变量（详见 [ADR-0008](https://github.com/atengk/ateng-job/blob/main/docs/adr/0008-storage-schema-clock-and-auth-invariants.md)）：
+关键底层不变量（详见 [ADR-0008](https://github.com/atengk/ateng-job/blob/main/docs/adr/0008-storage-schema-clock-and-auth-invariants.md) 与 [ADR-0012](https://github.com/atengk/ateng-job/blob/main/docs/adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)）：
 
-- **双表热冷分离**：`ateng_job_execution_active` 仅存 `PENDING` / `RUNNING` 活跃行，进入终态时同事务 `DELETE` 并归档更新冷表 `ateng_job_execution`；
+- **双表热冷分离与 12 表全景**：`ateng_job_execution_active` 仅存 `PENDING` / `RUNNING` 活跃行，进入终态时同事务 `DELETE` 并归档更新冷表 `ateng_job_execution`；在 M1 6 张核心表基础上，M2 增量新增 `ateng_job_calendar` / `ateng_job_definition_revision`，M3 增量新增 `ateng_job_workflow` / `ateng_job_workflow_revision` / `ateng_job_workflow_run` / `ateng_job_workflow_node_run` 共 12 张核心表；
 - **跨 8 库单列 `active_biz_key_hash` 唯一键**：对长度定界的 `(tenant_id, definition_key, biz_key)` 计算 SHA-256 十六进制存入可空单列 `UNIQUE` 索引；无 `bizKey` 时置 `NULL`，彻底规避 Oracle 与达梦 DM8 对复合唯一索引含 `NULL` 判重的生产陷阱；
 - **统一物理数据类型**：主键统一采用时间有序 **UUIDv7（`VARCHAR(36)`）**，时间统一 **UTC 毫秒（`BIGINT`）**，布尔统一 **`SMALLINT`（`0`/`1`）**，杜绝跨库时区漂移与机器号分配难题；
 - **数据库校准时钟（`DatabaseSyncedClock`）与原子配额（`running_count`）**：多副本默认每 60 秒校准 DB 时间偏移（带连续 3 次跳变保护），并在定义行维护原子 `running_count` 杜绝并发超发。
@@ -88,6 +88,6 @@ AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://githu
 
 | 阶段 | 核心里程碑 | 是否改造业务代码 / 重构内核 |
 | :--- | :--- | :--- |
-| **M1（已交付 `0.1.0`）** | 嵌入式核心闭环、React 19 控制台、免登 `iframe`、`ateng-job-server` 多形态发行物与 8 库方言 | 首发基线 |
-| **M2（当前 `0.2.0`）** | `HttpPullTransport` 跨库微服务 Worker、`Lettuce` Redis 无状态唤醒、`Loki 3.0+` / `S3` 日志插件、旁路 MQ/Webhook 事件、`BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚与零代码 `HttpJob` | **零内核重构、零表推倒、零业务 `JobHandler` 改造** |
-| **M3（规划中）** | 数据库集中式状态机驱动 `DynamicSharding` 动态切片、`WorkflowDag` 轻量 JSON 编排（`@xyflow/react` 懒加载）、ES/OpenSearch 与可选 `cel-java` 扩展 | 复用既有 `parent_execution_id` / `root_execution_id` / `target_node_id` 预留列 |
+| **M1（已交付 `0.1.0`）** | 嵌入式核心闭环、React 19 控制台、免登 `iframe`、`ateng-job-server` 多形态发行物与 8 库方言 | 首发基线（6 张表 `V001`） |
+| **M2（已交付 `0.2.0`）** | `HttpPullTransport` 跨库微服务 Worker、`Lettuce` Redis 无状态唤醒、`Loki 3.0+` / `S3` 日志插件、旁路 MQ/Webhook 事件、`BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚与零代码 `HttpJob` | **零内核重构、零表推倒、零业务 `JobHandler` 改造**（8 张表 `V002`） |
+| **M3（当前 `0.3.0`）** | 数据库集中状态机驱动 `DynamicSharding` 动态切片与失败分片续跑、`WorkflowDag` 轻量 JSON 编排与断点续跑（`@xyflow/react` 按需懒加载）、纯 JDK ES/OpenSearch 与 ClickHouse 跨执行全文日志检索、`cel-java` 沙箱表达式插件 | **零破坏纯增量 `V003`（12 张表），全量复用 M1 预留列与四大接缝** |

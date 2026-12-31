@@ -10,11 +10,12 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const GROUP_META = [
-  { id: 'system', title: '系统引导与运行大盘', description: '运行时引导配置、大盘聚合 KPI/趋势桶与在线节点处理器清单。' },
-  { id: 'definitions', title: '任务定义与 Cron 预演', description: 'JobDefinition 全套 CRUD（乐观锁）、启停、手动触发、入参 JSON Schema 与 6 位 Cron 时区/排除日历预演。' },
+  { id: 'system', title: '系统引导与运行大盘', description: '运行时引导配置（含能力发现标志）、大盘聚合 KPI/趋势桶与在线节点处理器清单。' },
+  { id: 'definitions', title: '任务定义与 Cron 预演', description: 'JobDefinition 全套 CRUD（乐观锁）、批量启停、手动触发、变更审计回滚、入参 JSON Schema 与 6 位 Cron 时区/排除日历预演。' },
   { id: 'calendars', title: '业务排除日历（ExclusionCalendar）', description: '排除日历 CRUD、租户与 global 公共域复用以及年度节假日批量 JSON 导入导出。' },
-  { id: 'executions', title: '执行历史与实时 SSE 日志', description: '多维精确时间窗执行检索、协作式取消、人工重跑派生新实例与原生鉴权 SSE 日志流。' },
-  { id: 'cluster', title: '集群节点观测', description: '集群 WorkerNode 心跳存活、角色掩码与实时并发槽位容量。' },
+  { id: 'executions', title: '执行历史、动态分片与实时/全局日志', description: '多维精确时间窗执行检索、协作式取消、广播子执行与动态分片查询、失败分片不可变续跑、人工重跑、原生鉴权 SSE 日志流及跨执行全文检索。' },
+  { id: 'workflows', title: '工作流 DAG 编排、修订审计与断点续跑', description: 'WorkflowDefinition 乐观锁 CRUD、Kahn 拓扑与条件引擎预校验、WorkflowRevision 审计回滚，以及 WorkflowRun 触发、取消与不可变断点续跑。' },
+  { id: 'cluster', title: '集群节点观测', description: '集群 WorkerNode 心跳存活、接入模式（DIRECT_JDBC / HTTP_PULL）、角色掩码与实时并发槽位容量。' },
   { id: 'openapi', title: '契约导出', description: '运行时导出 OpenAPI 3.1.0 JSON 文档（零 springdoc 依赖）。' },
 ];
 
@@ -36,8 +37,11 @@ export function groupOperation(apiPath) {
   if (apiPath.startsWith('/calendars')) {
     return 'calendars';
   }
-  if (apiPath.startsWith('/executions')) {
+  if (apiPath.startsWith('/executions') || apiPath === '/logs/search') {
     return 'executions';
+  }
+  if (apiPath.startsWith('/workflows') || apiPath.startsWith('/workflow-runs')) {
+    return 'workflows';
   }
   if (apiPath.startsWith('/nodes')) {
     return 'cluster';
@@ -93,6 +97,7 @@ function buildCurlExample(serverUrl, method, apiPath, operation) {
   const samplePath = apiPath
     .replace('{key}', 'daily-report')
     .replace('{revisionNo}', '1')
+    .replace('{runId}', '01940000-0000-7000-8000-000000000002')
     .replace('{id}', '01940000-0000-7000-8000-000000000001');
   const lines = [];
   const isSse = apiPath.endsWith('/logs/stream');
