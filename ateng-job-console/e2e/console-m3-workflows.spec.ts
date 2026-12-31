@@ -101,7 +101,8 @@ async function selectCanvasNode(container: Locator, nodeId: string): Promise<voi
   const fitBtn = container.getByRole('button', { name: '适应画布视口' });
   if (await fitBtn.isVisible()) {
     await fitBtn.click();
-    await container.page().waitForTimeout(240);
+    // 预留超过 fitView 过渡时长（200ms）的缓冲窗口，避免 CI 软件渲染期间点击落入缩放动画帧
+    await container.page().waitForTimeout(360);
   }
   const node = container.getByTestId(`workflow-node-${nodeId}`);
   await expect(node).toBeVisible();
