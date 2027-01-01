@@ -128,7 +128,7 @@ jobs:
           fi
 
       - name: 安装 pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           package_json_file: ateng-job-console/package.json
 
@@ -713,7 +713,7 @@ jobs:
 
       - name: 安装 pnpm
         if: steps.check-secrets.outputs.configured == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           package_json_file: ateng-job-console/package.json
 
@@ -804,7 +804,7 @@ jobs:
 
       - name: 安装 pnpm
         if: steps.check-npm.outputs.configured == 'true'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           package_json_file: ateng-job-embed-sdk/package.json
 
