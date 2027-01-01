@@ -241,8 +241,36 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
     expect(tokenEvents.some((e) => e.type === 'TOKEN_REQ' && e.reason === 'init')).toBe(true);
     expect(tokenEvents.some((e) => e.type === 'TOKEN_REQ' && e.reason === 'refresh')).toBe(true);
 
-    // 2. 验证初始 ?theme=light + 主色 #e11d48 + compact 密度生效
+    // 2. 验证初始 ?theme=light + 主色 #e11d48 + compact 密度生效，并验收左右顶栏在展开/折叠态像素级齐平
     const rawTarget = page.frames().find((f) => f.url().includes('ops-job'))!;
+    const assertTopbarBottomAligned = async (expectedHeight: number, expectedSidebarMode: 'expanded' | 'collapsed') => {
+      await expect
+        .poll(async () =>
+          rawTarget.evaluate(() => {
+            const aside = document.querySelector('aside');
+            const brand = document.querySelector('[data-console-topbar="brand"]');
+            const mainHeader = document.querySelector('[data-console-topbar="main"]');
+            if (!aside || !brand || !mainHeader) {
+              return null;
+            }
+            const brandRect = brand.getBoundingClientRect();
+            const headerRect = mainHeader.getBoundingClientRect();
+            return {
+              sidebarMode: aside.getAttribute('data-sidebar-mode'),
+              brandHeight: Math.round(brandRect.height),
+              headerHeight: Math.round(headerRect.height),
+              bottomDiff: Math.abs(brandRect.bottom - headerRect.bottom),
+            };
+          }),
+        )
+        .toEqual({
+          sidebarMode: expectedSidebarMode,
+          brandHeight: expectedHeight,
+          headerHeight: expectedHeight,
+          bottomDiff: 0,
+        });
+    };
+
     const initialStyle = await rawTarget.evaluate(() => ({
       isDark: document.documentElement.classList.contains('dark'),
       colorScheme: document.documentElement.style.colorScheme,
@@ -256,7 +284,14 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
       density: 'compact',
     });
 
-    // 3. 运行时 THEME_CHANGE 切换为 dark + #10b981 + default
+    // compact 密度（3rem = 48px）下 expanded 与 collapsed 侧栏的左右顶栏底线严格齐平
+    await assertTopbarBottomAligned(48, 'expanded');
+    await frame.getByRole('button', { name: '折叠左侧菜单' }).click();
+    await assertTopbarBottomAligned(48, 'collapsed');
+    await frame.getByRole('button', { name: '展开左侧菜单' }).click();
+    await assertTopbarBottomAligned(48, 'expanded');
+
+    // 3. 运行时 THEME_CHANGE 切换为 dark + #10b981 + default，并验收切换后展开/折叠态仍像素级齐平
     await page.evaluate(() => {
       (
         window as unknown as {
@@ -273,6 +308,13 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
         })),
       )
       .toEqual({ isDark: true, brand: '#10b981', density: 'default' });
+
+    // default 密度（3.5rem = 56px）下 expanded 与 collapsed 侧栏的左右顶栏底线严格齐平
+    await assertTopbarBottomAligned(56, 'expanded');
+    await frame.getByRole('button', { name: '折叠左侧菜单' }).click();
+    await assertTopbarBottomAligned(56, 'collapsed');
+    await frame.getByRole('button', { name: '展开左侧菜单' }).click();
+    await assertTopbarBottomAligned(56, 'expanded');
 
     // 4. 断言 Access Token 绝不写入宿主或 iframe 的 localStorage / sessionStorage / Cookie
     const checkNoTokenPersisted = async () => {
