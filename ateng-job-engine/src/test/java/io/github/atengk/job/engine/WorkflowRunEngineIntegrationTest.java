@@ -66,6 +66,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -275,6 +277,7 @@ class WorkflowRunEngineIntegrationTest {
         AtomicInteger flakyAttempts = new AtomicInteger(0);
         AtomicInteger v1FinishCalls = new AtomicInteger(0);
         AtomicInteger v2OnlyCalls = new AtomicInteger(0);
+        CountDownLatch slowStepStarted = new CountDownLatch(1);
 
         JobEngine engine = buildNode(cluster, "node-snapshot", "default", true, true, 4, List.of(
                 handler("flaky-step", "default", (ctx, p) -> {
@@ -293,6 +296,7 @@ class WorkflowRunEngineIntegrationTest {
                     return JobResult.ok("v2 done");
                 }),
                 handler("slow-step", "default", (ctx, p) -> {
+                    slowStepStarted.countDown();
                     Thread.sleep(5_000L);
                     return JobResult.ok();
                 })
@@ -370,12 +374,24 @@ class WorkflowRunEngineIntegrationTest {
                     .build();
             wfClient.createWorkflow(CreateWorkflowDefinitionRequest.builder("timeout-wf").dag(timeoutDag).build());
             String timeoutRunId = wfClient.triggerWorkflow("timeout-wf");
-            assertEventually(() -> engine.activeExecutionCount() == 1, 5_000L);
+            // 等待工作线程真正进入 slow-step 且绑定 workerThread，消除虚拟线程派发与中断之间的竞态窗口
+            assertThat(slowStepStarted.await(5, TimeUnit.SECONDS)).isTrue();
             clock.advance(Duration.ofMillis(200));
-            engine.checkTimeoutsOnce();
-            assertEventually(() -> wfClient.findWorkflowRun(timeoutRunId)
-                    .map(r -> r.status() == WorkflowRunStatus.FAILED)
-                    .orElse(false), 10_000L);
+            long timeoutDeadline = System.currentTimeMillis() + 10_000L;
+            while (System.currentTimeMillis() < timeoutDeadline) {
+                engine.checkTimeoutsOnce();
+                engine.advanceWorkflowsOnce();
+                boolean failed = wfClient.findWorkflowRun(timeoutRunId)
+                        .map(r -> r.status() == WorkflowRunStatus.FAILED)
+                        .orElse(false);
+                if (failed) {
+                    break;
+                }
+                clock.advance(Duration.ofMillis(60));
+                Thread.sleep(25);
+            }
+            assertThat(wfClient.findWorkflowRun(timeoutRunId).orElseThrow().status())
+                    .isEqualTo(WorkflowRunStatus.FAILED);
             WorkflowRunDetail timeoutDetail = wfClient.findWorkflowRunDetail(timeoutRunId).orElseThrow();
             assertThat(timeoutDetail.findNode("slow").orElseThrow().errorCode()).isEqualTo("TIMEOUT");
         }
@@ -543,10 +559,16 @@ class WorkflowRunEngineIntegrationTest {
             assertThat(cronWf.nextFireAt()).isEqualTo(Instant.parse("2026-12-30T10:02:00Z").toEpochMilli());
 
             clock.setInstant(Instant.parse("2026-12-30T10:02:00Z"));
-            assertThat(engine.advanceWorkflowsOnce()).isEqualTo(1);
+            engine.advanceWorkflowsOnce();
+            assertEventually(() -> wfClient.queryWorkflowRuns(
+                            WorkflowRunQuery.ofWorkflow("default", "cron-wf", 1, 10)).items().size() == 1,
+                    5_000L);
             // 此时第 1 个 Run 正在 cronWait 挂起；推进至 10:03:00Z 触发新一轮 -> 按 SKIP 产生 DISCARDED 记录
             clock.setInstant(Instant.parse("2026-12-30T10:03:00Z"));
-            assertThat(engine.advanceWorkflowsOnce()).isEqualTo(1);
+            engine.advanceWorkflowsOnce();
+            assertEventually(() -> wfClient.queryWorkflowRuns(
+                            WorkflowRunQuery.ofWorkflow("default", "cron-wf", 1, 10)).items().size() == 2,
+                    5_000L);
 
             List<WorkflowRun> cronRuns = wfClient.queryWorkflowRuns(
                     WorkflowRunQuery.ofWorkflow("default", "cron-wf", 1, 10)).items();
