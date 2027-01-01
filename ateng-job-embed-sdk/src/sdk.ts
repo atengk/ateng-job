@@ -6,9 +6,11 @@
  */
 import { extractOriginFromUrl, isOriginAllowed, normalizeTrustedOrigin } from './origin';
 import {
+  DEFAULT_AUTH_HEADER_NAME, DEFAULT_TENANT_HEADER_NAME,
   EMBED_NAMESPACE, EMBED_VERSION, createEmbedMessage, parseEmbedMessage,
+  sanitizeAuthHeaderName, sanitizeAuthHeaderPrefix,
   sanitizeCapabilities, sanitizeDensity, sanitizeExpiresAt, sanitizePrimaryColor, sanitizeRoutePath,
-  sanitizeSidebarMode, sanitizeTenantId, sanitizeTheme, sanitizeToken,
+  sanitizeSidebarMode, sanitizeTenantHeaderName, sanitizeTenantId, sanitizeTheme, sanitizeToken,
   type EmbedAuthMode, type EmbedCapabilities, type EmbedDensity, type EmbedMessageType,
   type EmbedPayloadMap, type EmbedSidebarMode, type EmbedTheme, type ThemeChangePayload,
 } from './protocol';
@@ -27,6 +29,12 @@ export interface EmbedMountOptions {
   iframe?: HTMLIFrameElement;
   allowedOrigin?: string;
   authMode?: EmbedAuthMode;
+  /** 可选自定义认证 HTTP 请求头名（默认 'Authorization'，例如 'satoken-admin'）。 */
+  authHeaderName?: string;
+  /** 可选自定义认证头值前缀（默认 'Bearer '；传空字符串 '' 时发送裸令牌值）。 */
+  authHeaderPrefix?: string;
+  /** 可选自定义租户覆盖 HTTP 请求头名（默认 'X-Tenant-Id'，例如 'X-Ateng-Job-Tenant'）。 */
+  tenantHeaderName?: string;
   tenantId?: string;
   theme?: EmbedTheme;
   primaryColor?: string;
@@ -83,6 +91,33 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
   const initSidebar = sanitizeSidebarMode(options.sidebar);
   const initTenant = sanitizeTenantId(options.tenantId);
 
+  let initAuthHeaderName: string | undefined;
+  if (options.authHeaderName !== undefined) {
+    initAuthHeaderName = sanitizeAuthHeaderName(options.authHeaderName);
+    if (!initAuthHeaderName) {
+      throw new Error('ateng-job embed-sdk 的 authHeaderName 非法或命中高危保留头');
+    }
+  }
+  let initAuthHeaderPrefix: string | undefined;
+  if (options.authHeaderPrefix !== undefined) {
+    initAuthHeaderPrefix = sanitizeAuthHeaderPrefix(options.authHeaderPrefix);
+    if (initAuthHeaderPrefix === undefined) {
+      throw new Error('ateng-job embed-sdk 的 authHeaderPrefix 非法（不可含控制字符且长度不超过 64）');
+    }
+  }
+  let initTenantHeaderName: string | undefined;
+  if (options.tenantHeaderName !== undefined) {
+    initTenantHeaderName = sanitizeTenantHeaderName(options.tenantHeaderName);
+    if (!initTenantHeaderName) {
+      throw new Error('ateng-job embed-sdk 的 tenantHeaderName 非法或命中高危保留头');
+    }
+  }
+  const effectiveAuthHeader = initAuthHeaderName ?? DEFAULT_AUTH_HEADER_NAME;
+  const effectiveTenantHeader = initTenantHeaderName ?? DEFAULT_TENANT_HEADER_NAME;
+  if (effectiveAuthHeader.toLowerCase() === effectiveTenantHeader.toLowerCase()) {
+    throw new Error('ateng-job embed-sdk 的 authHeaderName 与 tenantHeaderName 不可同名冲突');
+  }
+
   targetUrl.searchParams.set('embed', '1');
   if (authMode === 'cookie') targetUrl.searchParams.set('auth', 'cookie');
   if (initTheme) targetUrl.searchParams.set('theme', initTheme);
@@ -122,6 +157,9 @@ export function mount(options: EmbedMountOptions): EmbedBridgeHandle {
       const tok = await resolveToken('init').catch((err) => { options.onAuthRefreshError?.(err); return null; });
       post('INIT', {
         ...(tok ? { accessToken: tok.accessToken, ...(tok.expiresAt ? { expiresAt: tok.expiresAt } : {}) } : {}),
+        ...(initAuthHeaderName ? { authHeaderName: initAuthHeaderName } : {}),
+        ...(initAuthHeaderPrefix !== undefined ? { authHeaderPrefix: initAuthHeaderPrefix } : {}),
+        ...(initTenantHeaderName ? { tenantHeaderName: initTenantHeaderName } : {}),
         ...(initTenant ? { tenantId: initTenant } : {}),
         ...(initTheme ? { theme: initTheme } : {}),
         ...(initPrimary ? { primaryColor: initPrimary } : {}),

@@ -7,6 +7,9 @@
 
 export const EMBED_NAMESPACE = 'ateng-job' as const;
 export const EMBED_VERSION = 1 as const;
+export const DEFAULT_AUTH_HEADER_NAME = 'Authorization' as const;
+export const DEFAULT_AUTH_HEADER_PREFIX = 'Bearer ' as const;
+export const DEFAULT_TENANT_HEADER_NAME = 'X-Tenant-Id' as const;
 
 export type EmbedTheme = 'dark' | 'light';
 export type EmbedDensity = 'default' | 'compact';
@@ -45,6 +48,12 @@ export interface InitPayload {
   accessToken?: string;
   expiresAt?: number;
   tenantId?: string;
+  /** 可选自定义认证 HTTP 请求头名（默认 'Authorization'，例如适配 Sa-Token 的 'satoken-admin'）。 */
+  authHeaderName?: string;
+  /** 可选自定义认证头值前缀（默认 'Bearer '；传空字符串 '' 时发送裸令牌值）。 */
+  authHeaderPrefix?: string;
+  /** 可选自定义租户覆盖 HTTP 请求头名（默认 'X-Tenant-Id'，例如 'X-Ateng-Job-Tenant'）。 */
+  tenantHeaderName?: string;
   theme?: EmbedTheme;
   primaryColor?: string;
   density?: EmbedDensity;
@@ -120,6 +129,23 @@ const ALLOWED_ROUTE_PATHS = new Set<string>([
   '/nodes',
 ]);
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const HTTP_HEADER_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const MAX_HEADER_NAME_LENGTH = 64;
+const MAX_HEADER_PREFIX_LENGTH = 64;
+const FORBIDDEN_CUSTOM_HEADER_NAMES = new Set<string>([
+  'host',
+  'cookie',
+  'origin',
+  'referer',
+  'content-type',
+  'content-length',
+  'accept',
+  'last-event-id',
+  'connection',
+  'transfer-encoding',
+  'x-ateng-job-proxy-secret',
+]);
+const FORBIDDEN_CUSTOM_HEADER_PREFIXES = ['proxy-', 'sec-', 'x-forwarded-'] as const;
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const FUNC_COLOR_PATTERN = /^(?:rgb|rgba|hsl|hsla|oklch)\(\s*[0-9.%\s,/-]+\s*\)$/i;
 
@@ -245,6 +271,59 @@ export function sanitizeToken(value: unknown): string | undefined {
     return undefined;
   }
   return trimmed;
+}
+
+/**
+ * 校验并净化自定义认证 HTTP 请求头名（RFC 9110 Token 字符白名单，拦截 Fetch 禁止头与代理可信头）。
+ */
+export function sanitizeAuthHeaderName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || CONTROL_CHAR_PATTERN.test(value)) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_HEADER_NAME_LENGTH ||
+    !HTTP_HEADER_TOKEN_PATTERN.test(trimmed)
+  ) {
+    return undefined;
+  }
+  const lower = trimmed.toLowerCase();
+  if (FORBIDDEN_CUSTOM_HEADER_NAMES.has(lower)) {
+    return undefined;
+  }
+  for (const prefix of FORBIDDEN_CUSTOM_HEADER_PREFIXES) {
+    if (lower.startsWith(prefix)) {
+      return undefined;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * 校验并净化自定义租户覆盖 HTTP 请求头名（在认证头规则基础上额外禁止占用 Authorization）。
+ */
+export function sanitizeTenantHeaderName(value: unknown): string | undefined {
+  const safe = sanitizeAuthHeaderName(value);
+  if (!safe || safe.toLowerCase() === 'authorization') {
+    return undefined;
+  }
+  return safe;
+}
+
+/**
+ * 校验自定义认证头值前缀：允许空字符串 ''（裸令牌）并显式保留非空前缀尾随空格（如 'Bearer ' / 'Token '），
+ * 仅放行 Fetch Headers 合法的 ISO-8859-1 可打印 ByteString 字符且限长 64。
+ */
+export function sanitizeAuthHeaderPrefix(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > MAX_HEADER_PREFIX_LENGTH) {
+    return undefined;
+  }
+  // 拒绝控制字符及 > 0xFF 的非 ISO-8859-1 字符，防止运行期 Headers.set 抛 ByteString TypeError
+  if (!/^[\u0020-\u007e\u00a0-\u00ff]*$/.test(value)) {
+    return undefined;
+  }
+  return value;
 }
 
 /**

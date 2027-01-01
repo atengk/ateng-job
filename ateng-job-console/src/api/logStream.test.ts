@@ -6,6 +6,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  configureRequestHeaders,
+  resetRequestHeaders,
   setAuthRefreshHandler,
   setMemoryAccessToken,
   setRuntimeApiPrefix,
@@ -33,6 +35,7 @@ function makeStream(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
 const enc = new TextEncoder();
 
 afterEach(() => {
+  resetRequestHeaders();
   setMemoryAccessToken(null);
   setAuthRefreshHandler(null);
   setTenantOverride(null);
@@ -268,5 +271,39 @@ describe('streamExecutionLogs', () => {
     expect(seenHeaders[1].get('Authorization')).toBe('Bearer fresh-sse-tok');
     expect(seenHeaders[1].get('Last-Event-ID')).toBe('1:4');
     expect(received).toEqual(['after-refresh']);
+  });
+
+  it('配置自定义认证头与租户头后，SSE 实时日志流精确携带自定义头且不发送默认头', async () => {
+    setRuntimeApiPrefix('/ateng-job/api/v1');
+    configureRequestHeaders({
+      authHeaderName: 'satoken-admin',
+      authHeaderPrefix: '',
+      tenantHeaderName: 'X-Ateng-Job-Tenant',
+    });
+    setMemoryAccessToken('sa-sse-token');
+    setTenantOverride('global');
+
+    const captured: Headers[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      captured.push(new Headers(init?.headers));
+      return new Response(
+        makeStream([
+          enc.encode('event: end\ndata: {"executionId":"exec-custom","status":"SUCCEEDED","lastAttempt":1,"lastSeq":0}\n\n'),
+        ]),
+        { status: 200, headers: { 'content-type': 'text/event-stream;charset=UTF-8' } },
+      );
+    });
+
+    await streamExecutionLogs({
+      executionId: 'exec-custom',
+      signal: new AbortController().signal,
+      fetchImpl: fetchMock,
+    });
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0].get('satoken-admin')).toBe('sa-sse-token');
+    expect(captured[0].get('X-Ateng-Job-Tenant')).toBe('global');
+    expect(captured[0].get('Authorization')).toBeNull();
+    expect(captured[0].get('X-Tenant-Id')).toBeNull();
   });
 });

@@ -4,6 +4,14 @@
  * @author Ateng
  * @since 2026-12-28
  */
+import {
+  DEFAULT_AUTH_HEADER_NAME,
+  DEFAULT_AUTH_HEADER_PREFIX,
+  DEFAULT_TENANT_HEADER_NAME,
+  sanitizeAuthHeaderName,
+  sanitizeAuthHeaderPrefix,
+  sanitizeTenantHeaderName,
+} from '../embed/protocol';
 import type {
   AccessTokenItemResponse,
   AccessTokenListResponse,
@@ -88,6 +96,66 @@ let runtimeApiPrefix: string | null = null;
 let authRefreshHandler: AuthRefreshHandler | null = null;
 let standaloneUnauthorizedHandler: StandaloneUnauthorizedHandler | null = null;
 let inFlightRefreshPromise: Promise<string | null> | null = null;
+
+export interface RequestHeaderConfig {
+  authHeaderName: string;
+  authHeaderPrefix: string;
+  tenantHeaderName: string;
+}
+
+const DEFAULT_REQUEST_HEADERS: RequestHeaderConfig = {
+  authHeaderName: DEFAULT_AUTH_HEADER_NAME,
+  authHeaderPrefix: DEFAULT_AUTH_HEADER_PREFIX,
+  tenantHeaderName: DEFAULT_TENANT_HEADER_NAME,
+};
+
+let memoryRequestHeaders: RequestHeaderConfig = { ...DEFAULT_REQUEST_HEADERS };
+
+/**
+ * 配置内存态认证头名、前缀与租户覆盖头名（非法值或同名冲突防御性回落安全默认值）。
+ */
+export function configureRequestHeaders(options: {
+  authHeaderName?: unknown;
+  authHeaderPrefix?: unknown;
+  tenantHeaderName?: unknown;
+  fallbackTenantHeaderName?: string;
+}): RequestHeaderConfig {
+  const safeFallbackTenant =
+    sanitizeTenantHeaderName(options.fallbackTenantHeaderName) ?? DEFAULT_TENANT_HEADER_NAME;
+  let nextAuthName = sanitizeAuthHeaderName(options.authHeaderName) ?? DEFAULT_AUTH_HEADER_NAME;
+  const nextAuthPrefix =
+    options.authHeaderPrefix !== undefined
+      ? (sanitizeAuthHeaderPrefix(options.authHeaderPrefix) ?? DEFAULT_AUTH_HEADER_PREFIX)
+      : DEFAULT_AUTH_HEADER_PREFIX;
+  let nextTenantName = sanitizeTenantHeaderName(options.tenantHeaderName) ?? safeFallbackTenant;
+
+  // 防御性避免认证头与租户头大小写无关同名冲突导致互相覆盖
+  if (nextAuthName.toLowerCase() === nextTenantName.toLowerCase()) {
+    if (options.tenantHeaderName !== undefined && safeFallbackTenant.toLowerCase() !== nextAuthName.toLowerCase()) {
+      nextTenantName = safeFallbackTenant;
+    } else if (DEFAULT_TENANT_HEADER_NAME.toLowerCase() !== nextAuthName.toLowerCase()) {
+      nextTenantName = DEFAULT_TENANT_HEADER_NAME;
+    } else {
+      nextAuthName = DEFAULT_AUTH_HEADER_NAME;
+      nextTenantName = safeFallbackTenant;
+    }
+  }
+
+  memoryRequestHeaders = {
+    authHeaderName: nextAuthName,
+    authHeaderPrefix: nextAuthPrefix,
+    tenantHeaderName: nextTenantName,
+  };
+  return getRequestHeadersConfig();
+}
+
+export function resetRequestHeaders(): void {
+  memoryRequestHeaders = { ...DEFAULT_REQUEST_HEADERS };
+}
+
+export function getRequestHeadersConfig(): RequestHeaderConfig {
+  return { ...memoryRequestHeaders };
+}
 
 export function setMemoryAccessToken(token: string | null, expiresAt?: number | null): void {
   const normalized = token && token.trim().length > 0 ? token.trim() : null;
@@ -253,10 +321,13 @@ export function createAuthHeaders(options: AuthHeaderOptions = {}): Headers {
     headers.set('Content-Type', 'application/json');
   }
   if (memoryAccessToken) {
-    headers.set('Authorization', `Bearer ${memoryAccessToken}`);
+    headers.set(
+      memoryRequestHeaders.authHeaderName,
+      `${memoryRequestHeaders.authHeaderPrefix}${memoryAccessToken}`,
+    );
   }
   if (memoryTenantOverride) {
-    headers.set('X-Tenant-Id', memoryTenantOverride);
+    headers.set(memoryRequestHeaders.tenantHeaderName, memoryTenantOverride);
   }
   if (options.extra) {
     for (const [key, value] of Object.entries(options.extra)) {

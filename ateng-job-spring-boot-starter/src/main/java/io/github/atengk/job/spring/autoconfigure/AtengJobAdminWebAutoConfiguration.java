@@ -1,6 +1,6 @@
 package io.github.atengk.job.spring.autoconfigure;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.atengk.job.admin.json.AtengJobJacksonSupport;
 import io.github.atengk.job.admin.openapi.AdminOpenApiDocumentBuilder;
 import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AllowAllAtengJobAuthProvider;
@@ -10,6 +10,7 @@ import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.admin.service.AdminControlPlaneService;
 import io.github.atengk.job.admin.service.AdminWorkflowService;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
+import io.github.atengk.job.admin.web.AdminApiControllerMarker;
 import io.github.atengk.job.admin.web.AdminCalendarController;
 import io.github.atengk.job.admin.web.AdminConsoleResourceWebMvcConfigurer;
 import io.github.atengk.job.admin.web.AdminConsoleUiController;
@@ -18,6 +19,7 @@ import io.github.atengk.job.admin.web.AdminExceptionHandler;
 import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
 import io.github.atengk.job.admin.web.AdminWorkflowController;
+import io.github.atengk.job.admin.web.ScopedJsonWebMvcConfigurer;
 import io.github.atengk.job.engine.JobEngine;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -75,11 +77,13 @@ public class AtengJobAdminWebAutoConfiguration {
     public AdminContextResolver atengJobAdminContextResolver(
             AtengJobAuthProvider authProvider,
             ObjectProvider<TenantScopeResolver> tenantScopeResolverProvider,
-            JobEngine jobEngine) {
+            JobEngine jobEngine,
+            AtengJobProperties properties) {
         return new AdminContextResolver(
                 authProvider,
                 tenantScopeResolverProvider.getIfAvailable(),
-                jobEngine.definitionStore()
+                jobEngine.definitionStore(),
+                properties.getConsole().getTenantHeader()
         );
     }
 
@@ -116,13 +120,12 @@ public class AtengJobAdminWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public AdminOpenApiDocumentBuilder atengJobAdminOpenApiDocumentBuilder(
-            ObjectProvider<ObjectMapper> objectMapperProvider) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(() -> new ObjectMapper().findAndRegisterModules());
+    public AdminOpenApiDocumentBuilder atengJobAdminOpenApiDocumentBuilder(AtengJobProperties properties) {
         String version = AdminOpenApiDocumentBuilder.class.getPackage().getImplementationVersion();
         return new AdminOpenApiDocumentBuilder(
-                mapper,
-                version == null || version.isBlank() ? DEFAULT_VERSION : version
+                AtengJobJacksonSupport.createCleanObjectMapper(),
+                version == null || version.isBlank() ? DEFAULT_VERSION : version,
+                properties.getConsole().getTenantHeader()
         );
     }
 
@@ -189,7 +192,18 @@ public class AtengJobAdminWebAutoConfiguration {
         return new AdminConsoleUiController(
                 roleMarker.basePath(),
                 properties.getConsole().getFrameAncestors(),
-                authProvider.mode()
+                authProvider.mode(),
+                properties.getConsole().getTenantHeader()
+        );
+    }
+
+    @Bean(name = "atengJobAdminJsonWebMvcConfigurer")
+    @ConditionalOnMissingBean(name = "atengJobAdminJsonWebMvcConfigurer")
+    public ScopedJsonWebMvcConfigurer atengJobAdminJsonWebMvcConfigurer() {
+        return new ScopedJsonWebMvcConfigurer(
+                AtengJobJacksonSupport.createCleanObjectMapper(),
+                type -> AdminApiControllerMarker.class.isAssignableFrom(type)
+                        || AdminExceptionHandler.class.isAssignableFrom(type)
         );
     }
 

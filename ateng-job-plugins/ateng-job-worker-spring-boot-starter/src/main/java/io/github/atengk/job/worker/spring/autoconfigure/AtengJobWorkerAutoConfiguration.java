@@ -1,6 +1,5 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.http.HttpJobConfig;
@@ -77,18 +76,14 @@ public class AtengJobWorkerAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public JobJsonCodec atengJobWorkerJsonCodec(ObjectProvider<ObjectMapper> objectMapperProvider) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(
-                () -> new ObjectMapper().findAndRegisterModules());
-        return new WorkerJacksonJobJsonCodec(mapper);
+    public JobJsonCodec atengJobWorkerJsonCodec() {
+        return new WorkerJacksonJobJsonCodec(WorkerJacksonJobJsonCodec.createCleanObjectMapper());
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public JobSchemaGenerator atengJobWorkerSchemaGenerator(ObjectProvider<ObjectMapper> objectMapperProvider) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(
-                () -> new ObjectMapper().findAndRegisterModules());
-        return new WorkerVictoolsJobSchemaGenerator(mapper);
+    public JobSchemaGenerator atengJobWorkerSchemaGenerator() {
+        return new WorkerVictoolsJobSchemaGenerator(WorkerJacksonJobJsonCodec.createCleanObjectMapper());
     }
 
     @Bean

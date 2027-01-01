@@ -22,7 +22,7 @@ date: 2026-12-27
    - 将连续失败计数（`consecutive_failures`）、上次告警时刻（`last_alert_at`）与抑制计数（`suppressed_alert_count`）持久化在 `ateng_job_definition` 上，确保 Active-Active 多副本集群下三阶防风暴与恢复通知的全局精确去重。
 5. **零表细粒度权限委派（6 项语义原子 + 可选 `WorkerGroup` 数据域 + 独立服务端三态轻鉴权）**：
    - 坚守 [ADR-0001](./0001-product-positioning-and-embedded-first-baseline.md) 零自建用户/RBAC 表红线，在控制面固化 6 项固定语义权限原子（`ateng-job:read`、`ateng-job:log:read`、`ateng-job:definition:write`、`ateng-job:execution:trigger`、`ateng-job:execution:cancel`、`ateng-job:tenant:admin`），经 `AtengJobAuthProvider` SPI（适配 Sa-Token / Shiro / 自研 RBAC）及可选零代码 Spring Security `GrantedAuthority` 软桥接委派宿主裁决，未接细粒度权限时默认全放行零上手门槛；
-   - `JobPrincipal` 携带可选 `allowedWorkerGroups` 并在后端查询/写操作与 SSE 流统一过滤，实现零额外表结构的多部门/业务线数据域隔离；后端通过 `/bootstrap` 下发主体权限驱动前端按钮显隐，同时所有 REST/SSE 接口强制服务端 403 拦截与操作人审计归因；独立运行 `ateng-job-server` 提供无表配置级三态鉴权（`NONE`、`STATIC_TOKEN`、`TRUSTED_HEADER`；后续由 [ADR-0014](./0014-server-managed-access-tokens-and-zero-user-boundary.md) 局部扩展为四态轻鉴权，允许独立服务端按需启用专属单表无用户 `ACCESS_TOKEN` 模式，嵌入式零鉴权表与全平台零用户/RBAC 红线不变）。
+   - `JobPrincipal` 携带可选 `allowedWorkerGroups` 并在后端查询/写操作与 SSE 流统一过滤，实现零额外表结构的多部门/业务线数据域隔离；后端通过 `/bootstrap` 下发主体权限驱动前端按钮显隐，同时所有 REST/SSE 接口强制服务端 403 拦截与操作人审计归因；独立运行 `ateng-job-server` 提供无表配置级三态鉴权（`NONE`、`STATIC_TOKEN`、`TRUSTED_HEADER`；后续由 [ADR-0014](./0014-server-managed-access-tokens-and-zero-user-boundary.md) 局部扩展为五态轻鉴权，允许独立服务端按需启用专属单表无用户 `ACCESS_TOKEN` 与复合 `TRUSTED_HEADER_OR_ACCESS_TOKEN` 模式，嵌入式零鉴权表与全平台零用户/RBAC 红线不变）。
 
 ## Considered Options
 

@@ -344,6 +344,7 @@ ateng:
 | :--- | :--- | :--- |
 | `ateng.job.console.enabled` | `true` | 是否挂载控制面 REST/SSE 与单 Jar 静态 SPA |
 | `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径（推荐不带尾斜杠） |
+| `ateng.job.console.tenant-header` | `X-Tenant-Id` | 控制面 REST / SSE 读取并透出至 `<meta name="ateng-job-tenant-header">` 与运行时 OpenAPI 的租户覆盖请求头名（如 `X-Ateng-Job-Tenant`） |
 | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
 | `ateng.job.console.frame-ancestors` | `["'self'"]` | `CSP frame-ancestors` 嵌入白名单，严禁 `*` 或 `null` |
 | `ateng.job.console.sse-heartbeat-interval` | `15s` | SSE 保活心跳间隔，防网关闲置断开 |
@@ -552,21 +553,23 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ATENG_JOB_EXPR_CEL_ENABLED` | `ateng.job.expr.cel.enabled` | `false` | 内置 `cel-java` 工作流条件表达式沙箱开关（激活 `capabilities.celExpression=true`，上限护栏见第 18 节） |
 | `ATENG_JOB_CONSOLE_ENABLED` | `ateng.job.console.enabled` | `true` | 控制台 REST/SSE 与 SPA 开关 |
 | `ATENG_JOB_CONSOLE_BASE_PATH` | `ateng.job.console.base-path` | `/ateng-job` | 控制台挂载子路径 |
+| `ATENG_JOB_CONSOLE_TENANT_HEADER` | `ateng.job.console.tenant-header` | `X-Tenant-Id` | 控制面租户覆盖请求头名（避让宿主网关 `X-Tenant-Id` 强校验冲突） |
 | `ATENG_JOB_CONSOLE_OPENAPI_ENABLED` | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
 | `ATENG_JOB_CONSOLE_FRAME_ANCESTORS` | `ateng.job.console.frame-ancestors` | `'self'` | `CSP frame-ancestors` 白名单（逗号分隔） |
 | `ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` | `ateng.job.console.sse-max-active-streams` | `100` | 单节点活跃 SSE 实时日志流上限 |
-| `ATENG_JOB_SERVER_AUTH_MODE` | `ateng.job.server.auth.mode` | `NONE` | 四态轻鉴权：`NONE`（启动告警）、`STATIC_TOKEN`（纯无表）、`ACCESS_TOKEN`（单表无用户托管令牌与管理菜单，见 `ADR-0014`）、`TRUSTED_HEADER` |
-| `ATENG_JOB_SERVER_STATIC_TOKEN` | `ateng.job.server.auth.static-token` | `""` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` 引导根令牌（均必填，建议 ≥32 位高熵随机串） |
-| `ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID` | `ateng.job.server.auth.static-token-principal-id` | `server-admin` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` 引导根令牌主体 ID（审计留痕） |
-| `ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME` | `ateng.job.server.auth.static-token-display-name` | `Server Admin` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` 引导根令牌展示名 |
+| `ATENG_JOB_SERVER_AUTH_MODE` | `ateng.job.server.auth.mode` | `NONE` | 五态轻鉴权：`NONE`（启动告警）、`STATIC_TOKEN`（纯无表）、`ACCESS_TOKEN`（单表托管令牌，见 `ADR-0014`）、`TRUSTED_HEADER`（企业 SSO 网关）、`TRUSTED_HEADER_OR_ACCESS_TOKEN`（网关嵌入与独立托管令牌双通道复合模式） |
+| `ATENG_JOB_SERVER_STATIC_TOKEN` | `ateng.job.server.auth.static-token` | `""` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` / `TRUSTED_HEADER_OR_ACCESS_TOKEN` 引导根令牌（均必填，建议 ≥32 位高熵随机串） |
+| `ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID` | `ateng.job.server.auth.static-token-principal-id` | `server-admin` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` / `TRUSTED_HEADER_OR_ACCESS_TOKEN` 引导根令牌主体 ID（审计留痕） |
+| `ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME` | `ateng.job.server.auth.static-token-display-name` | `Server Admin` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` / `TRUSTED_HEADER_OR_ACCESS_TOKEN` 引导根令牌展示名 |
 | `ATENG_JOB_SERVER_TRUSTED_USER_HEADER` | `ateng.job.server.auth.trusted-header.user-header` | `X-Forwarded-User` | 前置网关透传用户 ID 的请求头 |
 | `ATENG_JOB_SERVER_TRUSTED_DISPLAY_NAME_HEADER` | `ateng.job.server.auth.trusted-header.display-name-header` | `X-Forwarded-User-Name` | 用户显示名请求头 |
 | `ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER` | `ateng.job.server.auth.trusted-header.permissions-header` | `X-Forwarded-Permissions` | 逗号分隔的权限原子请求头（显式空/非法值不回退默认权限） |
 | `ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER` | `ateng.job.server.auth.trusted-header.worker-groups-header` | `X-Forwarded-Worker-Groups` | 允许访问的 `WorkerGroup` 列表请求头 |
-| `ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER` | `ateng.job.server.auth.trusted-header.tenant-header` | `X-Forwarded-Tenant` | 可信租户请求头 |
+| `ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER` | `ateng.job.server.auth.trusted-header.tenant-header` | `X-Forwarded-Tenant` | 可信租户请求头（仅 `TRUSTED_HEADER` 与 `NONE` 通道生效；令牌直连通道强制忽略） |
+| `ATENG_JOB_SERVER_TRUSTED_AVAILABLE_TENANTS_HEADER` | `ateng.job.server.auth.trusted-header.available-tenants-header` | `X-Forwarded-Available-Tenants` | 可信代理向 `TENANT_ADMIN` 动态下发的逗号分隔可用租户清单头（仅 `TRUSTED_HEADER` 通道生效，净化上限 500 条） |
 | `ATENG_JOB_SERVER_AUTH_TRUSTED_HEADER_DEFAULT_PERMISSIONS` | `ateng.job.server.auth.trusted-header.default-permissions` | `["ateng-job:read"]` | 网关未传权限头时的默认最小只读权限（走 Spring Boot Relaxed Binding） |
 | `ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER` | `ateng.job.server.auth.trusted-header.shared-secret-header` | `X-Ateng-Job-Proxy-Secret` | 防绕过网关伪造请求头的共享密钥头 |
-| `ATENG_JOB_SERVER_TRUSTED_SECRET` | `ateng.job.server.auth.trusted-header.shared-secret` | `""` | 启用后使用恒定时间比对校验共享密钥 |
+| `ATENG_JOB_SERVER_TRUSTED_SECRET` | `ateng.job.server.auth.trusted-header.shared-secret` | `""` | 启用后使用恒定时间比对校验共享密钥；`TRUSTED_HEADER_OR_ACCESS_TOKEN` 模式下强制必填（建议 ≥32 位高熵随机串） |
 | `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED` | `ateng.job.server.multi-tenant.enabled` | `false` | 独立服务端是否启用多租户切换 |
 | `ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS` | `ateng.job.server.multi-tenant.available-tenants` | `[]` | 可切换的租户标识列表（逗号分隔） |
 | `ATENG_JOB_SERVER_WORKER_AUTH_MODE` | `ateng.job.server.worker-auth.mode` | `NONE` | `/internal/worker/*` 独立机器鉴权模式：`NONE`（启动告警）、`STATIC_TOKEN`、`HMAC_SHA256`（生产推荐） |

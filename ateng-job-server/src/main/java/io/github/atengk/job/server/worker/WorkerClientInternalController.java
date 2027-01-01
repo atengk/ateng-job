@@ -43,7 +43,7 @@ import java.util.Objects;
 @RestController
 @RequestMapping(WorkerProtocolPaths.CLIENT_BASE_PATH)
 @ConditionalOnProperty(prefix = "ateng.job.server.worker-transport", name = "enabled", havingValue = "true")
-public final class WorkerClientInternalController {
+public final class WorkerClientInternalController implements WorkerInternalControllerMarker {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerClientInternalController.class);
 

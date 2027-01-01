@@ -69,16 +69,17 @@ java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 
 > 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全量服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
 
-## 3. 独立服务端四态轻鉴权模式（零用户/RBAC 红线）
+## 3. 独立服务端五态轻鉴权模式（零用户/RBAC 红线）
 
-`ateng-job-server` 延续「永不自建用户、密码与角色 RBAC 体系」架构红线，通过 `ATENG_JOB_SERVER_AUTH_MODE` 提供四态轻鉴权（详见 [ADR-0014](https://github.com/atengk/ateng-job/blob/main/docs/adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)）：
+`ateng-job-server` 延续「永不自建用户、密码与角色 RBAC 体系」架构红线，通过 `ATENG_JOB_SERVER_AUTH_MODE` 提供五态轻鉴权（详见 [ADR-0014](https://github.com/atengk/ateng-job/blob/main/docs/adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)）：
 
 | 模式（`ATENG_JOB_SERVER_AUTH_MODE`） | 行为机制与适用场景 |
 | :--- | :--- |
 | **`NONE`** | 仅限本地评估；启动时输出醒目 `[SECURITY WARNING]` 横幅，**严禁用于生产** |
 | **`STATIC_TOKEN`** | 纯无表环境变量单令牌模式，常量时间比对校验 `Authorization: Bearer` 令牌；未配置令牌时启动直接快速失败 |
 | **`ACCESS_TOKEN`** | **无前置网关分级运维与公网只读体验推荐**：保留必填环境变量引导根令牌（`ATENG_JOB_SERVER_STATIC_TOKEN`）防锁死，同时通过 `ateng-job-server` 专属单表 `ateng_job_access_token`（`SERVER_AUTH_V001`，纯嵌入式业务库零新增）与独立控制台「访问令牌」菜单实现免重启签发 `ajk_` 令牌、细粒度 6 项权限裁剪、`WorkerGroup` 数据域限定、有效期控制与多副本 0 秒吊销 |
-| **`TRUSTED_HEADER`** | 面向企业级生产 SSO 部署，配合前置认证网关（Nginx + OAuth2 Proxy / Envoy / APISIX / Kong）透传用户身份、细粒度 6 项权限原子、`WorkerGroup` 数据域与租户标识，支持共享密钥防绕过伪造 |
+| **`TRUSTED_HEADER`** | 面向企业级生产 SSO 部署，配合前置认证网关（Nginx + OAuth2 Proxy / Envoy / APISIX / Kong）透传用户身份、细粒度 6 项权限原子、`WorkerGroup` 数据域、租户标识与动态可用租户清单（`X-Forwarded-Available-Tenants`），支持共享密钥防绕过伪造 |
+| **`TRUSTED_HEADER_OR_ACCESS_TOKEN`** | **网关嵌入与独立运维直连并存推荐**：单实例同时承接前置可信 BFF/SSO 反代流量与直连托管 `ajk_` 令牌流量；启动期强制 `ATENG_JOB_SERVER_STATIC_TOKEN` 与 `ATENG_JOB_SERVER_TRUSTED_SECRET` 双非空 Fail-Fast，请求期按代理共享密钥头是否存在不可逆分流，代理分支恒禁用令牌管理权，令牌分支恒忽略入站 `X-Forwarded-Tenant` / `X-Forwarded-Available-Tenants` |
 
 ### 独立控制台 `STATIC_TOKEN` / `ACCESS_TOKEN` 浏览器访问令牌解锁机制
 
@@ -166,7 +167,24 @@ curl -s -X POST "http://127.0.0.1:8080/ateng-job/api/v1/access-tokens/<TOKEN_ID>
 - 签发响应返回 `201 Created` 与一次性 `plainTextToken`（`ajk_` 前缀 256-bit 高熵串），数据库仅存前 12 字符公开前缀与 `UNIQUE(token_hash)` SHA-256 哈希；
 - 只读令牌访问 `/bootstrap` 返回 `permissions: ["ateng-job:log:read","ateng-job:read"]`、`allowedWorkerGroups: ["demo"]` 与 `capabilities.accessTokens: false`；调用写接口返回 `403 PERMISSION_DENIED`，越权访问其他工作组返回 `403 WORKER_GROUP_FORBIDDEN`，访问 `/api/v1/access-tokens` 返回 `403 ACCESS_TOKEN_MANAGE_FORBIDDEN`；
 - 仅同时具备全部 6 项 `JobPermission` 且不限工作组的全局运维令牌可勾选 `canManageTokens=true`，且非根令牌管理员禁止自吊销、取消自身管理权或操作引导根令牌；
-- 若同时开启 `ACCESS_TOKEN` 与 `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED=true`，启动期会输出 `[SECURITY WARNING]` 提示无前置网关时 `X-Forwarded-Tenant` 伪造风险，跨租户生产硬隔离请切换为 `TRUSTED_HEADER`。
+- 在 `ACCESS_TOKEN`、`STATIC_TOKEN` 或复合模式的直连令牌通道下，即使开启了 `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED=true`，服务端也会自动忽略入站 `X-Forwarded-Tenant` 与 `X-Forwarded-Available-Tenants` 并默认落入 `default` 域（仅持有 `ateng-job:tenant:admin` 的令牌可经租户覆盖头切换租户），从根源消除无前置网关直连伪造代理租户头的风险。
+
+### `TRUSTED_HEADER_OR_ACCESS_TOKEN` 复合模式与动态可用租户清单
+
+> **场景痛点**：同一套 `ateng-job-server` 实例既要经宿主多租户 BFF 反代嵌入业务后台（且 SaaS 租户动态增删，不便重启改静态环境变量），又要允许运维/值班或公开只读演示直接持 `ajk_` 令牌打开控制台。
+
+```bash
+ATENG_JOB_SERVER_AUTH_MODE="TRUSTED_HEADER_OR_ACCESS_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
+ATENG_JOB_SERVER_TRUSTED_SECRET="YOUR_PROXY_SHARED_SECRET_MIN_32_CHARS" \
+ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
+ATENG_JOB_SERVER_TRUSTED_AVAILABLE_TENANTS_HEADER="X-Forwarded-Available-Tenants" \
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
+```
+
+预期运行与安全形态：
+- **可信代理分流**：携带 `X-Ateng-Job-Proxy-Secret` 即不可逆锁定在 `TRUSTED_HEADER` 分支（错密钥或缺失 `X-Forwarded-User` 直接 `401`，绝不降级到 `ACCESS_TOKEN`）；认证通过后 `capabilities.accessTokens` 恒为 `false`，杜绝代理流量越权操作托管令牌；对持有 `ateng-job:tenant:admin` 的超管请求，服务端将 `X-Forwarded-Available-Tenants`（逗号分隔、单值 `≤ 64` 字符、去重上限 `500` 条）与静态配置及库内已有租户合并返回；
+- **直连令牌分流**：未携带 `X-Ateng-Job-Proxy-Secret` 时走 `ACCESS_TOKEN` 分支，强制忽略入站 `X-Forwarded-Tenant` / `X-Forwarded-Available-Tenants`；非嵌入独立访问控制台时先执行单次 `/bootstrap` 探测，兼顾前置网关全屏免登（`200`）与无代理直连切入令牌解锁页（单次 `401` 不重试）。
 
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"

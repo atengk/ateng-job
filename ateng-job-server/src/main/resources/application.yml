@@ -235,6 +235,7 @@ ateng:
     console:
       enabled: ${ATENG_JOB_CONSOLE_ENABLED:true}
       base-path: ${ATENG_JOB_CONSOLE_BASE_PATH:/ateng-job}
+      tenant-header: ${ATENG_JOB_CONSOLE_TENANT_HEADER:X-Tenant-Id}
       openapi-enabled: ${ATENG_JOB_CONSOLE_OPENAPI_ENABLED:true}
       frame-ancestors: ${ATENG_JOB_CONSOLE_FRAME_ANCESTORS:'self'}
       sse-max-active-streams: ${ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS:100}
@@ -250,6 +251,7 @@ ateng:
           permissions-header: ${ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER:X-Forwarded-Permissions}
           worker-groups-header: ${ATENG_JOB_SERVER_TRUSTED_WORKER_GROUPS_HEADER:X-Forwarded-Worker-Groups}
           tenant-header: ${ATENG_JOB_SERVER_TRUSTED_TENANT_HEADER:X-Forwarded-Tenant}
+          available-tenants-header: ${ATENG_JOB_SERVER_TRUSTED_AVAILABLE_TENANTS_HEADER:X-Forwarded-Available-Tenants}
           shared-secret-header: ${ATENG_JOB_SERVER_TRUSTED_SECRET_HEADER:X-Ateng-Job-Proxy-Secret}
           shared-secret: ${ATENG_JOB_SERVER_TRUSTED_SECRET:}
       multi-tenant:

@@ -26,7 +26,8 @@ public class ServerAuthProperties {
     }
 
     /**
-     * 独立服务端四态轻鉴权配置（{@code NONE} / {@code STATIC_TOKEN} / {@code ACCESS_TOKEN} / {@code TRUSTED_HEADER}）。
+     * 独立服务端五态轻鉴权配置（{@code NONE} / {@code STATIC_TOKEN} / {@code ACCESS_TOKEN} /
+     * {@code TRUSTED_HEADER} / {@code TRUSTED_HEADER_OR_ACCESS_TOKEN}）。
      */
     public static class Auth {
 
@@ -87,6 +88,7 @@ public class ServerAuthProperties {
         private String permissionsHeader = "X-Forwarded-Permissions";
         private String workerGroupsHeader = "X-Forwarded-Worker-Groups";
         private String tenantHeader = "X-Forwarded-Tenant";
+        private String availableTenantsHeader = "X-Forwarded-Available-Tenants";
         private List<String> defaultPermissions = new ArrayList<>(List.of("ateng-job:read"));
         private String sharedSecretHeader = "X-Ateng-Job-Proxy-Secret";
         private String sharedSecret = "";
@@ -137,6 +139,16 @@ public class ServerAuthProperties {
             this.tenantHeader = tenantHeader == null || tenantHeader.isBlank()
                     ? "X-Forwarded-Tenant"
                     : tenantHeader.trim();
+        }
+
+        public String getAvailableTenantsHeader() {
+            return availableTenantsHeader;
+        }
+
+        public void setAvailableTenantsHeader(String availableTenantsHeader) {
+            this.availableTenantsHeader = availableTenantsHeader == null || availableTenantsHeader.isBlank()
+                    ? "X-Forwarded-Available-Tenants"
+                    : availableTenantsHeader.trim();
         }
 
         public List<String> getDefaultPermissions() {

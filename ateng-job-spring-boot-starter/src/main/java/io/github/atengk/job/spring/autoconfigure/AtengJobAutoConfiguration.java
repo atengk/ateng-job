@@ -1,6 +1,6 @@
 package io.github.atengk.job.spring.autoconfigure;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.atengk.job.admin.json.AtengJobJacksonSupport;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
@@ -76,8 +76,9 @@ import java.util.List;
 /**
  * {@code ateng-job} Spring Boot 3.5 嵌入式核心自动装配类。
  *
- * <p>复用宿主 {@link DataSource}、Spring {@code @Transactional} 连接与 Jackson 2 {@link ObjectMapper}，
- * 装配 {@code victools} Draft 2020-12 Schema 推导器、四大插件接缝默认实现与三正交角色开关。
+ * <p>复用宿主 {@link DataSource} 与 Spring {@code @Transactional} 连接，默认以独立干净 Jackson 2
+ * {@code ObjectMapper} 隔离宿主全局序列化定制（ADR-0002 / #165），装配 {@code victools} Draft 2020-12
+ * Schema 推导器、四大插件接缝默认实现与三正交角色开关。
  * 所有 {@code Micrometer} / {@code Logback} 软依赖严格隔离在各自独立的自动配置类中。</p>
  *
  * @author Ateng
@@ -134,16 +135,14 @@ public class AtengJobAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public JobJsonCodec atengJobJsonCodec(ObjectProvider<ObjectMapper> objectMapperProvider) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(() -> new ObjectMapper().findAndRegisterModules());
-        return new JacksonJobJsonCodec(mapper);
+    public JobJsonCodec atengJobJsonCodec() {
+        return new JacksonJobJsonCodec(AtengJobJacksonSupport.createCleanObjectMapper());
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public JobSchemaGenerator atengJobSchemaGenerator(ObjectProvider<ObjectMapper> objectMapperProvider) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(() -> new ObjectMapper().findAndRegisterModules());
-        return new VictoolsJobSchemaGenerator(mapper);
+    public JobSchemaGenerator atengJobSchemaGenerator() {
+        return new VictoolsJobSchemaGenerator(AtengJobJacksonSupport.createCleanObjectMapper());
     }
 
     @Bean

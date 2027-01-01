@@ -21,13 +21,15 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 独立 {@code ateng-job-server} 四态轻鉴权适配器（{@code NONE} / {@code STATIC_TOKEN} /
- * {@code ACCESS_TOKEN} / {@code TRUSTED_HEADER}，ADR-0008 / ADR-0014）。
+ * 独立 {@code ateng-job-server} 五态轻鉴权适配器（{@code NONE} / {@code STATIC_TOKEN} /
+ * {@code ACCESS_TOKEN} / {@code TRUSTED_HEADER} / {@code TRUSTED_HEADER_OR_ACCESS_TOKEN}，
+ * ADR-0008 / ADR-0014）。
  *
  * <p>严格遵循永不自建用户/密码/角色 RBAC 体系红线：静态令牌与网关共享密钥均预摘要为定长 SHA-256 并使用
  * {@link ServerAccessTokenCrypto#constantTimeEquals(byte[], byte[])} 常量时间比对；{@code ACCESS_TOKEN}
- * 模式在常量时间校验引导根令牌之后，经 {@code UNIQUE(token_hash)} 直查单表 {@code ateng_job_access_token}，
- * 保障多副本集群吊销 0 秒生效并对 {@code last_used_at} 实施 5 分钟级低频节流刷新。</p>
+ * 与复合模式在常量时间校验引导根令牌之后，经 {@code UNIQUE(token_hash)} 直查单表 {@code ateng_job_access_token}，
+ * 保障多副本集群吊销 0 秒生效并对 {@code last_used_at} 实施 5 分钟级低频节流刷新；复合模式以代理共享密钥头
+ * 是否存在作为不可逆分流边界，并向请求属性写入 {@link ServerAuthChannel} 供多租户解析器收口代理头信任。</p>
  *
  * @author Ateng
  * @since 2026-12-28
@@ -39,6 +41,13 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
      */
     public static final String REQUEST_AUTH_CONTEXT_ATTR =
             ServerAuthProvider.class.getName() + ".ACCESS_TOKEN_AUTH_CONTEXT";
+
+    /**
+     * 服务端内部请求属性键：记录本次请求实际通过认证的 {@link ServerAuthChannel}，
+     * 供 {@link HeaderTenantScopeResolver} 实施单请求级代理头信任隔离。
+     */
+    public static final String REQUEST_AUTH_CHANNEL_ATTR =
+            ServerAuthProvider.class.getName() + ".AUTH_CHANNEL";
 
     static final long LAST_USED_THROTTLE_MS = 5L * 60L * 1000L;
 
@@ -72,7 +81,7 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
         this.trustedHeader = auth.getTrustedHeader();
         this.clock = clock == null ? Clock.systemUTC() : clock;
 
-        if (this.mode == ServerAuthMode.STATIC_TOKEN || this.mode == ServerAuthMode.ACCESS_TOKEN) {
+        if (this.mode == ServerAuthMode.STATIC_TOKEN || this.mode.supportsAccessTokens()) {
             String token = auth.getStaticToken();
             if (token == null || token.isBlank()) {
                 throw new IllegalStateException(
@@ -84,9 +93,10 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
             this.expectedStaticTokenHash = null;
         }
 
-        if (this.mode == ServerAuthMode.ACCESS_TOKEN) {
+        if (this.mode.supportsAccessTokens()) {
             if (accessTokenStore == null) {
-                throw new IllegalStateException("ateng.job.server.auth.mode=ACCESS_TOKEN 时必须装配 AccessTokenStore");
+                throw new IllegalStateException(
+                        "ateng.job.server.auth.mode=" + this.mode.name() + " 时必须装配 AccessTokenStore");
             }
             this.accessTokenStore = accessTokenStore;
         } else {
@@ -94,6 +104,12 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
         }
 
         String sharedSecret = this.trustedHeader.getSharedSecret();
+        if (this.mode == ServerAuthMode.TRUSTED_HEADER_OR_ACCESS_TOKEN
+                && (sharedSecret == null || sharedSecret.isBlank())) {
+            throw new IllegalStateException(
+                    "ateng.job.server.auth.mode=TRUSTED_HEADER_OR_ACCESS_TOKEN 时必须同时配置非空 "
+                            + "ateng.job.server.auth.trusted-header.shared-secret（环境变量 ATENG_JOB_SERVER_TRUSTED_SECRET）");
+        }
         this.expectedSharedSecretHash = (sharedSecret == null || sharedSecret.isBlank())
                 ? null
                 : ServerAccessTokenCrypto.sha256Bytes(sharedSecret.trim());
@@ -105,13 +121,18 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
         if (request != null) {
             // 每次解析入口强制清除历史请求属性，杜绝内部转发或复用场景的上下文串扰
             request.removeAttribute(REQUEST_AUTH_CONTEXT_ATTR);
+            request.removeAttribute(REQUEST_AUTH_CHANNEL_ATTR);
         }
         return switch (mode) {
-            case NONE -> Optional.of(new JobPrincipal(
-                    "server-anonymous", "Anonymous (NONE)", JobPermission.all(), Set.of()));
+            case NONE -> {
+                markAuthChannel(request, ServerAuthChannel.NONE);
+                yield Optional.of(new JobPrincipal(
+                        "server-anonymous", "Anonymous (NONE)", JobPermission.all(), Set.of()));
+            }
             case STATIC_TOKEN -> resolveStaticToken(request);
             case ACCESS_TOKEN -> resolveAccessToken(request);
             case TRUSTED_HEADER -> resolveTrustedHeader(request);
+            case TRUSTED_HEADER_OR_ACCESS_TOKEN -> resolveComposite(request);
         };
     }
 
@@ -122,7 +143,7 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
 
     @Override
     public boolean canManageAccessTokens(HttpServletRequest request, JobPrincipal principal) {
-        if (mode != ServerAuthMode.ACCESS_TOKEN || request == null) {
+        if (!mode.supportsAccessTokens() || request == null) {
             return false;
         }
         Object raw = request.getAttribute(REQUEST_AUTH_CONTEXT_ATTR);
@@ -133,6 +154,17 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
         return mode;
     }
 
+    private Optional<JobPrincipal> resolveComposite(HttpServletRequest request) {
+        if (request == null) {
+            return Optional.empty();
+        }
+        // 只要携带了代理共享密钥头（即使为空白串），即不可逆锁定在 TRUSTED_HEADER 分支，绝不降级重试 ACCESS_TOKEN
+        if (request.getHeader(trustedHeader.getSharedSecretHeader()) != null) {
+            return resolveTrustedHeader(request);
+        }
+        return resolveAccessToken(request);
+    }
+
     private Optional<JobPrincipal> resolveStaticToken(HttpServletRequest request) {
         String candidate = extractBearerToken(request);
         if (candidate == null) {
@@ -141,6 +173,7 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
         if (!constantTimeHashEquals(candidate, expectedStaticTokenHash)) {
             return Optional.empty();
         }
+        markAuthChannel(request, ServerAuthChannel.STATIC_TOKEN);
         return Optional.of(new JobPrincipal(
                 staticPrincipalId, staticDisplayName, JobPermission.all(), Set.of()));
     }
@@ -154,6 +187,7 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
         if (constantTimeHashEquals(candidate, expectedStaticTokenHash)) {
             JobPrincipal rootPrincipal = new JobPrincipal(
                     staticPrincipalId, staticDisplayName, JobPermission.all(), Set.of());
+            markAuthChannel(request, ServerAuthChannel.ACCESS_TOKEN);
             request.setAttribute(
                     REQUEST_AUTH_CONTEXT_ATTR,
                     new AccessTokenAuthContext(true, null, true, rootPrincipal)
@@ -185,6 +219,7 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
                 record.permissions(),
                 record.allowedWorkerGroups()
         );
+        markAuthChannel(request, ServerAuthChannel.ACCESS_TOKEN);
         request.setAttribute(
                 REQUEST_AUTH_CONTEXT_ATTR,
                 new AccessTokenAuthContext(false, record.id(), effectiveCanManageTokens, principal)
@@ -250,7 +285,14 @@ public final class ServerAuthProvider implements AtengJobAuthProvider {
 
         // 4. 解析可选工作组数据域
         Set<String> allowedGroups = parseWorkerGroups(request.getHeader(trustedHeader.getWorkerGroupsHeader()));
+        markAuthChannel(request, ServerAuthChannel.TRUSTED_HEADER);
         return Optional.of(new JobPrincipal(userId.trim(), displayName.trim(), permissions, allowedGroups));
+    }
+
+    private static void markAuthChannel(HttpServletRequest request, ServerAuthChannel channel) {
+        if (request != null && channel != null) {
+            request.setAttribute(REQUEST_AUTH_CHANNEL_ATTR, channel);
+        }
     }
 
     private static String extractBearerToken(HttpServletRequest request) {

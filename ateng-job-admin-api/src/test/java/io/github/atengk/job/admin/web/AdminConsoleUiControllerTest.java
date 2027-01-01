@@ -125,4 +125,29 @@ class AdminConsoleUiControllerTest {
                 .contains("<meta name=\"ateng-job-auth-mode\" content=\"server-static-token\" />")
                 .contains("</head>");
     }
+
+    @Test
+    void injectsTenantHeaderMetaAndRejectsForbiddenHeaderNames() {
+        String withPlaceholder = "<!doctype html><html><head>"
+                + "<meta name=\"ateng-job-tenant-header\" content=\"\" />"
+                + "</head><body></body></html>";
+        assertThat(AdminConsoleUiController.injectTenantHeaderMeta(withPlaceholder, "X-Ateng-Job-Tenant"))
+                .contains("<meta name=\"ateng-job-tenant-header\" content=\"X-Ateng-Job-Tenant\" />");
+
+        String withoutPlaceholder = "<!doctype html><html><head><title>App</title></head><body></body></html>";
+        assertThat(AdminConsoleUiController.injectTenantHeaderMeta(withoutPlaceholder, "X-Ateng-Job-Tenant"))
+                .contains("<meta name=\"ateng-job-tenant-header\" content=\"X-Ateng-Job-Tenant\" />")
+                .contains("</head>");
+
+        AdminConsoleUiController custom = new AdminConsoleUiController(
+                "/ops-job", List.of("'self'"), "server-access-token", "X-Ateng-Job-Tenant");
+        assertThat(custom.tenantHeaderMetaValue()).isEqualTo("X-Ateng-Job-Tenant");
+
+        for (String forbidden : List.of("Host", "Cookie", "Authorization", "X-Forwarded-Tenant",
+                "X-Ateng-Job-Proxy-Secret", "Proxy-Auth", "Sec-Fetch-Site", "Bad Header",
+                "X-Bad\r\nHeader", "X-Tenant-Leading\n", "\rX-Tenant-Trailing")) {
+            assertThatThrownBy(() -> new AdminConsoleUiController("/ops-job", List.of("'self'"), "", forbidden))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }

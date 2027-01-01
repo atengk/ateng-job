@@ -41,7 +41,7 @@ import java.util.Objects;
 @RestController
 @RequestMapping(WorkerProtocolPaths.CLIENT_BASE_PATH)
 @ConditionalOnProperty(prefix = "ateng.job.server.worker-transport", name = "enabled", havingValue = "true")
-public final class WorkerWorkflowClientInternalController {
+public final class WorkerWorkflowClientInternalController implements WorkerInternalControllerMarker {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerWorkflowClientInternalController.class);
 
