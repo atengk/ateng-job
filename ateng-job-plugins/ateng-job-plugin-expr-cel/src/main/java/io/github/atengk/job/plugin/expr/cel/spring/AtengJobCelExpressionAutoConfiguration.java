@@ -7,11 +7,13 @@ import io.github.atengk.job.plugin.expr.cel.CelWorkflowConditionEvaluator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 
 /**
  * {@code cel-java} 沙箱高级表达式插件 Spring Boot 自动装配入口。
@@ -27,8 +29,7 @@ import org.springframework.context.annotation.Bean;
  */
 @AutoConfiguration(beforeName = "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration")
 @ConditionalOnClass({WorkflowConditionEvaluator.class, Cel.class})
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.expr.cel", name = "enabled", havingValue = "true")
+@Conditional(AtengJobCelExpressionAutoConfiguration.CelExpressionEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobCelExpressionProperties.class)
 public class AtengJobCelExpressionAutoConfiguration {
 
@@ -48,5 +49,20 @@ public class AtengJobCelExpressionAutoConfiguration {
                 config.maxEvaluationSteps(),
                 config.maxCompileCacheSize());
         return new CelWorkflowConditionEvaluator(config);
+    }
+
+    static final class CelExpressionEnabledCondition extends AllNestedConditions {
+
+        CelExpressionEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.expr.cel", name = "enabled", havingValue = "true")
+        static class OnCelExpressionEnabled {
+        }
     }
 }

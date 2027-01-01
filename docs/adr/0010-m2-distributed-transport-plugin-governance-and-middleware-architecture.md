@@ -10,6 +10,11 @@ date: 2026-12-29
 1. **跨库 HTTP Pull 协议、远程 Worker 能力同源与 Server 单一时钟主权**：
    - `ateng-job-transport-http` 与 `ateng-job-worker-spring-boot-starter` 保持零数据库连接依赖，通过 JDK 17 原生 `java.net.http.HttpClient` 与 `ateng-job-server` 暴露的 `/internal/worker/*` 端点通信，支持单 LB/Ingress 域名或逗号分隔多 Hub 地址列表（轮询 + 失败节点短熔断切流）；
    - `JobEngine` 支持零数据库 Store 的纯 Worker 运行模式；远程 Worker 启动时经 `ExecutionTransport` 上报本地 `@AtengJob` 元数据与 DTO JSON Schema，由 `ateng-job-server` 沿用统一 DB-Wins 规则幂等建档；同时 `ateng-job-worker-spring-boot-starter` 提供同接口的远程 `HttpJobClient`（覆盖显式非同事务 `enqueue`、`cancelByBizKey` 与动态定义管控）；
+   - **纯远程 Worker 启动期注册容错与后台补偿建档（增量修订）**：外置调度中心作为业务微服务的非核心异步外设，其冷启动竞态、滚动升级或短暂不可达不得阻断宿主业务进程启动。内核层 `ateng-job-core` 提供无插件反向依赖的轻量基类 `TransportException`（承载 `statusCode()`、`errorCode()` 与 `isRetryable()`，由 `HttpTransportException` 继承）；默认配置 `ateng.job.remote.fail-fast-on-startup-register=false`（`ATENG_JOB_REMOTE_FAIL_FAST_ON_STARTUP_REGISTER`）时：
+     - 本地 `JobHandler` 元数据与触发器校验错误（`JobValidationException` / `IllegalArgumentException`）**始终快速失败**；
+     - 远端网络/超时/408/429/5xx 瞬态失败记录 `WARN`，远端 401/403/400 等确定性拒绝升级记录醒目 `ERROR`（严禁泄露凭据），均按 `WorkerGroup` 粒度留存待补报元数据并放行 `JobEngine.start()`；
+     - 后台心跳循环（`runHeartbeatLoop`）在 `running=true` 且节点探活心跳（`registerNodeHeartbeat`）连通成功后，自动联动按组补报待建档处理器（单组成功后精确移除，重复失败执行指数退避/限频告警，避免中心持续离线时叠加重试风暴，停机排空期不发起新补报）；
+     - 显式开启 `ateng.job.remote.fail-fast-on-startup-register=true` 时，任意远端注册失败均在启动期快速失败，且 `JobEngine.start()` 遇任意初始化异常均原子清理资源并回滚 `started` / `running` 状态位；同库嵌入式模式的本地数据库建档维持原有强一致 Fail-Fast 语义不变；
    - `POST /internal/worker/claim` 支持非阻塞长轮询（默认 `longPollWaitMs = 20s`，上限 `30s`），Server 侧基于 Spring WebMVC `DeferredResult` 异步挂起并订阅 `ScheduleWakeupNotifier`，实现跨节点亚 10ms 打断唤醒与超时返回空列表 `200 []`；
    - `complete` / `retry` / `appendLogs` 携带 `Idempotency-Key` 并支持网络抖动短指数退避重试（≤3 次）：Server 对 `complete` 在热表已删但冷表已由同一 `(leaseOwner, attempt)` 进入相同终态时按幂等成功返回，`appendLogs` 复用既有 `(attempt, seq)` 去重；日志统一由 Worker 批量上报至 `/internal/worker/logs` 并由 Server 写入 `JobLogStore`，Worker 节点零外部日志存储凭据暴露；
    - **独立机器鉴权与时钟主权**：`/internal/worker/*` 鉴权与控制台人机鉴权（`/ateng-job/api/v1/*`）彻底解耦，支持 `NONE`（仅开发体验，启动强告警）、`STATIC_TOKEN` 与生产推荐的 `HMAC_SHA256`（支持全局或按 `WorkerGroup` 维度配置密钥、时间窗防重放并强绑定校验 `workerGroup` 防止跨组越权）；全链路时间基准强制由 `ateng-job-server` 侧 `DatabaseSyncedClock` 裁决，忽略 Worker 墙上时钟。
@@ -40,5 +45,5 @@ date: 2026-12-29
 
 - **根 POM 门禁精确分层**：根 `pom.xml` 需将 `io.netty:*` 拦截下沉为面向核心层、适配层与默认/Worker Starter 的硬规则，并在 `ateng-job-plugins/pom.xml` 中为各插件设定最小白名单与许可证校验，严禁黑名单回流至任何业务宿主 Starter。
 - **`ateng-job-server` 启动参数统一**：Dockerfile、Helm Chart、K8s YAML 与官方文档同步将默认外挂路径更新为相对路径 `LOADER_PATH=./drivers,./plugins`（保留对旧自定义环境变量的兼容覆盖）。
-- **核心 `JobEngine` 与 `ExecutionTransport` 契约演进**：`ExecutionTransport` 需向后兼容地扩展 `registerHandlers` 与可选长轮询参数，`JobEngine` 构造器允许在纯远程 Worker 模式下省略数据库 Store 依赖。
+- **核心 `JobEngine` 与 `ExecutionTransport` 契约演进**：`ExecutionTransport` 需向后兼容地扩展 `registerHandlers` 与可选长轮询参数，`JobEngine` 构造器允许在纯远程 Worker 模式下省略数据库 Store 依赖，并暴露 `pendingRemoteRegistrationGroups()` 只读快照与 `flushPendingRemoteRegistrationsOnce()` 供启动诊断摘要观测与单测确定性校验；`WorkerHttpClient` 对 `IOException` 沿 `cause` 链提取非空描述并附加异常简单类名，杜绝 JDK `HttpClient` `ConnectException` 消息为空时输出 `网络失败: null`。
 - **RocketMQ 版本兼容提示**：文档须明确说明 `ateng-job-plugin-event-rocketmq` 面向 RocketMQ 5.x Proxy 协议，不直连 RocketMQ 4.x NameServer。

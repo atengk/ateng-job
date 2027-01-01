@@ -126,6 +126,10 @@ public class AtengJobWorkerProperties {
         private Duration circuitBreakerOpenDuration = Duration.ofSeconds(10);
         private boolean gzipLogsEnabled = true;
         private int gzipMinBytes = 512;
+        /**
+         * 纯远程 Worker 启动期上报 {@code JobHandler} 元数据失败时是否立即阻断宿主进程启动（默认 {@code false}，容错放行并由后台心跳联动补偿建档）。
+         */
+        private boolean failFastOnStartupRegister = false;
         private final Auth auth = new Auth();
 
         public List<String> getServerUrls() {
@@ -216,6 +220,14 @@ public class AtengJobWorkerProperties {
             this.gzipMinBytes = gzipMinBytes;
         }
 
+        public boolean isFailFastOnStartupRegister() {
+            return failFastOnStartupRegister;
+        }
+
+        public void setFailFastOnStartupRegister(boolean failFastOnStartupRegister) {
+            this.failFastOnStartupRegister = failFastOnStartupRegister;
+        }
+
         public Auth getAuth() {
             return auth;
         }
@@ -227,6 +239,7 @@ public class AtengJobWorkerProperties {
                     + ", connectTimeout=" + connectTimeout
                     + ", requestTimeout=" + requestTimeout
                     + ", maxRetries=" + maxRetries
+                    + ", failFastOnStartupRegister=" + failFastOnStartupRegister
                     + ", auth=" + auth + "]";
         }
     }

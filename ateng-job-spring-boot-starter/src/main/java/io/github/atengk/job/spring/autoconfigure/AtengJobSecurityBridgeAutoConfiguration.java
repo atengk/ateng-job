@@ -4,12 +4,14 @@ import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.security.springsecurity.SpringSecurityAtengJobAuthProvider;
 import io.github.atengk.job.admin.security.springsecurity.SpringSecurityBridgeProperties;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 
 /**
  * 可选零代码 Spring Security {@code GrantedAuthority} 权限软桥接自动装配类。
@@ -31,9 +33,7 @@ import org.springframework.context.annotation.Bean;
         "org.springframework.security.core.context.SecurityContextHolder",
         "jakarta.servlet.http.HttpServletRequest"
 })
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.console.auth.spring-security", name = "enabled", havingValue = "true")
+@Conditional(AtengJobSecurityBridgeAutoConfiguration.SecurityBridgeEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobProperties.class)
 public class AtengJobSecurityBridgeAutoConfiguration {
 
@@ -48,5 +48,28 @@ public class AtengJobSecurityBridgeAutoConfiguration {
                 cfg.getAuthorityMappings()
         );
         return new SpringSecurityAtengJobAuthProvider(bridgeProps);
+    }
+
+    /**
+     * 三条件组合：同时满足全局开关、控制台开关与 Spring Security 软桥接显式开启，
+     * 避免叠写 {@code @ConditionalOnProperty} 合成 Spring Boot 3.4+ 专属容器注解（ADR-0002）。
+     */
+    static final class SecurityBridgeEnabledCondition extends AllNestedConditions {
+
+        SecurityBridgeEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnConsoleEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.console.auth.spring-security", name = "enabled", havingValue = "true")
+        static class OnSpringSecurityBridgeEnabled {
+        }
     }
 }

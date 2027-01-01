@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -23,6 +24,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
@@ -47,8 +49,7 @@ import java.util.List;
 )
 @ConditionalOnClass({JobLogStore.class, JdbcJobLogStore.class})
 @ConditionalOnBean(DataSource.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.log.s3", name = "enabled", havingValue = "true")
+@Conditional(AtengJobS3LogAutoConfiguration.S3LogEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobS3LogProperties.class)
 public class AtengJobS3LogAutoConfiguration {
 
@@ -126,5 +127,20 @@ public class AtengJobS3LogAutoConfiguration {
     @ConditionalOnMissingBean(name = "atengJobS3ArchiveEventSink")
     public ExecutionEventSink atengJobS3ArchiveEventSink(S3JobLogStore s3JobLogStore) {
         return s3JobLogStore.asTerminationEventSink();
+    }
+
+    static final class S3LogEnabledCondition extends AllNestedConditions {
+
+        S3LogEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.log.s3", name = "enabled", havingValue = "true")
+        static class OnS3LogEnabled {
+        }
     }
 }

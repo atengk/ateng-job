@@ -10,12 +10,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.env.Environment;
 
 import java.time.Clock;
@@ -37,8 +39,7 @@ import java.util.List;
  */
 @AutoConfiguration(beforeName = "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration")
 @ConditionalOnClass(JobLogStore.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.log.loki", name = "enabled", havingValue = "true")
+@Conditional(AtengJobLokiLogAutoConfiguration.LokiLogEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobLokiLogProperties.class)
 public class AtengJobLokiLogAutoConfiguration {
 
@@ -122,6 +123,21 @@ public class AtengJobLokiLogAutoConfiguration {
         @Override
         public Instant instant() {
             return resolve().instant();
+        }
+    }
+
+    static final class LokiLogEnabledCondition extends AllNestedConditions {
+
+        LokiLogEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.log.loki", name = "enabled", havingValue = "true")
+        static class OnLokiLogEnabled {
         }
     }
 }

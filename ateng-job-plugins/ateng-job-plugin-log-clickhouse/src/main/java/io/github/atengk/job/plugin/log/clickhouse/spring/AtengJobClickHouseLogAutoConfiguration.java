@@ -14,6 +14,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -21,6 +22,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.env.Environment;
 import org.springframework.util.ClassUtils;
 
@@ -52,8 +54,7 @@ import java.util.List;
         beforeName = "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration"
 )
 @ConditionalOnClass(JobLogStore.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.log.clickhouse", name = "enabled", havingValue = "true")
+@Conditional(AtengJobClickHouseLogAutoConfiguration.ClickHouseLogEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobClickHouseLogProperties.class)
 public class AtengJobClickHouseLogAutoConfiguration {
 
@@ -179,6 +180,21 @@ public class AtengJobClickHouseLogAutoConfiguration {
         @Override
         public Instant instant() {
             return resolve().instant();
+        }
+    }
+
+    static final class ClickHouseLogEnabledCondition extends AllNestedConditions {
+
+        ClickHouseLogEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.log.clickhouse", name = "enabled", havingValue = "true")
+        static class OnClickHouseLogEnabled {
         }
     }
 }

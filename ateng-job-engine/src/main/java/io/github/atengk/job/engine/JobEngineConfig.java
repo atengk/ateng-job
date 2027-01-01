@@ -57,6 +57,7 @@ import java.util.UUID;
  * @param workflowMaxNodes                 单张 {@code WorkflowDag} 允许的最大节点数上限，默认 {@code 200}，必须 > 0
  * @param workflowRunRetention             终态 {@code WorkflowRun} 及关联 {@code WorkflowNodeRun} 保留时长，默认 {@code 30d}，必须为正数
  * @param workflowRevisionRetentionCount   单个工作流保留的最新 {@code WorkflowRevision} 修订条数上限，默认 {@code 100}，必须 > 0
+ * @param failFastOnStartupRegister        纯远程 Worker 启动期上报 {@code JobHandler} 元数据失败时是否立即阻断启动（默认 {@code false}，容错放行并后台按组补偿建档）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -101,8 +102,14 @@ public record JobEngineConfig(
         int shardingReducePageSize,
         int workflowMaxNodes,
         Duration workflowRunRetention,
-        int workflowRevisionRetentionCount
+        int workflowRevisionRetentionCount,
+        boolean failFastOnStartupRegister
 ) {
+
+    /**
+     * 纯远程 Worker 启动期上报处理器失败默认策略：容错放行并由后台心跳联动补偿建档（{@code false}）。
+     */
+    public static final boolean DEFAULT_FAIL_FAST_ON_STARTUP_REGISTER = false;
 
     /**
      * 终态 {@code WorkflowRun} 默认保留时长（30 天）。
@@ -148,6 +155,65 @@ public record JobEngineConfig(
      * {@code SHARD_REDUCE} 默认游标分页单页条数（200）。
      */
     public static final int DEFAULT_SHARDING_REDUCE_PAGE_SIZE = ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+
+    /**
+     * 兼容 41 参构造器（缺省 {@code failFastOnStartupRegister = false}）。
+     */
+    public JobEngineConfig(String nodeId,
+                           String workerGroup,
+                           boolean schedulerEnabled,
+                           boolean workerEnabled,
+                           boolean consoleEnabled,
+                           Duration schedulerScanInterval,
+                           int schedulerBatchSize,
+                           int maxConcurrency,
+                           int claimBatchSize,
+                           Duration leaseDuration,
+                           Duration heartbeatInterval,
+                           Duration leaseSweepInterval,
+                           int leaseSweepBatchSize,
+                           Duration timeoutGracePeriod,
+                           Duration workerOfflineThreshold,
+                           Duration pollMinBackoff,
+                           Duration pollMaxBackoff,
+                           Duration shutdownTimeout,
+                           boolean virtualThreads,
+                           Set<Class<? extends Throwable>> fatalExceptions,
+                           boolean retentionEnabled,
+                           Duration retentionInterval,
+                           Duration executionRetention,
+                           Duration logRetention,
+                           Duration offlineNodeRetention,
+                           int retentionBatchSize,
+                           Duration retentionBatchPause,
+                           int logBatchSize,
+                           Duration logFlushInterval,
+                           int logMaxLinesPerExecution,
+                           boolean mirrorLogToSlf4j,
+                           Duration claimLongPollWait,
+                           int definitionRevisionRetentionCount,
+                           int maxOutputBytes,
+                           int shardingMaxShards,
+                           int shardingMaxShardPayloadBytes,
+                           int shardingDispatchBatchSize,
+                           int shardingReducePageSize,
+                           int workflowMaxNodes,
+                           Duration workflowRunRetention,
+                           int workflowRevisionRetentionCount) {
+        this(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
+                schedulerScanInterval, schedulerBatchSize, maxConcurrency, claimBatchSize,
+                leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                definitionRevisionRetentionCount, maxOutputBytes,
+                shardingMaxShards, shardingMaxShardPayloadBytes,
+                shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes,
+                workflowRunRetention, workflowRevisionRetentionCount,
+                DEFAULT_FAIL_FAST_ON_STARTUP_REGISTER);
+    }
 
     /**
      * 兼容 M3-04/M3-05 39 参构造器（缺省 {@code workflowRunRetention = 30d}、{@code workflowRevisionRetentionCount = 100}）。
@@ -587,6 +653,7 @@ public record JobEngineConfig(
         private int workflowMaxNodes = DEFAULT_WORKFLOW_MAX_NODES;
         private Duration workflowRunRetention = DEFAULT_WORKFLOW_RUN_RETENTION;
         private int workflowRevisionRetentionCount = DEFAULT_WORKFLOW_REVISION_RETENTION_COUNT;
+        private boolean failFastOnStartupRegister = DEFAULT_FAIL_FAST_ON_STARTUP_REGISTER;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -801,6 +868,14 @@ public record JobEngineConfig(
             return this;
         }
 
+        /**
+         * 配置纯远程 Worker 启动期注册处理器失败时是否快速失败阻断启动（默认 {@code false}）。
+         */
+        public Builder failFastOnStartupRegister(boolean failFastOnStartupRegister) {
+            this.failFastOnStartupRegister = failFastOnStartupRegister;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -814,7 +889,7 @@ public record JobEngineConfig(
                     definitionRevisionRetentionCount, maxOutputBytes,
                     shardingMaxShards, shardingMaxShardPayloadBytes,
                     shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes,
-                    workflowRunRetention, workflowRevisionRetentionCount);
+                    workflowRunRetention, workflowRevisionRetentionCount, failFastOnStartupRegister);
         }
     }
 }

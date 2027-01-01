@@ -11,12 +11,14 @@ import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.env.Environment;
 import org.springframework.util.ClassUtils;
 
@@ -40,8 +42,7 @@ import org.springframework.util.ClassUtils;
         beforeName = "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration"
 )
 @ConditionalOnClass(ExecutionEventSink.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.event.webhook", name = "enabled", havingValue = "true")
+@Conditional(AtengJobWebhookEventAutoConfiguration.WebhookEventEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobWebhookEventProperties.class)
 public class AtengJobWebhookEventAutoConfiguration {
 
@@ -91,5 +92,20 @@ public class AtengJobWebhookEventAutoConfiguration {
             return cbf.getBeanClassLoader();
         }
         return ClassUtils.getDefaultClassLoader();
+    }
+
+    static final class WebhookEventEnabledCondition extends AllNestedConditions {
+
+        WebhookEventEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.event.webhook", name = "enabled", havingValue = "true")
+        static class OnWebhookEventEnabled {
+        }
     }
 }

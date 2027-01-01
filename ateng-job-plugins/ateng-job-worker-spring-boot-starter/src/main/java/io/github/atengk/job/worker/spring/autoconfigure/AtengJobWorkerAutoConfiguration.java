@@ -31,11 +31,14 @@ import io.github.atengk.job.worker.spring.observability.WorkerW3cTraceContextSup
 import io.github.atengk.job.worker.spring.schema.WorkerVictoolsJobSchemaGenerator;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
@@ -137,9 +140,9 @@ public class AtengJobWorkerAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnBean(SsrfGuard.class)
     @ConditionalOnMissingBean(HttpJobHandler.class)
-    @ConditionalOnProperty(prefix = "ateng.job.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
-    @ConditionalOnProperty(prefix = "ateng.job.http-job", name = "enabled", havingValue = "true")
+    @Conditional(WorkerHttpJobEnabledCondition.class)
     public HttpJobHandler atengJobWorkerHttpJobHandler(AtengJobWorkerProperties properties,
                                                        SsrfGuard ssrfGuard) {
         AtengJobWorkerProperties.HttpJob httpJob = properties.getHttpJob();
@@ -264,7 +267,8 @@ public class AtengJobWorkerAutoConfiguration {
                 .logFlushInterval(logProps.getFlushInterval())
                 .logMaxLinesPerExecution(logProps.getMaxLinesPerExecution())
                 .mirrorLogToSlf4j(logProps.isMirrorToSlf4j())
-                .claimLongPollWait(longPollWait);
+                .claimLongPollWait(longPollWait)
+                .failFastOnStartupRegister(properties.getRemote().isFailFastOnStartupRegister());
         if (!worker.getFatalExceptions().isEmpty()) {
             builder.fatalExceptions(worker.getFatalExceptions());
         }
@@ -443,5 +447,27 @@ public class AtengJobWorkerAutoConfiguration {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 组合条件：仅在启用远程 Worker 且显式开启 {@code ateng.job.http-job.enabled=true} 时激活内置
+     * {@link HttpJobHandler}，避免叠写 {@code @ConditionalOnProperty} 合成 Spring Boot 3.4+ 专属容器注解（ADR-0002）。
+     *
+     * <p>因标注于 {@code @Bean} 方法上，Spring 仅在 {@link ConfigurationPhase#REGISTER_BEAN} 阶段求值，
+     * 故必须声明为 {@code REGISTER_BEAN}（而非 {@code PARSE_CONFIGURATION}）。</p>
+     */
+    static final class WorkerHttpJobEnabledCondition extends AllNestedConditions {
+
+        WorkerHttpJobEnabledCondition() {
+            super(ConfigurationPhase.REGISTER_BEAN);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnWorkerEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.http-job", name = "enabled", havingValue = "true")
+        static class OnHttpJobEnabled {
+        }
     }
 }

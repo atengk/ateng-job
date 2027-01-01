@@ -214,3 +214,15 @@ proxy_read_timeout 3600s;
 ### 23. 宿主 Spring Boot 应用开启全局 `Long -> String` 或 `SNAKE_CASE` 命名策略会影响控制台或 Worker 吗？
 
 不会。`ateng-job-spring-boot-starter` 与 `ateng-job-worker-spring-boot-starter` 默认以独立干净的 Jackson `ObjectMapper` 基线（关闭时间戳日期序列化与未知字段失败）驱动内部协议、存储与 Schema/OpenAPI，并在 Spring MVC 中通过作用域限定 `GenericHttpMessageConverter` 仅隔离 `ateng-job` 控制面与 `/internal/worker/**` 端点，对宿主业务控制器零侵入。若某个 `@AtengJob` 业务入参 DTO 字段本身包含 64 位雪花 ID 且希望在控制台表单中以字符串编辑，直接在该字段使用 `String` 类型或标注 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 即可。
+
+### 24. Spring Boot 3.0 ~ 3.3.x 宿主应用接入 Starter 或官方插件会有条件注解兼容问题吗？
+
+不会。虽然工程编译与测试 BOM 基线为 Spring Boot `3.5.x`，但全部 Starter 与官方插件自动装配类均通过 Spring Boot 1.3+ 原生 `AllNestedConditions` 表达组合属性条件（绝不在同一类或方法上叠写重复 `@ConditionalOnProperty` 合成 Spring Boot 3.4+ 专属 `@ConditionalOnProperties`），并由 CI 字节码守卫测试持续校验编译产物，确保在 Spring Boot `3.0 ~ 3.5.x` 宿主中条件开关（含 `ateng.job.worker.enabled=false` 纯客户端模式与 `ateng.job.http-job.enabled=false` 保护边界）严格生效。
+
+### 25. 零 DB 远程 Worker 冷启动时 `ateng-job-server` 暂不可达会导致业务微服务起不来吗？
+
+默认不会。`ateng.job.remote.fail-fast-on-startup-register` 默认值为 `false`：
+- 若本地 `@AtengJob` 元数据或触发器配置本身非法（如字段超长、非法表达式），仍会**立刻快速失败**暴露开发错误；
+- 若仅因外置 `ateng-job-server` 尚未就绪、滚动升级或短暂网络抖动导致启动期 `/internal/worker/handlers/register` 失败（含 401/403 等确定性拒绝），引擎会记录 `WARN`（4xx 升级为醒目 `ERROR`）并放行宿主微服务正常启动，启动诊断摘要会标注 `registrationStatus=DEFERRED_PENDING_RETRY(pendingGroups=[...])`；
+- 待后续周期节点心跳探活连通后，引擎自动按 `WorkerGroup` 幂等补报尚未建档的处理器（连续 4xx 按指数退避限频重试，避免刷屏）；
+- 若交付流程希望在启动期强制校验中心连通性与机器鉴权，可显式设置 `ateng.job.remote.fail-fast-on-startup-register: true`（或环境变量 `ATENG_JOB_REMOTE_FAIL_FAST_ON_STARTUP_REGISTER=true`）。
