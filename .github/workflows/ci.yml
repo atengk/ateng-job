@@ -416,7 +416,7 @@ jobs:
           SERVER_PORT=18082 \
           ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
           ATENG_JOB_SERVER_STATIC_TOKEN="$STATIC_SMOKE_TOKEN" \
-          java -jar "$SERVER_JAR" >/tmp/ci-server-static-smoke.log 2>&1 &
+          java -Xms128m -Xmx512m -jar "$JAR_FILE" >/tmp/ci-server-static-smoke.log 2>&1 &
           STATIC_PID=$!
           cleanup_static() {
             if kill -0 "$STATIC_PID" 2>/dev/null; then
