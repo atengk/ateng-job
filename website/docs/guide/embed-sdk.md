@@ -79,7 +79,7 @@ sequenceDiagram
     Host->>Frame: 9. THEME_CHANGE / TENANT_CHANGE / NAVIGATE（动态联动外观、侧栏三态与子路由）
 ```
 
-## 3. `EmbedMountOptions` 全部 17 项挂载参数
+## 3. `EmbedMountOptions` 全部 20 项挂载参数
 
 | 参数名 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -87,7 +87,10 @@ sequenceDiagram
 | `container` | `HTMLElement` | - | 自动创建 `100% × 100%` 无边框 `iframe` 并追加至该容器（与 `iframe` 二选一必填） |
 | `iframe` | `HTMLIFrameElement` | - | 复用宿主已有的 `iframe` 元素 |
 | `allowedOrigin` | `string` | 由 `consoleUrl` 推导 | 显式锁定目标精确起源（必须与 `consoleUrl` 起源一致，严禁 `*` 或 `"null"`） |
-| `authMode` | `'token' \| 'cookie'` | `'token'` | `'token'` 走内存态 Bearer 握手；同源宿主可选 `'cookie'` 直接复用会话 Cookie |
+| `authMode` | `'token' \| 'cookie'` | `'token'` | `'token'` 走内存态令牌握手；同源宿主可选 `'cookie'` 直接复用会话 Cookie |
+| `authHeaderName` | `string` | `'Authorization'` | 自定义控制面 REST / SSE 携带内存态令牌的 HTTP 头名（如适配 Sa-Token 的 `'satoken-admin'`）；遵循 RFC 9110 Token 校验并拒绝 `Host`/`Cookie`/`X-Forwarded-*`/`X-Ateng-Job-Proxy-Secret` 等高危保留头 |
+| `authHeaderPrefix` | `string` | `'Bearer '` | 认证头值前缀；传 `''` 发送裸令牌（无前导空格），传 `'Token '` 保留尾随空格 |
+| `tenantHeaderName` | `string` | `'X-Tenant-Id'` | 自定义控制面 REST / SSE 传递 `TenantScope` 覆盖值的 HTTP 头名（如 `'X-Ateng-Job-Tenant'`），规避宿主网关既有 `X-Tenant-Id` 强校验冲突；嵌入式直挂网关可同步配 `ateng.job.console.tenant-header` |
 | `tenantId` | `string` | - | 初始租户域标识（`≤ 64` 字符，不含控制字符） |
 | `theme` | `'light' \| 'dark'` | - | 初始外观主题（同步写入 URL Query 防首屏白屏闪烁） |
 | `primaryColor` | `string` | - | 初始品牌主色（仅允许安全 Hex 或纯数字 `rgb()`/`hsl()`/`oklch()`，阻断 CSS 注入） |
@@ -208,6 +211,28 @@ onBeforeUnmount(() => bridge?.destroy());
 </template>
 ```
 
+### Sa-Token 与企业多租户网关自定义请求头范例
+
+> **场景痛点**：企业微服务网关使用 Sa-Token 自定义头（如 `satoken-admin` 裸令牌）且对 `X-Tenant-Id` 执行严格数字 ID 校验，控制台默认 `Authorization: Bearer` 与 `X-Tenant-Id: global` 会被网关前置拦截。
+
+```ts
+import { mount } from '@atengk/job-embed';
+
+const bridge = mount({
+  container: document.getElementById('job-console')!,
+  consoleUrl: '/bff/ateng-job/',
+  authHeaderName: 'satoken-admin',
+  authHeaderPrefix: '',
+  tenantHeaderName: 'X-Ateng-Job-Tenant',
+  tenantId: '10086',
+  sidebar: 'hidden',
+  getAccessToken: async () => 'YOUR_SA_TOKEN',
+});
+```
+
+- 预期形态：`/bootstrap`、全部业务 REST 与原生 `fetch` SSE 日志流均精确发送 `satoken-admin: YOUR_SA_TOKEN` 与 `X-Ateng-Job-Tenant: 10086`，不再发出 `Authorization` 与 `X-Tenant-Id`；
+- 嵌入式应用直挂网关（无 BFF 改写层）时，后端同步配置 `ateng.job.console.tenant-header: X-Ateng-Job-Tenant`（服务端自动注入 `<meta name="ateng-job-tenant-header">`，独立访问态同样生效）。
+
 ### 原生 HTML / 同源 Cookie 模式（零安装 IIFE）
 
 ```html
@@ -237,7 +262,7 @@ onBeforeUnmount(() => bridge?.destroy());
 | 控制台 → 宿主 | `CAPABILITIES` | `{ logSearch: boolean, celExpression: boolean }`（`/bootstrap` 完成后按值变化去重推送） |
 | 控制台 → 宿主 | `AUTH_REFRESH_REQUEST` | `{ reason: 'expiring' \| 'unauthorized' \| 'manual', requestId? }` |
 | 控制台 → 宿主 | `ROUTE_CHANGE` | `{ path, search? }` |
-| 宿主 → 控制台 | `INIT` | `{ accessToken?, expiresAt?, tenantId?, theme?, primaryColor?, density?, sidebar?, initialPath? }` |
+| 宿主 → 控制台 | `INIT` | `{ accessToken?, expiresAt?, authHeaderName?, authHeaderPrefix?, tenantHeaderName?, tenantId?, theme?, primaryColor?, density?, sidebar?, initialPath? }` |
 | 宿主 → 控制台 | `AUTH_TOKEN` | `{ accessToken, expiresAt?, tenantId?, requestId? }` |
 | 宿主 → 控制台 | `THEME_CHANGE` | `{ theme?, primaryColor?, density?, sidebar? }` |
 | 宿主 → 控制台 | `TENANT_CHANGE` | `{ tenantId }` |

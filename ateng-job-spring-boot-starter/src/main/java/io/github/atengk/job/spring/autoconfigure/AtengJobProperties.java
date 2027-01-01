@@ -394,6 +394,11 @@ public class AtengJobProperties {
         private boolean enabled = true;
         private String basePath = "/ateng-job";
         private boolean openapiEnabled = true;
+        /**
+         * 控制面 REST / SSE 读取与透出的租户覆盖请求头名称（默认 {@code X-Tenant-Id}；
+         * 宿主网关若对 {@code X-Tenant-Id} 有强校验冲突，可自定义如 {@code X-Ateng-Job-Tenant}）。
+         */
+        private String tenantHeader = "X-Tenant-Id";
         private List<String> frameAncestors = new ArrayList<>(List.of("'self'"));
         /**
          * SSE 实时日志流保活心跳间隔（默认 15s，防网关与反向代理闲置断开）。
@@ -431,6 +436,17 @@ public class AtengJobProperties {
 
         public void setOpenapiEnabled(boolean openapiEnabled) {
             this.openapiEnabled = openapiEnabled;
+        }
+
+        public String getTenantHeader() {
+            return tenantHeader;
+        }
+
+        public void setTenantHeader(String tenantHeader) {
+            // 仅空串/null 回落默认值，不在此处静默 trim 剥离首尾控制字符，交由 AdminContextResolver 严格校验
+            this.tenantHeader = (tenantHeader == null || tenantHeader.isEmpty())
+                    ? "X-Tenant-Id"
+                    : tenantHeader;
         }
 
         public List<String> getFrameAncestors() {

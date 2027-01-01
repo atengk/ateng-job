@@ -1,7 +1,7 @@
 package io.github.atengk.job.server;
 
 /**
- * 独立 {@code ateng-job-server} 四态轻鉴权模式（ADR-0008 / ADR-0014）。
+ * 独立 {@code ateng-job-server} 五态轻鉴权模式（ADR-0008 / ADR-0014）。
  *
  * @author Ateng
  * @since 2026-12-28
@@ -27,7 +27,14 @@ public enum ServerAuthMode {
     /**
      * 可信网关头模式：信任前置反向代理/OAuth2-Proxy 注入的身份、权限与工作组请求头。
      */
-    TRUSTED_HEADER("server-trusted-header");
+    TRUSTED_HEADER("server-trusted-header"),
+
+    /**
+     * 复合鉴权模式（ADR-0014 / #168）：同一实例同时承接前置可信代理嵌入流量（需强制配置共享密钥）与
+     * 直连托管访问令牌流量；携带代理共享密钥头即不可逆锁定在 {@link #TRUSTED_HEADER} 分支，未携带则走
+     * {@link #ACCESS_TOKEN} 分支并强制忽略入站代理租户头。
+     */
+    TRUSTED_HEADER_OR_ACCESS_TOKEN("server-trusted-header-or-access-token");
 
     private final String code;
 
@@ -40,5 +47,12 @@ public enum ServerAuthMode {
      */
     public String code() {
         return code;
+    }
+
+    /**
+     * 当前模式是否启用独立服务端托管 {@code AccessToken} 单表能力。
+     */
+    public boolean supportsAccessTokens() {
+        return this == ACCESS_TOKEN || this == TRUSTED_HEADER_OR_ACCESS_TOKEN;
     }
 }

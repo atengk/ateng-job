@@ -1,15 +1,17 @@
 package io.github.atengk.job.worker.spring.json;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 
 import java.lang.reflect.Type;
 import java.util.Objects;
 
 /**
- * 复用业务微服务宿主 Jackson 2 {@link ObjectMapper} 的 {@link JobJsonCodec} 实现，
- * 支持完整泛型 {@link Type} 反序列化与零额外依赖污染。
+ * 基于独立干净 Jackson 2 {@link ObjectMapper} 的远程 Worker {@link JobJsonCodec} 实现（#165 / ADR-0002），
+ * 支持完整泛型 {@link Type} 反序列化且彻底免疫宿主全局序列化定制污染。
  *
  * @author Ateng
  * @since 2026-12-29
@@ -20,6 +22,19 @@ public final class WorkerJacksonJobJsonCodec implements JobJsonCodec {
 
     public WorkerJacksonJobJsonCodec(ObjectMapper objectMapper) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
+    }
+
+    /**
+     * 构造对齐 Spring Boot 干净基线的独立 {@link ObjectMapper}，避免受宿主全局
+     * {@code Long -> String} 或命名策略污染。
+     */
+    public static ObjectMapper createCleanObjectMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        mapper.disable(SerializationFeature.WRITE_DURATIONS_AS_TIMESTAMPS);
+        mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        return mapper;
     }
 
     @Override

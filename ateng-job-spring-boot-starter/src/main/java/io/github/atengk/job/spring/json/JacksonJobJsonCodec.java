@@ -8,7 +8,8 @@ import java.lang.reflect.Type;
 import java.util.Objects;
 
 /**
- * 复用宿主 Jackson 2 {@link ObjectMapper} 的 {@link JobJsonCodec} 实现，支持完整泛型 {@link Type} 反序列化。
+ * 基于独立干净 Jackson 2 {@link ObjectMapper} 的 {@link JobJsonCodec} 实现（#165 / ADR-0002），
+ * 支持完整泛型 {@link Type} 反序列化且免疫宿主全局序列化定制污染。
  *
  * @author Ateng
  * @since 2026-12-27

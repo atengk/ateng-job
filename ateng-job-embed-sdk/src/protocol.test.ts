@@ -10,12 +10,15 @@ import {
   EMBED_VERSION,
   createEmbedMessage,
   parseEmbedMessage,
+  sanitizeAuthHeaderName,
+  sanitizeAuthHeaderPrefix,
   sanitizeCapabilities,
   sanitizeDensity,
   sanitizeExpiresAt,
   sanitizePrimaryColor,
   sanitizeRoutePath,
   sanitizeSidebarMode,
+  sanitizeTenantHeaderName,
   sanitizeTenantId,
   sanitizeTheme,
 } from './protocol';
@@ -122,5 +125,37 @@ describe('embed/protocol 9 消息封套与净化校验', () => {
     expect(sanitizeCapabilities({ logSearch: 'yes' })).toBeUndefined();
     expect(sanitizeCapabilities({ logSearch: true, celExpression: 1 })).toBeUndefined();
     expect(sanitizeCapabilities(null)).toBeUndefined();
+  });
+
+  it('严格校验自定义认证头名、前缀与租户头名并拦截高危保留头与控制字符', () => {
+    expect(sanitizeAuthHeaderName('Authorization')).toBe('Authorization');
+    expect(sanitizeAuthHeaderName('satoken-admin')).toBe('satoken-admin');
+    expect(sanitizeAuthHeaderName(' X-Auth-Token ')).toBe('X-Auth-Token');
+    expect(sanitizeAuthHeaderName('a'.repeat(65))).toBeUndefined();
+    expect(sanitizeAuthHeaderName('bad header')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('bad\r\nheader')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Host')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Cookie')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Origin')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Referer')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Content-Type')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Accept')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Last-Event-ID')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Proxy-Authorization')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('Sec-Fetch-Mode')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('X-Forwarded-User')).toBeUndefined();
+    expect(sanitizeAuthHeaderName('X-Ateng-Job-Proxy-Secret')).toBeUndefined();
+
+    expect(sanitizeTenantHeaderName('X-Ateng-Job-Tenant')).toBe('X-Ateng-Job-Tenant');
+    expect(sanitizeTenantHeaderName('Authorization')).toBeUndefined();
+    expect(sanitizeTenantHeaderName('X-Forwarded-Tenant')).toBeUndefined();
+
+    // authHeaderPrefix 允许空字符串且显式保留尾随空格，拒绝控制字符与非 ISO-8859-1 字符
+    expect(sanitizeAuthHeaderPrefix('')).toBe('');
+    expect(sanitizeAuthHeaderPrefix('Bearer ')).toBe('Bearer ');
+    expect(sanitizeAuthHeaderPrefix('Token ')).toBe('Token ');
+    expect(sanitizeAuthHeaderPrefix('Bad\nPrefix')).toBeUndefined();
+    expect(sanitizeAuthHeaderPrefix('令牌 ')).toBeUndefined();
+    expect(sanitizeAuthHeaderPrefix('p'.repeat(65))).toBeUndefined();
   });
 });

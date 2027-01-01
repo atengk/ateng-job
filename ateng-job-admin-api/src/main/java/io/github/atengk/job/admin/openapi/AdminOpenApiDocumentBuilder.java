@@ -63,7 +63,9 @@ import io.github.atengk.job.admin.dto.WorkflowRevisionDetailResponse;
 import io.github.atengk.job.admin.dto.WorkflowRevisionSummaryResponse;
 import io.github.atengk.job.admin.dto.WorkflowRunDetailResponse;
 import io.github.atengk.job.admin.dto.WorkflowRunResponse;
+import io.github.atengk.job.admin.json.AtengJobJacksonSupport;
 import io.github.atengk.job.admin.schema.VictoolsJobSchemaGenerator;
+import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.JobPermission;
 import io.github.atengk.job.core.model.ExecutionKind;
 import io.github.atengk.job.core.model.LogLevel;
@@ -91,9 +93,16 @@ public final class AdminOpenApiDocumentBuilder {
     private final DefaultPrettyPrinter prettyPrinter;
     private final VictoolsJobSchemaGenerator schemaGenerator;
     private final String version;
+    private final String tenantHeader;
 
     public AdminOpenApiDocumentBuilder(ObjectMapper objectMapper, String version) {
-        this.objectMapper = (objectMapper == null ? new ObjectMapper().findAndRegisterModules() : objectMapper.copy())
+        this(objectMapper, version, AdminContextResolver.TENANT_HEADER);
+    }
+
+    public AdminOpenApiDocumentBuilder(ObjectMapper objectMapper, String version, String tenantHeader) {
+        this.objectMapper = (objectMapper == null
+                ? AtengJobJacksonSupport.createCleanObjectMapper()
+                : objectMapper.copy())
                 .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
                 .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY);
         // 显式固定 LF 换行缩进，确保 Windows 与 Linux 导出及契约对拍逐字节一致
@@ -103,6 +112,7 @@ public final class AdminOpenApiDocumentBuilder {
                 .withArrayIndenter(lfIndenter);
         this.schemaGenerator = new VictoolsJobSchemaGenerator(this.objectMapper);
         this.version = (version == null || version.isBlank()) ? "0.3.0-SNAPSHOT" : version;
+        this.tenantHeader = AdminContextResolver.validateTenantHeaderName(tenantHeader);
     }
 
     /**
@@ -627,7 +637,7 @@ public final class AdminOpenApiDocumentBuilder {
 
         Map<String, Object> securitySchemes = new LinkedHashMap<>();
         securitySchemes.put("bearerAuth", Map.of("type", "http", "scheme", "bearer"));
-        securitySchemes.put("tenantHeader", Map.of("type", "apiKey", "in", "header", "name", "X-Tenant-Id"));
+        securitySchemes.put("tenantHeader", Map.of("type", "apiKey", "in", "header", "name", tenantHeader));
 
         Map<String, Object> components = new LinkedHashMap<>();
         components.put("schemas", schemas);
@@ -787,11 +797,11 @@ public final class AdminOpenApiDocumentBuilder {
         return events;
     }
 
-    private static List<Map<String, Object>> withTenantHeader(List<Map<String, Object>> params) {
+    private List<Map<String, Object>> withTenantHeader(List<Map<String, Object>> params) {
         List<Map<String, Object>> result = new ArrayList<>(params.size() + 1);
         result.addAll(params);
         result.add(Map.of(
-                "name", "X-Tenant-Id",
+                "name", tenantHeader,
                 "in", "header",
                 "required", false,
                 "description", "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",

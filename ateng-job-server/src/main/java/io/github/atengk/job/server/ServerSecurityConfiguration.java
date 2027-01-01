@@ -104,6 +104,7 @@ public class ServerSecurityConfiguration {
     public TenantScopeResolver headerTenantScopeResolver(ServerAuthProperties properties) {
         return new HeaderTenantScopeResolver(
                 properties.getAuth().getTrustedHeader().getTenantHeader(),
+                properties.getAuth().getTrustedHeader().getAvailableTenantsHeader(),
                 properties.getMultiTenant().getAvailableTenants()
         );
     }
@@ -144,17 +145,26 @@ public class ServerSecurityConfiguration {
                         生产部署请设置 ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN / STATIC_TOKEN（并注入强令牌）
                         或 ATENG_JOB_SERVER_AUTH_MODE=TRUSTED_HEADER（置于可信网关之后）。
                         ================================================================================""");
-            } else if (mode == ServerAuthMode.STATIC_TOKEN || mode == ServerAuthMode.ACCESS_TOKEN) {
+            } else if (mode == ServerAuthMode.STATIC_TOKEN || mode.supportsAccessTokens()) {
                 String staticToken = properties.getAuth().getStaticToken();
                 if (staticToken == null || staticToken.trim().length() < MIN_RECOMMENDED_TOKEN_LENGTH) {
                     log.warn("[SECURITY WARNING] {} 令牌长度低于建议值 {} 位，请更换高熵随机令牌。",
                             mode.name(), MIN_RECOMMENDED_TOKEN_LENGTH);
                 }
+                if (mode == ServerAuthMode.TRUSTED_HEADER_OR_ACCESS_TOKEN) {
+                    String sharedSecret = properties.getAuth().getTrustedHeader().getSharedSecret();
+                    if (sharedSecret == null || sharedSecret.trim().length() < MIN_RECOMMENDED_TOKEN_LENGTH) {
+                        log.warn("[SECURITY WARNING] TRUSTED_HEADER_OR_ACCESS_TOKEN 代理共享密钥长度低于建议值 {} 位，请更换高熵随机密钥。",
+                                MIN_RECOMMENDED_TOKEN_LENGTH);
+                    }
+                }
                 if (properties.getMultiTenant().isEnabled()) {
-                    log.warn("[SECURITY WARNING] 当前同时启用了 {} 与 ateng.job.server.multi-tenant.enabled=true，"
-                                    + "在无前置可信网关剥离客户端伪造头时，请求方可能直接伪造 {} 请求头！"
-                                    + "生产多租户硬隔离请前置可信认证网关并切换为 TRUSTED_HEADER 模式。",
-                            mode.name(), properties.getAuth().getTrustedHeader().getTenantHeader());
+                    log.info("[AtengJob][Server] 当前同时启用了 {} 与多租户隔离："
+                                    + "经令牌直连认证的请求将自动忽略入站 {} 与 {} 并默认落入 default 域，"
+                                    + "仅持有 ateng-job:tenant:admin 的令牌可通过控制面租户覆盖头切换租户。",
+                            mode.name(),
+                            properties.getAuth().getTrustedHeader().getTenantHeader(),
+                            properties.getAuth().getTrustedHeader().getAvailableTenantsHeader());
                 }
             } else if (mode == ServerAuthMode.TRUSTED_HEADER) {
                 String sharedSecret = properties.getAuth().getTrustedHeader().getSharedSecret();

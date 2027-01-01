@@ -93,11 +93,11 @@ class ServerAccessTokenIntegrationTest {
         )) {
             int port = Integer.parseInt(ctx.getBean(Environment.class).getProperty("local.server.port"));
 
-            // 1. 验证 ACCESS_TOKEN + multi-tenant.enabled=true 输出明确安全告警
+            // 1. 验证 ACCESS_TOKEN + multi-tenant.enabled=true 输出准确隔离提示日志，且不再存在 X-Forwarded-Tenant 伪造面
             assertThat(output.getAll())
-                    .contains("[SECURITY WARNING]")
                     .contains("ACCESS_TOKEN")
-                    .contains("X-Forwarded-Tenant");
+                    .contains("X-Forwarded-Tenant")
+                    .doesNotContain("请求方可能直接伪造");
 
             // 2. 引导根令牌：非嵌入态 accessTokens=true，?embed=true 隐藏能力位
             HttpResponse<String> rootBoot = get(port, "/ateng-job/api/v1/bootstrap", ROOT_TOKEN);
@@ -131,11 +131,17 @@ class ServerAccessTokenIntegrationTest {
             // 严禁在服务端日志中输出明文令牌
             assertThat(output.getAll()).doesNotContain(plainToken);
 
-            // 4. 只读令牌访问 /bootstrap 返回精确权限且 capabilities.accessTokens=false
-            HttpResponse<String> viewerBoot = get(port, "/ateng-job/api/v1/bootstrap", plainToken);
+            // 4. 只读令牌访问 /bootstrap 返回精确权限且 capabilities.accessTokens=false；且强制忽略伪造的 X-Forwarded-Tenant
+            HttpResponse<String> viewerBoot = HTTP.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/ateng-job/api/v1/bootstrap"))
+                            .header("Authorization", "Bearer " + plainToken)
+                            .header("X-Forwarded-Tenant", "tenant-spoofed")
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
             assertThat(viewerBoot.statusCode()).isEqualTo(200);
             JsonNode viewerBootJson = MAPPER.readTree(viewerBoot.body());
             assertThat(viewerBootJson.path("principal").path("id").asText()).isEqualTo("demo-viewer");
+            assertThat(viewerBootJson.path("tenantScope").path("current").asText()).isEqualTo("default");
             assertThat(viewerBootJson.path("principal").path("permissions").toString())
                     .isEqualTo("[\"ateng-job:log:read\",\"ateng-job:read\"]");
             assertThat(viewerBootJson.path("principal").path("allowedWorkerGroups").toString())

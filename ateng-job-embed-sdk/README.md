@@ -45,6 +45,24 @@ bridge.navigate('/executions');
 bridge.destroy();
 ```
 
+## 适配 Sa-Token 与企业多租户网关（自定义请求头）
+
+当宿主网关采用非 Bearer 认证头（如 Sa-Token 的 `satoken-admin`）或对默认 `X-Tenant-Id` 实施严格数字校验导致与 `"default"` / `"global"` 冲突时，可按需覆盖请求头名与前缀：
+
+```ts
+const bridge = mount({
+  container: document.getElementById('job-console')!,
+  consoleUrl: '/bff/ateng-job/',
+  authHeaderName: 'satoken-admin',
+  authHeaderPrefix: '', // 传空字符串直接发送裸令牌值（无前导空格）
+  tenantHeaderName: 'X-Ateng-Job-Tenant',
+  tenantId: '10086',
+  getAccessToken: async () => 'YOUR_SA_TOKEN',
+});
+```
+
+> 嵌入式直挂网关（无 BFF 改写层）时，可在后端同步配置 `ateng.job.console.tenant-header: X-Ateng-Job-Tenant`（独立服务端对应 `ATENG_JOB_CONSOLE_TENANT_HEADER`）。
+
 ## 浏览器脚本零安装用法（IIFE）
 
 ```html

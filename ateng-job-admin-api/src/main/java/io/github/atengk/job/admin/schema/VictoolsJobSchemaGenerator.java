@@ -10,6 +10,7 @@ import com.github.victools.jsonschema.module.jackson.JacksonModule;
 import com.github.victools.jsonschema.module.jackson.JacksonOption;
 import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidationModule;
 import com.github.victools.jsonschema.module.jakarta.validation.JakartaValidationOption;
+import io.github.atengk.job.admin.json.AtengJobJacksonSupport;
 import io.github.atengk.job.core.spi.JobSchemaGenerator;
 
 import java.lang.reflect.Type;
@@ -38,7 +39,9 @@ public final class VictoolsJobSchemaGenerator implements JobSchemaGenerator {
     }
 
     public VictoolsJobSchemaGenerator(ObjectMapper objectMapper) {
-        ObjectMapper effectiveMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        ObjectMapper effectiveMapper = objectMapper != null
+                ? objectMapper
+                : AtengJobJacksonSupport.createCleanObjectMapper();
         SchemaGeneratorConfigBuilder configBuilder = new SchemaGeneratorConfigBuilder(
                 effectiveMapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON);
         configBuilder.with(Option.STANDARD_FORMATS);

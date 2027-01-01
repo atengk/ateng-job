@@ -7,16 +7,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   adminApi,
+  configureRequestHeaders,
+  createAuthHeaders,
   getMemoryTokenExpiresAt,
+  resetRequestHeaders,
   resolveApiUrl,
   resolveBootstrapUrl,
   setAuthRefreshHandler,
   setMemoryAccessToken,
   setRuntimeApiPrefix,
+  setTenantOverride,
 } from './client';
 
 afterEach(() => {
   setMemoryAccessToken(null);
+  setTenantOverride(null);
+  resetRequestHeaders();
   setAuthRefreshHandler(null);
   setRuntimeApiPrefix(null);
   vi.restoreAllMocks();
@@ -282,5 +288,46 @@ describe('resolveBootstrapUrl & 同源安全校验', () => {
       'POST /ateng-job/api/v1/workflow-runs/run-1/resume',
       'DELETE /ateng-job/api/v1/workflows/wf-1',
     ]);
+  });
+
+  it('支持自定义认证头、裸令牌前缀与租户头，且非法或同名冲突时防御性回落默认值', () => {
+    setMemoryAccessToken('sa-token-123');
+    setTenantOverride('global');
+
+    // 1. 缺省保持 Authorization: Bearer 与 X-Tenant-Id
+    const defaults = createAuthHeaders();
+    expect(defaults.get('Authorization')).toBe('Bearer sa-token-123');
+    expect(defaults.get('X-Tenant-Id')).toBe('global');
+
+    // 2. Sa-Token 裸令牌 + 自定义租户头：不再发送默认 Authorization / X-Tenant-Id
+    configureRequestHeaders({
+      authHeaderName: 'satoken-admin',
+      authHeaderPrefix: '',
+      tenantHeaderName: 'X-Ateng-Job-Tenant',
+    });
+    const custom = createAuthHeaders();
+    expect(custom.get('satoken-admin')).toBe('sa-token-123');
+    expect(custom.get('X-Ateng-Job-Tenant')).toBe('global');
+    expect(custom.get('Authorization')).toBeNull();
+    expect(custom.get('X-Tenant-Id')).toBeNull();
+
+    // 3. 非空前缀保留尾随空格
+    configureRequestHeaders({
+      authHeaderName: 'X-Auth-Token',
+      authHeaderPrefix: 'Token ',
+      tenantHeaderName: 'X-Ateng-Job-Tenant',
+    });
+    expect(createAuthHeaders().get('X-Auth-Token')).toBe('Token sa-token-123');
+
+    // 4. 非法头与同名冲突自动防御性回落，避免互相覆盖
+    configureRequestHeaders({
+      authHeaderName: 'X-Forwarded-User',
+      authHeaderPrefix: 'Bad\nPrefix',
+      tenantHeaderName: 'Authorization',
+      fallbackTenantHeaderName: 'X-Ateng-Job-Tenant',
+    });
+    const fallback = createAuthHeaders();
+    expect(fallback.get('Authorization')).toBe('Bearer sa-token-123');
+    expect(fallback.get('X-Ateng-Job-Tenant')).toBe('global');
   });
 });

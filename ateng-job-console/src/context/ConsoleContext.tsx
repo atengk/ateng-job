@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AdminApiError,
   adminApi,
+  configureRequestHeaders,
   refreshAccessTokenSingleFlight,
   setAuthRefreshHandler,
   setMemoryAccessToken,
@@ -34,6 +35,7 @@ import {
 } from '../embed/consoleBridge';
 import { isOriginAllowed, normalizeTrustedOrigin } from '../embed/origin';
 import {
+  DEFAULT_TENANT_HEADER_NAME,
   createEmbedMessage,
   parseEmbedMessage,
   sanitizeDensity,
@@ -41,6 +43,7 @@ import {
   sanitizePrimaryColor,
   sanitizeRoutePath,
   sanitizeSidebarMode,
+  sanitizeTenantHeaderName,
   sanitizeTenantId,
   sanitizeTheme,
   sanitizeToken,
@@ -71,6 +74,15 @@ function readServerAuthMode(): string {
 
 function isStandaloneBearerAuthMode(authMode: string): boolean {
   return authMode === 'server-static-token' || authMode === 'server-access-token';
+}
+
+/**
+ * 读取服务端注入的租户覆盖请求头元数据（<meta name="ateng-job-tenant-header">），
+ * 使独立访问态及未显式指定 tenantHeaderName 的嵌入态自动对齐后端配置。
+ */
+function readServerTenantHeader(): string {
+  const meta = document.querySelector('meta[name="ateng-job-tenant-header"]');
+  return sanitizeTenantHeaderName(meta?.getAttribute('content')) ?? DEFAULT_TENANT_HEADER_NAME;
 }
 
 function readInitialSidebarMode(): EmbedSidebarMode {
@@ -157,6 +169,12 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { embedMode, embedAuthMode } = useMemo(readEmbedConfig, []);
   const serverAuthMode = useMemo(readServerAuthMode, []);
+  const serverTenantHeader = useMemo(() => {
+    const resolved = readServerTenantHeader();
+    // 同步初始化默认请求头配置，确保独立态与 cookie 嵌入态首屏即对齐服务端租户头名
+    configureRequestHeaders({ fallbackTenantHeaderName: resolved });
+    return resolved;
+  }, []);
   const allowedOrigins = useMemo(() => (embedMode ? readServerAllowedOrigins() : []), [embedMode]);
 
   const [themePreference, setThemePrefState] = useState<ThemePreference>(() =>
@@ -329,6 +347,13 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
         lastSentCapabilitiesKeyRef.current = null;
         setHostOriginReadySeq((v) => v + 1);
         clearHandshakeTimer();
+        // 先应用宿主自定义认证头与租户覆盖头（非法字段自动防御性回落默认值，tenantHeaderName 缺省回落服务端 meta）
+        configureRequestHeaders({
+          authHeaderName: msg.payload.authHeaderName,
+          authHeaderPrefix: msg.payload.authHeaderPrefix,
+          tenantHeaderName: msg.payload.tenantHeaderName,
+          fallbackTenantHeaderName: serverTenantHeader,
+        });
         // 同源 auth=cookie 模式严格依赖浏览器同源 Cookie，不混用 Bearer 令牌
         const token = embedAuthMode === 'token' ? sanitizeToken(msg.payload.accessToken) : undefined;
         const expiresAt = sanitizeExpiresAt(msg.payload.expiresAt);
@@ -463,6 +488,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     queryClient,
     resolveAllPendingRefreshes,
     scheduleExpiryRefresh,
+    serverTenantHeader,
   ]);
 
   const retryEmbedHandshake = useCallback(() => {

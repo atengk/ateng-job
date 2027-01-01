@@ -11,8 +11,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 统一的控制面鉴权、6 项 {@link JobPermission} 强校验、{@link TenantScope} 三域裁决与
@@ -24,17 +26,92 @@ import java.util.Set;
 public final class AdminContextResolver {
 
     public static final String TENANT_HEADER = "X-Tenant-Id";
+    private static final int MAX_HEADER_NAME_LENGTH = 64;
+    private static final Pattern HTTP_TOKEN_PATTERN = Pattern.compile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$");
+    private static final Set<String> FORBIDDEN_TENANT_HEADERS = Set.of(
+            "host",
+            "cookie",
+            "origin",
+            "referer",
+            "content-type",
+            "content-length",
+            "accept",
+            "last-event-id",
+            "connection",
+            "transfer-encoding",
+            "authorization",
+            "x-ateng-job-proxy-secret"
+    );
+    private static final List<String> FORBIDDEN_TENANT_HEADER_PREFIXES = List.of(
+            "proxy-",
+            "sec-",
+            "x-forwarded-"
+    );
 
     private final AtengJobAuthProvider authProvider;
     private final TenantScopeResolver tenantScopeResolver;
     private final JobDefinitionStore definitionStore;
+    private final String tenantHeader;
 
     public AdminContextResolver(AtengJobAuthProvider authProvider,
                                 TenantScopeResolver tenantScopeResolver,
                                 JobDefinitionStore definitionStore) {
+        this(authProvider, tenantScopeResolver, definitionStore, TENANT_HEADER);
+    }
+
+    public AdminContextResolver(AtengJobAuthProvider authProvider,
+                                TenantScopeResolver tenantScopeResolver,
+                                JobDefinitionStore definitionStore,
+                                String tenantHeader) {
         this.authProvider = Objects.requireNonNull(authProvider, "authProvider 不能为空");
         this.tenantScopeResolver = tenantScopeResolver;
         this.definitionStore = Objects.requireNonNull(definitionStore, "definitionStore 不能为空");
+        this.tenantHeader = validateTenantHeaderName(tenantHeader);
+    }
+
+    /**
+     * 返回当前控制面生效的租户覆盖请求头名称（默认 {@code X-Tenant-Id}）。
+     */
+    public String tenantHeader() {
+        return tenantHeader;
+    }
+
+    /**
+     * 校验并归一化控制面租户覆盖请求头名（遵循 RFC 9110 Token 规范并拦截协议/代理高危保留头）。
+     */
+    public static String validateTenantHeaderName(String rawHeader) {
+        if (rawHeader == null) {
+            return TENANT_HEADER;
+        }
+        // 必须在 trim() 之前拦截任意控制字符（防止首尾 CR/LF/NUL 被静默剥离绕过校验）
+        for (int i = 0; i < rawHeader.length(); i++) {
+            char ch = rawHeader.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                throw new IllegalArgumentException(
+                        "ateng.job.console.tenant-header 不可包含控制字符");
+            }
+        }
+        String trimmed = rawHeader.trim();
+        if (trimmed.isEmpty()) {
+            return TENANT_HEADER;
+        }
+        if (trimmed.length() > MAX_HEADER_NAME_LENGTH || !HTTP_TOKEN_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException(
+                    "ateng.job.console.tenant-header 必须为合法 HTTP Token 且长度不超过 "
+                            + MAX_HEADER_NAME_LENGTH + " 字符: " + rawHeader);
+        }
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (FORBIDDEN_TENANT_HEADERS.contains(lower)) {
+            throw new IllegalArgumentException(
+                    "ateng.job.console.tenant-header 禁止使用高危协议或鉴权保留头: " + trimmed);
+        }
+        for (String prefix : FORBIDDEN_TENANT_HEADER_PREFIXES) {
+            if (lower.startsWith(prefix)) {
+                throw new IllegalArgumentException(
+                        "ateng.job.console.tenant-header 禁止使用高危保留头前缀 [" + prefix + "]: " + trimmed);
+            }
+        }
+        return trimmed;
     }
 
     /**
@@ -165,11 +242,11 @@ public final class AdminContextResolver {
         return new ArrayList<>(merged);
     }
 
-    private static String extractRequestedTenant(HttpServletRequest request) {
+    private String extractRequestedTenant(HttpServletRequest request) {
         if (request == null) {
             return null;
         }
-        String header = request.getHeader(TENANT_HEADER);
+        String header = request.getHeader(tenantHeader);
         if (header != null && !header.isBlank()) {
             return header.trim();
         }

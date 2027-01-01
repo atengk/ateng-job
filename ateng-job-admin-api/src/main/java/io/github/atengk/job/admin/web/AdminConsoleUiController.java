@@ -1,5 +1,6 @@
 package io.github.atengk.job.admin.web;
 
+import io.github.atengk.job.admin.security.AdminContextResolver;
 import io.github.atengk.job.admin.security.AtengJobConsoleSecurityFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.ClassPathResource;
@@ -46,21 +47,31 @@ public final class AdminConsoleUiController {
             "<meta\\s+name=\"ateng-job-allowed-origins\"\\s+content=\"[^\"]*\"\\s*/?>");
     private static final Pattern AUTH_MODE_META_PATTERN = Pattern.compile(
             "<meta\\s+name=\"ateng-job-auth-mode\"\\s+content=\"[^\"]*\"\\s*/?>");
+    private static final Pattern TENANT_HEADER_META_PATTERN = Pattern.compile(
+            "<meta\\s+name=\"ateng-job-tenant-header\"\\s+content=\"[^\"]*\"\\s*/?>");
 
     private final String configuredBasePath;
     private final String normalizedBasePath;
     private final String allowedOriginsMetaValue;
     private final String authModeMetaValue;
+    private final String tenantHeaderMetaValue;
 
     public AdminConsoleUiController(String configuredBasePath) {
-        this(configuredBasePath, List.of("'self'"), "");
+        this(configuredBasePath, List.of("'self'"), "", AdminContextResolver.TENANT_HEADER);
     }
 
     public AdminConsoleUiController(String configuredBasePath, List<String> frameAncestors) {
-        this(configuredBasePath, frameAncestors, "");
+        this(configuredBasePath, frameAncestors, "", AdminContextResolver.TENANT_HEADER);
     }
 
     public AdminConsoleUiController(String configuredBasePath, List<String> frameAncestors, String authMode) {
+        this(configuredBasePath, frameAncestors, authMode, AdminContextResolver.TENANT_HEADER);
+    }
+
+    public AdminConsoleUiController(String configuredBasePath,
+                                    List<String> frameAncestors,
+                                    String authMode,
+                                    String tenantHeader) {
         this.configuredBasePath = configuredBasePath;
         this.normalizedBasePath = AdminPathHelper.normalizeBasePath(configuredBasePath);
         List<String> validated = AtengJobConsoleSecurityFilter.validateFrameAncestors(frameAncestors);
@@ -72,6 +83,7 @@ public final class AdminConsoleUiController {
         }
         this.allowedOriginsMetaValue = String.join(" ", deduplicated);
         this.authModeMetaValue = authMode == null ? "" : authMode.trim();
+        this.tenantHeaderMetaValue = AdminContextResolver.validateTenantHeaderName(tenantHeader);
     }
 
     String allowedOriginsMetaValue() {
@@ -82,22 +94,35 @@ public final class AdminConsoleUiController {
         return authModeMetaValue;
     }
 
+    String tenantHeaderMetaValue() {
+        return tenantHeaderMetaValue;
+    }
+
     static String injectAllowedOriginsMeta(String html, String allowedOriginsValue) {
-        String safeAttr = escapeHtmlAttribute(allowedOriginsValue == null ? "" : allowedOriginsValue);
-        String replacement = "<meta name=\"ateng-job-allowed-origins\" content=\"" + safeAttr + "\" />";
-        Matcher matcher = ALLOWED_ORIGINS_META_PATTERN.matcher(html);
-        if (!matcher.find()) {
-            return html;
-        }
-        return matcher.replaceFirst(Matcher.quoteReplacement(replacement));
+        return injectOrAppendMeta(html, ALLOWED_ORIGINS_META_PATTERN, "ateng-job-allowed-origins", allowedOriginsValue, false);
     }
 
     static String injectAuthModeMeta(String html, String authModeValue) {
-        String safeAttr = escapeHtmlAttribute(authModeValue == null ? "" : authModeValue);
-        String replacement = "<meta name=\"ateng-job-auth-mode\" content=\"" + safeAttr + "\" />";
-        Matcher matcher = AUTH_MODE_META_PATTERN.matcher(html);
+        return injectOrAppendMeta(html, AUTH_MODE_META_PATTERN, "ateng-job-auth-mode", authModeValue, true);
+    }
+
+    static String injectTenantHeaderMeta(String html, String tenantHeaderValue) {
+        return injectOrAppendMeta(html, TENANT_HEADER_META_PATTERN, "ateng-job-tenant-header", tenantHeaderValue, true);
+    }
+
+    private static String injectOrAppendMeta(String html,
+                                             Pattern pattern,
+                                             String metaName,
+                                             String value,
+                                             boolean appendIfMissing) {
+        String safeAttr = escapeHtmlAttribute(value == null ? "" : value);
+        String replacement = "<meta name=\"" + metaName + "\" content=\"" + safeAttr + "\" />";
+        Matcher matcher = pattern.matcher(html);
         if (matcher.find()) {
             return matcher.replaceFirst(Matcher.quoteReplacement(replacement));
+        }
+        if (!appendIfMissing) {
+            return html;
         }
         // 兼容未包含占位 meta 的旧版 index.html：在 </head> 前无侵入追加
         int headEnd = html.indexOf("</head>");
@@ -156,9 +181,11 @@ public final class AdminConsoleUiController {
         } catch (IOException ex) {
             throw new UncheckedIOException("读取控制台 index.html 静态资源失败", ex);
         }
-        String injected = injectAuthModeMeta(
-                injectAllowedOriginsMeta(html, allowedOriginsMetaValue),
-                authModeMetaValue);
+        String injected = injectTenantHeaderMeta(
+                injectAuthModeMeta(
+                        injectAllowedOriginsMeta(html, allowedOriginsMetaValue),
+                        authModeMetaValue),
+                tenantHeaderMetaValue);
         return ResponseEntity.ok()
                 .contentType(TEXT_HTML_UTF8)
                 .header(HttpHeaders.CACHE_CONTROL, "no-cache, no-store, must-revalidate")

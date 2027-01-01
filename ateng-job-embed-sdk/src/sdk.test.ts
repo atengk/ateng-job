@@ -357,4 +357,68 @@ describe('embed/sdk 宿主桥接控制器', () => {
 
     handle.destroy();
   });
+
+  it('支持自定义认证头、裸令牌前缀与租户头并在非法配置或同名冲突时快速失败', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    // 1. 非法或高危头、以及 auth/tenant 同名冲突立即 Fail-Fast
+    expect(() =>
+      mount({ container, consoleUrl: 'https://jobs.example.com/ateng-job/', authHeaderName: 'X-Forwarded-User' }),
+    ).toThrow();
+    expect(() =>
+      mount({ container, consoleUrl: 'https://jobs.example.com/ateng-job/', authHeaderName: 'Cookie' }),
+    ).toThrow();
+    expect(() =>
+      mount({ container, consoleUrl: 'https://jobs.example.com/ateng-job/', authHeaderPrefix: 'Bad\nPrefix' }),
+    ).toThrow();
+    expect(() =>
+      mount({ container, consoleUrl: 'https://jobs.example.com/ateng-job/', tenantHeaderName: 'Authorization' }),
+    ).toThrow();
+    expect(() =>
+      mount({
+        container,
+        consoleUrl: 'https://jobs.example.com/ateng-job/',
+        authHeaderName: 'X-Shared-Header',
+        tenantHeaderName: 'x-shared-header',
+      }),
+    ).toThrow();
+
+    // 2. 合法 Sa-Token 与企业网关头在 INIT 载荷中精确透传（含空前缀 ''）
+    const handle = mount({
+      container,
+      consoleUrl: 'https://jobs.example.com/ateng-job/',
+      authHeaderName: 'satoken-admin',
+      authHeaderPrefix: '',
+      tenantHeaderName: 'X-Ateng-Job-Tenant',
+      tenantId: '10086',
+      getAccessToken: async () => 'sa-token-raw-value',
+    });
+
+    const postSpy = vi.spyOn(handle.iframe.contentWindow!, 'postMessage').mockImplementation(() => {});
+    dispatchFromIframe(handle.iframe, 'https://jobs.example.com', {
+      namespace: EMBED_NAMESPACE,
+      version: EMBED_VERSION,
+      type: 'READY',
+      payload: { version: '0.3.0', currentPath: '/definitions', authMode: 'token' },
+    });
+
+    await vi.waitFor(() => expect(postSpy).toHaveBeenCalledTimes(1));
+    expect(postSpy).toHaveBeenLastCalledWith(
+      {
+        namespace: EMBED_NAMESPACE,
+        version: EMBED_VERSION,
+        type: 'INIT',
+        payload: {
+          accessToken: 'sa-token-raw-value',
+          authHeaderName: 'satoken-admin',
+          authHeaderPrefix: '',
+          tenantHeaderName: 'X-Ateng-Job-Tenant',
+          tenantId: '10086',
+        },
+      },
+      'https://jobs.example.com',
+    );
+    handle.destroy();
+  });
 });

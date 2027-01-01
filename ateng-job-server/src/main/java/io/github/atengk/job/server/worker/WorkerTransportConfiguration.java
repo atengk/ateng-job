@@ -1,5 +1,7 @@
 package io.github.atengk.job.server.worker;
 
+import io.github.atengk.job.admin.json.AtengJobJacksonSupport;
+import io.github.atengk.job.admin.web.ScopedJsonWebMvcConfigurer;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.spi.CompositeExecutionEventSink;
@@ -55,6 +57,15 @@ public class WorkerTransportConfiguration {
     private static final Logger log = LoggerFactory.getLogger(WorkerTransportConfiguration.class);
     private static final int MIN_RECOMMENDED_SECRET_LENGTH = 16;
     private static final String ENV_GROUP_SECRET_PREFIX = "ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_";
+
+    @Bean(name = "atengJobWorkerInternalJsonWebMvcConfigurer")
+    @ConditionalOnMissingBean(name = "atengJobWorkerInternalJsonWebMvcConfigurer")
+    public ScopedJsonWebMvcConfigurer workerInternalJsonWebMvcConfigurer() {
+        return new ScopedJsonWebMvcConfigurer(
+                AtengJobJacksonSupport.createCleanObjectMapper(),
+                WorkerInternalControllerMarker.class::isAssignableFrom
+        );
+    }
 
     @Bean
     @ConditionalOnMissingBean

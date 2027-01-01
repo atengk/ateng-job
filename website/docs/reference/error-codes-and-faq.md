@@ -210,3 +210,7 @@ proxy_read_timeout 3600s;
 - **报 `HTTP_ENV_VAR_NOT_ALLOWED`（短路不重试）**：执行节点的 `ateng.job.http-job.env.allowed-prefixes` 默认仅放行 `ATENG_JOB_HTTP_SECRET_` 前缀（严禁 `*` 放通全部系统环境变量），防止读取数据库密码、S3 密钥或服务端根令牌。请将业务凭证环境变量命名为 `ATENG_JOB_HTTP_SECRET_*`，或按需在 `ateng.job.http-job.env.allowed-prefixes` 中显式追加受控业务前缀；
 - **手动触发/重跑 `HttpJob` 返回 `403 PERMISSION_DENIED`（所需权限 `ateng-job:definition:write`）**：仅持 `ateng-job:execution:trigger` 而缺少 `ateng-job:definition:write` 的主体，只允许原样触发或重跑既有快照（省略 `params` 或与原快照语义一致），禁止修改 `url`、`headers` 等参数以防外带白名单凭证或借内网 SSRF 白名单横向探测；如确需动态改参调试，请授予 `ateng-job:definition:write` 权限。
 - **工作流 `HttpJob` 节点报 `WORKFLOW_PARAM_TEMPLATE_ERROR`**：禁止通过工作流 `paramsTemplate`（`${workflow.input.*}` / 上游节点输出）向 `HttpJob` 的 URL、Query 或 Header 动态注入 `${ENV_VAR}` 占位符；如需引用受控密钥，请清空节点 `paramsTemplate` 直接继承 `JobDefinition.defaultParams`。
+
+### 23. 宿主 Spring Boot 应用开启全局 `Long -> String` 或 `SNAKE_CASE` 命名策略会影响控制台或 Worker 吗？
+
+不会。`ateng-job-spring-boot-starter` 与 `ateng-job-worker-spring-boot-starter` 默认以独立干净的 Jackson `ObjectMapper` 基线（关闭时间戳日期序列化与未知字段失败）驱动内部协议、存储与 Schema/OpenAPI，并在 Spring MVC 中通过作用域限定 `GenericHttpMessageConverter` 仅隔离 `ateng-job` 控制面与 `/internal/worker/**` 端点，对宿主业务控制器零侵入。若某个 `@AtengJob` 业务入参 DTO 字段本身包含 64 位雪花 ID 且希望在控制台表单中以字符串编辑，直接在该字段使用 `String` 类型或标注 `@JsonFormat(shape = JsonFormat.Shape.STRING)` 即可。
