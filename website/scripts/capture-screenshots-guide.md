@@ -58,7 +58,7 @@ ATENG_JOB_NODE_ID="server-m3-hub-1" \
 ATENG_JOB_SERVER_AUTH_MODE="NONE" \
 ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
 ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS="default,tenant-alpha" \
-java -jar ateng-job-server/target/ateng-job-server-0.3.0-SNAPSHOT.jar \
+java -jar ateng-job-server/target/ateng-job-server-1.1.0-SNAPSHOT.jar \
   --ateng.job.retention.enabled=false \
   --ateng.job.worker.heartbeat-interval=30m
 
