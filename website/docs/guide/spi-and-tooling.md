@@ -79,7 +79,7 @@ docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d
 
 # 3. 企业门户免登嵌入与双模式权限映射示例（:8081，含前端控制台联编）
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-host-integration -am package -DskipTests \
-  && java -jar samples/sample-host-integration/target/sample-host-integration-0.3.0-SNAPSHOT.jar
+  && java -jar samples/sample-host-integration/target/sample-host-integration-1.0.0-SNAPSHOT.jar
 
 # 4. 9 容器跨库云原生分布式集群与全链路冒烟（:18080）
 docker compose -f samples/sample-distributed-cluster/docker-compose.yml up -d --build
@@ -101,7 +101,7 @@ bash samples/sample-m3-orchestration/smoke-orchestration.sh
 | **`samples/sample-embedded-cluster/run-cluster.sh`** | 免 Docker Compose，直连任意外部 PG/MySQL/达梦实例拉起 3 个嵌入式 JVM 副本演练集群抢占 | `--dry-run` |
 | **`scripts/verify-release-manifest.sh`** | 校验 21 个 Maven Central 发布制品（18 业务 JAR + 3 POM）、BOM 1:1 对齐与分级 Enforcer 白名单一致性 | 无需参数，直接执行校验 |
 | **`scripts/commit.sh`** | Conventional Commits 规范化提交门面（支持 `-n` 演练、`-l` 条目、`-c`/`-i` 关单） | `-t feat -s core -m "说明" -n` |
-| **`scripts/release.sh`** | 语义化版本发版防呆脚本（主干检查、工作区洁净检查、Tag 唯一性检查、`-n` 演练） | `v0.3.0-rc.1 --dry-run` |
+| **`scripts/release.sh`** | 语义化版本发版防呆脚本（主干检查、工作区洁净检查、Tag 唯一性检查、`-n` 演练） | `v1.0.0 --dry-run` |
 
 高频脚本命令速查（支持复制即用）：
 
@@ -129,7 +129,7 @@ bash benchmarks/run-benchmarks.sh --dry-run
 bash scripts/verify-release-manifest.sh
 bash samples/sample-embedded-cluster/run-cluster.sh --dry-run
 bash scripts/commit.sh -t feat -s core -m "说明" -n
-bash scripts/release.sh v0.3.0-rc.1 --dry-run
+bash scripts/release.sh v1.0.0 --dry-run
 ```
 
 ### 预期脚本演练输出示例

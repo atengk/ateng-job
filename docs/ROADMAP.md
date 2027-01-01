@@ -41,6 +41,7 @@ flowchart LR
 | **M1** | **已交付 (`v0.1.0`)** | [M1: 嵌入式核心闭环与控制台首发](https://github.com/atengk/ateng-job/milestone/1) | 零重中间件、零独立进程嵌入三方系统，同时提供共享库多副本控制台壳 | 首版可直接投产，填补无 UI 嵌入库与重型调度中心断层 |
 | **M2** | **已交付 (`v0.2.0`)** | [M2: 旗舰分布式中心与云原生中间件插件](https://github.com/atengk/ateng-job/milestone/2) | 沿 M1 预留接缝零重构升维跨库分布式中心，交付 7 大云原生开源插件与四大高阶治理能力 | 补齐跨库集群、无状态唤醒、外置日志与广播/日历/审计/`HttpJob` |
 | **M3** | **已交付 (`v0.3.0`)** | [M3: 高阶编排与计算跃迁](https://github.com/atengk/ateng-job/milestone/3) | 数据库集中式状态机驱动动态切片与轻量 JSON DAG（零 Worker 内嵌 H2 / 零 Worker 间 RPC） | 释放复杂批处理与多任务编排上限，同时保持架构洁净可控 |
+| **GA** | **生产稳定线 (`v1.0.0`)** | [GitHub Releases](https://github.com/atengk/ateng-job/releases) | 冻结 M1–M3 全能力与生产加固基线，确立 `1.x` 白名单语义化兼容契约与支持周期 | 首个长期生产 GA 正式版，保障 `1.x` 周期平滑演进 |
 
 ---
 
@@ -105,6 +106,22 @@ flowchart LR
 
 ---
 
+### `v1.0.0` GA 生产收官与 `1.x` 持续演进方向
+
+> 目标：以 M1–M3 全量交付与生产级安全/集成加固作为稳定基线，确立严格 SemVer `1.x` 兼容承诺（详见 [ADR-0015](./adr/0015-v1-semver-compatibility-and-support-policy.md)），让生产团队可长期信赖并在 `1.x` 周期内零破坏平滑升级。
+
+- **`v1.0.0` GA 生产加固收口（在 `v0.3.0` 基线上零 DDL 变更）**：
+  - 独立服务端升级五态轻鉴权（新增 `ACCESS_TOKEN` 托管令牌与 `TRUSTED_HEADER_OR_ACCESS_TOKEN` 复合双通道），补齐宿主集成自定义鉴权/租户头与隔离边界；
+  - 双 Starter 同类路径下支持通过 `ateng.job.mode`（`auto`/`embedded`/`remote`）原生平滑切换，兼容 Spring Boot 3.3–3.5.x 与纯远程 Worker 冷启动容错补报；
+  - `HttpJob` 增加环境变量前缀白名单（默认仅放行 `ATENG_JOB_HTTP_SECRET_`）与低权限禁覆写参数纵深防护；
+  - 正式确立 `1.x` 白名单兼容性契约、全渠道版本对齐（含正式版 Docker 多级 SemVer Tag）与版本化发布说明机制。
+- **`1.x` 后续开放演进方向（保持 `1.x` 严格向后兼容）**：
+  - **Spring Boot 4.0（Jackson 3）适配**：依托纯 Java 17 零污染内核，规划以独立薄 Starter 模块承接 Spring Boot 4.0 生态，不破坏现有 Spring Boot 3.x Starter；
+  - **方言与可观测生态扩展**：持续吸纳社区 `SqlDialectProvider` 国产/专有数据库方言、更多 OpenTelemetry 观测实践与只读旁路插件；
+  - **调度吞吐与运维体验打磨**：在保持 RDBMS 唯一事实源前提下持续优化大集群心跳、日志检索、DAG 画布与控制台交互体验。
+
+---
+
 ## 4. M1 必须严格守住的零返工演进不变量
 
 为确保 M1 落地完成后，M2 与 M3 演进**零内核重构、零表结构推倒、零业务代码修改**，M1 阶段必须强制满足以下 6 条契约：
@@ -139,6 +156,7 @@ flowchart LR
   - [ADR-0012：M3 动态切片三阶段 Pull 状态机、`WorkflowDag` 一等聚合建模、不可变续跑与 `V003` 存储契约](./adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)
   - [ADR-0013：M3 企业级日志（ES / ClickHouse）、`cel-java` 表达式沙箱插件与前端 `@xyflow/react` 懒加载治理](./adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md)
   - [ADR-0014：独立服务端托管 `AccessToken`、专属迁移隔离与永不自建用户/RBAC 边界](./adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)
+  - [ADR-0015：`1.x` 语义化版本、白名单式兼容性契约与运行基线支持策略](./adr/0015-v1-semver-compatibility-and-support-policy.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)

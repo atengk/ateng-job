@@ -5308,7 +5308,7 @@
       "url" : "https://www.apache.org/licenses/LICENSE-2.0"
     },
     "title" : "ateng-job Admin Control Plane API",
-    "version" : "0.3.0-SNAPSHOT"
+    "version" : "1.0.0"
   },
   "jsonSchemaDialect" : "https://json-schema.org/draft/2020-12/schema",
   "openapi" : "3.1.0",

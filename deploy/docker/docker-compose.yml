@@ -18,7 +18,7 @@ services:
       retries: 10
 
   ateng-job-server:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.3.0}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:1.0.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile

@@ -21,6 +21,7 @@ const REFERENCE_GROUPS = [
     text: '安装与配置',
     items: [
       { text: '下载、安装与官方制品仓库', link: '/reference/packages-and-releases' },
+      { text: '版本兼容性与支持策略', link: '/reference/compatibility-and-support' },
       { text: '全量配置参考与场景模板', link: '/reference/configuration' },
       { text: '公开性能基准报告', link: '/reference/benchmarks' },
     ],
@@ -143,8 +144,9 @@ export default withMermaid(
             text: '平滑升级与 15 分钟迁移',
             items: [
               { text: '迁移总览与灰度清单', link: '/migration/' },
-              { text: '从 M1 (V001) 升级至 M2 (V002)', link: '/migration/v001-to-v002' },
+              { text: '从 0.3.x 升级至 1.0.0', link: '/migration/v0.3-to-v1.0' },
               { text: '从 M2 (V002) 升级至 M3 (V003)', link: '/migration/v002-to-v003' },
+              { text: '从 M1 (V001) 升级至 M2 (V002)', link: '/migration/v001-to-v002' },
               { text: '从 XXL-JOB 迁移', link: '/migration/from-xxl-job' },
               { text: '从 Quartz 迁移', link: '/migration/from-quartz' },
               { text: '从 @Scheduled 迁移', link: '/migration/from-scheduled' },
@@ -194,7 +196,7 @@ export default withMermaid(
 
       footer: {
         message: '现代 Java 定时与延迟任务调度框架 · AtengJob 官方文档',
-        copyright: 'Copyright © 2026 AtengJob Contributors',
+        copyright: 'Copyright © 2026-2027 AtengJob Contributors',
       },
 
       search: {

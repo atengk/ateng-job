@@ -5,7 +5,7 @@
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
-        <mxCell id="title" value="跨库零 DB 微服务单向长轮询与 10 大云原生/表达式插件协同全景（v0.3.0）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="跨库零 DB 微服务单向长轮询与 10 大云原生/表达式插件协同全景" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="1360" height="34" as="geometry"/>
         </mxCell>
         <mxCell id="subtitle" value="业务微服务零 DataSource / 零入站端口 / 零 cel-java 与日志 SDK 侵入  ·  RDBMS 唯一事实源（12 表 V003）  ·  Redis 与 MQ 严禁介入派发主链路" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#475569;" vertex="1" parent="1">

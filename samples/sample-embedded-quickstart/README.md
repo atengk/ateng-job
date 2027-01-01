@@ -10,7 +10,7 @@
 
 ```bash
 ./mvnw -B -pl samples/sample-embedded-quickstart -am package -DskipTests
-java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.3.0-SNAPSHOT.jar
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.0.0-SNAPSHOT.jar
 ```
 
 示例启动后自动：

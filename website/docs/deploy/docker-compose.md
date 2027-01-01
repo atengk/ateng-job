@@ -6,18 +6,18 @@
 
 每次版本发布流水线均自动构建并推送 `linux/amd64` 与 `linux/arm64` 双架构公开镜像（无需登录即可匿名拉取）：
 
-- **Tag 规则**：正式稳定版（如 `v0.3.0`）同步推送 `:0.3.0` 与 `:latest`；预发版（如 `v0.3.0-rc.1`）仅推送 `:0.3.0-rc.1`，绝不覆写 `:latest`；
+- **Tag 规则**：正式稳定版（如 `v1.0.0`）同步推送 `:1.0.0`、`:1.0`、`:1` 与 `:latest`；预发版（如 `v1.1.0-rc.1`）仅推送 `:1.1.0-rc.1`，绝不覆写任何浮动稳定标签；
 - **全量制品总览**：见 [下载、安装与官方制品仓库](../reference/packages-and-releases.md)。
 
 ```bash
 # GitHub Container Registry（海外与 CI 环境推荐）
-docker pull ghcr.io/atengk/ateng-job-server:0.3.0
+docker pull ghcr.io/atengk/ateng-job-server:1.0.0
 
 # 阿里云容器镜像服务 ACR（国内网络加速推荐）
-docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.3.0
+docker pull registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:1.0.0
 
 # 核验多架构索引（确认同时包含 linux/amd64 与 linux/arm64）
-docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:0.3.0
+docker buildx imagetools inspect ghcr.io/atengk/ateng-job-server:1.0.0
 ```
 
 镜像默认以非 root 用户 `10001` 运行，工作目录为 `/app`，内置 `./drivers` 与 `./plugins` 两个外置扩展目录（默认对应相对路径 `-Dloader.path=./drivers,./plugins`，可通过 `LOADER_PATH` 覆盖）；容器挂载宿主机目录即可无痛加载 MySQL / MariaDB / 达梦 DM8 / 人大金仓 / Oracle JDBC 驱动、自定义 `SqlDialectProvider` SPI JAR 及三方扩展插件。
@@ -35,7 +35,7 @@ docker run -d --name ateng-job-server \
   -e ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
   -e ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
   -v "$(pwd)/drivers:/app/drivers:ro" \
-  ghcr.io/atengk/ateng-job-server:0.3.0
+  ghcr.io/atengk/ateng-job-server:1.0.0
 ```
 
 ## 2. 一键启动单机与双副本 Nginx SSE 集群
@@ -58,8 +58,8 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.clu
 以下 7 项核心变量由官方 `docker-compose.yml` 与 `docker-compose.cluster.yml` 原生引用（两套编排均默认开启 `ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN`，以 `ATENG_JOB_SERVER_STATIC_TOKEN` 作引导根令牌开箱启用「访问令牌」管理菜单与多副本 0 秒吊销；纯无表场景可将 `ATENG_JOB_SERVER_AUTH_MODE` 覆写为 `STATIC_TOKEN`）：
 
 ```bash
-# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.3.0）
-ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.3.0
+# 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:1.0.0）
+ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:1.0.0
 POSTGRES_DB=ateng_job
 POSTGRES_USER=ateng_job
 POSTGRES_PASSWORD=YOUR_DB_PASSWORD

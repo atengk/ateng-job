@@ -161,7 +161,7 @@ jobs:
           pnpm --dir ateng-job-console run typecheck
           pnpm --dir ateng-job-console run test
 
-      - name: 对齐 Maven 版本号并执行 -Pbuild-ui 全模块验证与打包
+      - name: 对齐 Maven 版本号并执行 -Pbuild-ui -Prelease 全模块验证、Javadoc 校验与打包
         env:
           RAW_VERSION: ${{ steps.release-meta.outputs.raw_version }}
         run: |
@@ -169,7 +169,7 @@ jobs:
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DprocessAllModules=true -DgenerateBackupPoms=false
           ./mvnw -B -f ateng-job-bom/pom.xml org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$RAW_VERSION" -DgenerateBackupPoms=false
           bash scripts/verify-release-manifest.sh --skip-benchmarks-version
-          ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true verify
+          ./mvnw -B -Pbuild-ui -Prelease -Dateng.job.ui.skip-install=true -Dgpg.skip=true -Dateng.job.publish.skip=true verify
 
       - name: 校验 SHA-256 checksums.txt 并对 Fat Jar 执行 M1/M2/M3 全路径探针、鉴权、工作流/CEL、互斥守卫与优雅停机冒烟
         env:
@@ -283,7 +283,78 @@ jobs:
           fi
           grep -Fq "ATENG_JOB_LOG_ES_ENABLED" /tmp/server-conflict-m3.log
           grep -Fq "ATENG_JOB_LOG_CLICKHOUSE_ENABLED" /tmp/server-conflict-m3.log
-          echo "✅ Fat Jar 探针、内置控制台与 auth-mode 元数据、V003 工作流/CEL、双鉴权、四外置日志互斥快失败与优雅停机冒烟全部通过！"
+
+          # 五态复合鉴权 TRUSTED_HEADER_OR_ACCESS_TOKEN 不可逆分流与 HttpJob 非法通配符快失败冒烟
+          PROXY_SMOKE_SECRET="$(openssl rand -hex 24)"
+          SERVER_PORT=18084 \
+          ATENG_JOB_SERVER_AUTH_MODE=TRUSTED_HEADER_OR_ACCESS_TOKEN \
+          ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
+          ATENG_JOB_SERVER_TRUSTED_SECRET="$PROXY_SMOKE_SECRET" \
+          java -Xms128m -Xmx512m -jar "ateng-job-server/target/${JAR_NAME}" > /tmp/server-combo-smoke.log 2>&1 &
+          COMBO_PID=$!
+          cleanup_combo() {
+            if kill -0 "$COMBO_PID" 2>/dev/null; then
+              kill -TERM "$COMBO_PID" 2>/dev/null || true
+              wait "$COMBO_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_combo EXIT
+
+          READY=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18084/actuator/health/readiness >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            echo "::error::TRUSTED_HEADER_OR_ACCESS_TOKEN 复合鉴权冒烟启动超时！"
+            cat /tmp/server-combo-smoke.log
+            exit 1
+          fi
+
+          curl -fsS http://127.0.0.1:18084/ateng-job/ | grep -Fq 'name="ateng-job-auth-mode" content="server-trusted-header-or-access-token"'
+          PROXY_OK_CODE=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "X-Ateng-Job-Proxy-Secret: ${PROXY_SMOKE_SECRET}" \
+            -H "X-Forwarded-User: release-sso-ops" \
+            -H "X-Forwarded-Permissions: ateng-job:read" \
+            http://127.0.0.1:18084/ateng-job/api/v1/bootstrap)
+          test "$PROXY_OK_CODE" = "200"
+          PROXY_TOKEN_FORBIDDEN=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "X-Ateng-Job-Proxy-Secret: ${PROXY_SMOKE_SECRET}" \
+            -H "X-Forwarded-User: release-sso-ops" \
+            -H "X-Forwarded-Permissions: ateng-job:read,ateng-job:log:read,ateng-job:definition:write,ateng-job:execution:trigger,ateng-job:execution:cancel,ateng-job:tenant:admin" \
+            http://127.0.0.1:18084/ateng-job/api/v1/access-tokens)
+          test "$PROXY_TOKEN_FORBIDDEN" = "403"
+          PROXY_NO_FALLBACK_CODE=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "X-Ateng-Job-Proxy-Secret: invalid-secret" \
+            -H "Authorization: Bearer ${SMOKE_TOKEN}" \
+            http://127.0.0.1:18084/ateng-job/api/v1/bootstrap)
+          test "$PROXY_NO_FALLBACK_CODE" = "401"
+          DIRECT_OK_BODY=$(curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18084/ateng-job/api/v1/bootstrap)
+          printf '%s' "$DIRECT_OK_BODY" | grep -Fq '"accessTokens":true'
+
+          kill -TERM "$COMBO_PID"
+          WAIT_RC=0
+          wait "$COMBO_PID" || WAIT_RC=$?
+          test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
+          trap - EXIT
+
+          set +e
+          timeout 30 env \
+            SERVER_PORT=18085 \
+            ATENG_JOB_HTTP_JOB_ENABLED=true \
+            ATENG_JOB_HTTP_JOB_ENV_ALLOWED_PREFIXES='*' \
+            java -Xms128m -Xmx256m -jar "ateng-job-server/target/${JAR_NAME}" > /tmp/server-http-wildcard.log 2>&1
+          WILDCARD_RC=$?
+          set -e
+          if [ "$WILDCARD_RC" -eq 0 ] || [ "$WILDCARD_RC" -eq 124 ]; then
+            echo "::error::HttpJob 配置非法环境变量白名单通配符 * 应立即快失败，实际退出码=${WILDCARD_RC}！"
+            cat /tmp/server-http-wildcard.log
+            exit 1
+          fi
+          echo "✅ Fat Jar 探针、内置控制台与 auth-mode 元数据、V003 工作流/CEL、五态复合鉴权、HttpJob 通配符快失败、四外置日志互斥快失败与优雅停机冒烟全部通过！"
 
       - name: 安装 Helm 并执行 Chart 静态校验与模板渲染
         uses: azure/setup-helm@v4
@@ -425,12 +496,28 @@ jobs:
           OUTPUT: CHANGELOG_RELEASE.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: 组装最终发布说明（支持 docs/releases/<tag>.md 前置前言）
+        env:
+          TAG_NAME: ${{ needs.gate-test.outputs.tag_name }}
+        run: |
+          RELEASE_INTRO="docs/releases/${TAG_NAME}.md"
+          if [ -f "$RELEASE_INTRO" ]; then
+            echo "检测到版本化发布前言 ${RELEASE_INTRO}，自动前置拼装至变更明细上方。"
+            {
+              cat "$RELEASE_INTRO"
+              printf '\n'
+              cat CHANGELOG_RELEASE.md
+            } > /tmp/release-body.md
+          else
+            cp CHANGELOG_RELEASE.md /tmp/release-body.md
+          fi
+
       - name: 创建 GitHub Release 并挂载 Fat Jar 与 checksums.txt
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.gate-test.outputs.tag_name }}
           name: ${{ needs.gate-test.outputs.tag_name }}
-          body: ${{ steps.git-cliff.outputs.content }}
+          body_path: /tmp/release-body.md
           draft: false
           prerelease: ${{ needs.gate-test.outputs.is_prerelease == 'true' }}
           files: |
@@ -504,7 +591,7 @@ jobs:
       - name: 初始化 Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: 计算镜像标签列表 (GHCR + 可选阿里云 ACR)
+      - name: 计算镜像标签列表 (GHCR + 可选阿里云 ACR；正式版同步多级 SemVer Tag)
         id: tags
         env:
           OWNER_LOWER: ${{ needs.gate-test.outputs.owner_lower }}
@@ -515,16 +602,23 @@ jobs:
           ALIYUN_NS: ${{ steps.check-aliyun.outputs.namespace }}
         run: |
           IMAGE="ghcr.io/${OWNER_LOWER}/ateng-job-server"
+          MAJOR="${RAW_VERSION%%.*}"
+          MINOR_PATCH="${RAW_VERSION#*.}"
+          MINOR="${MINOR_PATCH%%.*}"
           {
             echo "list<<EOF"
             echo "${IMAGE}:${RAW_VERSION}"
             if [ "$IS_PRERELEASE" != "true" ]; then
+              echo "${IMAGE}:${MAJOR}.${MINOR}"
+              echo "${IMAGE}:${MAJOR}"
               echo "${IMAGE}:latest"
             fi
             if [ "$ALIYUN_ENABLED" = "true" ]; then
               ALIYUN_IMAGE="${ALIYUN_REG}/${ALIYUN_NS}/ateng-job-server"
               echo "${ALIYUN_IMAGE}:${RAW_VERSION}"
               if [ "$IS_PRERELEASE" != "true" ]; then
+                echo "${ALIYUN_IMAGE}:${MAJOR}.${MINOR}"
+                echo "${ALIYUN_IMAGE}:${MAJOR}"
                 echo "${ALIYUN_IMAGE}:latest"
               fi
             fi

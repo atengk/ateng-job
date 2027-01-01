@@ -58,7 +58,7 @@ AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型�
 
 ## 🌐 在线演示环境（零安装即刻体验）
 
-无需克隆代码或准备数据库，直接打开官方云端 `ateng-job-server`（`v0.3.0`，PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）即可体验真实运行中的控制台：
+无需克隆代码或准备数据库，直接打开官方云端 `ateng-job-server`（`v1.0.0`，PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）即可体验真实运行中的控制台：
 
 - **演示控制台地址**：[`http://103.236.89.156:38180/ateng-job/`](http://103.236.89.156:38180/ateng-job/)
 - **纯只读体验令牌**（打开页面后粘贴到登录框即可解锁）：
@@ -85,7 +85,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 ```bash
 # 打包内置 React 19 控制台静态资源并启动（默认 Maven 构建零 Node 依赖）
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-embedded-quickstart -am package -DskipTests
-java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-0.3.0-SNAPSHOT.jar
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.0.0-SNAPSHOT.jar
 ```
 
 启动后浏览器访问 `http://localhost:8080/ateng-job/`，或执行：
@@ -115,7 +115,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 
 ## 📦 官方制品与安装坐标
 
-AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前 M3 稳定线为 **`0.3.0`**，向下兼容 `0.1.0` M1 与 `0.2.0` M2，预发通道见 Releases / `next` 标签）：
+AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前正式生产稳定线为 **`1.0.0`** GA，遵循严格 SemVer `1.x` 向后兼容契约，预发通道见 Releases / `next` 标签）：
 
 | 制品类型 | 坐标 / 拉取命令 | 官方仓库 |
 | :--- | :--- | :--- |
@@ -155,10 +155,11 @@ AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对�
 | [**零 DB 跨库执行器与 `HttpJobClient`**](https://atengk.github.io/ateng-job/guide/remote-worker.html) | `ateng-job-worker-spring-boot-starter` 单向长轮询、HMAC 按组鉴权与远程 `HttpJobClient`/`HttpWorkflowClient` |
 | [**官方云原生中间件插件指南**](https://atengk.github.io/ateng-job/guide/cloud-native-plugins.html) | 10 大官方可选插件（Redis / Loki / S3 / ES / ClickHouse / 4 类旁路事件 / `cel-java` 沙箱）选型与互斥边界 |
 | [**下载、安装与官方制品仓库**](https://atengk.github.io/ateng-job/reference/packages-and-releases.html) | Maven Central 21 制品（Maven/Gradle）、npm `@atengk/job-embed`、Fat Jar、GHCR/ACR 镜像与 Helm OCI 全表 |
+| [**版本兼容性与支持策略**](https://atengk.github.io/ateng-job/reference/compatibility-and-support.html) | `1.x` 白名单式 SemVer 兼容边界、JDK 17/21/25 与 Spring Boot 3.3–3.5.x 支持矩阵及安全维护窗口 |
 | [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **7 套场景完整配置模板**、全部 `ateng.job.*` / 服务端环境变量与 10 大插件配置全表 |
 | [**公开性能基准报告**](https://atengk.github.io/ateng-job/reference/benchmarks.html) | 纯 RDBMS 基线、Redis 唤醒降载、跨库长轮询横向扩展与 JDBC/Loki/S3 高频日志实测对比 |
 | [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、跨库集群与 M3 编排集群实战 |
-| [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **`V001 → V002 → V003` 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
+| [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **`0.3.x → 1.0.0`、`V001 → V002 → V003` 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
 | [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 55 个通用控制面 REST/SSE 端点（46 条路径）自动同步文档 + 独立服务端 5 个 `ACCESS_TOKEN` 专属端点速查与原始 JSON 下载 |
 | [**RFC 9457 错误码与 FAQ**](https://atengk.github.io/ateng-job/reference/error-codes-and-faq.html) | 全量错误码速查（含独立态 `AccessToken`、跨库 HMAC、动态切片、工作流与日志检索）与生产高频排错解答 |
 
@@ -180,7 +181,7 @@ AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对�
 | `deploy/` | Docker 多架构镜像、单机/集群 Compose、Helm Chart 与原生 K8s YAML |
 | [**docs/ROADMAP.md**](./docs/ROADMAP.md) | M1 / M2 / M3 演进路线总览与零返工契约 |
 | [**CONTEXT.md**](./CONTEXT.md) | 领域术语表（单一真源） |
-| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0014`） |
+| [**docs/adr/**](./docs/adr/) | 架构决策记录（`ADR-0001` ~ `ADR-0015`） |
 | [**docs/research/**](./docs/research/) | 4 份一手技术调研报告 |
 
 ---
