@@ -23,6 +23,7 @@ import io.github.atengk.job.admin.web.ScopedJsonWebMvcConfigurer;
 import io.github.atengk.job.engine.JobEngine;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -31,6 +32,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.Ordered;
 
 /**
@@ -50,8 +52,7 @@ import org.springframework.core.Ordered;
         "jakarta.servlet.http.HttpServletRequest"
 })
 @ConditionalOnBean(JobEngine.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(AtengJobAdminWebAutoConfiguration.AdminWebEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobProperties.class)
 public class AtengJobAdminWebAutoConfiguration {
 
@@ -234,5 +235,24 @@ public class AtengJobAdminWebAutoConfiguration {
         registration.addUrlPatterns("/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
         return registration;
+    }
+
+    /**
+     * 组合条件：同时满足全局 {@code ateng.job.enabled} 与 {@code ateng.job.console.enabled}，
+     * 使用 {@link AllNestedConditions} 保持 Spring Boot 3.0 ~ 3.5.x 字节码兼容（ADR-0002）。
+     */
+    static final class AdminWebEnabledCondition extends AllNestedConditions {
+
+        AdminWebEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnConsoleEnabled {
+        }
     }
 }

@@ -5,6 +5,7 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.exception.NonRetryableJobException;
+import io.github.atengk.job.core.exception.TransportException;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.JobHandler;
 import io.github.atengk.job.core.handler.JobHandlerRegistry;
@@ -101,12 +102,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -129,6 +132,7 @@ public final class JobEngine implements AutoCloseable {
     private static final long AUXILIARY_LOOP_SHUTDOWN_GRACE_MS = 2_000L;
     private static final long LONG_POLL_PULL_JOIN_GRACE_MS = 200L;
     private static final long STALE_DUE_REWAKE_INTERVAL_MS = 10_000L;
+    private static final long REMOTE_REGISTER_NON_RETRYABLE_MAX_BACKOFF_MS = 300_000L;
     private static final int MAX_TRACKED_DUE_GROUPS = 10_000;
     private static final int MIN_DUE_GROUP_SCAN_LIMIT = 256;
 
@@ -177,6 +181,8 @@ public final class JobEngine implements AutoCloseable {
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean auxiliaryLoopsRunning = new AtomicBoolean(false);
+    private final AtomicBoolean flushingPendingRemoteRegistrations = new AtomicBoolean(false);
+    private final ConcurrentHashMap<String, PendingRemoteRegistration> pendingRemoteRegistrations = new ConcurrentHashMap<>();
     private final List<AutoCloseable> subscriptions = new ArrayList<>();
 
     private volatile boolean wakeupPending = false;
@@ -311,48 +317,115 @@ public final class JobEngine implements AutoCloseable {
 
     /**
      * 启动引擎：自动发现并按 DB-Wins 建档 {@link JobHandler}，订阅唤醒信号并启动 Pull 循环。
+     *
+     * <p>任意初始化阶段抛出异常时自动清理已创建的订阅与执行器并复位 {@code started}/{@code running} 状态位，
+     * 避免失败后引擎永久卡在不可重启的半启动态。</p>
      */
     public void start() {
         if (!started.compareAndSet(false, true)) {
             return;
         }
-        this.startedAtMs = clock.millis();
+        try {
+            this.startedAtMs = clock.millis();
 
-        // 1. 首次发现本地 JobHandler 并以 DB-Wins 策略建档；保留但告警数据库中未注册本地处理器的孤儿定义
-        registerDefinitionsIfAbsent();
-        warnUnregisteredDefinitions();
+            // 1. 首次发现本地 JobHandler 并以 DB-Wins 策略建档；保留但告警数据库中未注册本地处理器的孤儿定义
+            registerDefinitionsIfAbsent();
+            warnUnregisteredDefinitions();
 
-        running.set(true);
-        auxiliaryLoopsRunning.set(true);
+            running.set(true);
+            auxiliaryLoopsRunning.set(true);
 
-        // 2. 按正交开关启动 Pull 执行器与唤醒订阅
-        if (config.workerEnabled()) {
-            this.workerHandle = VirtualThreadExecutors.createWorkerExecutor(
-                    config.virtualThreads(), "ateng-job-worker-" + config.nodeId());
-            for (String group : activeWorkerGroups()) {
-                subscriptions.add(wakeupNotifier.subscribe(group, this::signalWakeup));
+            // 2. 按正交开关启动 Pull 执行器与唤醒订阅
+            if (config.workerEnabled()) {
+                this.workerHandle = VirtualThreadExecutors.createWorkerExecutor(
+                        config.virtualThreads(), "ateng-job-worker-" + config.nodeId());
+                for (String group : activeWorkerGroups()) {
+                    subscriptions.add(wakeupNotifier.subscribe(group, this::signalWakeup));
+                }
+                this.pullLoopThread = new Thread(this::runPullLoop, "ateng-job-pull-" + config.nodeId());
+                this.pullLoopThread.setDaemon(true);
+                this.pullLoopThread.start();
+                this.logFlushLoopThread = new Thread(this::runLogFlushLoop, "ateng-job-log-flush-" + config.nodeId());
+                this.logFlushLoopThread.setDaemon(true);
+                this.logFlushLoopThread.start();
             }
-            this.pullLoopThread = new Thread(this::runPullLoop, "ateng-job-pull-" + config.nodeId());
-            this.pullLoopThread.setDaemon(true);
-            this.pullLoopThread.start();
-            this.logFlushLoopThread = new Thread(this::runLogFlushLoop, "ateng-job-log-flush-" + config.nodeId());
-            this.logFlushLoopThread.setDaemon(true);
-            this.logFlushLoopThread.start();
-        }
 
-        // 3. 按正交开关启动 Active-Active 周期调度扫描与租约/节点离线巡检线程
-        if (config.schedulerEnabled()) {
-            this.schedulerLoopThread = new Thread(this::runSchedulerLoop, "ateng-job-sched-" + config.nodeId());
-            this.schedulerLoopThread.setDaemon(true);
-            this.schedulerLoopThread.start();
-        }
+            // 3. 按正交开关启动 Active-Active 周期调度扫描与租约/节点离线巡检线程
+            if (config.schedulerEnabled()) {
+                this.schedulerLoopThread = new Thread(this::runSchedulerLoop, "ateng-job-sched-" + config.nodeId());
+                this.schedulerLoopThread.setDaemon(true);
+                this.schedulerLoopThread.start();
+            }
 
-        // 4. 节点具备任意角色时立即上报上线心跳，并启动周期心跳与硬超时看门狗线程
-        if (hasAnyNodeRole()) {
-            sendNodeHeartbeatOnceQuietly();
-            this.heartbeatLoopThread = new Thread(this::runHeartbeatLoop, "ateng-job-hb-" + config.nodeId());
-            this.heartbeatLoopThread.setDaemon(true);
-            this.heartbeatLoopThread.start();
+            // 4. 节点具备任意角色时立即上报上线心跳（连通即顺带补偿尚未建档的远程工作组），并启动周期心跳与硬超时看门狗线程
+            if (hasAnyNodeRole()) {
+                if (sendNodeHeartbeatOnceQuietly() && !pendingRemoteRegistrations.isEmpty()) {
+                    flushPendingRemoteRegistrationsOnce();
+                }
+                this.heartbeatLoopThread = new Thread(this::runHeartbeatLoop, "ateng-job-hb-" + config.nodeId());
+                this.heartbeatLoopThread.setDaemon(true);
+                this.heartbeatLoopThread.start();
+            }
+        } catch (Throwable ex) {
+            rollbackFailedStart();
+            throw ex;
+        }
+    }
+
+    /**
+     * 返回纯远程 Worker 模式下尚未成功上报中心建档的 {@code WorkerGroup} 名称集合（只读有序快照）。
+     *
+     * <p>用于启动诊断摘要展示、运行态健康观测与单测验证；当全部工作组已完成建档或处于嵌入式模式时返回空集合。</p>
+     */
+    public Set<String> pendingRemoteRegistrationGroups() {
+        if (pendingRemoteRegistrations.isEmpty()) {
+            return Set.of();
+        }
+        return Collections.unmodifiableSet(new TreeSet<>(pendingRemoteRegistrations.keySet()));
+    }
+
+    /**
+     * 立即尝试向中心补偿上报尚未建档的纯远程 {@code JobHandler} 元数据（按 {@code WorkerGroup} 粒度独立结算）。
+     *
+     * <p>单组成功后立刻从待补报集合移除；对远端确定性拒绝（如 401/403）按指数退避节拍限频重试与告警，
+     * 避免高频打爆中心或日志；停机排空阶段（{@code running=false}）自动短路跳过。</p>
+     *
+     * @return 本轮成功补偿建档的 {@code WorkerGroup} 数量
+     */
+    public int flushPendingRemoteRegistrationsOnce() {
+        if (!pureRemoteWorkerMode || !running.get() || pendingRemoteRegistrations.isEmpty()) {
+            return 0;
+        }
+        if (!flushingPendingRemoteRegistrations.compareAndSet(false, true)) {
+            return 0;
+        }
+        int succeededGroups = 0;
+        try {
+            long baseBackoffMs = Math.max(1L, config.heartbeatInterval().toMillis());
+            for (PendingRemoteRegistration pending : List.copyOf(pendingRemoteRegistrations.values())) {
+                if (!running.get() || Thread.currentThread().isInterrupted()) {
+                    break;
+                }
+                long nowMs = clock.millis();
+                if (!pending.isDueForRetry(nowMs)) {
+                    continue;
+                }
+                try {
+                    executionTransport.registerHandlers(config.nodeId(), pending.workerGroup, pending.registrations);
+                    pendingRemoteRegistrations.remove(pending.workerGroup, pending);
+                    succeededGroups++;
+                    log.info("ateng-job 纯远程 Worker 后台补偿上报 JobHandler 元数据成功: nodeId={}, workerGroup={}, handlerCount={}",
+                            config.nodeId(), pending.workerGroup, pending.registrations.size());
+                } catch (RuntimeException ex) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        break;
+                    }
+                    recordRemoteRegistrationFailure(pending, nowMs, baseBackoffMs, ex, false);
+                }
+            }
+            return succeededGroups;
+        } finally {
+            flushingPendingRemoteRegistrations.set(false);
         }
     }
 
@@ -1318,6 +1391,56 @@ public final class JobEngine implements AutoCloseable {
                 deregisterNodeQuietly();
             }
         } finally {
+            pendingRemoteRegistrations.clear();
+            if (callerInterrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void rollbackFailedStart() {
+        boolean callerInterrupted = Thread.interrupted();
+        try {
+            running.set(false);
+            auxiliaryLoopsRunning.set(false);
+            signalWakeup();
+            signalSchedulerStop();
+            signalHeartbeatStop();
+            signalLogFlushStop();
+            for (AutoCloseable subscription : subscriptions) {
+                try {
+                    subscription.close();
+                } catch (Exception ignored) {
+                    // 启动失败回滚阶段忽略取消订阅次要异常
+                }
+            }
+            subscriptions.clear();
+            long stopDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AUXILIARY_LOOP_SHUTDOWN_GRACE_MS);
+            for (Thread thread : new Thread[]{
+                    this.pullLoopThread,
+                    this.schedulerLoopThread,
+                    this.heartbeatLoopThread,
+                    this.logFlushLoopThread}) {
+                if (thread != null && thread.isAlive()) {
+                    thread.interrupt();
+                }
+            }
+            callerInterrupted |= joinUntilDeadline(this.pullLoopThread, stopDeadlineNanos);
+            callerInterrupted |= joinUntilDeadline(this.schedulerLoopThread, stopDeadlineNanos);
+            callerInterrupted |= joinUntilDeadline(this.heartbeatLoopThread, stopDeadlineNanos);
+            callerInterrupted |= joinUntilDeadline(this.logFlushLoopThread, stopDeadlineNanos);
+            VirtualThreadExecutors.WorkerExecutorHandle handle = this.workerHandle;
+            if (handle != null) {
+                handle.executor().shutdownNow();
+                this.workerHandle = null;
+            }
+            this.pullLoopThread = null;
+            this.schedulerLoopThread = null;
+            this.heartbeatLoopThread = null;
+            this.logFlushLoopThread = null;
+            pendingRemoteRegistrations.clear();
+            started.set(false);
+        } finally {
             if (callerInterrupted) {
                 Thread.currentThread().interrupt();
             }
@@ -1364,17 +1487,32 @@ public final class JobEngine implements AutoCloseable {
     private void registerDefinitionsIfAbsent() {
         long nowMs = clock.millis();
         if (definitionStore == null) {
-            // 纯远程 Worker 模式：按工作组归类本地 JobHandler 元数据并经 ExecutionTransport 上报中心 DB-Wins 建档
+            // 1. 先全量校验本地 JobHandler 元数据、Cron 表达式与触发器配置（本地校验缺陷始终 Fail-Fast，绝不吞掉）
             Map<String, List<HandlerRegistration>> byGroup = new LinkedHashMap<>();
             for (JobHandler<?> handler : handlerRegistry.all()) {
                 if (!handler.autoRegisterDefinition()) {
                     continue;
                 }
                 HandlerRegistration registration = buildValidatedHandlerRegistration(handler);
+                scheduleCalculator.computeInitialNextFireAt(
+                        registration.triggerType(), registration.triggerConfig(), nowMs);
                 byGroup.computeIfAbsent(registration.workerGroup(), ignored -> new ArrayList<>()).add(registration);
             }
+            // 2. 按工作组逐组经 ExecutionTransport 上报中心 DB-Wins 建档；容错模式下仅留存失败组待后台补报
+            long baseBackoffMs = Math.max(1L, config.heartbeatInterval().toMillis());
             for (Map.Entry<String, List<HandlerRegistration>> entry : byGroup.entrySet()) {
-                executionTransport.registerHandlers(config.nodeId(), entry.getKey(), List.copyOf(entry.getValue()));
+                String group = entry.getKey();
+                List<HandlerRegistration> registrations = List.copyOf(entry.getValue());
+                try {
+                    executionTransport.registerHandlers(config.nodeId(), group, registrations);
+                } catch (RuntimeException ex) {
+                    if (config.failFastOnStartupRegister() || Thread.currentThread().isInterrupted()) {
+                        throw ex;
+                    }
+                    PendingRemoteRegistration pending = new PendingRemoteRegistration(group, registrations);
+                    pendingRemoteRegistrations.put(group, pending);
+                    recordRemoteRegistrationFailure(pending, clock.millis(), baseBackoffMs, ex, true);
+                }
             }
             return;
         }
@@ -1577,7 +1715,9 @@ public final class JobEngine implements AutoCloseable {
                         log.warn("ateng-job 批量租约心跳上报失败，下轮重试: nodeId={}", config.nodeId(), e);
                     }
                 }
-                sendNodeHeartbeatOnceQuietly();
+                if (sendNodeHeartbeatOnceQuietly() && running.get() && !pendingRemoteRegistrations.isEmpty()) {
+                    flushPendingRemoteRegistrationsOnce();
+                }
             }
             long remainingHbMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(nextHbNano - System.nanoTime()));
             awaitHeartbeatInterval(Math.min(tickMs, remainingHbMs));
@@ -1637,11 +1777,99 @@ public final class JobEngine implements AutoCloseable {
         }
     }
 
-    private void sendNodeHeartbeatOnceQuietly() {
+    private boolean sendNodeHeartbeatOnceQuietly() {
         try {
             sendNodeHeartbeatOnce();
+            return true;
         } catch (Exception e) {
             log.warn("ateng-job WorkerNode 心跳上报失败，下轮重试: nodeId={}", config.nodeId(), e);
+            return false;
+        }
+    }
+
+    private void recordRemoteRegistrationFailure(PendingRemoteRegistration pending,
+                                                 long nowMs,
+                                                 long baseBackoffMs,
+                                                 RuntimeException ex,
+                                                 boolean duringStartup) {
+        if (ex instanceof TransportException transportEx && !transportEx.isRetryable()) {
+            long nextDelayMs = pending.recordNonRetryableFailure(nowMs, baseBackoffMs);
+            if (duringStartup) {
+                log.error("ateng-job 纯远程 Worker 启动期上报 JobHandler 元数据被中心确定性拒绝"
+                                + "（已按默认容错模式放行宿主启动并将于后台限频重试；如需启动期强阻断请开启 "
+                                + "ateng.job.remote.fail-fast-on-startup-register=true）: "
+                                + "nodeId={}, workerGroup={}, handlerCount={}, statusCode={}, errorCode={}, "
+                                + "nextRetryInMs={}, reason={}",
+                        config.nodeId(), pending.workerGroup, pending.registrations.size(),
+                        transportEx.statusCode(), transportEx.errorCode(), nextDelayMs, transportEx.getMessage());
+            } else {
+                log.error("ateng-job 纯远程 Worker 后台补偿上报 JobHandler 元数据仍被中心确定性拒绝"
+                                + "（请检查机器鉴权令牌、HMAC 分组密钥或网络代理配置，已降频退避等待重试）: "
+                                + "nodeId={}, workerGroup={}, handlerCount={}, statusCode={}, errorCode={}, "
+                                + "consecutiveFailures={}, nextRetryInMs={}, reason={}",
+                        config.nodeId(), pending.workerGroup, pending.registrations.size(),
+                        transportEx.statusCode(), transportEx.errorCode(),
+                        pending.consecutiveNonRetryableFailures(), nextDelayMs, transportEx.getMessage());
+            }
+            return;
+        }
+        pending.recordTransientFailure();
+        if (duringStartup) {
+            log.warn("ateng-job 纯远程 Worker 启动期上报 JobHandler 元数据暂不可达"
+                            + "（已放行宿主启动，待心跳恢复连通后将自动补偿建档）: "
+                            + "nodeId={}, workerGroup={}, handlerCount={}, reason={}",
+                    config.nodeId(), pending.workerGroup, pending.registrations.size(), ex.getMessage());
+        } else {
+            log.warn("ateng-job 纯远程 Worker 后台补偿上报 JobHandler 元数据失败，待下轮心跳重试: "
+                            + "nodeId={}, workerGroup={}, handlerCount={}, reason={}",
+                    config.nodeId(), pending.workerGroup, pending.registrations.size(), ex.getMessage());
+        }
+    }
+
+    private static long computeNonRetryableBackoffMs(long baseBackoffMs, int consecutiveFailures) {
+        long safeBase = Math.max(1L, Math.min(baseBackoffMs, REMOTE_REGISTER_NON_RETRYABLE_MAX_BACKOFF_MS));
+        int shift = Math.min(5, Math.max(0, consecutiveFailures - 1));
+        long multiplied = safeBase;
+        for (int i = 0; i < shift; i++) {
+            if (multiplied >= REMOTE_REGISTER_NON_RETRYABLE_MAX_BACKOFF_MS / 2L) {
+                return REMOTE_REGISTER_NON_RETRYABLE_MAX_BACKOFF_MS;
+            }
+            multiplied *= 2L;
+        }
+        return Math.min(REMOTE_REGISTER_NON_RETRYABLE_MAX_BACKOFF_MS, multiplied);
+    }
+
+    private static final class PendingRemoteRegistration {
+
+        private final String workerGroup;
+        private final List<HandlerRegistration> registrations;
+        private final AtomicInteger consecutiveNonRetryableFailures = new AtomicInteger(0);
+        private volatile long nextRetryAtMs = 0L;
+
+        private PendingRemoteRegistration(String workerGroup, List<HandlerRegistration> registrations) {
+            this.workerGroup = workerGroup;
+            this.registrations = List.copyOf(registrations);
+        }
+
+        private boolean isDueForRetry(long nowMs) {
+            long target = this.nextRetryAtMs;
+            return target <= 0L || nowMs >= target;
+        }
+
+        private long recordNonRetryableFailure(long nowMs, long baseBackoffMs) {
+            int failures = consecutiveNonRetryableFailures.incrementAndGet();
+            long delayMs = computeNonRetryableBackoffMs(baseBackoffMs, failures);
+            this.nextRetryAtMs = saturatedAdd(nowMs, delayMs);
+            return delayMs;
+        }
+
+        private void recordTransientFailure() {
+            consecutiveNonRetryableFailures.set(0);
+            this.nextRetryAtMs = 0L;
+        }
+
+        private int consecutiveNonRetryableFailures() {
+            return consecutiveNonRetryableFailures.get();
         }
     }
 

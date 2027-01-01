@@ -169,15 +169,16 @@ public final class WorkerHttpClient {
                     throw httpEx;
                 } catch (IOException ex) {
                     router.recordFailure(baseUri);
+                    String failureDetail = describeIoFailure(ex);
                     lastFailure = new HttpTransportException(
                             0, "NETWORK_ERROR",
-                            "调用中心 [" + baseUri + canonicalPath + "] 网络失败: " + ex.getMessage(), ex);
+                            "调用中心 [" + baseUri + canonicalPath + "] 网络失败: " + failureDetail, ex);
                     // 不允许模糊切流的非幂等请求仅在建连前故障（如中心宕机 ConnectException）切流，发包后读超时立即上抛防双写
                     if (!failoverOnAmbiguousError && !isPreDispatchConnectFailure(ex)) {
                         throw lastFailure;
                     }
                     log.debug("中心 [{}] 请求 {} 网络故障 ({})，尝试切流或重试 (round={}/{})",
-                            baseUri, canonicalPath, ex.getMessage(), round, maxRounds);
+                            baseUri, canonicalPath, failureDetail, round, maxRounds);
                 }
             }
 
@@ -249,6 +250,43 @@ public final class WorkerHttpClient {
             }
         }
         return new HttpTransportException(status, code, message);
+    }
+
+    /**
+     * 归一化描述网络 {@link IOException}：沿 {@code cause} 链提取首个非空异常文案并附带异常类名，
+     * 规避 JDK {@code HttpClient} 在 {@link ConnectException#getMessage()} 为 {@code null} 时拼出 {@code 网络失败: null}。
+     */
+    static String describeIoFailure(IOException ex) {
+        if (ex == null) {
+            return "IOException";
+        }
+        String topType = ex.getClass().getSimpleName();
+        String topMsg = ex.getMessage();
+        if (topMsg != null && !topMsg.isBlank()) {
+            return topType + ": " + topMsg.trim();
+        }
+        Throwable cursor = ex.getCause();
+        Throwable deepestDistinctCause = null;
+        int depth = 0;
+        while (cursor != null && depth < 8) {
+            String causeMsg = cursor.getMessage();
+            String causeType = cursor.getClass().getSimpleName();
+            if (causeMsg != null && !causeMsg.isBlank()) {
+                if (causeType.equals(topType)) {
+                    return topType + ": " + causeMsg.trim();
+                }
+                return topType + " (" + causeType + ": " + causeMsg.trim() + ")";
+            }
+            if (!causeType.equals(topType)) {
+                deepestDistinctCause = cursor;
+            }
+            cursor = cursor.getCause();
+            depth++;
+        }
+        if (deepestDistinctCause != null) {
+            return topType + " (" + deepestDistinctCause.getClass().getSimpleName() + ")";
+        }
+        return topType;
     }
 
     private static boolean isPreDispatchConnectFailure(Throwable ex) {

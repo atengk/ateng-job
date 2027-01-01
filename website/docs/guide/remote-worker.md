@@ -257,10 +257,12 @@ public class CrossGroupOrderFlowService {
 INFO  AtengJobWorkerStartupDiagnosticReporter : [AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要:
   mode=REMOTE_HTTP_PULL, nodeId=worker-orders-1, workerGroup=orders,
   serverUrls=[https://jobs.internal:8080], authMode=HMAC_SHA256,
-  registeredHandlers=1, maxConcurrency=8, longPollWait=PT20S,
+  registeredHandlers=1, registrationStatus=REGISTERED, maxConcurrency=8, longPollWait=PT20S,
   virtualThreads=true, gzipLogs=true,
   note=跨库 HttpJobClient 为显式非同事务调用（如需本地同事务入队请配合 bizKey 事务提交后补偿或切换同库嵌入式 Starter）
 ```
+
+> **冷启动容错提示**：若业务微服务启动瞬间外置 `ateng-job-server` 暂不可达，默认配置 `ateng.job.remote.fail-fast-on-startup-register=false` 会放行宿主进程启动，并在该启动诊断摘要中输出 `registrationStatus=DEFERRED_PENDING_RETRY(pendingGroups=[orders])`；待后续周期节点心跳恢复连通后，引擎自动按 `WorkerGroup` 幂等补报处理器元数据。如需在启动期强制校验中心连通与鉴权，可显式开启 `ateng.job.remote.fail-fast-on-startup-register: true`。
 
 ### 预期节点查询响应（`GET /ateng-job/api/v1/nodes`）
 

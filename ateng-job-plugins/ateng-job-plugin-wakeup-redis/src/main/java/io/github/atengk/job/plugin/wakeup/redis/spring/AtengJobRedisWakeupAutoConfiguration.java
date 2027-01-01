@@ -8,11 +8,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 import java.util.Optional;
@@ -36,8 +38,7 @@ import java.util.Optional;
         }
 )
 @ConditionalOnClass({ScheduleWakeupNotifier.class, RedisClient.class})
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-@ConditionalOnProperty(prefix = "ateng.job.wakeup.redis", name = "enabled", havingValue = "true")
+@Conditional(AtengJobRedisWakeupAutoConfiguration.RedisWakeupEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobRedisWakeupProperties.class)
 public class AtengJobRedisWakeupAutoConfiguration {
 
@@ -81,6 +82,21 @@ public class AtengJobRedisWakeupAutoConfiguration {
         RedisWakeupHostConnectionResolver springDataRedisHostConnectionResolver(
                 ObjectProvider<org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory> factoryProvider) {
             return new SpringDataRedisHostConnectionResolver(factoryProvider);
+        }
+    }
+
+    static final class RedisWakeupEnabledCondition extends AllNestedConditions {
+
+        RedisWakeupEnabledCondition() {
+            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+        static class OnJobEnabled {
+        }
+
+        @ConditionalOnProperty(prefix = "ateng.job.wakeup.redis", name = "enabled", havingValue = "true")
+        static class OnRedisWakeupEnabled {
         }
     }
 }
