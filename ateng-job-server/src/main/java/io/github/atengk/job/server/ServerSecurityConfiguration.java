@@ -16,6 +16,7 @@ import io.github.atengk.job.server.token.ServerAuthSchemaLifecycle;
 import io.github.atengk.job.server.token.ServerAuthSchemaMigrationProvider;
 import io.github.atengk.job.server.worker.WorkerTransportService;
 import io.github.atengk.job.spring.autoconfigure.AtengJobLifecycle;
+import io.github.atengk.job.spring.autoconfigure.AtengJobProperties;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import org.slf4j.Logger;
@@ -129,7 +130,10 @@ public class ServerSecurityConfiguration {
     }
 
     @Bean
-    ApplicationRunner serverSecurityStartupGuard(ServerAuthProperties properties, Environment env) {
+    ApplicationRunner serverSecurityStartupGuard(ServerAuthProperties properties,
+                                                 AtengJobProperties jobProperties,
+                                                 ObjectProvider<HttpJobHandler> httpJobHandlerProvider,
+                                                 Environment env) {
         return args -> {
             ServerAuthMode mode = properties.getAuth().getMode();
             if (mode == ServerAuthMode.NONE) {
@@ -157,6 +161,15 @@ public class ServerSecurityConfiguration {
                 if (sharedSecret == null || sharedSecret.isBlank()) {
                     log.warn("[SECURITY WARNING] TRUSTED_HEADER 未配置 shared-secret，请确保仅允许可信网关访问本服务入站端口，防止伪造身份头。");
                 }
+            }
+
+            HttpJobHandler httpJobHandler = httpJobHandlerProvider.getIfAvailable();
+            if (httpJobHandler != null && jobProperties.getWorker().isEnabled()) {
+                log.warn("[SECURITY WARNING] ateng-job-server 当前同时开启了内置 HttpJob（ateng.http）与本地 Worker 执行角色"
+                                + "（ateng.job.http-job.env.allowed-prefixes={}）；由于中心进程持有数据库密码与根令牌等高敏环境变量，"
+                                + "生产环境建议通过独立零密钥远程 Worker（ateng-job-worker-spring-boot-starter）承载 ateng.http "
+                                + "并严格收窄环境变量白名单前缀。",
+                        httpJobHandler.config().allowedEnvPrefixes());
             }
 
             String jdbcUrl = env.getProperty("spring.datasource.url", "");

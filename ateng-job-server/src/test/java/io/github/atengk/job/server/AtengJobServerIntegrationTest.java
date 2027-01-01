@@ -4,6 +4,7 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.handler.SimpleJobHandler;
 import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.http.HttpSecretProtector;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.engine.JobEngine;
@@ -294,7 +295,7 @@ class AtengJobServerIntegrationTest {
     }
 
     @Test
-    void httpJobIsDisabledByDefaultAndSupportsOptInViaServerConfig() throws Exception {
+    void httpJobIsDisabledByDefaultAndSupportsOptInViaServerConfig(CapturedOutput output) throws Exception {
         String dbUrl1 = "jdbc:h2:mem:server_http_off_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
         try (ConfigurableApplicationContext ctx = new SpringApplication(AtengJobServerApplication.class).run(
                 "--server.port=0",
@@ -309,18 +310,25 @@ class AtengJobServerIntegrationTest {
                 "--server.port=0",
                 "--spring.datasource.url=" + dbUrl2,
                 "--ateng.job.retention.enabled=false",
+                "--ateng.job.worker.enabled=true",
                 "--ateng.job.http-job.enabled=true",
                 "--ateng.job.http-job.worker-group=http-egress",
                 "--ateng.job.http-job.ssrf.allow-hosts=127.0.0.1"
         )) {
             HttpJobHandler handler = ctx.getBean(HttpJobHandler.class);
             assertThat(handler.workerGroup()).isEqualTo("http-egress");
+            assertThat(handler.config().allowedEnvPrefixes())
+                    .containsExactly(HttpSecretProtector.DEFAULT_ALLOWED_ENV_PREFIX);
             int port = Integer.parseInt(ctx.getBean(Environment.class).getProperty("local.server.port"));
             HttpResponse<String> handlersResp = sendGet(port, "/ateng-job/api/v1/handlers");
             assertThat(handlersResp.statusCode()).isEqualTo(200);
             assertThat(handlersResp.body())
                     .contains("\"handlerName\":\"ateng.http\"")
                     .contains("\"workerGroup\":\"http-egress\"");
+            assertThat(output.getOut())
+                    .contains("[SECURITY WARNING]")
+                    .contains("ateng.job.http-job.env.allowed-prefixes")
+                    .contains("httpJobEnvAllowedPrefixes=[ATENG_JOB_HTTP_SECRET_]");
         }
     }
 

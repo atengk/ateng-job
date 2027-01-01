@@ -3,6 +3,8 @@ package io.github.atengk.job.worker.spring;
 import ch.qos.logback.classic.LoggerContext;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
+import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.http.HttpSecretProtector;
 import io.github.atengk.job.core.model.ClaimedExecution;
 import io.github.atengk.job.core.model.ExecutionCompletion;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
@@ -10,6 +12,8 @@ import io.github.atengk.job.core.model.ExecutionRetryRequest;
 import io.github.atengk.job.core.model.HeartbeatRequest;
 import io.github.atengk.job.core.model.HeartbeatResponse;
 import io.github.atengk.job.core.model.WorkerNodeHeartbeat;
+import io.github.atengk.job.core.security.SsrfGuard;
+import io.github.atengk.job.core.security.SsrfPolicy;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobSchemaGenerator;
@@ -357,5 +361,86 @@ class AtengJobWorkerAutoConfigurationTest {
                 });
         // 上下文关闭后 Appender 自动卸载干净
         assertThat(WorkerLogbackMdcBridge.isAppenderAttached()).isFalse();
+    }
+
+    @Test
+    void autoConfiguresOptionalHttpJobWithAllowlistAndSsrfGuardInZeroDbRemoteWorker(CapturedOutput output) {
+        // 1. 默认关闭 HttpJob，仅保留 SsrfGuard 供复用
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.worker-group=http-egress",
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(SsrfGuard.class);
+                    assertThat(context).doesNotHaveBean(HttpJobHandler.class);
+                });
+
+        // 2. 按需开启后自动装配 HttpJobHandler、注入白名单前缀/SSRF 配置并自动注册到零 DB JobEngine
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.node-id=http-worker-1",
+                        "ateng.job.worker-group=http-egress",
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080",
+                        "ateng.job.http-job.enabled=true",
+                        "ateng.job.http-job.worker-group=http-egress",
+                        "ateng.job.http-job.max-redirects=3",
+                        "ateng.job.http-job.ssrf.allow-cidrs[0]=10.30.0.0/16",
+                        "ateng.job.http-job.ssrf.allow-hosts[0]=api.internal.local",
+                        "ateng.job.http-job.env.allowed-prefixes=ATENG_JOB_HTTP_SECRET_,PARTNER_API_"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(DataSource.class);
+                    assertThat(context).hasSingleBean(HttpJobHandler.class);
+
+                    HttpJobHandler handler = context.getBean(HttpJobHandler.class);
+                    assertThat(handler.workerGroup()).isEqualTo("http-egress");
+                    assertThat(handler.config().maxRedirects()).isEqualTo(3);
+                    assertThat(handler.config().ssrfGuard().policy().blockCloudMetadata()).isTrue();
+                    assertThat(handler.config().ssrfGuard().policy().allowHosts()).containsExactly("api.internal.local");
+                    assertThat(handler.config().allowedEnvPrefixes())
+                            .containsExactly("ATENG_JOB_HTTP_SECRET_", "PARTNER_API_");
+
+                    JobEngine engine = context.getBean(JobEngine.class);
+                    assertThat(engine.handlerRegistry().find(HttpJobHandler.HANDLER_NAME)).isPresent();
+                    assertThat(output.getOut())
+                            .contains("httpJobEnvAllowedPrefixes=[ATENG_JOB_HTTP_SECRET_, PARTNER_API_]");
+                });
+
+        // 3. 缺省白名单默认仅放行 ATENG_JOB_HTTP_SECRET_，非法通配符 * 启动快速失败
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080",
+                        "ateng.job.http-job.enabled=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(HttpJobHandler.class).config().allowedEnvPrefixes())
+                            .containsExactly(HttpSecretProtector.DEFAULT_ALLOWED_ENV_PREFIX);
+                });
+
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080",
+                        "ateng.job.http-job.enabled=true",
+                        "ateng.job.http-job.env.allowed-prefixes=*"
+                )
+                .run(context -> assertThat(context).hasFailed());
+
+        // 4. 纯客户端模式（worker.enabled=false）下即使配置 http-job.enabled=true 也不装配执行器
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080",
+                        "ateng.job.http-job.enabled=true"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(HttpJobHandler.class);
+                    assertThat(context).doesNotHaveBean(SsrfPolicy.class);
+                    assertThat(context).doesNotHaveBean(SsrfGuard.class);
+                });
     }
 }

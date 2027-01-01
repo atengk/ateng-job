@@ -328,6 +328,7 @@ public class AtengJobAutoConfiguration {
                 .maxRedirects(httpJob.getMaxRedirects())
                 .maxResponseBodyBytes(httpJob.getMaxResponseBodyBytes())
                 .logBodyPreviewChars(httpJob.getLogBodyPreviewChars())
+                .allowedEnvPrefixes(httpJob.getEnv().getAllowedPrefixes())
                 .build();
         return new HttpJobHandler(config);
     }

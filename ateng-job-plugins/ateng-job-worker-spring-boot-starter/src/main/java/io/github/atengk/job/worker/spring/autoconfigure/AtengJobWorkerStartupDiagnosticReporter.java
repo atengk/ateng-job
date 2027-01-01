@@ -1,5 +1,6 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
+import io.github.atengk.job.core.http.HttpJobHandler;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.transport.http.HttpPullTransportConfig;
@@ -33,13 +34,14 @@ final class AtengJobWorkerStartupDiagnosticReporter {
     }
 
     void report(JobEngine jobEngine) {
+        String httpJobSuffix = resolveHttpJobSummary(jobEngine);
         if (transportConfig == null) {
             if (jobEngine != null) {
                 JobEngineConfig cfg = jobEngine.config();
                 log.info("[AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要: mode=CUSTOM_TRANSPORT, nodeId={}, "
-                                + "workerGroup={}, registeredHandlers={}, maxConcurrency={}, virtualThreads={}",
+                                + "workerGroup={}, registeredHandlers={}, maxConcurrency={}, virtualThreads={}{}",
                         cfg.nodeId(), cfg.workerGroup(), jobEngine.handlerRegistry().all().size(),
-                        cfg.maxConcurrency(), cfg.virtualThreads());
+                        cfg.maxConcurrency(), cfg.virtualThreads(), httpJobSuffix);
             }
             return;
         }
@@ -57,16 +59,27 @@ final class AtengJobWorkerStartupDiagnosticReporter {
             int registeredHandlers = jobEngine.handlerRegistry().all().size();
             log.info("[AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要: mode=REMOTE_HTTP_PULL, nodeId={}, "
                             + "workerGroup={}, serverUrls={}, authMode={}, registeredHandlers={}, "
-                            + "maxConcurrency={}, longPollWait={}, virtualThreads={}, gzipLogs={}, "
+                            + "maxConcurrency={}, longPollWait={}, virtualThreads={}, gzipLogs={}{}, "
                             + "note=跨库 HttpJobClient 为显式非同事务调用（如需本地同事务入队请配合 bizKey 事务提交后补偿或切换同库嵌入式 Starter）",
                     cfg.nodeId(), cfg.workerGroup(), transportConfig.serverUrls(), authMode,
                     registeredHandlers, cfg.maxConcurrency(), cfg.claimLongPollWait(),
-                    cfg.virtualThreads(), transportConfig.gzipLogsEnabled());
+                    cfg.virtualThreads(), transportConfig.gzipLogsEnabled(), httpJobSuffix);
         } else {
             log.info("[AtengJob][Worker] 零 DB 跨库远程客户端模式启动完成诊断摘要: mode=REMOTE_CLIENT_ONLY, "
                             + "workerGroup={}, serverUrls={}, authMode={}, "
                             + "note=已关闭本地 Pull 执行循环，仅暴露非同事务远程 HttpJobClient",
                     transportConfig.defaultWorkerGroup(), transportConfig.serverUrls(), authMode);
         }
+    }
+
+    private static String resolveHttpJobSummary(JobEngine jobEngine) {
+        if (jobEngine == null) {
+            return "";
+        }
+        return jobEngine.handlerRegistry().find(HttpJobHandler.HANDLER_NAME)
+                .filter(HttpJobHandler.class::isInstance)
+                .map(HttpJobHandler.class::cast)
+                .map(h -> ", httpJobEnabled=true, httpJobEnvAllowedPrefixes=" + h.config().allowedEnvPrefixes())
+                .orElse("");
     }
 }

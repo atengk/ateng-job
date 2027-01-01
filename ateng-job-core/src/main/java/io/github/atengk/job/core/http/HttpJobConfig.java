@@ -3,6 +3,9 @@ package io.github.atengk.job.core.http;
 import io.github.atengk.job.core.security.SsrfGuard;
 
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -32,6 +35,7 @@ public final class HttpJobConfig {
     private final int maxResponseBodyBytes;
     private final int logBodyPreviewChars;
     private final Function<String, String> envLookup;
+    private final List<String> allowedEnvPrefixes;
 
     private HttpJobConfig(Builder builder) {
         this.workerGroup = builder.workerGroup == null ? "" : builder.workerGroup.trim();
@@ -59,6 +63,7 @@ public final class HttpJobConfig {
         this.maxResponseBodyBytes = builder.maxResponseBodyBytes;
         this.logBodyPreviewChars = builder.logBodyPreviewChars;
         this.envLookup = Objects.requireNonNull(builder.envLookup, "envLookup 不能为空");
+        this.allowedEnvPrefixes = HttpSecretProtector.normalizeAllowedEnvPrefixes(builder.allowedEnvPrefixes);
     }
 
     public static HttpJobConfig defaults() {
@@ -114,6 +119,16 @@ public final class HttpJobConfig {
         return envLookup;
     }
 
+    /**
+     * 允许 {@code HttpJob} 占位符解析的环境变量白名单前缀（大小写敏感，默认 {@code ["ATENG_JOB_HTTP_SECRET_"]}；
+     * 空列表表示彻底禁用所有环境变量占位符）。
+     *
+     * @return 不可变白名单前缀列表
+     */
+    public List<String> allowedEnvPrefixes() {
+        return allowedEnvPrefixes;
+    }
+
     private static Duration requirePositive(Duration duration, String name) {
         if (duration == null || duration.isZero() || duration.isNegative()) {
             throw new IllegalArgumentException(name + " 必须大于 0");
@@ -133,6 +148,7 @@ public final class HttpJobConfig {
         private int maxResponseBodyBytes = DEFAULT_MAX_RESPONSE_BODY_BYTES;
         private int logBodyPreviewChars = DEFAULT_LOG_BODY_PREVIEW_CHARS;
         private Function<String, String> envLookup = System::getenv;
+        private List<String> allowedEnvPrefixes = HttpSecretProtector.DEFAULT_ALLOWED_ENV_PREFIXES;
 
         private Builder() {
         }
@@ -185,6 +201,27 @@ public final class HttpJobConfig {
         public Builder envLookup(Function<String, String> envLookup) {
             this.envLookup = Objects.requireNonNull(envLookup, "envLookup 不能为空");
             return this;
+        }
+
+        /**
+         * 配置允许解析的环境变量白名单前缀集合（大小写敏感，禁止空白与通配符 {@code *}；传空集合表示禁用全部占位符）。
+         *
+         * @param allowedEnvPrefixes 白名单前缀集合（不可为 {@code null}）
+         * @return 当前构建器
+         */
+        public Builder allowedEnvPrefixes(Collection<String> allowedEnvPrefixes) {
+            this.allowedEnvPrefixes = HttpSecretProtector.normalizeAllowedEnvPrefixes(allowedEnvPrefixes);
+            return this;
+        }
+
+        /**
+         * 便捷可变参重载：配置允许解析的环境变量白名单前缀（不传参数表示空集合即禁用全部占位符）。
+         *
+         * @param allowedEnvPrefixes 白名单前缀数组
+         * @return 当前构建器
+         */
+        public Builder allowedEnvPrefixes(String... allowedEnvPrefixes) {
+            return allowedEnvPrefixes(allowedEnvPrefixes == null ? null : Arrays.asList(allowedEnvPrefixes));
         }
 
         public HttpJobConfig build() {

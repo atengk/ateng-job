@@ -4,6 +4,7 @@ import io.github.atengk.job.core.exception.NonRetryableJobException;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,11 +35,27 @@ public final class HttpSecretProtector {
     public static final String REDACTED = "***";
 
     /**
+     * 默认允许 {@code HttpJob} 解析的受控环境变量命名空间前缀（Fail-Closed，隔离宿主数据库密码与根令牌）。
+     */
+    public static final String DEFAULT_ALLOWED_ENV_PREFIX = "ATENG_JOB_HTTP_SECRET_";
+
+    /**
+     * 默认环境变量白名单前缀列表。
+     */
+    public static final List<String> DEFAULT_ALLOWED_ENV_PREFIXES = List.of(DEFAULT_ALLOWED_ENV_PREFIX);
+
+    /**
+     * 环境变量占位符未命中允许白名单前缀时的不可重试错误码（短路不探测变量是否存在）。
+     */
+    public static final String ENV_VAR_NOT_ALLOWED_ERROR_CODE = "HTTP_ENV_VAR_NOT_ALLOWED";
+
+    /**
      * 环境变量占位符缺失时的不可重试错误码。
      */
     public static final String MISSING_ENV_VAR_ERROR_CODE = "HTTP_MISSING_ENV_VAR";
 
     private static final Pattern ENV_PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
+    private static final Pattern ENV_PREFIX_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
 
     private static final Set<String> SENSITIVE_HEADER_EXACT = Set.of(
             "authorization",
@@ -87,26 +104,162 @@ public final class HttpSecretProtector {
     }
 
     /**
-     * 仅在内存中解析文本中的 {@code ${ENV_VAR}} 占位符，并将解析得到的明文值收集到 {@code resolvedSecrets}
-     * 供后续日志与异常消息防泄漏擦除使用。
+     * 校验并规范化环境变量白名单前缀集合（去重保序，返回不可变列表）。
+     *
+     * <p>每个前缀必须严格匹配 {@code ^[A-Za-z_][A-Za-z0-9_]*$}，明确禁止空串、{@code *} 通配符或正则符号；
+     * 允许传入空集合，表示彻底禁用全部 {@code ${ENV_VAR}} 占位符解析。</p>
+     *
+     * @param rawPrefixes 原始白名单前缀集合（不可为 {@code null}）
+     * @return 校验后的不可变前缀列表
+     * @throws NullPointerException     {@code rawPrefixes} 为 {@code null} 时抛出
+     * @throws IllegalArgumentException 存在空白项、通配符或非法标识符字符时抛出
+     */
+    public static List<String> normalizeAllowedEnvPrefixes(Collection<String> rawPrefixes) {
+        Objects.requireNonNull(rawPrefixes, "allowedEnvPrefixes 不能为空");
+        if (rawPrefixes.isEmpty()) {
+            return List.of();
+        }
+        Set<String> normalized = new LinkedHashSet<>(rawPrefixes.size());
+        for (String raw : rawPrefixes) {
+            if (raw == null || raw.isBlank()) {
+                throw new IllegalArgumentException("HttpJob 环境变量白名单前缀不能为空或空白");
+            }
+            String trimmed = raw.trim();
+            if (!ENV_PREFIX_PATTERN.matcher(trimmed).matches()) {
+                throw new IllegalArgumentException(
+                        "HttpJob 环境变量白名单前缀非法（禁止通配符与特殊字符，须匹配 ^[A-Za-z_][A-Za-z0-9_]*$）: " + trimmed
+                );
+            }
+            normalized.add(trimmed);
+        }
+        return List.copyOf(normalized);
+    }
+
+    /**
+     * 判断指定环境变量名是否命中白名单前缀列表（大小写敏感）。
+     *
+     * @param varName         占位符内部环境变量名
+     * @param allowedPrefixes 允许的前缀列表（空集合表示全部拒绝）
+     * @return 命中任一前缀返回 {@code true}
+     */
+    public static boolean isEnvVarAllowed(String varName, Collection<String> allowedPrefixes) {
+        if (varName == null || varName.isEmpty() || allowedPrefixes == null || allowedPrefixes.isEmpty()) {
+            return false;
+        }
+        for (String prefix : allowedPrefixes) {
+            if (prefix != null && !prefix.isEmpty() && varName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断文本是否包含 {@code ${ENV_VAR}} 环境变量占位符。
+     *
+     * @param text 待检查文本
+     * @return 包含至少一个合法 {@code ${ENV_VAR}} 占位符时返回 {@code true}
+     */
+    public static boolean containsEnvPlaceholder(String text) {
+        return text != null && text.indexOf('$') >= 0 && ENV_PLACEHOLDER_PATTERN.matcher(text).find();
+    }
+
+    /**
+     * 检测已解析的 {@code HttpJob} 入参 JSON 对象中，参与环境变量替换的请求字段
+     * （{@code url}、{@code queryParams} 键/值、{@code headers} 键/值）是否包含 {@code ${ENV_VAR}} 占位符。
+     *
+     * <p>{@code body} 字段不执行环境变量替换，因此忽略其中的字面量 {@code ${...}} 以防误拦截正常业务载荷。</p>
+     *
+     * @param parsedParams 反序列化后的入参对象（通常为 {@code Map}）
+     * @return 任一受控请求字段包含 {@code ${ENV_VAR}} 占位符时返回 {@code true}
+     */
+    public static boolean containsEnvPlaceholderInHttpFields(Object parsedParams) {
+        if (parsedParams == null) {
+            return false;
+        }
+        if (parsedParams instanceof Map<?, ?> map) {
+            return containsPlaceholderDeep(map.get("url"))
+                    || containsPlaceholderDeep(map.get("queryParams"))
+                    || containsPlaceholderDeep(map.get("headers"));
+        }
+        if (parsedParams instanceof CharSequence cs) {
+            return containsEnvPlaceholder(cs.toString());
+        }
+        return false;
+    }
+
+    private static boolean containsPlaceholderDeep(Object node) {
+        if (node == null) {
+            return false;
+        }
+        if (node instanceof CharSequence cs) {
+            return containsEnvPlaceholder(cs.toString());
+        }
+        if (node instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (containsPlaceholderDeep(entry.getKey()) || containsPlaceholderDeep(entry.getValue())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node instanceof Collection<?> col) {
+            for (Object elem : col) {
+                if (containsPlaceholderDeep(elem)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 仅在内存中解析文本中的 {@code ${ENV_VAR}} 占位符（遵循默认白名单前缀 {@link #DEFAULT_ALLOWED_ENV_PREFIXES}），
+     * 并将解析得到的明文值收集到 {@code resolvedSecrets} 供后续日志与异常消息防泄漏擦除使用。
      *
      * @param template        可能包含 {@code ${ENV_VAR}} 的原始模板文本
      * @param envLookup       环境变量查询函数（默认 {@link System#getenv(String)}）
      * @param resolvedSecrets 用于收集本次执行解析出的明文凭证集合
      * @return 内存态替换后的文本；输入为 {@code null} 时返回 {@code null}
-     * @throws NonRetryableJobException 任一占位符对应的环境变量未配置时抛出
+     * @throws NonRetryableJobException 占位符未命中白名单前缀或对应环境变量未配置时抛出
      */
     public static String resolveEnvPlaceholders(String template,
                                                 Function<String, String> envLookup,
+                                                Set<String> resolvedSecrets) {
+        return resolveEnvPlaceholders(template, envLookup, DEFAULT_ALLOWED_ENV_PREFIXES, resolvedSecrets);
+    }
+
+    /**
+     * 仅在内存中解析文本中的 {@code ${ENV_VAR}} 占位符，并在查询 {@code envLookup} 前强制校验白名单前缀，
+     * 杜绝借占位符探测或外带非白名单进程环境变量。
+     *
+     * @param template           可能包含 {@code ${ENV_VAR}} 的原始模板文本
+     * @param envLookup          环境变量查询函数（默认 {@link System#getenv(String)}）
+     * @param allowedEnvPrefixes 允许解析的环境变量前缀列表（空集合表示禁止解析任意占位符）
+     * @param resolvedSecrets    用于收集本次执行解析出的明文凭证集合
+     * @return 内存态替换后的文本；输入为 {@code null} 时返回 {@code null}
+     * @throws NonRetryableJobException 占位符未命中白名单前缀或对应环境变量未配置时抛出
+     */
+    public static String resolveEnvPlaceholders(String template,
+                                                Function<String, String> envLookup,
+                                                Collection<String> allowedEnvPrefixes,
                                                 Set<String> resolvedSecrets) {
         if (template == null || template.indexOf('$') < 0) {
             return template;
         }
         Objects.requireNonNull(envLookup, "envLookup 不能为空");
+        Objects.requireNonNull(allowedEnvPrefixes, "allowedEnvPrefixes 不能为空");
         Matcher matcher = ENV_PLACEHOLDER_PATTERN.matcher(template);
         StringBuilder out = new StringBuilder(template.length());
         while (matcher.find()) {
             String varName = matcher.group(1);
+            // 先执行白名单校验，未命中时短路拒绝，绝不调用 envLookup 探测目标变量是否存在
+            if (!isEnvVarAllowed(varName, allowedEnvPrefixes)) {
+                throw new NonRetryableJobException(
+                        ENV_VAR_NOT_ALLOWED_ERROR_CODE,
+                        "HttpJob 环境变量占位符未命中允许白名单前缀: ${" + varName + "}"
+                );
+            }
             String value = envLookup.apply(varName);
             if (value == null) {
                 throw new NonRetryableJobException(

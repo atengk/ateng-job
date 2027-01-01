@@ -16,6 +16,7 @@ import {
   Download,
   History,
   LayoutGrid,
+  Lock,
   Play,
   Radio,
   RotateCcw,
@@ -34,6 +35,7 @@ import {
   formatExecutionDuration,
   prettyPrintJson,
 } from '../../utils/format';
+import { HTTP_JOB_HANDLER_NAME } from '../../utils/httpJobParams';
 import {
   buildExecutionLogDocument,
   buildLogExportFilename,
@@ -74,6 +76,7 @@ export function ExecutionDetailDrawer({
 
   const canCancel = hasPermission(JOB_PERMISSIONS.EXECUTION_CANCEL);
   const canTrigger = hasPermission(JOB_PERMISSIONS.EXECUTION_TRIGGER);
+  const canWriteDefinition = hasPermission(JOB_PERMISSIONS.DEFINITION_WRITE);
   const canReadLog = hasPermission(JOB_PERMISSIONS.LOG_READ);
 
   const [activeTab, setActiveTab] = useState<'context' | 'logs'>(initialTab);
@@ -206,8 +209,10 @@ export function ExecutionDetailDrawer({
     const nextFieldErrors: { delayMs?: string; params?: string } = {};
 
     let parsedParams: unknown = undefined;
+    const lockHttpRerunParams =
+      detailQuery.data?.handlerName === HTTP_JOB_HANDLER_NAME && !canWriteDefinition;
     const trimmedParams = rerunParamsText.trim();
-    if (trimmedParams.length > 0) {
+    if (!lockHttpRerunParams && trimmedParams.length > 0) {
       try {
         parsedParams = JSON.parse(trimmedParams);
       } catch (err) {
@@ -244,6 +249,8 @@ export function ExecutionDetailDrawer({
     exec?.executionKind === 'SHARD_TASK' ||
     exec?.executionKind === 'SHARD_REDUCE';
   const canRerunThisExec = canTrigger && !isShardStageChild;
+  const isHttpJobRerunParamsLocked =
+    exec?.handlerName === HTTP_JOB_HANDLER_NAME && !canWriteDefinition;
   const statusMeta = exec?.status ? EXECUTION_STATUS_META[exec.status] : undefined;
   const totalAttempts = Math.max(1, exec?.attempt ?? 1);
 
@@ -536,25 +543,51 @@ export function ExecutionDetailDrawer({
                   )}
                 </div>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label htmlFor="rerun-params" className="block text-xs text-[var(--text-secondary)]">
-                  覆盖入参 JSON（可选）
+                  {isHttpJobRerunParamsLocked ? '原执行入参快照（只读）' : '覆盖入参 JSON（可选）'}
                 </label>
+                {isHttpJobRerunParamsLocked && (
+                  <p
+                    id="rerun-params-lock-note"
+                    role="note"
+                    className="flex items-start gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200"
+                  >
+                    <Lock className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <span>
+                      缺少 <code className="font-mono-tabular font-semibold">ateng-job:definition:write</code>{' '}
+                      权限时重跑 <code className="font-mono-tabular font-semibold">HttpJob</code> 不可修改参数，将严格沿用原执行快照。
+                    </span>
+                  </p>
+                )}
                 <textarea
                   id="rerun-params"
                   rows={4}
+                  readOnly={isHttpJobRerunParamsLocked}
                   spellCheck={false}
-                  value={rerunParamsText}
+                  value={isHttpJobRerunParamsLocked ? prettyPrintJson(exec.paramsSnapshot) || '{}' : rerunParamsText}
                   aria-invalid={rerunFieldErrors.params ? 'true' : 'false'}
-                  aria-describedby={rerunFieldErrors.params ? 'rerun-params-err' : undefined}
+                  aria-describedby={
+                    isHttpJobRerunParamsLocked
+                      ? 'rerun-params-lock-note'
+                      : rerunFieldErrors.params
+                        ? 'rerun-params-err'
+                        : undefined
+                  }
                   onChange={(e) => {
+                    if (isHttpJobRerunParamsLocked) return;
                     setRerunParamsText(e.target.value);
                     if (rerunFieldErrors.params) {
                       setRerunFieldErrors((prev) => ({ ...prev, params: undefined }));
                     }
                   }}
                   placeholder={prettyPrintJson(exec.paramsSnapshot) || '{}'}
-                  className="console-field-input w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] p-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+                  className={cn(
+                    'console-field-input w-full rounded-md border border-[var(--border-strong)] p-2.5 text-xs font-mono-tabular',
+                    isHttpJobRerunParamsLocked
+                      ? 'bg-[var(--surface-canvas)] text-[var(--text-secondary)]'
+                      : 'bg-[var(--surface-panel)] text-[var(--text-primary)]',
+                  )}
                 />
                 {rerunFieldErrors.params && (
                   <p id="rerun-params-err" role="alert" className="text-xs text-[var(--status-danger)]">

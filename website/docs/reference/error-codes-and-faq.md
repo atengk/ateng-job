@@ -82,7 +82,7 @@
 | `503` | `SSE_CAPACITY_EXCEEDED` | 单节点活跃 SSE 实时日志流数达到 `sse-max-active-streams` 上限 | 关闭多余日志标签页，或按容量评估调高 `ateng.job.console.sse-max-active-streams` |
 | `503` | `STREAM_TIMEOUT` | SSE 异步日志流在响应提交前发生超时 | 检查网关/服务端 `sse-stream-timeout` 配置 |
 
-> **执行态常见终态错误码（落盘于 `JobExecution.errorCode`）**：除上述 HTTP 接口错误码外，调度与执行运行态还使用 `TIMEOUT`（硬超时耗尽宽限期）、`SSRF_BLOCKED`（`HttpJob` 命中高危网段或云元数据拦截，短路不重试）、`NO_ONLINE_WORKERS`（`BROADCAST` 触发瞬间无在线可执行节点）、`TARGET_NODE_OFFLINE`（广播子执行目标节点下线，禁止跨节点漂移）、`OUTPUT_LIMIT_EXCEEDED`（`output_json` 超出受控字节上限）、`SHARD_LIMIT_EXCEEDED`（动态切片分片数或单片载荷超护栏上限）、`SHARD_TASK_FAILED`（动态切片部分子分片失败）与 `SHARD_FAIL_FAST`（动态切片触发快速止损取消剩余活跃分片）。
+> **执行态常见终态错误码（落盘于 `JobExecution.errorCode`）**：除上述 HTTP 接口错误码外，调度与执行运行态还使用 `TIMEOUT`（硬超时耗尽宽限期）、`SSRF_BLOCKED`（`HttpJob` 命中高危网段或云元数据拦截，短路不重试）、`HTTP_ENV_VAR_NOT_ALLOWED`（`HttpJob` `${ENV_VAR}` 占位符未命中 `ateng.job.http-job.env.allowed-prefixes` 白名单前缀，查环境变量前短路不重试且不探测变量是否存在）、`HTTP_MISSING_ENV_VAR`（命中白名单的 `${ENV_VAR}` 环境变量未配置，短路不重试）、`NO_ONLINE_WORKERS`（`BROADCAST` 触发瞬间无在线可执行节点）、`TARGET_NODE_OFFLINE`（广播子执行目标节点下线，禁止跨节点漂移）、`OUTPUT_LIMIT_EXCEEDED`（`output_json` 超出受控字节上限）、`SHARD_LIMIT_EXCEEDED`（动态切片分片数或单片载荷超护栏上限）、`SHARD_TASK_FAILED`（动态切片部分子分片失败）与 `SHARD_FAIL_FAST`（动态切片触发快速止损取消剩余活跃分片）。
 
 ## 高频踩坑 FAQ
 
@@ -203,3 +203,10 @@ proxy_read_timeout 3600s;
 ### 21. 为什么控制台左侧看不到「日志检索」菜单，或调用 `/logs/search` 返回 `501 LOG_SEARCH_UNAVAILABLE`？
 
 默认 JDBC 日志表与 Loki / S3 日志插件不支持跨 `JobExecution` 全文检索（`/bootstrap` 下发 `capabilities.logSearch: false`），控制台会按能力发现自动隐藏「日志检索」入口以保持界面清爽。需要跨执行全局检索时，按需切换为纯 JDK 插件 `ateng-job-plugin-log-es`（Elasticsearch 8/9 / OpenSearch 2/3）或 `ateng-job-plugin-log-clickhouse`（ClickHouse `MergeTree`）并关闭其余外置日志后端，重启后自动激活（详见 [官方云原生中间件插件指南](../guide/cloud-native-plugins.md)）。
+
+### 22. 为什么 `HttpJob` 执行报 `HTTP_ENV_VAR_NOT_ALLOWED`，或手动触发/重跑覆写参数返回 `403 PERMISSION_DENIED`？
+
+这是 `HttpJob`（`ateng.http`）纵深防密钥外带的三道安全护栏（详见 [ADR-0011](https://github.com/atengk/ateng-job/blob/main/docs/adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md) 第 4 项）：
+- **报 `HTTP_ENV_VAR_NOT_ALLOWED`（短路不重试）**：执行节点的 `ateng.job.http-job.env.allowed-prefixes` 默认仅放行 `ATENG_JOB_HTTP_SECRET_` 前缀（严禁 `*` 放通全部系统环境变量），防止读取数据库密码、S3 密钥或服务端根令牌。请将业务凭证环境变量命名为 `ATENG_JOB_HTTP_SECRET_*`，或按需在 `ateng.job.http-job.env.allowed-prefixes` 中显式追加受控业务前缀；
+- **手动触发/重跑 `HttpJob` 返回 `403 PERMISSION_DENIED`（所需权限 `ateng-job:definition:write`）**：仅持 `ateng-job:execution:trigger` 而缺少 `ateng-job:definition:write` 的主体，只允许原样触发或重跑既有快照（省略 `params` 或与原快照语义一致），禁止修改 `url`、`headers` 等参数以防外带白名单凭证或借内网 SSRF 白名单横向探测；如确需动态改参调试，请授予 `ateng-job:definition:write` 权限。
+- **工作流 `HttpJob` 节点报 `WORKFLOW_PARAM_TEMPLATE_ERROR`**：禁止通过工作流 `paramsTemplate`（`${workflow.input.*}` / 上游节点输出）向 `HttpJob` 的 URL、Query 或 Header 动态注入 `${ENV_VAR}` 占位符；如需引用受控密钥，请清空节点 `paramsTemplate` 直接继承 `JobDefinition.defaultParams`。

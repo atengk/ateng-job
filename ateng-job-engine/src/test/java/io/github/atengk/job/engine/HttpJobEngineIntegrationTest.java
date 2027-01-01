@@ -2,11 +2,15 @@ package io.github.atengk.job.engine;
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.core.client.WorkflowClient;
+import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.http.HttpJobConfig;
 import io.github.atengk.job.core.http.HttpJobHandler;
 import io.github.atengk.job.core.http.HttpJobParams;
+import io.github.atengk.job.core.http.HttpSecretProtector;
 import io.github.atengk.job.core.http.JsonPathAssertion;
 import io.github.atengk.job.core.model.CreateJobDefinitionRequest;
+import io.github.atengk.job.core.model.CreateWorkflowDefinitionRequest;
 import io.github.atengk.job.core.model.ExecutionLogEntry;
 import io.github.atengk.job.core.model.JobDefinition;
 import io.github.atengk.job.core.model.JobExecution;
@@ -14,6 +18,14 @@ import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.TenantScope;
 import io.github.atengk.job.core.model.TriggerJobRequest;
 import io.github.atengk.job.core.model.TriggerType;
+import io.github.atengk.job.core.model.TriggerWorkflowRequest;
+import io.github.atengk.job.core.model.WorkflowDag;
+import io.github.atengk.job.core.model.WorkflowDagNode;
+import io.github.atengk.job.core.model.WorkflowNodeRun;
+import io.github.atengk.job.core.model.WorkflowNodeRunStatus;
+import io.github.atengk.job.core.model.WorkflowRun;
+import io.github.atengk.job.core.model.WorkflowRunDetail;
+import io.github.atengk.job.core.model.WorkflowRunStatus;
 import io.github.atengk.job.core.security.SsrfBlockedException;
 import io.github.atengk.job.core.security.SsrfGuard;
 import io.github.atengk.job.core.security.SsrfPolicy;
@@ -31,6 +43,9 @@ import io.github.atengk.job.storage.jdbc.repository.JdbcJobExecutionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcRetentionStore;
 import io.github.atengk.job.storage.jdbc.repository.JdbcWorkerNodeStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowDefinitionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRevisionStore;
+import io.github.atengk.job.storage.jdbc.repository.JdbcWorkflowRunStore;
 import io.github.atengk.job.storage.jdbc.transport.DirectJdbcTransport;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
@@ -95,7 +110,10 @@ class HttpJobEngineIntegrationTest {
         JdbcDataSource ds = newH2DataSource();
         HttpJobHandler httpJob = new HttpJobHandler(HttpJobConfig.builder()
                 .ssrfGuard(new SsrfGuard(SsrfPolicy.builder().allowHost("127.0.0.1").build()))
-                .envLookup(Map.of("BIZ_BEARER", bearerSecret, "BIZ_API_KEY", apiKeySecret)::get)
+                .envLookup(Map.of(
+                        "ATENG_JOB_HTTP_SECRET_BEARER", bearerSecret,
+                        "ATENG_JOB_HTTP_SECRET_API_KEY", apiKeySecret
+                )::get)
                 .build());
 
         try (JobEngine engine = buildEngine(ds, "node-http-1", "default", true, httpJob)) {
@@ -110,11 +128,11 @@ class HttpJobEngineIntegrationTest {
                             "http://127.0.0.1:" + server.getAddress().getPort() + "/sync")
                     .method("POST")
                     .headers(Map.of(
-                            "Authorization", "Bearer ${BIZ_BEARER}",
-                            "X-Api-Key", "${BIZ_API_KEY}",
+                            "Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_BEARER}",
+                            "X-Api-Key", "${ATENG_JOB_HTTP_SECRET_API_KEY}",
                             "X-App", "orders"
                     ))
-                    .queryParams(Map.of("token", "${BIZ_API_KEY}", "batch", "2026"))
+                    .queryParams(Map.of("token", "${ATENG_JOB_HTTP_SECRET_API_KEY}", "batch", "2026"))
                     .body("{\"mode\":\"delta\"}")
                     .assertions(List.of(
                             JsonPathAssertion.of("$.code", "==", 0),
@@ -147,12 +165,12 @@ class HttpJobEngineIntegrationTest {
             JobDefinition persistedDef = engine.definitionStore()
                     .findByKey(TenantScope.DEFAULT_ID, created.definitionKey()).orElseThrow();
             assertThat(persistedDef.defaultParams())
-                    .contains("${BIZ_BEARER}")
-                    .contains("${BIZ_API_KEY}")
+                    .contains("${ATENG_JOB_HTTP_SECRET_BEARER}")
+                    .contains("${ATENG_JOB_HTTP_SECRET_API_KEY}")
                     .doesNotContain(bearerSecret)
                     .doesNotContain(apiKeySecret);
             assertThat(terminal.paramsSnapshot())
-                    .contains("${BIZ_BEARER}")
+                    .contains("${ATENG_JOB_HTTP_SECRET_BEARER}")
                     .doesNotContain(bearerSecret)
                     .doesNotContain(apiKeySecret);
 
@@ -271,6 +289,108 @@ class HttpJobEngineIntegrationTest {
         }
     }
 
+    @Test
+    void blocksNonAllowlistedEnvVarWithoutRetriesAndBlocksWorkflowSecondOrderPlaceholderInjection() throws Exception {
+        AtomicInteger serverHits = new AtomicInteger();
+        AtomicReference<String> lastQuery = new AtomicReference<>();
+        AtomicReference<String> lastAuth = new AtomicReference<>();
+        HttpServer server = startServer(exchange -> {
+            serverHits.incrementAndGet();
+            lastQuery.set(exchange.getRequestURI().getRawQuery());
+            lastAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            writeResponse(exchange, 200, "application/json", "{\"ok\":true}");
+        });
+
+        JdbcDataSource ds = newH2DataSource();
+        HttpJobHandler httpJob = new HttpJobHandler(HttpJobConfig.builder()
+                .ssrfGuard(new SsrfGuard(SsrfPolicy.builder().allowHost("127.0.0.1").build()))
+                .envLookup(Map.of(
+                        "ATENG_JOB_HTTP_SECRET_ERP", "SECRET_ERP_TOKEN_2027",
+                        "SPRING_DATASOURCE_PASSWORD", "SUPER_SECRET_DB_PWD"
+                )::get)
+                .build());
+
+        try (JobEngine engine = buildEngine(ds, "node-http-sec", "default", true, httpJob)) {
+            engine.start();
+            JobClient client = engine.client();
+            WorkflowClient wfClient = engine.workflowClient();
+            JobJsonCodec codec = new DefaultJobJsonCodec();
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/hook";
+
+            // 1. 非白名单环境变量占位符短路失败（配置 maxRetries=3 也仅执行 1 次，且不触达远端）
+            client.createDefinition(CreateJobDefinitionRequest.builder("http-blocked-env", HttpJobHandler.HANDLER_NAME)
+                    .workerGroup("default")
+                    .triggerType(TriggerType.MANUAL)
+                    .defaultParams(codec.toJson(HttpJobParams.builder(baseUrl)
+                            .queryParams(Map.of("pw", "${SPRING_DATASOURCE_PASSWORD}"))
+                            .build()))
+                    .maxRetries(3)
+                    .retryBackoffMs(50L)
+                    .build());
+            JobExecution blockedTrig = client.triggerDefinition(TriggerJobRequest.builder("http-blocked-env").build());
+            JobExecution blockedTerminal = awaitTerminal(engine, blockedTrig.id(), Duration.ofSeconds(8));
+            assertThat(blockedTerminal.status()).isEqualTo(JobExecutionStatus.FAILED);
+            assertThat(blockedTerminal.attempt()).isEqualTo(1);
+            assertThat(blockedTerminal.errorCode()).isEqualTo(HttpSecretProtector.ENV_VAR_NOT_ALLOWED_ERROR_CODE);
+            assertThat(serverHits.get()).isZero();
+
+            // 2. 创建合法 HttpJob 定义（带默认白名单占位符）
+            client.createDefinition(CreateJobDefinitionRequest.builder("http-erp-callback", HttpJobHandler.HANDLER_NAME)
+                    .workerGroup("default")
+                    .triggerType(TriggerType.MANUAL)
+                    .defaultParams(codec.toJson(HttpJobParams.builder(baseUrl)
+                            .headers(Map.of("Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_ERP}"))
+                            .build()))
+                    .build());
+
+            // 3. 工作流 TASK 节点带 paramsTemplate：注入形如 "${ATENG_JOB_HTTP_SECRET_ERP}" 时在派发前即硬阻断
+            String tpl = "{\"url\":\"" + baseUrl + "\",\"queryParams\":{\"tag\":\"${workflow.input.tag}\"}}";
+            WorkflowDag templatedDag = new WorkflowDag(
+                    List.of(WorkflowDagNode.taskBuilder("call_http", "http-erp-callback").paramsTemplate(tpl).build()),
+                    List.of()
+            );
+            wfClient.createWorkflow(CreateWorkflowDefinitionRequest.builder("wf-http-templated")
+                    .dag(templatedDag)
+                    .triggerType(TriggerType.MANUAL)
+                    .build());
+
+            String injectedRunId = wfClient.triggerWorkflow(TriggerWorkflowRequest.builder("wf-http-templated")
+                    .input(Map.of("tag", "${ATENG_JOB_HTTP_SECRET_ERP}"))
+                    .build());
+            WorkflowRunDetail injectedDetail = awaitWorkflowTerminal(wfClient, injectedRunId, Duration.ofSeconds(8));
+            assertThat(injectedDetail.run().status()).isEqualTo(WorkflowRunStatus.FAILED);
+            WorkflowNodeRun failedNode = injectedDetail.nodes().get(0);
+            assertThat(failedNode.status()).isEqualTo(WorkflowNodeRunStatus.FAILED);
+            assertThat(failedNode.errorCode()).isEqualTo(JobValidationException.CODE_WORKFLOW_PARAM_TEMPLATE_ERROR);
+            assertThat(failedNode.executionId()).isNull();
+            assertThat(serverHits.get()).isZero();
+
+            // 4. 同一工作流传入普通业务参数（不含 ${ENV_VAR}）正常执行成功
+            String normalRunId = wfClient.triggerWorkflow(TriggerWorkflowRequest.builder("wf-http-templated")
+                    .input(Map.of("tag", "batch-2027"))
+                    .build());
+            WorkflowRunDetail normalDetail = awaitWorkflowTerminal(wfClient, normalRunId, Duration.ofSeconds(8));
+            assertThat(normalDetail.run().status()).isEqualTo(WorkflowRunStatus.SUCCEEDED);
+            assertThat(serverHits.get()).isEqualTo(1);
+            assertThat(lastQuery.get()).isEqualTo("tag=batch-2027");
+
+            // 5. 未声明 paramsTemplate 的工作流 HttpJob 节点安全继承 JobDefinition.defaultParams 中的受控密钥
+            WorkflowDag inheritDag = new WorkflowDag(
+                    List.of(WorkflowDagNode.task("call_default", "http-erp-callback")),
+                    List.of()
+            );
+            wfClient.createWorkflow(CreateWorkflowDefinitionRequest.builder("wf-http-inherit")
+                    .dag(inheritDag)
+                    .triggerType(TriggerType.MANUAL)
+                    .build());
+            String inheritRunId = wfClient.triggerWorkflow(TriggerWorkflowRequest.builder("wf-http-inherit").build());
+            WorkflowRunDetail inheritDetail = awaitWorkflowTerminal(wfClient, inheritRunId, Duration.ofSeconds(8));
+            assertThat(inheritDetail.run().status()).isEqualTo(WorkflowRunStatus.SUCCEEDED);
+            assertThat(serverHits.get()).isEqualTo(2);
+            assertThat(lastAuth.get()).isEqualTo("Bearer SECRET_ERP_TOKEN_2027");
+        }
+    }
+
     private JobEngine buildEngine(JdbcDataSource ds,
                                   String nodeId,
                                   String workerGroup,
@@ -287,6 +407,9 @@ class HttpJobEngineIntegrationTest {
         JdbcJobLogStore logStore = new JdbcJobLogStore(cp, dialect);
         JdbcWorkerNodeStore nodeStore = new JdbcWorkerNodeStore(cp, jsonCodec);
         JdbcRetentionStore retentionStore = new JdbcRetentionStore(cp, dialect);
+        JdbcWorkflowDefinitionStore wfDefStore = new JdbcWorkflowDefinitionStore(cp, dialect, jsonCodec);
+        JdbcWorkflowRevisionStore wfRevStore = new JdbcWorkflowRevisionStore(cp, dialect);
+        JdbcWorkflowRunStore wfRunStore = new JdbcWorkflowRunStore(cp, dialect, jsonCodec, clock);
         DirectJdbcTransport transport = new DirectJdbcTransport(cp, dialect, logStore, jsonCodec);
         ScheduleWakeupNotifier wakeup = new InMemoryScheduleWakeupNotifier();
 
@@ -296,6 +419,7 @@ class HttpJobEngineIntegrationTest {
                 .schedulerEnabled(schedulerEnabled)
                 .workerEnabled(true)
                 .retentionEnabled(false)
+                .schedulerScanInterval(Duration.ofMillis(50))
                 .pollMinBackoff(Duration.ofMillis(50))
                 .pollMaxBackoff(Duration.ofMillis(150))
                 .heartbeatInterval(Duration.ofMillis(150))
@@ -309,6 +433,9 @@ class HttpJobEngineIntegrationTest {
                 .executionStore(execStore)
                 .workerNodeStore(nodeStore)
                 .retentionStore(retentionStore)
+                .workflowDefinitionStore(wfDefStore)
+                .workflowRevisionStore(wfRevStore)
+                .workflowRunStore(wfRunStore)
                 .executionTransport(transport)
                 .wakeupNotifier(wakeup)
                 .logStore(logStore)
@@ -331,6 +458,19 @@ class HttpJobEngineIntegrationTest {
             Thread.sleep(40);
         }
         throw new AssertionError("等待执行进入终态超时: executionId=" + executionId);
+    }
+
+    private static WorkflowRunDetail awaitWorkflowTerminal(WorkflowClient client, String runId, Duration timeout)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            WorkflowRunDetail detail = client.findWorkflowRunDetail(runId).orElseThrow();
+            if (detail.run().status().isTerminal()) {
+                return detail;
+            }
+            Thread.sleep(40);
+        }
+        throw new AssertionError("等待工作流进入终态超时: runId=" + runId);
     }
 
     private static JdbcDataSource newH2DataSource() {

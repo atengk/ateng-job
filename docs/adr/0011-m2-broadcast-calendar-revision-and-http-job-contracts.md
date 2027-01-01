@@ -26,7 +26,11 @@ date: 2026-12-29
 4. **零代码 `HttpJob` 内置处理器、确定性路径断言与防 SSRF/密钥脱敏基线**：
    - 将 `HttpJob` 实现为内核内置受管 `JobHandler`（固定保留名 `ateng.http`），天然复用统一 Pull 执行状态机、租约、并发配额、重试、超时与日志流；支持通过配置开关在嵌入式节点或 `ateng-job-server` 按需启用，并可绑定至专用 `WorkerGroup` 以隔离出网安全域与独立扩缩容；
    - **防 SSRF 默认拒绝**：默认阻断回环（`127.0.0.0/8`、`::1`）、私网（RFC 1918 / ULA）、链路本地与云元数据地址（`169.254.169.254`），在每次 DNS 解析及 HTTP 重定向每一跳复检真实目标 IP（防 DNS Rebinding 与 302 绕过）；支持显式配置 `allow-cidrs` / `allow-hosts` 白名单放行受信任内网微服务，云元数据地址默认不可被通配符误放行；
-   - **零依赖确定性 JSONPath 子集与零明文密钥落库**：不引入第三方 JSONPath 库，内核自研确定性路径断言求值器（覆盖 `$`、`.a.b`、`[0]`、`[*]`、`.length()` 与 `==`/`!=`/`>`/`>=`/`<`/`<=`/`contains`/`regex`/`exists`/`notNull` 及 HTTP 状态码区间校验）；Header / Query / URL 支持 `${ENV_VAR}` 占位符由执行节点在请求瞬间内存解析，落库定义、执行快照、`DefinitionRevision` 审计与日志绝不保存真实密钥，日志自动将 `Authorization` / `Cookie` / `X-Api-Key` / `Token` 等敏感 Header 脱敏为 `***`。
+   - **零依赖确定性 JSONPath 子集与零明文密钥落库**：不引入第三方 JSONPath 库，内核自研确定性路径断言求值器（覆盖 `$`、`.a.b`、`[0]`、`[*]`、`.length()` 与 `==`/`!=`/`>`/`>=`/`<`/`<=`/`contains`/`regex`/`exists`/`notNull` 及 HTTP 状态码区间校验）；Header / Query / URL 支持 `${ENV_VAR}` 占位符由执行节点在请求瞬间内存解析，落库定义、执行快照、`DefinitionRevision` 审计与日志绝不保存真实密钥，日志自动将 `Authorization` / `Cookie` / `X-Api-Key` / `Token` 等敏感 Header 脱敏为 `***`；
+   - **纵深防外带与覆写权限收口（2027-01-01 安全基线增量修订）**：
+     1. **环境变量白名单前缀（Fail-Closed）**：内核 `HttpJobConfig` 与全部 Spring Boot Starter（含嵌入式与零库远程 Worker）统一默认仅放行 `ATENG_JOB_HTTP_SECRET_` 前缀环境变量（`ateng.job.http-job.env.allowed-prefixes`），显式设为空列表 `[]` 表示彻底禁用 `${ENV_VAR}` 解析；前缀按大小写敏感匹配且启动期强制校验 `^[A-Za-z_][A-Za-z0-9_]*$`（禁止空串、`*` 或通配放通全量系统变量）；未命中白名单的占位符在查询 `envLookup` 前即短路抛出不可重试错误 `HTTP_ENV_VAR_NOT_ALLOWED`，绝不探测或泄露目标环境变量是否存在；
+     2. **低权触发/重跑禁止篡改 `HttpJob` 入参**：在不扩充 [ADR-0008](./0008-storage-schema-clock-and-auth-invariants.md) 既定 6 项 `JobPermission` 原子的前提下，控制面 `triggerDefinition` / `rerunExecution` 针对 `ateng.http` 任务强制要求：缺少 `ateng-job:definition:write` 权限的主体仅允许原样触发/重跑（省略 `params` 或与基准快照 JSON 树语义完全一致），任何参数修改（含篡改 URL 外带原白名单密钥或注入占位符）均返回 `403 PERMISSION_DENIED`；控制台前端对无 `definition:write` 主体同步呈现只读提示并省略 `params`；
+     3. **工作流二阶占位符注入阻断与零库远程 Worker 隔离**：当 `WorkflowDag` 的 `TASK` 节点绑定 `ateng.http` 且声明非空 `paramsTemplate` 时，若渲染产物在 URL / Query / Header 中出现任何 `${ENV_VAR}` 占位符，派发前即阻断并将节点置为 `FAILED`（`WORKFLOW_PARAM_TEMPLATE_ERROR`），未声明 `paramsTemplate` 时继续安全继承 `JobDefinition.defaultParams`；同步在 `ateng-job-worker-spring-boot-starter` 中提供同构 `ateng.job.http-job.*` 自动装配，并在 `ateng-job-server` 同时开启本地 `worker` 与 `http-job` 时输出启动安全提醒，引导生产环境通过独立零密钥远程 Worker 承载 `ateng.http`。
 5. **9 方言同步 `V002` 增量平滑迁移与前端零重依赖增量交付**：
    - 新增 `V002__m2_governance_and_broadcast.sql`（同步维护 `ansi` + 8 内置方言共 9 套脚本，零破坏平滑升级 `V001` 存量库），覆盖 `ateng_job_definition.execution_mode`、`ateng_job_execution.execution_kind`、`ateng_job_worker_node.transport_mode`（区分 `DIRECT_JDBC` / `HTTP_PULL`）以及 `ateng_job_calendar`、`ateng_job_definition_revision` 两张新表；
    - `ateng-job-console` 坚守 [ADR-0005](./0005-frontend-tech-stack-and-embedded-console-delivery.md) 零新增重型依赖原则，在既有 4 页骨架上新增「排除日历」页、`DefinitionsPage` 集成 `BROADCAST` 切换 / `HttpJob` 专属表单 / `DefinitionRevision` 历史 Diff 回滚抽屉、`ExecutionsPage` 集成广播父子进度视图与单节点重跑、`NodesPage` 区分接入模式，CI 强制保障 OpenAPI 与前端 TypeScript 契约零漂移。
@@ -36,6 +40,7 @@ date: 2026-12-29
 - **`BROADCAST` 触发时直接平铺创建 N 条无父关联的独立 `JobExecution`**：已被否决。平铺模型会导致一次广播在控制台刷屏 N 行、无法展示本轮广播聚合进度，且多节点同时异常时每条子实例各自触发告警造成告警风暴；父子轻聚合模型同时为 M3 `DynamicSharding` 复用统一父子收口骨架。
 - **在 `HttpJob` 中引入 Jayway JsonPath 或在数据库新建独立密钥托管表**：已被否决。Jayway JsonPath 会拉入 `json-smart` / `asm` 并引入复杂过滤表达式 ReDoS 面；自建加密密钥表背离轻量化零基础设施定位且引入 KMS 主密钥轮换负担，采用内核确定性路径子集 + `${ENV_VAR}` 占位符 + 敏感头自动脱敏最简最安全。
 - **回滚 `JobDefinition` 时物理删除回滚点之后的版本记录或为审计/日历新增独立 RBAC 权限码**：已被否决。物理删除会破坏合规审计可追溯性；新增权限码会打破 [ADR-0008](./0008-storage-schema-clock-and-auth-invariants.md) 承诺给三方宿主的 6 项稳定权限原子契约。
+- **在 `HttpJob` 触发覆写防护中仅禁止“新增 `${ENV_VAR}`”或允许白名单配置 `*` 通配放行**：已被否决。仅禁止新增 `${ENV_VAR}` 无法阻止仅持 `ateng-job:execution:trigger` 的主体保留原 `Authorization: Bearer ${ATENG_JOB_HTTP_SECRET_*}` 并将 `url` 篡改为外部站点以窃取白名单内业务密钥，也无法阻止借内网 SSRF 白名单横向探测；放通 `*` 则使同进程运行时的数据库密码、S3 密钥与根令牌重新暴露于环境变量读取面。收口为默认 `ATENG_JOB_HTTP_SECRET_` 白名单 + 禁止 `*` + 无 `definition:write` 不可修改 `HttpJob` 入参最简最彻底。
 
 ## Consequences
 

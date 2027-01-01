@@ -160,7 +160,8 @@ export function HttpJobParamsEditor({
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
         <span>
           安全规范：URL、Query 与 Header 均支持 <code className="font-mono-tabular font-semibold">{'${ENV_VAR}'}</code>{' '}
-          环境变量占位符（仅在 Worker 执行期内存替换，入参快照与执行日志绝不泄露明文密钥，严禁直接填写生产 Token）。
+          环境变量占位符（默认白名单仅放行 <code className="font-mono-tabular font-semibold">ATENG_JOB_HTTP_SECRET_</code>{' '}
+          前缀，仅在 Worker 执行期内存替换，入参快照与执行日志绝不泄露明文密钥，严禁直接填写生产 Token）。
         </span>
       </div>
 
@@ -326,7 +327,7 @@ export function HttpJobParamsEditor({
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="https://api.example.com/v1/sync?env=${DEPLOY_ENV}"
+                placeholder="https://api.example.com/v1/sync?sig=${ATENG_JOB_HTTP_SECRET_SIG}"
                 className={cn(FIELD_CLASS, 'font-mono-tabular')}
               />
             </div>
@@ -387,7 +388,7 @@ export function HttpJobParamsEditor({
                       return { ...prev, headers };
                     })
                   }
-                  placeholder="Bearer ${API_TOKEN}"
+                  placeholder="Bearer ${ATENG_JOB_HTTP_SECRET_API_TOKEN}"
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}

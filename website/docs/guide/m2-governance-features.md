@@ -267,9 +267,9 @@ curl -fsS -X POST \
 ### 场景痛点
 大量跨语言微服务接口（Go / Python / Node.js）、第三方 Webhook 探活或定时运维回调并不值得单独手写 Java `JobHandler`；但若直接放开任意 URL 请求，极易被滥用为 SSRF 跳板探测云元数据 `169.254.169.254` 或内网敏感端口，且认证头明文落库存在凭据泄漏、HTTP `200 OK` 但业务码失败被误判成功等隐患。
 
-### 第一步：按需启用与独立出口工作组隔离
+### 第一步：按需启用与独立零密钥远程 Worker 出口隔离
 
-`HttpJob` 遵循最小权限原则**默认关闭（`enabled: false`）**。生产建议在独立出口节点（如 `worker-group: http-egress`）上按需开启并配置最小化白名单：
+`HttpJob` 遵循最小权限原则**默认关闭（`enabled: false`）**。由于 `ateng-job-server` 同进程内通常持有 `SPRING_DATASOURCE_PASSWORD`、`ATENG_JOB_SERVER_STATIC_TOKEN`、`ATENG_JOB_S3_SECRET_KEY` 等高敏系统环境变量，**生产环境推荐部署独立的零 DB 远程 Worker（引入 `ateng-job-worker-spring-boot-starter`）承载 `ateng.http`（配置键与主 Starter 100% 同构）**，并最小化配置 SSRF 与环境变量前缀白名单：
 
 ```yaml
 ateng:
@@ -282,6 +282,10 @@ ateng:
       max-redirects: 5
       max-response-body-bytes: 1048576   # 默认 1 MiB 上限防大响应体 OOM
       log-body-preview-chars: 512
+      env:
+        # 环境变量占位符白名单前缀（大小写敏感，默认仅放行 ATENG_JOB_HTTP_SECRET_，严禁 *；设 [] 彻底禁用替换）
+        allowed-prefixes:
+          - "ATENG_JOB_HTTP_SECRET_"
       ssrf:
         # 仅放行受信任的内网业务回调主机或 CIDR，切勿放行 0.0.0.0/0 或纯 "*"
         allow-hosts:
@@ -293,9 +297,11 @@ ateng:
         block-cloud-metadata: true
 ```
 
+> **升级迁移提示**：自 `v0.3.1` 起，`HttpJob` 默认开启环境变量白名单前缀（仅放行 `ATENG_JOB_HTTP_SECRET_`）。若存量定义使用了旧命名（例如 `${ERP_REPORT_API_TOKEN}`），请将目标环境变量重命名为 `ATENG_JOB_HTTP_SECRET_*`，或在 `ateng.job.http-job.env.allowed-prefixes` 中显式追加对应的业务命名空间前缀（例如 `ERP_REPORT_`）；未命中白名单的变量会在查环境变量前短路抛出不可重试错误 `HTTP_ENV_VAR_NOT_ALLOWED`。
+
 ### 第二步：配置受管 HTTP 任务与确定性 JSONPath 断言
 
-通过控制台（处理器选择 `ateng.http` 自动切换结构化 HTTP 表单）或 Java `JobClient` 创建定义（URL、Query、Header 均支持 `${ENV_VAR}` 运行期环境变量占位符，绝不明文落库密钥）：
+通过控制台（处理器选择 `ateng.http` 自动切换结构化 HTTP 表单）或 Java `JobClient` 创建定义（URL、Query、Header 均支持命中白名单前缀的 `${ENV_VAR}` 运行期环境变量占位符，绝不明文落库密钥）：
 
 ```java
 import io.github.atengk.job.core.http.HttpJobHandler;
@@ -311,8 +317,8 @@ HttpJobParams params = HttpJobParams.builder("https://erp-api.svc.cluster.local/
         .method("POST")
         .queryParams(Map.of("region", "cn-east", "format", "summary"))
         .headers(Map.of(
-                "Authorization", "Bearer ${ERP_REPORT_API_TOKEN}",
-                "X-Api-Key", "${ERP_SIGN_KEY}",
+                "Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_ERP_TOKEN}",
+                "X-Api-Key", "${ATENG_JOB_HTTP_SECRET_ERP_SIGN_KEY}",
                 "X-Source", "ateng-job-scheduler"
         ))
         .body("{\"bizDate\":\"T-1\",\"includeSettlement\":true,\"currency\":\"CNY\"}")
@@ -336,12 +342,13 @@ jobClient.createDefinition(
 );
 ```
 
-### 四层防 SSRF、凭据脱敏与 10 类确定性 JSONPath 断言
+### 五层防 SSRF、凭据白名单脱敏、防覆写外带与 10 类确定性 JSONPath 断言
 
 1. **零脏定义建档与高危网段硬阻断**：`ateng.http` 作为通用模板处理器启动期不会在 `ateng_job_definition` 中写入空白同名定义，但会在 `GET /ateng-job/api/v1/handlers` 自动暴露标准 Draft 2020-12 Schema；默认拦截环回（`127.0.0.0/8`、`::1`）、私有内网（`10/8`、`172.16/12`、`192.168/16`、`fc00::/7`）、链路本地、云厂商元数据及保留网段，仅明确命中 `allow-hosts` / `allow-cidrs` 才放行，命中拦截后抛出不可重试的 `SSRF_BLOCKED` 短路进入终态 `FAILED`；
 2. **防 3xx 重定向绕过与 DNS Rebinding**：关闭底层自动重定向改为受控手动跟随，每一跳建连前均实时全量解析目标主机全部 IP 并复核合规性，跨域重定向自动剥离 `Authorization`/`Cookie` 等敏感头；
-3. **凭证零落盘与执行日志全脱敏**：`default_params`、`params_snapshot` 与 `DefinitionRevision` 永久保留 `${ENV_VAR}` 占位符，仅在 Worker 执行期内存替换；执行日志自动将 `Authorization`、`Cookie`、`X-Api-Key`、`*Secret*`/`*Token*` 请求头及敏感查询参数脱敏为 `***`，并擦除响应预览与异常消息中的已解析明文；
-4. **纯自研零依赖确定性 JSONPath 断言**：支持 `$`、`.a.b`、`['a.b']`、`[0]`、`[*]`、`.length()` 以及 **`==`、`!=`、`>`、`>=`、`<`、`<=`、`contains`、`regex`、`exists`、`notNull` 共 10 类操作符**，零第三方脚本引擎、零代码注入面；断言失败时清晰输出失败路径、期望值与实际值并按 `maxRetries` 退避重试。
+3. **环境变量白名单前缀与执行日志全脱敏**：`default_params`、`params_snapshot` 与 `DefinitionRevision` 永久保留 `${ENV_VAR}` 占位符，仅在 Worker 执行期内存替换，且默认仅允许命中 `ATENG_JOB_HTTP_SECRET_` 前缀的受控环境变量（禁止 `*` 放通全部系统变量；未命中在查询环境变量前即短路返回 `HTTP_ENV_VAR_NOT_ALLOWED`，不探测变量存在性）；执行日志自动将 `Authorization`、`Cookie`、`X-Api-Key`、`*Secret*`/`*Token*` 请求头及敏感查询参数脱敏为 `***`，并擦除响应预览与异常消息中的已解析明文；
+4. **低权触发/重跑防篡改与工作流二阶注入阻断**：控制面针对 `ateng.http` 任务强制要求——仅持 `ateng-job:execution:trigger` 而缺少 `ateng-job:definition:write` 权限的操作主体，允许原样触发或原样重跑既有快照（控制台同步以只读态展示并自动省略 `params`），但禁止任何偏离基准快照的 `params` 覆写（返回 `403 PERMISSION_DENIED`），彻底封堵借覆写 `url` 外带白名单密钥或借内网 SSRF 白名单横向探测；在 `WorkflowDag` 中，绑定 `ateng.http` 的 `TASK` 节点若声明 `paramsTemplate` 且渲染产物在 URL / Query / Header 中夹带任意 `${ENV_VAR}`，派发前即硬阻断为 `WORKFLOW_PARAM_TEMPLATE_ERROR`（未声明 `paramsTemplate` 时继续安全继承 `JobDefinition.defaultParams`）；
+5. **纯自研零依赖确定性 JSONPath 断言**：支持 `$`、`.a.b`、`['a.b']`、`[0]`、`[*]`、`.length()` 以及 **`==`、`!=`、`>`、`>=`、`<`、`<=`、`contains`、`regex`、`exists`、`notNull` 共 10 类操作符**，零第三方脚本引擎、零代码注入面；断言失败时清晰输出失败路径、期望值与实际值并按 `maxRetries` 退避重试。
 
 <DocShot
   src="/images/screenshots/definition-http-job-form.png"

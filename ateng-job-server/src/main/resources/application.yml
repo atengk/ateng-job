@@ -60,6 +60,9 @@ ateng:
         allow-cidrs: ${ATENG_JOB_HTTP_JOB_SSRF_ALLOW_CIDRS:}
         allow-hosts: ${ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS:}
         block-cloud-metadata: ${ATENG_JOB_HTTP_JOB_SSRF_BLOCK_CLOUD_METADATA:true}
+      env:
+        # 环境变量占位符白名单前缀（大小写敏感，禁止 *；显式留空字符串可彻底禁用 ${ENV_VAR} 解析）
+        allowed-prefixes: ${ATENG_JOB_HTTP_JOB_ENV_ALLOWED_PREFIXES:ATENG_JOB_HTTP_SECRET_}
     scheduler:
       enabled: ${ATENG_JOB_SCHEDULER_ENABLED:true}
     worker:

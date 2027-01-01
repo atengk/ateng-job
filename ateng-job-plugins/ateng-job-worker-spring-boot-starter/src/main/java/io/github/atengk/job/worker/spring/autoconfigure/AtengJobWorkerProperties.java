@@ -1,5 +1,7 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
+import io.github.atengk.job.core.http.HttpJobConfig;
+import io.github.atengk.job.core.http.HttpSecretProtector;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
@@ -42,6 +44,7 @@ public class AtengJobWorkerProperties {
     private final Log log = new Log();
     private final Metrics metrics = new Metrics();
     private final Sharding sharding = new Sharding();
+    private final HttpJob httpJob = new HttpJob();
 
     public boolean isEnabled() {
         return enabled;
@@ -93,6 +96,10 @@ public class AtengJobWorkerProperties {
 
     public Sharding getSharding() {
         return sharding;
+    }
+
+    public HttpJob getHttpJob() {
+        return httpJob;
     }
 
     /**
@@ -547,6 +554,155 @@ public class AtengJobWorkerProperties {
             } else {
                 this.reducePageSize = Math.min(reducePageSize, ShardingDefaults.MAX_REDUCE_PAGE_SIZE);
             }
+        }
+    }
+
+    /**
+     * 远程零库 Worker 内置零代码 {@code HttpJob}（{@code ateng.http}）与防 SSRF 纵深护栏配置，
+     * 配置键与主 Starter（{@code ateng.job.http-job.*}）保持 100% 同构，推荐部署独立零密钥出网 Worker 隔离承载。
+     */
+    public static class HttpJob {
+
+        private boolean enabled = false;
+        private String workerGroup = "";
+        private Duration connectTimeout = HttpJobConfig.DEFAULT_CONNECT_TIMEOUT;
+        private Duration maxConnectTimeout = HttpJobConfig.DEFAULT_MAX_CONNECT_TIMEOUT;
+        private Duration readTimeout = HttpJobConfig.DEFAULT_READ_TIMEOUT;
+        private Duration maxReadTimeout = HttpJobConfig.DEFAULT_MAX_READ_TIMEOUT;
+        private int maxRedirects = HttpJobConfig.DEFAULT_MAX_REDIRECTS;
+        private int maxResponseBodyBytes = HttpJobConfig.DEFAULT_MAX_RESPONSE_BODY_BYTES;
+        private int logBodyPreviewChars = HttpJobConfig.DEFAULT_LOG_BODY_PREVIEW_CHARS;
+        private final Ssrf ssrf = new Ssrf();
+        private final Env env = new Env();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getWorkerGroup() {
+            return workerGroup;
+        }
+
+        public void setWorkerGroup(String workerGroup) {
+            this.workerGroup = workerGroup == null ? "" : workerGroup.trim();
+        }
+
+        public Duration getConnectTimeout() {
+            return connectTimeout;
+        }
+
+        public void setConnectTimeout(Duration connectTimeout) {
+            this.connectTimeout = connectTimeout;
+        }
+
+        public Duration getMaxConnectTimeout() {
+            return maxConnectTimeout;
+        }
+
+        public void setMaxConnectTimeout(Duration maxConnectTimeout) {
+            this.maxConnectTimeout = maxConnectTimeout;
+        }
+
+        public Duration getReadTimeout() {
+            return readTimeout;
+        }
+
+        public void setReadTimeout(Duration readTimeout) {
+            this.readTimeout = readTimeout;
+        }
+
+        public Duration getMaxReadTimeout() {
+            return maxReadTimeout;
+        }
+
+        public void setMaxReadTimeout(Duration maxReadTimeout) {
+            this.maxReadTimeout = maxReadTimeout;
+        }
+
+        public int getMaxRedirects() {
+            return maxRedirects;
+        }
+
+        public void setMaxRedirects(int maxRedirects) {
+            this.maxRedirects = maxRedirects;
+        }
+
+        public int getMaxResponseBodyBytes() {
+            return maxResponseBodyBytes;
+        }
+
+        public void setMaxResponseBodyBytes(int maxResponseBodyBytes) {
+            this.maxResponseBodyBytes = maxResponseBodyBytes;
+        }
+
+        public int getLogBodyPreviewChars() {
+            return logBodyPreviewChars;
+        }
+
+        public void setLogBodyPreviewChars(int logBodyPreviewChars) {
+            this.logBodyPreviewChars = logBodyPreviewChars;
+        }
+
+        public Ssrf getSsrf() {
+            return ssrf;
+        }
+
+        public Env getEnv() {
+            return env;
+        }
+
+        /**
+         * {@code HttpJob} 环境变量占位符白名单配置（{@code ateng.job.http-job.env.*}）。
+         */
+        public static class Env {
+
+            private List<String> allowedPrefixes = new ArrayList<>(HttpSecretProtector.DEFAULT_ALLOWED_ENV_PREFIXES);
+
+            public List<String> getAllowedPrefixes() {
+                return allowedPrefixes;
+            }
+
+            public void setAllowedPrefixes(List<String> allowedPrefixes) {
+                this.allowedPrefixes = allowedPrefixes == null ? new ArrayList<>() : new ArrayList<>(allowedPrefixes);
+            }
+        }
+    }
+
+    /**
+     * 内核防 SSRF 纵深护栏白名单与云元数据保护配置（{@code ateng.job.http-job.ssrf.*}）。
+     */
+    public static class Ssrf {
+
+        private List<String> allowCidrs = new ArrayList<>();
+        private List<String> allowHosts = new ArrayList<>();
+        private boolean blockCloudMetadata = true;
+
+        public List<String> getAllowCidrs() {
+            return allowCidrs;
+        }
+
+        public void setAllowCidrs(List<String> allowCidrs) {
+            this.allowCidrs = allowCidrs == null ? new ArrayList<>() : new ArrayList<>(allowCidrs);
+        }
+
+        public List<String> getAllowHosts() {
+            return allowHosts;
+        }
+
+        public void setAllowHosts(List<String> allowHosts) {
+            this.allowHosts = allowHosts == null ? new ArrayList<>() : new ArrayList<>(allowHosts);
+        }
+
+        public boolean isBlockCloudMetadata() {
+            return blockCloudMetadata;
+        }
+
+        public void setBlockCloudMetadata(boolean blockCloudMetadata) {
+            this.blockCloudMetadata = blockCloudMetadata;
         }
     }
 }

@@ -53,6 +53,7 @@ import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.exception.JobResourceNotFoundException;
 import io.github.atengk.job.core.exception.JobValidationException;
 import io.github.atengk.job.core.handler.JobHandler;
+import io.github.atengk.job.core.http.HttpJobHandler;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
 import io.github.atengk.job.core.model.CancelResult;
 import io.github.atengk.job.core.model.ConditionExpressionType;
@@ -593,7 +594,10 @@ public final class AdminControlPlaneService {
                 .conflictPolicy(safeReq.conflictPolicy() == null
                         ? BizKeyConflictPolicy.IGNORE_EXISTING
                         : safeReq.conflictPolicy());
-        if (safeReq.params() != null) {
+        boolean forwardTriggerParams = shouldForwardUserParams(
+                ctx, HttpJobHandler.HANDLER_NAME.equals(existing.handlerName()),
+                safeReq.params(), existing.defaultParams());
+        if (safeReq.params() != null && forwardTriggerParams) {
             builder.params(toParamsPayload(safeReq.params()));
         }
         if (safeReq.delayMs() != null) {
@@ -1283,12 +1287,16 @@ public final class AdminControlPlaneService {
         JobExecution source = requireExecutionAccessible(ctx, executionId);
         contextResolver.requireGlobalAdminIfNeeded(ctx, source.tenantId());
         // 核验原定义仍存在且当前主体有该定义所属工作组访问权限（已删除返 404，越权返 403）
-        requireDefinitionAccessible(ctx, source.definitionKey());
+        JobDefinition definition = requireDefinitionAccessible(ctx, source.definitionKey());
 
         RerunExecutionRequest safeReq = req == null ? new RerunExecutionRequest(null, null, null, null) : req;
+        boolean isHttpJob = HttpJobHandler.HANDLER_NAME.equals(source.handlerName())
+                || HttpJobHandler.HANDLER_NAME.equals(definition.handlerName());
+        boolean forwardRerunParams = shouldForwardUserParams(
+                ctx, isHttpJob, safeReq.params(), source.paramsSnapshot());
         RerunJobRequest.Builder builder = RerunJobRequest.builder(source.id())
                 .triggeredBy(ctx.principal().userId());
-        if (safeReq.params() != null) {
+        if (safeReq.params() != null && forwardRerunParams) {
             builder.params(toParamsPayload(safeReq.params()));
         }
         if (safeReq.delayMs() != null) {
@@ -1418,6 +1426,36 @@ public final class AdminControlPlaneService {
             return new RawJson(str);
         }
         return rawParams;
+    }
+
+    /**
+     * 判断触发/重跑请求中的用户入参是否应当透传给引擎，并对内置 {@code HttpJob}（{@code ateng.http}）
+     * 实施低权限覆写拦截（ADR-0011 安全基线）。
+     *
+     * <p>无 {@code ateng-job:definition:write} 权限主体仅允许原样触发/重跑（省略 {@code params} 或回传与基准快照
+     * 语义等价的 JSON）；核验通过后返回 {@code false} 丢弃用户输入并让引擎直接继承服务端权威基准快照，
+     * 彻底杜绝重复键等解析器差分攻击；存在任意参数改动时抛出 403。</p>
+     *
+     * @return 应透传用户输入 {@code params} 返回 {@code true}；应直接继承基准快照返回 {@code false}
+     */
+    private boolean shouldForwardUserParams(AdminRequestContext ctx,
+                                            boolean isHttpJob,
+                                            Object requestedParams,
+                                            String baselineJson) {
+        if (!isHttpJob || ctx.principal().hasPermission(JobPermission.DEFINITION_WRITE)) {
+            return true;
+        }
+        if (requestedParams == null) {
+            return false;
+        }
+        if (!JsonSemanticComparator.isEquivalent(jsonCodec, requestedParams, baselineJson)) {
+            throw new AdminPermissionDeniedException(
+                    JobPermission.DEFINITION_WRITE,
+                    "覆写 HttpJob（ateng.http）请求参数需要 " + JobPermission.DEFINITION_WRITE.code()
+                            + " 权限；仅具备触发权限时请保持参数与原定义/原快照一致或留空"
+            );
+        }
+        return false;
     }
 
     private String resolveSchemaFromLocalHandler(String handlerName, String workerGroup, JobPrincipal principal) {

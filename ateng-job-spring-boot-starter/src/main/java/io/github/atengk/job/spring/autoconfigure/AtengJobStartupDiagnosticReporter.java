@@ -1,5 +1,6 @@
 package io.github.atengk.job.spring.autoconfigure;
 
+import io.github.atengk.job.core.http.HttpJobHandler;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
@@ -84,10 +85,16 @@ final class AtengJobStartupDiagnosticReporter {
         boolean autoMigrate = migrationConfig == null || migrationConfig.autoMigrate();
         int registeredHandlers = jobEngine.handlerRegistry().all().size();
 
+        String httpJobSuffix = jobEngine.handlerRegistry().find(HttpJobHandler.HANDLER_NAME)
+                .filter(HttpJobHandler.class::isInstance)
+                .map(HttpJobHandler.class::cast)
+                .map(h -> ", httpJobEnabled=true, httpJobEnvAllowedPrefixes=" + h.config().allowedEnvPrefixes())
+                .orElse("");
+
         log.info("[AtengJob] 启动完成诊断摘要: nodeId={}, workerGroup={}, roles={}, dialect={}, claimStrategy={}, "
-                        + "autoMigrate={}, registeredHandlers={}, authMode={}, basePath={}, dedicatedDataSource={}",
+                        + "autoMigrate={}, registeredHandlers={}, authMode={}, basePath={}, dedicatedDataSource={}{}",
                 cfg.nodeId(), cfg.workerGroup(), roles, dialectName, claimStrategy,
-                autoMigrate, registeredHandlers, authMode, basePath, dedicatedDataSourceSeparated);
+                autoMigrate, registeredHandlers, authMode, basePath, dedicatedDataSourceSeparated, httpJobSuffix);
     }
 
     static String normalizeBasePath(String raw) {
