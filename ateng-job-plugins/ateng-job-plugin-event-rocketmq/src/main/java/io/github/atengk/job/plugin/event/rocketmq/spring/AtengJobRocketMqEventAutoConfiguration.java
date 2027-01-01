@@ -4,6 +4,7 @@ import io.github.atengk.job.core.event.EventDeliveryMetrics;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.plugin.event.rocketmq.RocketMqEventConfig;
 import io.github.atengk.job.plugin.event.rocketmq.RocketMqExecutionEventSink;
+import io.github.atengk.job.spring.AtengJobMode;
 import org.apache.rocketmq.client.apis.producer.Producer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,23 +12,27 @@ import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
+import org.springframework.boot.autoconfigure.condition.ConditionMessage;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.ConfigurationCondition;
 import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.util.ClassUtils;
 
 /**
  * 接缝四 Apache RocketMQ 5.x 旁路事件插件 Spring Boot 自动装配入口。
  *
- * <p>默认关闭，仅在显式配置 {@code ateng.job.event.rocketmq.enabled=true} 且全局 {@code ateng.job.enabled}
- * 未关闭时激活；在 {@code AtengJobAutoConfiguration} 之前注册 {@link RocketMqExecutionEventSink} Bean，
- * 以便核心引擎自动将其聚合进 {@code CompositeExecutionEventSink}。</p>
+ * <p>默认关闭，仅在显式配置 {@code ateng.job.event.rocketmq.enabled=true}、全局 {@code ateng.job.enabled}
+ * 未关闭且非 {@code ateng.job.mode=remote} 时激活；在 {@code AtengJobAutoConfiguration} 之前注册
+ * {@link RocketMqExecutionEventSink} Bean，以便核心引擎自动将其聚合进 {@code CompositeExecutionEventSink}。</p>
  *
  * @author Ateng
  * @since 2026-12-29
@@ -87,18 +92,34 @@ public class AtengJobRocketMqEventAutoConfiguration {
         return ClassUtils.getDefaultClassLoader();
     }
 
-    static final class RocketMqEventEnabledCondition extends AllNestedConditions {
+    static final class RocketMqEventEnabledCondition extends SpringBootCondition implements ConfigurationCondition {
 
-        RocketMqEventEnabledCondition() {
-            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        private static final String PLUGIN_ENABLED_PROPERTY = "ateng.job.event.rocketmq.enabled";
+
+        @Override
+        public ConfigurationPhase getConfigurationPhase() {
+            return ConfigurationPhase.PARSE_CONFIGURATION;
         }
 
-        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-        static class OnJobEnabled {
-        }
-
-        @ConditionalOnProperty(prefix = "ateng.job.event.rocketmq", name = "enabled", havingValue = "true")
-        static class OnRocketMqEventEnabled {
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            ConditionMessage.Builder message = ConditionMessage.forCondition("AtengJobRocketMqEvent");
+            Binder binder = Binder.get(context.getEnvironment());
+            String rawEnabled = binder.bind(AtengJobMode.ENABLED_PROPERTY_NAME, String.class).orElse(null);
+            if (!AtengJobMode.isEnabledValue(rawEnabled)) {
+                return ConditionOutcome.noMatch(message.because(AtengJobMode.ENABLED_PROPERTY_NAME + "=false"));
+            }
+            AtengJobMode mode = AtengJobMode.parse(
+                    binder.bind(AtengJobMode.PROPERTY_NAME, String.class).orElse(null));
+            if (!mode.allowsEmbedded()) {
+                return ConditionOutcome.noMatch(message.because("ateng.job.mode=" + mode.configValue() + "，插件自动退让"));
+            }
+            String pluginEnabled = binder.bind(PLUGIN_ENABLED_PROPERTY, String.class).orElse(null);
+            if (pluginEnabled == null || !"true".equalsIgnoreCase(pluginEnabled.trim())) {
+                return ConditionOutcome.noMatch(message.because(PLUGIN_ENABLED_PROPERTY + " != true"));
+            }
+            return ConditionOutcome.match(
+                    message.because("ateng.job.mode=" + mode.configValue() + " 且 " + PLUGIN_ENABLED_PROPERTY + "=true"));
         }
     }
 }

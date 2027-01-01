@@ -255,7 +255,7 @@ public class CrossGroupOrderFlowService {
 
 ```text
 INFO  AtengJobWorkerStartupDiagnosticReporter : [AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要:
-  mode=REMOTE_HTTP_PULL, nodeId=worker-orders-1, workerGroup=orders,
+  mode=REMOTE_HTTP_PULL, runMode=REMOTE(configured=auto), nodeId=worker-orders-1, workerGroup=orders,
   serverUrls=[https://jobs.internal:8080], authMode=HMAC_SHA256,
   registeredHandlers=1, registrationStatus=REGISTERED, maxConcurrency=8, longPollWait=PT20S,
   virtualThreads=true, gzipLogs=true,
@@ -304,6 +304,61 @@ INFO  AtengJobWorkerStartupDiagnosticReporter : [AtengJob][Worker] 零 DB 跨库
 | `401` | `AUTH_TIMESTAMP_EXPIRED` | 客户端与服务端时钟偏移超出 `max-clock-skew`（默认 `5m`），请校对 NTP |
 | `401` | `AUTH_NONCE_REPLAYED` | 重复提交相同 `X-Ateng-Worker-Nonce` 防重放头 |
 | `403` | `WORKER_GROUP_FORBIDDEN` | 试图以 `orders` 组密钥认领、查询、写入或入队归属 `billing` 组的定义/执行/节点 |
+
+---
+
+## 5. 进阶：企业脚手架双 Starter 同类路径原生切换（`ateng.job.mode`）
+
+> **场景痛点**：企业统一脚手架或平台型产品常希望用**同一份构建产物/容器镜像**同时支撑“中小客户内嵌一体化（复用宿主主库或 `@Bean(name = "atengJobDataSource")` 专用数据源 + 进程内控制台）”与“中大型客户外接独立 `ateng-job-server`”两种部署形态，通过配置一键切换，而无需维护多套 Maven 打包分支或脆弱的 `spring.autoconfigure.exclude` 类名清单。
+
+::: tip 定位边界提示
+常规纯远程业务微服务仍**优先推荐仅引入 `ateng-job-worker-spring-boot-starter`**，以保持彻底零 JDBC / 零 UI 的最小依赖面与安全面；双 Starter 共存仅面向需要“单镜像按配置切换部署形态”的企业脚手架与平台型宿主。
+:::
+
+### 复制即用的双 Starter 最小依赖与切换配置
+
+```xml
+<dependencies>
+  <!-- 仅用于单镜像双形态脚手架：同类路径同时引入嵌入式与远程 Worker Starter -->
+  <dependency>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-spring-boot-starter</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>io.github.atengk</groupId>
+    <artifactId>ateng-job-worker-spring-boot-starter</artifactId>
+  </dependency>
+</dependencies>
+```
+
+```yaml
+ateng:
+  job:
+    # 环境变量 ATENG_JOB_MODE（大小写不敏感，留空等价于 auto）：
+    # - auto（默认）：有 DataSource 时装配嵌入式；无 DataSource 时嵌入式 7 类零残留退让，由远程 Worker 接管
+    # - embedded：显式锁定嵌入式，强制远程 Worker 退让（缺嵌入式 Starter 或缺 DataSource 启动快速失败）
+    # - remote：即使宿主存在 DataSource 与 WebMVC，也强制嵌入式 7 类与 10 个官方插件整体退让，仅装配远程 Worker
+    mode: ${ATENG_JOB_MODE:remote}
+    node-id: ${HOSTNAME:orders-svc-1}
+    worker-group: orders
+    remote:
+      server-urls: ${ATENG_JOB_REMOTE_SERVER_URLS:https://jobs.internal:8080}
+      auth:
+        mode: HMAC_SHA256
+        hmac:
+          secret: ${ATENG_JOB_WORKER_HMAC_ORDERS:YOUR_ORDERS_HMAC_SECRET_MIN_32_CHARS}
+          fixed-worker-group: orders
+```
+
+### 三态运行契约与预期输出
+
+| `ateng.job.mode` | 嵌入式 Starter（7 类）与 10 个官方插件 | 远程 Worker Starter（4 类） | 预期启动摘要关键字 |
+| :---: | :--- | :--- | :--- |
+| `auto`（默认） | 有 `DataSource` 时激活；无 `DataSource` 时嵌入式 7 类零残留退让 | 无 `JobExecutionStore` 时激活 | `runMode=EMBEDDED(configured=auto)` 或 `runMode=REMOTE(configured=auto)` |
+| `embedded` | 激活（缺嵌入式 Starter 或缺 `DataSource` 时启动期快速失败） | 4 类整体退让，不绑定 `AtengJobWorkerProperties` | `runMode=EMBEDDED(configured=embedded)` |
+| `remote` | 嵌入式 7 类与全部 10 个官方插件整体退让（零表迁移、零控制台控制器/过滤器、零外部连接）；缺 Worker Starter 或在独立 `ateng-job-server` 中误配时启动期快速失败 | 完整激活（支持 `worker.enabled=false` 纯远程客户端模式），观测 Bean 唯一不重复 | `mode=REMOTE_HTTP_PULL, runMode=REMOTE(configured=remote)` |
+
+- **总开关短路与非法值快速失败**：当 `ateng.job.enabled=false` 时全部自动装配直接短路并跳过 `ateng.job.mode` 校验；启用状态下配置非法 `ateng.job.mode` 值（如 `embed`）会在条件求值阶段立即抛出 `IllegalArgumentException` 快速失败，绝不静默退让。
 
 ---
 

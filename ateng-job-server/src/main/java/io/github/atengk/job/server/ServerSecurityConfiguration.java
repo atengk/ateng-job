@@ -42,6 +42,7 @@ import java.util.Map;
  * @since 2026-12-28
  */
 @Configuration
+@Conditional(ServerModeGuardCondition.class)
 @EnableConfigurationProperties(ServerAuthProperties.class)
 public class ServerSecurityConfiguration {
 

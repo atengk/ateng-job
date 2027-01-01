@@ -2,10 +2,15 @@ package io.github.atengk.job.server;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperties;
+import org.springframework.core.type.AnnotationMetadata;
+import org.springframework.core.type.MethodMetadata;
+import org.springframework.core.type.classreading.SimpleMetadataReaderFactory;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Method;
+import java.io.InputStreamReader;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,12 +49,21 @@ class SpringBoot33CompatBytecodeGuardTest {
     );
 
     /**
-     * 历史上存在组合属性条件的 13 个关键自动装配类，显式断言全部纳入扫描防空跑假绿。
+     * 全仓 21 个自动装配类（嵌入式 7 类 + Worker 4 类 + 10 个官方扩展插件）与 4 个模式守卫条件类，
+     * 显式断言全部纳入字节码扫描防空跑假绿。
      */
     private static final List<String> REQUIRED_AUTO_CONFIG_CLASSES = List.of(
-            "io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerAutoConfiguration",
+            "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration",
+            "io.github.atengk.job.spring.autoconfigure.AtengJobConsoleAutoConfiguration",
             "io.github.atengk.job.spring.autoconfigure.AtengJobAdminWebAutoConfiguration",
             "io.github.atengk.job.spring.autoconfigure.AtengJobSecurityBridgeAutoConfiguration",
+            "io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerAutoConfiguration",
+            "io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerTracingAutoConfiguration",
+            "io.github.atengk.job.spring.autoconfigure.AtengJobLogbackMdcAutoConfiguration",
+            "io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerAutoConfiguration",
+            "io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerMicrometerAutoConfiguration",
+            "io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerMicrometerTracingAutoConfiguration",
+            "io.github.atengk.job.worker.spring.autoconfigure.AtengJobWorkerLogbackMdcAutoConfiguration",
             "io.github.atengk.job.plugin.wakeup.redis.spring.AtengJobRedisWakeupAutoConfiguration",
             "io.github.atengk.job.plugin.log.loki.spring.AtengJobLokiLogAutoConfiguration",
             "io.github.atengk.job.plugin.log.s3.spring.AtengJobS3LogAutoConfiguration",
@@ -60,6 +74,13 @@ class SpringBoot33CompatBytecodeGuardTest {
             "io.github.atengk.job.plugin.event.rabbitmq.spring.AtengJobRabbitMqEventAutoConfiguration",
             "io.github.atengk.job.plugin.event.rocketmq.spring.AtengJobRocketMqEventAutoConfiguration",
             "io.github.atengk.job.plugin.expr.cel.spring.AtengJobCelExpressionAutoConfiguration"
+    );
+
+    private static final List<String> REQUIRED_CONDITION_CLASSES = List.of(
+            "io.github.atengk.job.spring.autoconfigure.EmbeddedModeCondition",
+            "io.github.atengk.job.spring.autoconfigure.EmbeddedDataSourceCondition",
+            "io.github.atengk.job.worker.spring.autoconfigure.WorkerModeCondition",
+            "io.github.atengk.job.server.ServerModeGuardCondition"
     );
 
     @Test
@@ -90,31 +111,71 @@ class SpringBoot33CompatBytecodeGuardTest {
             }
         }
 
-        assertThat(scannedClasses)
-                .as("必须扫描到全部 13 个关键自动装配类，防止扫描路径失效造成假绿")
+        Set<String> importedAtengAutoConfigs = discoverAtengJobAutoConfigurationImports();
+        assertThat(importedAtengAutoConfigs)
+                .as("必须自动发现全部 21 个 AutoConfiguration.imports 声明的自动装配类")
                 .containsAll(REQUIRED_AUTO_CONFIG_CLASSES);
+
+        assertThat(scannedClasses)
+                .as("必须扫描到全部 AutoConfiguration.imports 自动装配类与模式守卫条件类，防止扫描路径失效造成假绿")
+                .containsAll(importedAtengAutoConfigs)
+                .containsAll(REQUIRED_CONDITION_CLASSES);
 
         assertThat(violations)
                 .as("全部 Starter 与插件生产字节码禁止生成 Spring Boot 3.4+ 专属 ConditionalOnProperties / ConditionalOnBooleanProperty")
                 .isEmpty();
     }
 
-    @Test
-    void keyAutoConfigurationsMustNotDeclareConditionalOnPropertiesAtRuntime() throws ClassNotFoundException {
-        List<String> violations = new ArrayList<>();
-        for (String className : REQUIRED_AUTO_CONFIG_CLASSES) {
-            Class<?> clazz = Class.forName(className);
-            if (clazz.isAnnotationPresent(ConditionalOnProperties.class)) {
-                violations.add(className + " [class]");
-            }
-            for (Method method : clazz.getDeclaredMethods()) {
-                if (method.isAnnotationPresent(ConditionalOnProperties.class)) {
-                    violations.add(className + "#" + method.getName() + " [method]");
+    static Set<String> discoverAtengJobAutoConfigurationImports() throws IOException {
+        Set<String> result = new LinkedHashSet<>();
+        Enumeration<URL> resources = SpringBoot33CompatBytecodeGuardTest.class.getClassLoader()
+                .getResources("META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports");
+        while (resources.hasMoreElements()) {
+            URL url = resources.nextElement();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(url.openStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String trimmed = line.trim();
+                    if (!trimmed.isEmpty() && !trimmed.startsWith("#")
+                            && trimmed.startsWith("io.github.atengk.job.")) {
+                        result.add(trimmed);
+                    }
                 }
             }
         }
+        return result;
+    }
+
+    @Test
+    void keyAutoConfigurationsMustNotDeclareConditionalOnPropertiesAtRuntime() throws IOException {
+        SimpleMetadataReaderFactory readerFactory = new SimpleMetadataReaderFactory(getClass().getClassLoader());
+        String conditionalOnPropertiesName = ConditionalOnProperties.class.getName();
+        String conditionalOnBooleanPropertyName =
+                "org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty";
+
+        List<String> violations = new ArrayList<>();
+        Set<String> targets = new LinkedHashSet<>(REQUIRED_AUTO_CONFIG_CLASSES);
+        targets.addAll(discoverAtengJobAutoConfigurationImports());
+        targets.addAll(REQUIRED_CONDITION_CLASSES);
+
+        for (String className : targets) {
+            AnnotationMetadata metadata = readerFactory.getMetadataReader(className).getAnnotationMetadata();
+            if (metadata.hasAnnotation(conditionalOnPropertiesName)) {
+                violations.add(className + " [class -> ConditionalOnProperties]");
+            }
+            if (metadata.hasAnnotation(conditionalOnBooleanPropertyName)) {
+                violations.add(className + " [class -> ConditionalOnBooleanProperty]");
+            }
+            for (MethodMetadata method : metadata.getAnnotatedMethods(conditionalOnPropertiesName)) {
+                violations.add(className + "#" + method.getMethodName() + " [method -> ConditionalOnProperties]");
+            }
+            for (MethodMetadata method : metadata.getAnnotatedMethods(conditionalOnBooleanPropertyName)) {
+                violations.add(className + "#" + method.getMethodName() + " [method -> ConditionalOnBooleanProperty]");
+            }
+        }
         assertThat(violations)
-                .as("关键自动装配类及其 @Bean 方法严禁携带合成的 @ConditionalOnProperties 注解")
+                .as("全部自动装配类及其 @Bean 方法严禁携带合成的 @ConditionalOnProperties / @ConditionalOnBooleanProperty 注解")
                 .isEmpty();
     }
 

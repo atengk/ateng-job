@@ -7,6 +7,7 @@ import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.model.WorkflowDefaults;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.spring.AtengJobMode;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
 import io.github.atengk.job.storage.jdbc.repository.JdbcJobLogStore;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -33,6 +34,13 @@ public class AtengJobProperties {
      * 总开关：设为 {@code false} 时彻底关闭 {@code ateng-job} 自动装配。
      */
     private boolean enabled = true;
+
+    /**
+     * 自动装配运行模式：{@code auto}（默认，有 {@code DataSource} 时装配嵌入式，否则由远程 Worker 接管）、
+     * {@code embedded}（显式锁定嵌入式模式，强制远程 Worker 退让）或 {@code remote}（显式锁定远程执行器模式，
+     * 即使容器存在 {@code DataSource} 也强制嵌入式 Starter 与官方服务端扩展插件整体退让）。
+     */
+    private AtengJobMode mode = AtengJobMode.AUTO;
 
     /**
      * 当前节点唯一标识，为空时由内核自动生成随机节点 ID。
@@ -70,6 +78,14 @@ public class AtengJobProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public AtengJobMode getMode() {
+        return mode;
+    }
+
+    public void setMode(AtengJobMode mode) {
+        this.mode = mode == null ? AtengJobMode.AUTO : mode;
     }
 
     public String getNodeId() {

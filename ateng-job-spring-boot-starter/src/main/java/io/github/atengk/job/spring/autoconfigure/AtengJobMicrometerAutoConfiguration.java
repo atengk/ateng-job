@@ -13,6 +13,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
+
+import javax.sql.DataSource;
 
 /**
  * {@code Micrometer} 核心调度指标软依赖自动装配类。
@@ -28,12 +31,14 @@ import org.springframework.context.annotation.Bean;
 @AutoConfiguration(
         afterName = {
                 "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
-                "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration"
+                "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration",
+                "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration"
         },
         before = AtengJobAutoConfiguration.class
 )
 @ConditionalOnClass(MeterRegistry.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(EmbeddedModeCondition.class)
+@ConditionalOnBean(DataSource.class)
 public class AtengJobMicrometerAutoConfiguration {
 
     @Bean

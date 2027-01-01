@@ -72,8 +72,8 @@ import java.util.Map;
         "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration",
         "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration"
 })
+@Conditional(WorkerModeCondition.class)
 @ConditionalOnMissingBean(JobExecutionStore.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(AtengJobWorkerProperties.class)
 public class AtengJobWorkerAutoConfiguration {
 

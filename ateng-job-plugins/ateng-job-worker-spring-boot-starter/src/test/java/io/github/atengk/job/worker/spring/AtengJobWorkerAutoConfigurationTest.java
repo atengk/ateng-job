@@ -443,4 +443,61 @@ class AtengJobWorkerAutoConfigurationTest {
                     assertThat(context).doesNotHaveBean(SsrfGuard.class);
                 });
     }
+
+    @Test
+    void enforcesModeSwitchValidationAndFailsFastWhenEmbeddedStarterMissing(CapturedOutput output) {
+        // 1. 显式 mode=remote 正常装配并回显 runMode=REMOTE(configured=remote)
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.mode=REMOTE",
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(JobEngine.class);
+                    assertThat(context.getBean(AtengJobWorkerProperties.class).getMode())
+                            .isEqualTo(io.github.atengk.job.spring.AtengJobMode.REMOTE);
+                });
+        assertThat(output.getAll()).contains("runMode=REMOTE(configured=remote)");
+
+        // 2. 单引 Worker Starter 却显式配置 mode=embedded -> 立即快速失败
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.mode=embedded",
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080"
+                )
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("ateng.job.mode=embedded")
+                            .hasMessageContaining("ateng-job-spring-boot-starter");
+                });
+
+        // 3. 非法 mode 立即快速失败；总开关关闭时短路跳过 mode 校验
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.mode=invalid",
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080"
+                )
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                            .rootCause()
+                            .hasMessageContaining("invalid");
+                });
+
+        contextRunner
+                .withPropertyValues(
+                        "ateng.job.enabled=false",
+                        "ateng.job.mode=invalid"
+                )
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(JobEngine.class);
+                    assertThat(context).doesNotHaveBean(AtengJobWorkerProperties.class);
+                });
+    }
 }

@@ -85,7 +85,7 @@ AtengJob 原生支持将上游 HTTP/RPC 请求的分布式追踪上下文穿过�
 应用启动完成后，`AtengJobStartupDiagnosticReporter` 会自动输出一行结构化诊断摘要，第一时间核验真实生效的方言、角色与鉴权状态：
 
 ```text
-INFO  AtengJobStartupDiagnosticReporter - [AtengJob] 启动完成诊断摘要: nodeId=order-pod-1, workerGroup=orders, roles=[SCHEDULER, WORKER, CONSOLE], dialect=postgresql, claimStrategy=POSTGRES_CTE_SKIP_LOCKED, autoMigrate=false, registeredHandlers=6, authMode=spring-security, basePath=/ateng-job
+INFO  AtengJobStartupDiagnosticReporter - [AtengJob] 启动完成诊断摘要: runMode=EMBEDDED(configured=auto), nodeId=order-pod-1, workerGroup=orders, roles=[SCHEDULER, WORKER, CONSOLE], dialect=postgresql, claimStrategy=POSTGRES_CTE_SKIP_LOCKED, autoMigrate=false, registeredHandlers=6, authMode=spring-security, basePath=/ateng-job, dedicatedDataSource=false
 ```
 
 如果开启了嵌入式控制台（`ateng.job.console.enabled=true`）但既未启用 Spring Security 软桥接、也未注册 `AtengJobAuthProvider` Bean，系统会回落 `AllowAllAtengJobAuthProvider` 并醒目输出安全提示：

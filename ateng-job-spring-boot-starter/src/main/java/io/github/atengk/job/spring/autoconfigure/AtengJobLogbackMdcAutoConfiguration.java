@@ -3,10 +3,14 @@ package io.github.atengk.job.spring.autoconfigure;
 import ch.qos.logback.classic.LoggerContext;
 import io.github.atengk.job.spring.logging.AtengJobLogbackMdcBridge;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
+
+import javax.sql.DataSource;
 
 /**
  * 可选 Logback MDC 日志桥接自动装配类（默认关闭零开销，仅显式配置
@@ -15,9 +19,13 @@ import org.springframework.context.annotation.Bean;
  * @author Ateng
  * @since 2026-12-27
  */
-@AutoConfiguration(before = AtengJobAutoConfiguration.class)
+@AutoConfiguration(
+        afterName = "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
+        before = AtengJobAutoConfiguration.class
+)
 @ConditionalOnClass(LoggerContext.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(EmbeddedModeCondition.class)
+@ConditionalOnBean(DataSource.class)
 public class AtengJobLogbackMdcAutoConfiguration {
 
     @Bean

@@ -3,6 +3,7 @@ package io.github.atengk.job.spring.autoconfigure;
 import io.github.atengk.job.core.http.HttpJobHandler;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.engine.JobEngineConfig;
+import io.github.atengk.job.spring.AtengJobMode;
 import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
 import io.github.atengk.job.storage.jdbc.migration.SchemaMigrationConfig;
 import org.slf4j.Logger;
@@ -91,9 +92,14 @@ final class AtengJobStartupDiagnosticReporter {
                 .map(h -> ", httpJobEnabled=true, httpJobEnvAllowedPrefixes=" + h.config().allowedEnvPrefixes())
                 .orElse("");
 
-        log.info("[AtengJob] 启动完成诊断摘要: nodeId={}, workerGroup={}, roles={}, dialect={}, claimStrategy={}, "
+        AtengJobMode configuredMode = properties == null || properties.getMode() == null
+                ? AtengJobMode.AUTO
+                : properties.getMode();
+        String runMode = "EMBEDDED(configured=" + configuredMode.configValue() + ")";
+
+        log.info("[AtengJob] 启动完成诊断摘要: runMode={}, nodeId={}, workerGroup={}, roles={}, dialect={}, claimStrategy={}, "
                         + "autoMigrate={}, registeredHandlers={}, authMode={}, basePath={}, dedicatedDataSource={}{}",
-                cfg.nodeId(), cfg.workerGroup(), roles, dialectName, claimStrategy,
+                runMode, cfg.nodeId(), cfg.workerGroup(), roles, dialectName, claimStrategy,
                 autoMigrate, registeredHandlers, authMode, basePath, dedicatedDataSourceSeparated, httpJobSuffix);
     }
 
