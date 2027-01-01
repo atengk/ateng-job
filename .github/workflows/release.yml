@@ -133,7 +133,7 @@ jobs:
           package_json_file: ateng-job-console/package.json
 
       - name: 安装 Node 22 并启用 pnpm 缓存
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'pnpm'
@@ -719,7 +719,7 @@ jobs:
 
       - name: 安装 Node 22 并启用 pnpm 缓存
         if: steps.check-secrets.outputs.configured == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'pnpm'
@@ -810,7 +810,7 @@ jobs:
 
       - name: 安装 Node 24 并启用 pnpm 缓存
         if: steps.check-npm.outputs.configured == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'pnpm'
