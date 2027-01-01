@@ -12,6 +12,9 @@
   <a href="https://atengk.github.io/ateng-job/">
     <img src="https://img.shields.io/badge/Docs-VitePress-0284c7?style=flat-square" alt="Docs" />
   </a>
+  <a href="http://103.236.89.156:38180/ateng-job/">
+    <img src="https://img.shields.io/badge/Live%20Demo-Online-10b981?style=flat-square" alt="Live Demo" />
+  </a>
   <a href="https://github.com/atengk/ateng-job/actions/workflows/ci.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/atengk/ateng-job/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status" />
   </a>
@@ -50,6 +53,28 @@ AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型�
 - **动态管控、同事务延迟与高阶治理（M1 + M2）**：`JobClient` 原生提供代码侧动态增删改启停定时任务、排除日历与审计回滚能力，`TransactionalEnqueue` 让业务写库与 `ONE_SHOT` 延迟任务原子同提交/同回滚，单列可空 `active_biz_key_hash` 跨库唯一约束免疫历史表膨胀；
 - **现代控制台双模交付**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时服务**单 Jar 内置静态 SPA**（含按需懒加载 `@xyflow/react` 工作流画布、条件「日志检索」与独立态「访问令牌」管理，支持独立部署免 401 噪音内存令牌解锁、四态轻鉴权与顶栏只读/工作组徽标）与**免登通信 `iframe` 桥接 SDK**，全平台永不自建用户/RBAC 表（嵌入式严格 12 张核心表零新增、6 项权限原子直接委派宿主；独立态 `ACCESS_TOKEN` 按需附加 1 张无用户 `ateng_job_access_token`）；
 - **跨库分布式、动态切片与工作流编排（M2 + M3 全量交付）**：围绕四大一等插件接缝，M2 零内核重构交付跨库 HTTP 长轮询中心、`ateng-job-worker-spring-boot-starter`、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志、4 类旁路事件插件与广播/日历/审计回滚/零代码 `HttpJob`；M3 零破坏交付 `DynamicSharding` 三阶段动态切片与失败分片续跑、轻量 JSON `WorkflowDag` 编排与断点续跑、纯 JDK `Elasticsearch/OpenSearch` 与 `ClickHouse` 跨执行全文日志检索及 `cel-java` 沙箱条件引擎。
+
+---
+
+## 🌐 在线演示环境（零安装即刻体验）
+
+无需克隆代码或准备数据库，直接打开官方云端 `ateng-job-server`（`v0.3.0`，PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）即可体验真实运行中的控制台：
+
+- **演示控制台地址**：[`http://103.236.89.156:38180/ateng-job/`](http://103.236.89.156:38180/ateng-job/)
+- **纯只读体验令牌**（打开页面后粘贴到登录框即可解锁）：
+
+```text
+ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
+```
+
+| 维度 | 当前公网演示权限与数据边界 |
+| :--- | :--- |
+| **开放权限** | 仅授予 `ateng-job:read` 与 `ateng-job:log:read`（控制台顶栏显示「只读」徽标） |
+| **数据域隔离** | 严格限定 `allowedWorkerGroups = ["demo"]`，仅可见 `demo` 工作组演示数据 |
+| **可体验能力** | 运行大盘 24h 实时趋势图、任务定义（零代码 `HttpJob` 表单、6 位 Cron 预演、变更历史字段级红/绿 Diff）、排除日历、`@xyflow/react` 工作流编排画布与 7 态运行追踪、执行历史、50k 原生 SSE 日志终端（含 `.log` 导出）与集群节点 |
+| **禁止操作（硬拦截 `403`）** | 禁止一切新增/编辑/删除/启停/回滚定义与工作流、禁止手动触发/重跑/取消执行、禁止访问「访问令牌」管理页（`canManageTokens = false`）及非 `demo` 工作组 |
+
+> 后台已预置定时巡检任务（每 15/30 分钟自动执行）与 3 节点定时演示工作流 DAG，持续产生真实执行记录与 S3 日志。该凭据仅面向公开观摩，管理员随时可一键吊销轮换；如需完整读写、触发与「访问令牌」管理体验，请按下方任一方式本地 30 秒启动。
 
 ---
 

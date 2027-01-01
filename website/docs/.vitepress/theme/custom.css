@@ -1283,6 +1283,77 @@ html.dark .vp-table-modal-close:hover {
   margin: 0 0 6px;
 }
 
+/* 首页在线演示卡片 */
+.home-demo-card {
+  padding: 20px 22px 18px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--vp-c-brand-1) 36%, var(--vp-c-divider));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--vp-c-brand-soft) 55%, var(--vp-c-bg-soft)) 0%,
+    var(--vp-c-bg-soft) 68%
+  );
+  box-shadow: 0 14px 32px -20px rgba(2, 132, 199, 0.25);
+}
+
+.home-demo-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+}
+
+.home-demo-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.home-demo-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #ffffff !important;
+  background: var(--vp-c-brand-1);
+  text-decoration: none !important;
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.home-demo-cta:hover {
+  background: var(--vp-c-brand-2);
+  transform: translateY(-1px);
+}
+
+.home-demo-desc {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+}
+
+.home-demo-card div[class*='language-'] {
+  margin: 8px 0 12px;
+}
+
+.home-demo-meta {
+  margin: 0;
+  padding-left: 1.15rem;
+  font-size: 0.87rem;
+  line-height: 1.65;
+  color: var(--vp-c-text-2);
+}
+
+.home-demo-meta li + li {
+  margin-top: 4px;
+}
+
 @media (max-width: 768px) {
   .home-section {
     margin-top: 2rem;
@@ -1294,7 +1365,8 @@ html.dark .vp-table-modal-close:hover {
     gap: 16px;
   }
 
-  .home-m3-card {
+  .home-m3-card,
+  .home-demo-card {
     padding: 14px 14px 12px;
   }
 }
