@@ -24,6 +24,7 @@
 | 实现 M2 `BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚、`HttpJob` 或 `V002` 迁移 | [ADR-0011](./docs/adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md) |
 | 实现 M3 `DynamicSharding`、`WorkflowDefinition`/`WorkflowRun`/`WorkflowRevision`、断点续跑、`output_json` 或 `V003` 迁移 | [ADR-0012](./docs/adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md) |
 | 实现 M3 ES/ClickHouse 纯 JDK 日志与全局检索、`cel-java` 表达式沙箱插件或前端 `@xyflow/react` 懒加载治理 | [ADR-0013](./docs/adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md) |
+| 实现独立 `ateng-job-server` `ACCESS_TOKEN` 模式、专属 `SERVER_AUTH_V001` 迁移或「访问令牌」管理菜单 | [ADR-0014](./docs/adr/0014-server-managed-access-tokens-and-zero-user-boundary.md) |
 | 复核选型背后的业界竞品、许可证与源码实证 | [docs/research/](./docs/research/) |
 
 ---
@@ -79,4 +80,4 @@
 
 ### Domain docs
 
-采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0013`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
+采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0014`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。

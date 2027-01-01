@@ -12,7 +12,7 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 | 框架（基准版本） | 定位阵营 | 协议 / 版本分层 | 核心存储与表数 | 并发抢占 / 锁机制 |
 | :--- | :--- | :--- | :--- | :--- |
-| **AtengJob** `0.3.0`（M1 + M2 + M3） | 嵌入式起步 + 跨库零 DB 分布式编排中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**12 张表**（可选 Redis/Loki/S3/ES/ClickHouse/MQ/CEL 插件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
+| **AtengJob** `0.3.0`（M1 + M2 + M3） | 嵌入式起步 + 跨库零 DB 分布式编排中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**12 张核心表**（纯嵌入式零新增；独立态按需可选 `SERVER_AUTH_V001` 无用户令牌单表；可选 Redis/Loki/S3/ES/ClickHouse/MQ/CEL 插件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
 | **Quartz** `v2.5.2` | Java 嵌入式 | Apache-2.0 | RDBMS，11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 |
 | **db-scheduler** `v17.3.0` | Java 嵌入式 | Apache-2.0 | RDBMS，1 张表 | `SKIP LOCKED` / 乐观锁 |
 | **JobRunr** `v9.1.1` | Java 嵌入式 | LGPL-3.0 / 付费 Pro | RDBMS / Mongo / Redis，4~5 张表 | 乐观锁 `version` CAS |
@@ -38,7 +38,7 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 1. **零额外进程、零重中间件起步**：无需单独运维调度中心、Redis 或 ZooKeeper，直接复用宿主业务关系数据库和 Spring `@Transactional` 事务即可完成 `CRON` / `FIXED_RATE` / `FIXED_DELAY` / `MANUAL` 与同事务延迟任务 `ONE_SHOT` 闭环，并可通过 `JobClient` 在业务代码中动态增删改启停定时任务。
 2. **彻底告别“双写不一致”与本地磁盘日志**：`TransactionalEnqueue` 让业务落库与延迟任务入队原子同提交/同回滚；执行日志通过 `JobLogStore` 脱离执行器本地磁盘并内置 50,000 行截断护栏，Pod 重建零丢日志。
-3. **企业级嵌入与独立部署双模零摩擦**：不自建用户表与 RBAC 表，嵌入式通过 6 项固定语义权限原子与 `allowedWorkerGroups` 委派宿主 Spring Security / Sa-Token / Shiro 裁决；独立服务端提供 `STATIC_TOKEN`（含浏览器 401 内存令牌解锁）与 `TRUSTED_HEADER` 网关信任头；一套静态前端产物同时服务单 Jar 内置 SPA 与免登 `iframe` 安全嵌入。
+3. **企业级嵌入与独立部署双模零摩擦**：全平台永不自建用户表与角色 RBAC 表。嵌入式严格维持 12 张核心表零新增，通过 6 项固定语义权限原子与 `allowedWorkerGroups` 委派宿主 Spring Security / Sa-Token / Shiro 裁决；独立 `ateng-job-server` 提供四态轻鉴权——`NONE`（本地评估）、`STATIC_TOKEN`（纯无表）、`ACCESS_TOKEN`（按需附加专属单表 `ateng_job_access_token`，支持免重启签发 `ajk_` 令牌、只读/工作组裁剪与多副本 0 秒吊销）与 `TRUSTED_HEADER` 企业 SSO 网关信任头；一套静态前端产物同时服务单 Jar 内置 SPA 与免登 `iframe` 安全嵌入。
 4. **纯 Java 17 零污染内核 + 插件化云原生升维**：内核层（`core` / `storage-jdbc` / `engine`）仅依赖 JDK 17 标准库与 `slf4j-api`，全仓通过 Maven Enforcer 拦截零散工具包与重型 ORM；所有阻塞 I/O 临界区均使用 `ReentrantLock` 与 `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；业务规模扩大后可零代码改动挂载跨库零 DB Worker、Redis 无状态唤醒、Loki/S3/ES/ClickHouse 日志、4 类旁路事件及 `cel-java` 沙箱插件，并原生提供 `DynamicSharding` 动态切片与轻量 `WorkflowDag` 断点续跑。
 
 <DocShot

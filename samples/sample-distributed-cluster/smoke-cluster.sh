@@ -27,7 +27,7 @@ print_help() {
   --hub-url <url>        Nginx 负载均衡中心地址（默认 http://127.0.0.1:18080）
   --orders-url <url>     orders 零 DB 微服务地址（默认 http://127.0.0.1:18201）
   --billing-url <url>    billing 零 DB 微服务地址（默认 http://127.0.0.1:18202）
-  --token <token>        控制台 STATIC_TOKEN（默认读取 ATENG_JOB_SERVER_STATIC_TOKEN）
+  --token <token>        控制台引导根令牌 / 访问令牌（默认读取 ATENG_JOB_SERVER_STATIC_TOKEN）
   --skip-failover        跳过停掉 ateng-job-server-1 的切流演练（不执行 docker compose stop/start）
   --dry-run              仅打印演练步骤与目标地址，不发起实际网络请求
   -h, --help             显示帮助信息

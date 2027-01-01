@@ -26,7 +26,7 @@ public class ServerAuthProperties {
     }
 
     /**
-     * 无表配置级三态轻鉴权配置。
+     * 独立服务端四态轻鉴权配置（{@code NONE} / {@code STATIC_TOKEN} / {@code ACCESS_TOKEN} / {@code TRUSTED_HEADER}）。
      */
     public static class Auth {
 

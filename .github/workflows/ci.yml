@@ -235,11 +235,15 @@ jobs:
           bash scripts/export-ddl.sh --dialect all --version V001 --out /tmp/ateng-job-ddl
           bash scripts/export-ddl.sh --dialect all --version V002 --out /tmp/ateng-job-ddl
           bash scripts/export-ddl.sh --dialect all --version V003 --out /tmp/ateng-job-ddl
+          bash scripts/export-ddl.sh --dialect all --include-server-auth --out /tmp/ateng-job-ddl
+          bash scripts/export-ddl.sh --dialect all --version SERVER_AUTH_V001 --out /tmp/ateng-job-ddl
           for d in postgresql mysql mariadb dm8 kingbase oracle h2 sqlite ansi; do
             test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V001.sql"
             test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V002-incremental.sql"
             test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V003-incremental.sql"
             test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V003.sql"
+            test -s "/tmp/ateng-job-ddl/ateng-job-${d}-V003-with-server-auth.sql"
+            test -s "/tmp/ateng-job-ddl/ateng-job-${d}-SERVER_AUTH_V001.sql"
           done
           bash scripts/verify-xinchuang.sh --target all --dry-run
 
@@ -362,13 +366,13 @@ jobs:
           ./mvnw -B -Pbuild-ui -Dateng.job.ui.skip-install=true -pl ateng-job-ui,ateng-job-server -am package -DskipTests
           (cd ateng-job-server/target && sha256sum -c checksums.txt)
 
-      - name: Fat Jar 探针、控制台静态资源、STATIC_TOKEN 鉴权与优雅停机冒烟
+      - name: Fat Jar 探针、控制台静态资源、ACCESS_TOKEN 鉴权与优雅停机冒烟
         run: |
           JAR_FILE=$(find ateng-job-server/target -maxdepth 1 -name 'ateng-job-server-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)
           test -n "$JAR_FILE"
           SMOKE_TOKEN="$(openssl rand -hex 24)"
           SERVER_PORT=18080 \
-          ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+          ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN \
           ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
           java -Xms128m -Xmx512m -jar "$JAR_FILE" > /tmp/ci-server-smoke.log 2>&1 &
           SERVER_PID=$!
@@ -395,13 +399,52 @@ jobs:
           fi
           curl -fsS http://127.0.0.1:18080/actuator/health/liveness >/dev/null
           curl -fsS http://127.0.0.1:18080/ateng-job/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:18080/ateng-job/ | grep -q 'content="server-access-token"'
           curl -fsS http://127.0.0.1:18080/ateng-job/embed-sdk.js | grep -q 'AtengJobEmbed'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)" = "401"
-          curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap | grep -q '"logSearch":false'
+          curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap | grep -q '"accessTokens":true'
+          curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/access-tokens | grep -q '"currentIsBootstrapRoot":true'
           curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/workflows | grep -q '"items":\[\]'
           kill -TERM "$SERVER_PID"
           WAIT_RC=0
           wait "$SERVER_PID" || WAIT_RC=$?
+          test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
+          trap - EXIT
+
+          # 向后兼容回归：验证纯无表 STATIC_TOKEN 模式元数据、鉴权与 /access-tokens 返回 404
+          STATIC_SMOKE_TOKEN="$(openssl rand -hex 24)"
+          SERVER_PORT=18082 \
+          ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+          ATENG_JOB_SERVER_STATIC_TOKEN="$STATIC_SMOKE_TOKEN" \
+          java -jar "$SERVER_JAR" >/tmp/ci-server-static-smoke.log 2>&1 &
+          STATIC_PID=$!
+          cleanup_static() {
+            if kill -0 "$STATIC_PID" 2>/dev/null; then
+              kill -TERM "$STATIC_PID" || true
+              wait "$STATIC_PID" || true
+            fi
+          }
+          trap cleanup_static EXIT
+          READY=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18082/actuator/health/readiness >/dev/null 2>&1; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            echo "::error::ateng-job-server STATIC_TOKEN 回归冒烟启动超时！"
+            cat /tmp/ci-server-static-smoke.log
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:18082/ateng-job/ | grep -q 'content="server-static-token"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/ateng-job/api/v1/bootstrap)" = "401"
+          curl -fsS -H "Authorization: Bearer ${STATIC_SMOKE_TOKEN}" http://127.0.0.1:18082/ateng-job/api/v1/bootstrap | grep -q '"accessTokens":false'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${STATIC_SMOKE_TOKEN}" http://127.0.0.1:18082/ateng-job/api/v1/access-tokens)" = "404"
+          kill -TERM "$STATIC_PID"
+          WAIT_RC=0
+          wait "$STATIC_PID" || WAIT_RC=$?
           test "$WAIT_RC" -eq 0 -o "$WAIT_RC" -eq 143
           trap - EXIT
 
@@ -411,7 +454,7 @@ jobs:
           docker build -f deploy/docker/Dockerfile -t ateng-job-server:ci-smoke .
           docker run -d --name ateng-job-smoke \
             -p 18081:8080 \
-            -e ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+            -e ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN \
             -e ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
             ateng-job-server:ci-smoke
           cleanup_docker() {

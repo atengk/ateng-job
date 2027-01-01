@@ -13,6 +13,7 @@ import {
   refreshAccessTokenSingleFlight,
   setAuthRefreshHandler,
   setMemoryAccessToken,
+  setStandaloneUnauthorizedHandler,
   setTenantOverride,
   type AuthRefreshReason,
 } from '../api/client';
@@ -60,12 +61,16 @@ function readEmbedConfig(): { embedMode: boolean; embedAuthMode: EmbedAuthMode }
 }
 
 /**
- * 读取服务端注入的鉴权模式元数据（例如 server-static-token），
+ * 读取服务端注入的鉴权模式元数据（例如 server-static-token / server-access-token），
  * 用于独立态未持有令牌时直接展示访问令牌解锁页，避免首屏发出必败的 /bootstrap 401 探测。
  */
 function readServerAuthMode(): string {
   const meta = document.querySelector('meta[name="ateng-job-auth-mode"]');
   return meta?.getAttribute('content')?.trim() ?? '';
+}
+
+function isStandaloneBearerAuthMode(authMode: string): boolean {
+  return authMode === 'server-static-token' || authMode === 'server-access-token';
 }
 
 function readInitialSidebarMode(): EmbedSidebarMode {
@@ -175,7 +180,10 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [standaloneTokenActive, setStandaloneTokenActive] = useState<boolean>(
     () => restoreStandaloneToken(embedMode).active,
   );
+  const [standaloneSessionExpired, setStandaloneSessionExpired] = useState(false);
   const [standaloneAuthNotice, setStandaloneAuthNotice] = useState<string | null>(null);
+  const standaloneTokenActiveRef = useRef(standaloneTokenActive);
+  standaloneTokenActiveRef.current = standaloneTokenActive;
 
   const toastSeq = useRef(0);
   const refreshSeq = useRef(0);
@@ -465,11 +473,35 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     setHandshakeAttempt((v) => v + 1);
   }, []);
 
+  // 2b. 注册独立态 401 会话失效处理器：业务接口遇令牌吊销或过期立即清理凭证并回落解锁页
+  useEffect(() => {
+    if (embedMode) {
+      setStandaloneUnauthorizedHandler(null);
+      return;
+    }
+    const handleUnauthorized = () => {
+      if (!standaloneTokenActiveRef.current) {
+        return;
+      }
+      clearStandaloneToken(false);
+      setTenantOverride(null);
+      standaloneTokenActiveRef.current = false;
+      setStandaloneTokenActive(false);
+      setStandaloneSessionExpired(true);
+      setStandaloneAuthNotice('当前会话令牌已失效或已被吊销，请重新输入访问令牌。');
+      queryClient.clear();
+    };
+    setStandaloneUnauthorizedHandler(handleUnauthorized);
+    return () => {
+      setStandaloneUnauthorizedHandler(null);
+    };
+  }, [embedMode, queryClient]);
+
   const requiresPreBootstrapToken =
-    !embedMode && serverAuthMode === 'server-static-token' && !standaloneTokenActive;
+    !embedMode && isStandaloneBearerAuthMode(serverAuthMode) && !standaloneTokenActive;
 
   const bootstrapEnabled =
-    (!embedMode && !requiresPreBootstrapToken) ||
+    (!embedMode && !requiresPreBootstrapToken && !standaloneSessionExpired) ||
     embedAuthMode === 'cookie' ||
     handshakeState === 'ready';
 
@@ -509,6 +541,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const standaloneAuthRequired =
     !embedMode &&
     (requiresPreBootstrapToken ||
+      standaloneSessionExpired ||
       (bootstrapQuery.isError &&
         bootstrapQuery.error instanceof AdminApiError &&
         bootstrapQuery.error.status === 401));
@@ -518,7 +551,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     if (standaloneAuthRequired && standaloneTokenActive) {
       clearStandaloneToken(false);
       setStandaloneTokenActive(false);
-      setStandaloneAuthNotice('当前会话令牌已失效，请重新输入访问令牌。');
+      setStandaloneAuthNotice('当前会话令牌已失效或已被吊销，请重新输入访问令牌。');
     }
   }, [standaloneAuthRequired, standaloneTokenActive]);
 
@@ -537,6 +570,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
         const data = await adminApi.fetchBootstrap(false);
         applyStandaloneToken(normalized, rememberInTab, false);
         setStandaloneTokenActive(true);
+        setStandaloneSessionExpired(false);
         setStandaloneAuthNotice(null);
         queryClient.setQueryData(['bootstrap'], data);
         void queryClient.invalidateQueries({
@@ -561,9 +595,10 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     clearStandaloneToken(false);
     setTenantOverride(null);
     setStandaloneTokenActive(false);
+    setStandaloneSessionExpired(false);
     setStandaloneAuthNotice(null);
     queryClient.clear();
-    if (serverAuthMode !== 'server-static-token') {
+    if (!isStandaloneBearerAuthMode(serverAuthMode)) {
       void bootstrapQuery.refetch();
     }
     notify('info', '已清除当前访问令牌');

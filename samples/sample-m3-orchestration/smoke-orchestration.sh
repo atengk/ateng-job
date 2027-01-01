@@ -60,7 +60,7 @@ print_help() {
   --etl2-url <url>        worker-etl-2 微服务地址（默认 http://127.0.0.1:18302）
   --risk-url <url>        worker-risk 微服务地址（默认 http://127.0.0.1:18303）
   --settlement-url <url>  worker-settlement 微服务地址（默认 http://127.0.0.1:18304）
-  --token <token>         控制台 STATIC_TOKEN（默认读取 ATENG_JOB_SERVER_STATIC_TOKEN）
+  --token <token>         控制台引导根令牌 / 访问令牌（默认读取 ATENG_JOB_SERVER_STATIC_TOKEN）
   --dry-run               仅打印演练步骤与目标地址，不发起实际网络请求
   -h, --help              显示帮助信息
 EOF

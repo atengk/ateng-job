@@ -180,7 +180,7 @@ jobs:
           SMOKE_TOKEN="$(openssl rand -hex 24)"
           WORKER_SMOKE_TOKEN="$(openssl rand -hex 24)"
           SERVER_PORT=18080 \
-          ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+          ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN \
           ATENG_JOB_SERVER_STATIC_TOKEN="$SMOKE_TOKEN" \
           ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED=true \
           ATENG_JOB_SERVER_WORKER_AUTH_MODE=STATIC_TOKEN \
@@ -213,7 +213,7 @@ jobs:
           curl -fsS http://127.0.0.1:18080/actuator/health/liveness >/dev/null
           INDEX_HTML=$(curl -fsS http://127.0.0.1:18080/ateng-job/)
           printf '%s' "$INDEX_HTML" | grep -q '<div id="root">'
-          printf '%s' "$INDEX_HTML" | grep -Fq 'name="ateng-job-auth-mode" content="server-static-token"'
+          printf '%s' "$INDEX_HTML" | grep -Fq 'name="ateng-job-auth-mode" content="server-access-token"'
           curl -fsS http://127.0.0.1:18080/ateng-job/embed-sdk.js | grep -q 'AtengJobEmbed'
           UNAUTH_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)
           BOOTSTRAP_BODY=$(curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/bootstrap)
@@ -221,6 +221,11 @@ jobs:
           printf '%s' "$BOOTSTRAP_BODY" | grep -Fq "\"version\":\"${RAW_VERSION}\""
           printf '%s' "$BOOTSTRAP_BODY" | grep -Fq '"celExpression":true'
           printf '%s' "$BOOTSTRAP_BODY" | grep -Fq '"logSearch":false'
+          printf '%s' "$BOOTSTRAP_BODY" | grep -Fq '"accessTokens":true'
+
+          # SERVER_AUTH_V001 独立服务端托管 AccessToken 控制面端点冒烟
+          TOKENS_BODY=$(curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/access-tokens)
+          printf '%s' "$TOKENS_BODY" | grep -Fq '"currentIsBootstrapRoot":true'
 
           # M3 V003 工作流控制面建表可用性与默认日志后端检索降级 501 冒烟
           WORKFLOWS_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/workflows)

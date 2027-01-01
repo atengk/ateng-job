@@ -2,7 +2,7 @@
 
 ## 场景痛点
 
-评估与生产运维团队希望无需自建 Spring Boot 宿主工程，也不必手工拼装 Redis、Loki、S3/MinIO、Elasticsearch/OpenSearch、ClickHouse、`cel-java` 或消息队列客户端依赖 JAR，即可通过一条命令（Fat Jar、`docker compose up` 或 `helm install`）拉起支持 Active-Active 多副本、跨库 `/internal/worker/*` 长轮询、全量 M2/M3 内置插件按需激活、`DynamicSharding` 动态切片、`WorkflowDag` 工作流编排、跨执行全文日志检索、无表鉴权、健康/就绪探针、Prometheus 指标与优雅停机排空的独立云原生分布式任务调度中心。
+评估与生产运维团队希望无需自建 Spring Boot 宿主工程，也不必手工拼装 Redis、Loki、S3/MinIO、Elasticsearch/OpenSearch、ClickHouse、`cel-java` 或消息队列客户端依赖 JAR，即可通过一条命令（Fat Jar、`docker compose up` 或 `helm install`）拉起支持 Active-Active 多副本、跨库 `/internal/worker/*` 长轮询、全量 M2/M3 内置插件按需激活、`DynamicSharding` 动态切片、`WorkflowDag` 工作流编排、跨执行全文日志检索、四态轻鉴权（默认 `ACCESS_TOKEN` 无用户托管令牌）、健康/就绪探针、Prometheus 指标与优雅停机排空的独立云原生分布式任务调度中心。
 
 > **全量官方插件内置且默认关闭**：`ateng-job-server` 已原位内置全部 M2/M3 官方插件（Redis 无状态 Pub/Sub 唤醒、Grafana Loki 3.0+ 日志、S3/MinIO 热缓冷归日志、Elasticsearch/OpenSearch 全文检索日志、ClickHouse 列存全文检索日志、`cel-java` 沙箱表达式、Webhook / Kafka / RabbitMQ / RocketMQ 5.x 旁路事件以及内置 `HttpJob`），**默认全部处于关闭态**（零外部中间件依赖即可独立启动），仅通过标准 `ATENG_JOB_*` 环境变量即可一键激活任意组合（四款外置日志插件 Loki / S3 / ES / ClickHouse 严格互斥，同时启用两款及以上会在启动期快速失败）。
 
@@ -15,8 +15,8 @@
 # 校验完整性（Linux / macOS）
 cd ateng-job-server/target && sha256sum -c checksums.txt
 
-# 启用人机控制台 STATIC_TOKEN + 跨库机器 HMAC_SHA256 鉴权 + Redis 唤醒 + ClickHouse 全文日志检索 + CEL 表达式沙箱启动
-ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN \
+# 启用人机控制台 ACCESS_TOKEN（支持控制台动态签发与吊销分级凭据，纯无表场景可设 STATIC_TOKEN） + 跨库机器 HMAC_SHA256 鉴权 + Redis 唤醒 + ClickHouse 全文日志检索 + CEL 表达式沙箱启动
+ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN \
 ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED=true \
 ATENG_JOB_SERVER_WORKER_AUTH_MODE=HMAC_SHA256 \
@@ -50,19 +50,19 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.clu
 ```bash
 helm lint deploy/helm/ateng-job-server
 
-# 最小化安装（零外部中间件，100% 兼容 M1 参数）
+# 最小化安装（零外部中间件，默认启用 ACCESS_TOKEN 托管令牌模式，纯无表可改为 STATIC_TOKEN）
 helm install ateng-job-server deploy/helm/ateng-job-server \
   --namespace ateng-job --create-namespace \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
-  --set config.authMode="STATIC_TOKEN" \
+  --set config.authMode="ACCESS_TOKEN" \
   --set secret.existingSecret="ateng-job-server-secret" \
   --set serviceMonitor.enabled=true
 
-# M3 企业级高阶编排中心：一键开启 HMAC 机器鉴权 + Redis 唤醒 + ClickHouse（或 ES）全文日志检索 + cel-java 沙箱表达式
+# M3 企业级高阶编排中心：一键开启 ACCESS_TOKEN 托管令牌 + HMAC 机器鉴权 + Redis 唤醒 + ClickHouse（或 ES）全文日志检索 + cel-java 沙箱表达式
 helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
   --namespace ateng-job --create-namespace \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
-  --set config.authMode="STATIC_TOKEN" \
+  --set config.authMode="ACCESS_TOKEN" \
   --set config.workerTransportEnabled="true" \
   --set config.workerAuthMode="HMAC_SHA256" \
   --set config.plugins.redisWakeup.enabled="true" \
@@ -91,6 +91,6 @@ kubectl apply -f deploy/k8s/service.yaml
 - `GET /actuator/health/readiness` → `200 {"status":"UP"}`（已纳入 `readinessState`、`db` 与 `atengJobEngine` 指示器；开启 `management.endpoint.health.show-details=always` 时可查看 `plugins` 激活插件明细：`wakeup`、`logStore`、`logSearch`、`celExpression`、`eventSinks`、`workerTransport`、`httpJob`）
 - `GET /actuator/prometheus` → `200` 且暴露 `ateng_job_*` 指标
 - `GET /` → `302 Location: /ateng-job/`
-- `STATIC_TOKEN` 模式下未带/错带 Bearer 访问 `/ateng-job/api/v1/bootstrap` 返回 `401 UNAUTHORIZED`，携带正确令牌返回 `200`（`authMode: "server-static-token"`，且 `capabilities.logSearch` 与 `capabilities.celExpression` 实时反映 ES/ClickHouse 日志检索与 CEL 表达式插件激活状态）
+- `STATIC_TOKEN` / `ACCESS_TOKEN` 模式下未带/错带 Bearer 访问 `/ateng-job/api/v1/bootstrap` 返回 `401 UNAUTHORIZED`，携带正确令牌返回 `200`（`authMode` 分别为 `"server-static-token"` / `"server-access-token"`；`ACCESS_TOKEN` 模式下非嵌入态的引导根令牌与全局令牌管理员同步获得 `capabilities.accessTokens: true` 并解锁控制台「访问令牌」管理菜单；`capabilities.logSearch` 与 `capabilities.celExpression` 实时反映 ES/ClickHouse 日志检索与 CEL 表达式插件激活状态）
 - `/internal/worker/*` 与人机控制台令牌彻底隔离，生产建议配置 `ATENG_JOB_SERVER_WORKER_AUTH_MODE=HMAC_SHA256`
 - `NONE` 模式下启动日志输出醒目 `[SECURITY WARNING]` 横幅，严禁用于生产环境

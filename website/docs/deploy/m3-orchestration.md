@@ -60,7 +60,7 @@ docker compose -f samples/sample-m3-orchestration/docker-compose.yml \
 ```
 
 启动完成后可直接访问：
-- **AtengJob M3 控制台**：`http://127.0.0.1:18180/ateng-job/`（示例静态令牌见 `.env.example` 中 `ATENG_JOB_SERVER_STATIC_TOKEN`）
+- **AtengJob M3 控制台**：`http://127.0.0.1:18180/ateng-job/`（默认启用 `ACCESS_TOKEN` 模式，引导根令牌见 `.env.example` 中 `ATENG_JOB_SERVER_STATIC_TOKEN`，解锁后可在左侧「访问令牌」菜单动态签发分级凭据）
 - **就绪探针插件装配回执**：`http://127.0.0.1:18180/actuator/health/readiness`
 - **4 个零 DB 微服务诊断接口**：`http://127.0.0.1:18301/demo/status`（`etl-1`）、`18302`（`etl-2`）、`18303`（`risk`）、`18304`（`settlement`）
 
@@ -78,7 +78,7 @@ bash samples/sample-m3-orchestration/smoke-orchestration.sh
 
 脚本按序自动验证以下 5 项闭环，同时可在控制台同步观测画面变化：
 
-1. **零 DB 启动与能力自动发现**：4 个业务微服务 `/demo/status` 均返回 `hasDataSource: false`、`jobClientType: "HttpJobClient"`、`workflowClientType: "HttpWorkflowClient"`；中心 `GET /ateng-job/api/v1/bootstrap` 返回 `capabilities.logSearch: true` 与 `capabilities.celExpression: true`，控制台左侧自动呈现「工作流编排」与「日志检索」菜单；
+1. **零 DB 启动与能力自动发现**：4 个业务微服务 `/demo/status` 均返回 `hasDataSource: false`、`jobClientType: "HttpJobClient"`、`workflowClientType: "HttpWorkflowClient"`；中心 `GET /ateng-job/api/v1/bootstrap` 返回 `capabilities.logSearch: true`、`capabilities.celExpression: true` 与 `capabilities.accessTokens: true`（引导根令牌），控制台左侧自动呈现「工作流编排」「日志检索」与「访问令牌」菜单；
 2. **动态切片并发消费与失败分片续跑**：触发 8 片对账作业由 `worker-etl-1` 与 `worker-etl-2` 并发拉取；首轮对分片 `2, 5` 注入故障使父执行收口 `FAILED`（`succeeded=6, failed=2`），清障后调用 `POST /executions/{id}/resume-failed-shards` 派生新父实例——已成功的 6 片零重算、仅补跑 2 与 5 并自动流式 `SHARD_REDUCE` 汇总 8 片收口 `SUCCEEDED`；
 3. **跨 3 组菱形条件 `WorkflowDag`（`RULE_TREE` + `CEL`）与断点续跑**：大额高风险批次依次命中 `RULE_TREE` 与 `CEL` 分支，未命中分支自动 `SKIPPED`；下游 `settle_payout` 注入首次失败后调用 `POST /workflow-runs/{runId}/resume` 派生新 `WorkflowRun`，上游已成功的 `extract`/`risk_eval`/`compliance_review` 均携带 `reusedFromExecutionId` 零重算，`final_report` 经 `ALL_ACTIVE_SUCCESS` 菱形汇聚收口 `SUCCEEDED`；
 4. **跨执行全局全文日志检索**：调用 `GET /ateng-job/api/v1/logs/search?keyword=<批次号>` 一次性跨分片与跨 `etl`/`risk`/`settlement` 三个工作组命中原始执行日志，并可直接携 `executionId`/`attempt`/`seq` 钻取定位到日志终端行；

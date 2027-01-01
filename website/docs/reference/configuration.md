@@ -137,9 +137,9 @@ ateng:
       auto-migrate: false
 ```
 
-### 场景 4：独立 `ateng-job-server` + `STATIC_TOKEN`
+### 场景 4：独立 `ateng-job-server` + `ACCESS_TOKEN`（推荐）
 
-适用于中小团队独立部署控制面与周期扫描壳（`worker.enabled=false`，由同库业务微服务作为纯 Worker 消费任务）：
+适用于中小团队无前置认证网关独立部署控制面与周期扫描壳（`worker.enabled=false`，由同库业务微服务作为纯 Worker 消费任务），内置控制台「访问令牌」菜单免重启签发只读/受限工作组 `ajk_` 凭据与多副本 0 秒吊销（纯无表极简模式可将 `ATENG_JOB_SERVER_AUTH_MODE` 改为 `STATIC_TOKEN`）：
 
 ```bash
 SERVER_PORT=8080 \
@@ -154,8 +154,8 @@ ATENG_JOB_WORKER_ENABLED="false" \
 ATENG_JOB_CONSOLE_ENABLED="true" \
 ATENG_JOB_CONSOLE_BASE_PATH="/ateng-job" \
 ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS="100" \
-ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
-ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
 java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
@@ -249,8 +249,8 @@ SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
 SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
 ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
 ATENG_JOB_VIRTUAL_THREADS="true" \
-ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
-ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_CONSOLE_TOKEN_MIN_32_CHARS" \
+ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
 ATENG_JOB_SERVER_WORKER_TRANSPORT_ENABLED="true" \
 ATENG_JOB_SERVER_WORKER_AUTH_MODE="HMAC_SHA256" \
 ATENG_JOB_SERVER_WORKER_AUTH_HMAC_GROUP_SECRETS_ORDERS="YOUR_ORDERS_HMAC_SECRET_32" \
@@ -554,10 +554,10 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ATENG_JOB_CONSOLE_OPENAPI_ENABLED` | `ateng.job.console.openapi-enabled` | `true` | 是否暴露 `/api/v1/openapi.json` |
 | `ATENG_JOB_CONSOLE_FRAME_ANCESTORS` | `ateng.job.console.frame-ancestors` | `'self'` | `CSP frame-ancestors` 白名单（逗号分隔） |
 | `ATENG_JOB_CONSOLE_SSE_MAX_ACTIVE_STREAMS` | `ateng.job.console.sse-max-active-streams` | `100` | 单节点活跃 SSE 实时日志流上限 |
-| `ATENG_JOB_SERVER_AUTH_MODE` | `ateng.job.server.auth.mode` | `NONE` | 三态轻鉴权：`NONE`（启动告警）、`STATIC_TOKEN`、`TRUSTED_HEADER` |
-| `ATENG_JOB_SERVER_STATIC_TOKEN` | `ateng.job.server.auth.static-token` | `""` | `STATIC_TOKEN` 模式下必填，建议 ≥32 位高熵随机串 |
-| `ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID` | `ateng.job.server.auth.static-token-principal-id` | `server-admin` | 静态令牌主体 ID（审计留痕） |
-| `ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME` | `ateng.job.server.auth.static-token-display-name` | `Server Admin` | 静态令牌展示名 |
+| `ATENG_JOB_SERVER_AUTH_MODE` | `ateng.job.server.auth.mode` | `NONE` | 四态轻鉴权：`NONE`（启动告警）、`STATIC_TOKEN`（纯无表）、`ACCESS_TOKEN`（单表无用户托管令牌与管理菜单，见 `ADR-0014`）、`TRUSTED_HEADER` |
+| `ATENG_JOB_SERVER_STATIC_TOKEN` | `ateng.job.server.auth.static-token` | `""` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` 引导根令牌（均必填，建议 ≥32 位高熵随机串） |
+| `ATENG_JOB_SERVER_STATIC_TOKEN_PRINCIPAL_ID` | `ateng.job.server.auth.static-token-principal-id` | `server-admin` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` 引导根令牌主体 ID（审计留痕） |
+| `ATENG_JOB_SERVER_STATIC_TOKEN_DISPLAY_NAME` | `ateng.job.server.auth.static-token-display-name` | `Server Admin` | `STATIC_TOKEN` 单令牌或 `ACCESS_TOKEN` 引导根令牌展示名 |
 | `ATENG_JOB_SERVER_TRUSTED_USER_HEADER` | `ateng.job.server.auth.trusted-header.user-header` | `X-Forwarded-User` | 前置网关透传用户 ID 的请求头 |
 | `ATENG_JOB_SERVER_TRUSTED_DISPLAY_NAME_HEADER` | `ateng.job.server.auth.trusted-header.display-name-header` | `X-Forwarded-User-Name` | 用户显示名请求头 |
 | `ATENG_JOB_SERVER_TRUSTED_PERMISSIONS_HEADER` | `ateng.job.server.auth.trusted-header.permissions-header` | `X-Forwarded-Permissions` | 逗号分隔的权限原子请求头（显式空/非法值不回退默认权限） |

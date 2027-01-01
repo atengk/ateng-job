@@ -162,7 +162,7 @@ export function buildApiMarkdown(spec, downloadHref = '/openapi/ateng-job-admin-
   out.push('');
   out.push('| 请求头 | 用途 | 说明 |');
   out.push('| :--- | :--- | :--- |');
-  out.push('| `Authorization: Bearer YOUR_API_TOKEN` | 身份认证 | 嵌入式委派宿主鉴权 SPI；独立 `ateng-job-server` 支持 `NONE` / `STATIC_TOKEN` / `TRUSTED_HEADER` |');
+  out.push('| `Authorization: Bearer YOUR_API_TOKEN` | 身份认证 | 嵌入式委派宿主鉴权 SPI；独立 `ateng-job-server` 支持 `NONE` / `STATIC_TOKEN` / `ACCESS_TOKEN` / `TRUSTED_HEADER` |');
   out.push('| `X-Tenant-Id: tenant-a` | 多租户作用域 | 未注册 `TenantScopeResolver` 时默认 `default`；持 `ateng-job:tenant:admin` 可切换并管理 `global` |');
   out.push('| `X-Forwarded-Prefix: /gw` | 反向代理前缀 | `/bootstrap` 据此动态计算 `apiPrefix` 与 `basePath`，避免硬编码路径 |');
   out.push('');
@@ -280,6 +280,33 @@ export function buildApiMarkdown(spec, downloadHref = '/openapi/ateng-job-admin-
       out.push('');
     }
   }
+
+  out.push('## 独立服务端 `ACCESS_TOKEN` 专属端点（5 个） {#server-access-token-endpoints}');
+  out.push('');
+  out.push('> **物理隔离边界（ADR-0014）**：以下 5 个端点物理隔离于独立服务端 `ateng-job-server`（依赖专属单表 `ateng_job_access_token` / `SERVER_AUTH_V001`），仅在 `ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN` 且 `ateng.job.console.enabled=true` 时挂载，**不纳入上方通用 55 端点 OpenAPI 契约**。嵌入式 `ateng-job-spring-boot-starter` 及独立态其余模式调用均返回 `404`。');
+  out.push('');
+  out.push('- **前置鉴权**：调用方必须使用环境变量引导根令牌（`ATENG_JOB_SERVER_STATIC_TOKEN`）或 `canManageTokens=true` 的全局全权托管令牌；普通托管令牌调用返回 `403 ACCESS_TOKEN_MANAGE_FORBIDDEN`。');
+  out.push('- **操作护栏**：禁止对引导根令牌执行改/删/吊销（`403 BOOTSTRAP_ROOT_PROTECTED`）；非根管理员禁止吊销当前会话令牌（`403 SELF_REVOKE_FORBIDDEN`）或锁定自身管理权（`403 SELF_MANAGEMENT_LOCKED`）；`principalId` 创建后不可变（`400 PRINCIPAL_ID_IMMUTABLE`）。');
+  out.push('');
+  out.push('| 方法 | 路径 | 关键参数 / 请求体 | 响应与语义 |');
+  out.push('| :--- | :--- | :--- | :--- |');
+  out.push('| `GET` | `/access-tokens` | Query：`status`（`ACTIVE`/`EXPIRED`/`REVOKED`）、`keyword`、`page`（默认 `1`）、`size`（默认 `20`） | `200` 分页返回托管令牌列表、引导根令牌元信息及 `currentIsBootstrapRoot` / `currentTokenId`（绝不返回哈希或明文） |');
+  out.push('| `GET` | `/access-tokens/{id}` | Path：`id`（UUIDv7） | `200` 返回单条托管令牌元数据与审计字段；不存在返回 `404 NOT_FOUND` |');
+  out.push('| `POST` | `/access-tokens` | JSON：`principalId`、`displayName`、`permissions`（6 项权限子集）、`allowedWorkerGroups`、`canManageTokens`、`expiresAt`、`description` | `201` 签发并返回**唯一一次可见**的 `plainTextToken`（`ajk_` 前缀 256-bit 高熵串），库表仅落盘 `token_prefix` 与 `UNIQUE(token_hash)` SHA-256 哈希 |');
+  out.push('| `PUT` | `/access-tokens/{id}` | Path：`id`；JSON：`displayName`、`permissions`、`allowedWorkerGroups`、`canManageTokens`、`expiresAt`、`description` | `200` 在线调整元数据与权限/有效期（不改变 `principalId` 与密钥值）；已吊销令牌返回 `409 ACCESS_TOKEN_REVOKED` |');
+  out.push('| `POST` | `/access-tokens/{id}/revoke` | Path：`id` | `200` 永久吊销托管令牌（多副本 0 秒全局生效，保留 `revokedAt` / `revokedBy` 审计留痕） |');
+  out.push('');
+  out.push('```bash');
+  out.push('# 签发限定 demo 工作组的只读体验令牌（引导根令牌或令牌管理员调用）');
+  out.push(`curl -X POST \\`);
+  out.push(`  -H "Authorization: Bearer YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \\`);
+  out.push(`  -H "Content-Type: application/json" \\`);
+  out.push(`  -d '{"principalId":"demo-viewer","displayName":"公网只读体验凭据","permissions":["ateng-job:read","ateng-job:log:read"],"allowedWorkerGroups":["demo"],"canManageTokens":false}' \\`);
+  out.push(`  "http://localhost:8080${serverUrl}/access-tokens"`);
+  out.push('```');
+  out.push('');
+  out.push('完整四态轻鉴权部署步骤与 `SERVER_AUTH_V001` 导出命令见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)，10 项专属 RFC 9457 错误码见 [错误码与 FAQ](../reference/error-codes-and-faq.md)。');
+  out.push('');
 
   return normalizeLf(out.join('\n'));
 }

@@ -3,11 +3,21 @@ package io.github.atengk.job.server;
 import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.security.TenantScopeResolver;
 import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.spi.ConnectionProvider;
+import io.github.atengk.job.core.spi.JobJsonCodec;
 import io.github.atengk.job.core.spi.JobLogStore;
 import io.github.atengk.job.core.spi.ScheduleWakeupNotifier;
 import io.github.atengk.job.engine.JobEngine;
+import io.github.atengk.job.server.token.AccessTokenModeCondition;
+import io.github.atengk.job.server.token.AccessTokenStore;
+import io.github.atengk.job.server.token.JdbcAccessTokenStore;
+import io.github.atengk.job.server.token.ServerAccessTokenService;
+import io.github.atengk.job.server.token.ServerAuthSchemaLifecycle;
+import io.github.atengk.job.server.token.ServerAuthSchemaMigrationProvider;
 import io.github.atengk.job.server.worker.WorkerTransportService;
 import io.github.atengk.job.spring.autoconfigure.AtengJobLifecycle;
+import io.github.atengk.job.storage.jdbc.dialect.SqlDialect;
+import io.github.atengk.job.storage.jdbc.migration.JdbcSchemaMigrator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -17,13 +27,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
+import java.time.Clock;
 import java.util.Map;
 
 /**
- * {@code ateng-job-server} 安全鉴权、可选多租户、健康探针与启动安全守卫装配类。
+ * {@code ateng-job-server} 安全鉴权、可选托管 {@code AccessToken}、多租户、健康探针与启动安全守卫装配类。
  *
  * @author Ateng
  * @since 2026-12-28
@@ -36,9 +48,53 @@ public class ServerSecurityConfiguration {
     private static final int MIN_RECOMMENDED_TOKEN_LENGTH = 16;
 
     @Bean
+    @Conditional(AccessTokenModeCondition.class)
+    @ConditionalOnMissingBean
+    public ServerAuthSchemaMigrationProvider serverAuthSchemaMigrationProvider() {
+        return new ServerAuthSchemaMigrationProvider();
+    }
+
+    @Bean
+    @Conditional(AccessTokenModeCondition.class)
+    @ConditionalOnMissingBean
+    public ServerAuthSchemaLifecycle serverAuthSchemaLifecycle(
+            JdbcSchemaMigrator schemaMigrator,
+            ServerAuthSchemaMigrationProvider migrationProvider) {
+        return new ServerAuthSchemaLifecycle(schemaMigrator, migrationProvider);
+    }
+
+    @Bean
+    @Conditional(AccessTokenModeCondition.class)
+    @ConditionalOnMissingBean(AccessTokenStore.class)
+    public AccessTokenStore serverAccessTokenStore(ConnectionProvider connectionProvider,
+                                                   SqlDialect sqlDialect,
+                                                   JobJsonCodec jsonCodec) {
+        return new JdbcAccessTokenStore(connectionProvider, sqlDialect, jsonCodec);
+    }
+
+    @Bean
+    @Conditional(AccessTokenModeCondition.class)
+    @ConditionalOnMissingBean
+    public ServerAccessTokenService serverAccessTokenService(AccessTokenStore accessTokenStore,
+                                                             ServerAuthProperties properties,
+                                                             ObjectProvider<Clock> clockProvider) {
+        return new ServerAccessTokenService(
+                accessTokenStore,
+                properties,
+                clockProvider.getIfAvailable(Clock::systemUTC)
+        );
+    }
+
+    @Bean
     @ConditionalOnMissingBean(AtengJobAuthProvider.class)
-    public ServerAuthProvider serverAuthProvider(ServerAuthProperties properties) {
-        return new ServerAuthProvider(properties);
+    public ServerAuthProvider serverAuthProvider(ServerAuthProperties properties,
+                                                 ObjectProvider<AccessTokenStore> accessTokenStoreProvider,
+                                                 ObjectProvider<Clock> clockProvider) {
+        return new ServerAuthProvider(
+                properties,
+                accessTokenStoreProvider.getIfAvailable(),
+                clockProvider.getIfAvailable(Clock::systemUTC)
+        );
     }
 
     @Bean
@@ -81,14 +137,20 @@ public class ServerSecurityConfiguration {
                         \n================================================================================
                         [SECURITY WARNING] ateng-job-server 当前处于 NONE 免鉴权模式！
                         任何人均可读取任务、查看日志并触发/修改调度定义，严禁直接暴露至生产或公网环境！
-                        生产部署请设置 ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN（并注入强令牌）
+                        生产部署请设置 ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN / STATIC_TOKEN（并注入强令牌）
                         或 ATENG_JOB_SERVER_AUTH_MODE=TRUSTED_HEADER（置于可信网关之后）。
                         ================================================================================""");
-            } else if (mode == ServerAuthMode.STATIC_TOKEN) {
+            } else if (mode == ServerAuthMode.STATIC_TOKEN || mode == ServerAuthMode.ACCESS_TOKEN) {
                 String staticToken = properties.getAuth().getStaticToken();
                 if (staticToken == null || staticToken.trim().length() < MIN_RECOMMENDED_TOKEN_LENGTH) {
-                    log.warn("[SECURITY WARNING] STATIC_TOKEN 长度低于建议值 {} 位，请更换高熵随机令牌。",
-                            MIN_RECOMMENDED_TOKEN_LENGTH);
+                    log.warn("[SECURITY WARNING] {} 令牌长度低于建议值 {} 位，请更换高熵随机令牌。",
+                            mode.name(), MIN_RECOMMENDED_TOKEN_LENGTH);
+                }
+                if (properties.getMultiTenant().isEnabled()) {
+                    log.warn("[SECURITY WARNING] 当前同时启用了 {} 与 ateng.job.server.multi-tenant.enabled=true，"
+                                    + "在无前置可信网关剥离客户端伪造头时，请求方可能直接伪造 {} 请求头！"
+                                    + "生产多租户硬隔离请前置可信认证网关并切换为 TRUSTED_HEADER 模式。",
+                            mode.name(), properties.getAuth().getTrustedHeader().getTenantHeader());
                 }
             } else if (mode == ServerAuthMode.TRUSTED_HEADER) {
                 String sharedSecret = properties.getAuth().getTrustedHeader().getSharedSecret();

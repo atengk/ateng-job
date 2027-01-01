@@ -195,6 +195,8 @@ test.describe('独立态令牌解锁、定义批量启停与日志导出闭环',
     await page.goto(`${BASE}/#/definitions`);
     await page.reload();
     await expect(page.getByText(/当前主体处于只读模式/)).toBeVisible();
+    await expect(page.locator('header')).toContainText('只读');
+    await expect(page.getByRole('link', { name: '访问令牌' })).toHaveCount(0);
     await expect(page.getByRole('checkbox', { name: /选择定义/ })).toHaveCount(0);
     await expect(page.getByRole('region', { name: '批量操作栏' })).toHaveCount(0);
 
@@ -209,5 +211,174 @@ test.describe('独立态令牌解锁、定义批量启停与日志导出闭环',
     await page.unroute('**/api/v1/**');
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('独立服务端 ACCESS_TOKEN 模式覆盖访问令牌菜单、签发一次性弹窗、编辑与永久吊销闭环', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const managedTokens: Array<Record<string, unknown>> = [];
+
+    await page.route('**/api/v1/bootstrap*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          apiPrefix: `${BASE}/api/v1`,
+          basePath: BASE,
+          version: '0.3.0-SNAPSHOT',
+          embedMode: false,
+          roles: { scheduler: true, worker: false, console: true },
+          authMode: 'server-access-token',
+          principal: {
+            id: 'server-admin',
+            displayName: 'Server Admin',
+            permissions: [
+              'ateng-job:read',
+              'ateng-job:log:read',
+              'ateng-job:definition:write',
+              'ateng-job:execution:trigger',
+              'ateng-job:execution:cancel',
+              'ateng-job:tenant:admin',
+            ],
+            allowedWorkerGroups: [],
+          },
+          tenantScope: {
+            multiTenantEnabled: false,
+            current: 'default',
+            globalSupported: false,
+            availableTenants: ['default'],
+          },
+          capabilities: { celExpression: false, logSearch: false, accessTokens: true },
+        }),
+      });
+    });
+
+    await page.route('**/api/v1/access-tokens**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method().toUpperCase();
+
+      if (method === 'GET' && url.pathname.endsWith('/access-tokens')) {
+        const statusFilter = url.searchParams.get('status');
+        const filtered = statusFilter
+          ? managedTokens.filter((t) => t.status === statusFilter)
+          : managedTokens;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            bootstrapRoot: {
+              principalId: 'server-admin',
+              displayName: 'Server Admin',
+              envVarName: 'ATENG_JOB_SERVER_STATIC_TOKEN',
+              active: true,
+            },
+            currentTokenId: null,
+            currentIsBootstrapRoot: true,
+            page: 1,
+            size: 20,
+            total: filtered.length,
+            items: filtered,
+          }),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname.endsWith('/access-tokens')) {
+        const body = req.postDataJSON() as Record<string, unknown>;
+        const item = {
+          id: 'e2e-tok-1',
+          principalId: body.principalId,
+          displayName: body.displayName || body.principalId,
+          tokenPrefix: 'ajk_e2e12345',
+          status: 'ACTIVE',
+          permissions: body.permissions,
+          allowedWorkerGroups: body.allowedWorkerGroups ?? [],
+          canManageTokens: Boolean(body.canManageTokens),
+          description: body.description ?? null,
+          expiresAt: body.expiresAt ?? null,
+          revokedAt: null,
+          revokedBy: null,
+          lastUsedAt: null,
+          createdBy: 'server-admin',
+          createdAt: Date.now(),
+          updatedBy: 'server-admin',
+          updatedAt: Date.now(),
+        };
+        managedTokens.unshift(item);
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            token: item,
+            plainTextToken: 'ajk_e2e1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+          }),
+        });
+        return;
+      }
+
+      if (method === 'PUT' && url.pathname.endsWith('/access-tokens/e2e-tok-1')) {
+        const body = req.postDataJSON() as Record<string, unknown>;
+        managedTokens[0] = { ...managedTokens[0], displayName: body.displayName };
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(managedTokens[0]),
+        });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname.endsWith('/access-tokens/e2e-tok-1/revoke')) {
+        managedTokens[0] = {
+          ...managedTokens[0],
+          status: 'REVOKED',
+          revokedAt: Date.now(),
+          revokedBy: 'server-admin',
+        };
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(managedTokens[0]),
+        });
+        return;
+      }
+
+      await route.continue();
+    });
+
+    await page.goto(`${BASE}/#/definitions`);
+    const tokenNav = page.getByRole('link', { name: '访问令牌' });
+    await expect(tokenNav).toBeVisible();
+    await tokenNav.click();
+
+    await expect(page.getByText(/引导根令牌（受系统保护/)).toBeVisible();
+    await page.getByRole('button', { name: '签发访问令牌' }).click();
+    await page.getByLabel(/主体标识（principalId）/).fill('demo-viewer');
+    await page.getByLabel(/受限工作组数据域/).fill('demo');
+    await page.getByRole('button', { name: '立即签发令牌' }).click();
+
+    await expect(page.getByTestId('plaintext-access-token')).toContainText(
+      'ajk_e2e1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+    );
+    await page.getByRole('button', { name: '我已妥善保存，关闭弹窗' }).click();
+
+    const row = page.locator('tbody tr', { hasText: 'demo-viewer' });
+    await expect(row).toBeVisible();
+    await row.getByRole('button', { name: '编辑' }).click();
+    await expect(page.getByLabel(/主体标识（principalId）/)).toBeDisabled();
+    await page.getByLabel('展示名称').fill('Demo Viewer E2E');
+    await page.getByRole('button', { name: '保存更改' }).click();
+    await expect(row).toContainText('Demo Viewer E2E');
+
+    await row.getByRole('button', { name: '吊销' }).click();
+    await page.getByRole('button', { name: '确认永久吊销' }).click();
+    await expect(row).toContainText('已吊销');
+
+    await page.unroute('**/api/v1/bootstrap*');
+    await page.unroute('**/api/v1/access-tokens**');
+    expect(pageErrors).toEqual([]);
   });
 });

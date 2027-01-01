@@ -20,7 +20,7 @@ date: 2026-12-28
    - 全链路（`JobHandler`、`@AtengJob`、编程式 `JobClient` 与控制面新建定义）缺省策略统一收敛为 `OverlappingPolicy.SKIP` 与 `retryBackoffMs = 5_000L`；`@AtengJob#workerGroup` 默认值改为 `""`，未显式声明时自动继承全局 `ateng.job.worker-group`（进而兜底 `default`），修复单库多应用组配置下注解与工作组脱节的隐患；
    - 在全部写入口（纯 Java `JobHandler` 建档、`@AtengJob` 注册、`JobClient` 编程调用与控制面 REST 接口）通过 `JobInputValidator` 统一执行与物理表列宽一致的前置校验及 JSON 合法性校验，非法输入在写库前即返回 `JobValidationException`（`IllegalArgumentException` 子类）并由控制面映射为 RFC 9457 `400 INVALID_ARGUMENT` / `INVALID_PARAMS_JSON`。
 4. **独立控制台零表内存优先认证解锁边界与嵌入态存储红线**：
-   - 坚守 [ADR-0001](./0001-product-positioning-and-embedded-first-baseline.md) 与 [ADR-0008](./0008-storage-schema-clock-and-auth-invariants.md) 零自建用户/RBAC 表原则，不为独立 `ateng-job-server` 引入账号体系或数据库密码表；
+   - 坚守 [ADR-0001](./0001-product-positioning-and-embedded-first-baseline.md) 与 [ADR-0008](./0008-storage-schema-clock-and-auth-invariants.md) 零自建用户/RBAC 表原则，不为独立 `ateng-job-server` 引入账号体系或数据库密码表（独立服务端按需启用专属单表无用户 `AccessToken` 托管与管理菜单的边界修订见 [ADR-0014](./0014-server-managed-access-tokens-and-zero-user-boundary.md)）；
    - 非嵌入独立访问态下，当 `/bootstrap` 返回 `401` 时渲染「访问令牌解锁页」供运维输入 `Bearer Token` 实时校验进入：默认仅驻留前端内存闭包（`localStorage` 与 `sessionStorage` 均为空）；仅提供默认**不勾选**的“仅在当前标签页记住”选项将令牌写入当前标签页 `sessionStorage`，顶栏提供「退出/切换令牌」一键彻底清空并退回解锁页；
    - 严禁在任何模式下将令牌写入 `localStorage` 或 Cookie；处于 `?embed=1` 免登嵌入态时，严禁渲染独立解锁页且严禁读写 `sessionStorage` / `localStorage`。
 

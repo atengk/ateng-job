@@ -7,14 +7,14 @@
 ### 1.1 运行大盘（`/#/overview`）
 
 聚合展示当前 `TenantScope` 下所选时间窗（`近 15m` / `近 1h` / `近 24h` / `近 7d` 或自定义精确到秒区间，上限 31 天）的关键指标：
-- **KPI 概览卡片**：总执行次数、成功率、活跃执行数（`PENDING` + `RUNNING`）、失败/超时计数与在线 `WorkerNode` 容量汇总（纯控制面非执行节点按 `0 / 0` 精确剔除，避免虚高槽位）；
-- **双轴趋势图**：按需懒加载 **Apache ECharts 6** 渲染时序桶吞吐量柱状图与成功率折线图（0 终态空桶自动断线留空不画虚假 100%，时间窗快捷预设按当前区间自动高亮），自动适配浅色/深色主题与窄宽嵌入容器尺寸。
+- **KPI 概览卡片**：总执行次数、有效执行成功率（`SUCCEEDED / (SUCCEEDED + FAILED)`，自动排除主动防重叠跳过 `DISCARDED` 与人工中止 `CANCELLED` 以真实反映作业稳定性）、活跃执行数（`PENDING` + `RUNNING`）、失败/超时计数与在线 `WorkerNode` 容量汇总（纯控制面非执行节点按 `0 / 0` 精确剔除，避免虚高槽位）；
+- **双轴趋势图**：按需懒加载 **Apache ECharts 6** 渲染时序桶吞吐量柱状图与有效成功率折线图（0 有效终态空桶自动断线留空不画虚假 100%，时间窗快捷预设按当前区间自动高亮），自动适配浅色/深色主题与窄宽嵌入容器尺寸。
 
 <DocShot
   src="/images/screenshots/overview-light.png"
   dark-src="/images/screenshots/overview-dark.png"
   alt="AtengJob 运行大盘视图"
-  caption="图 1：运行大盘——「近 24h」高亮时间窗、KPI 卡片、7 视图侧栏导航与 ECharts 6 双轴趋势图（亮/暗双主题）"
+  caption="图 1：运行大盘——「近 24h」高亮时间窗、KPI 卡片、侧栏导航与 ECharts 6 双轴趋势图（亮/暗双主题）"
 />
 
 ### 1.2 任务定义（`/#/definitions`）
@@ -207,25 +207,51 @@
   caption="图 17：集群节点页——同屏观测纯控制面非执行节点（0 / 0）、DIRECT_JDBC 嵌入式直连与 HTTP_PULL 跨库长轮询节点、ONLINE/OFFLINE 心跳与槽位负载"
 />
 
-## 2. 侧栏三态、外观主题与权限裁剪
+### 1.8 条件「访问令牌」管理（`/#/access-tokens`，仅独立服务端 `ACCESS_TOKEN` 非嵌入态）
+
+- **严格条件挂载与零侵入隔离**：仅当独立服务端 `ateng-job-server` 开启 `ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN`、控制台处于**非 `?embed=1` 独立访问态**且当前凭据为环境变量引导根令牌或具备 `canManageTokens=true` 的全局管理员令牌（`/bootstrap` 返回 `capabilities.accessTokens = true`）时，左侧「基础设施」分组才会挂载第 8 视图**「访问令牌」**；嵌入式业务宿主、嵌入 `iframe` 与普通托管令牌自动隐藏且前端直访自动拦截；
+- **环境变量引导根令牌只读保护卡**：页面顶部醒目展示由 `ATENG_JOB_SERVER_STATIC_TOKEN` 注入的引导根令牌状态与主体标识，系统硬保护不可在界面编辑、降权或吊销，确保多副本集群永不锁死；
+- **免重启签发、快捷预设与防越权守卫**：点击「签发访问令牌」抽屉可一键套用「只读体验」「值班触发」「全权运维」快捷预设、细粒度勾选 6 项权限原子、限定 `allowedWorkerGroups` 数据域与有效期；仅当同时勾选全部 6 项权限且不限工作组时才允许开启 `canManageTokens`（防越权提权）；
+- **一次性 `ajk_` 明文弹窗与多副本 0 秒吊销**：签发成功后以居中模态弹窗展示**唯一一次可见**的 `ajk_` 高熵明文令牌与 `Authorization: Bearer` 示例（数据库仅存前 12 位公开前缀与 `UNIQUE(token_hash)` SHA-256 哈希）；列表中支持在线编辑元数据（不改 `principalId` 与密钥值）及二次确认永久吊销，全集群副本 0 秒即时生效并保留审计留痕。
+
+<DocShot
+  src="/images/screenshots/access-tokens-light.png"
+  dark-src="/images/screenshots/access-tokens-dark.png"
+  alt="独立服务端托管访问令牌管理视图（亮/暗双主题）"
+  caption="图 18：独立服务端 ACCESS_TOKEN 访问令牌管理页——顶部引导根令牌保护卡、多态筛选与涵盖全权管理员/值班触发/只读受限组/已吊销留痕的完整明细表（亮/暗双主题）"
+/>
+
+<DocShot
+  src="/images/screenshots/access-token-reveal-dialog.png"
+  alt="签发访问令牌后的一次性明文展示与复制弹窗"
+  caption="图 19：签发访问令牌成功弹窗——仅展示这一次 ajk_ 明文令牌与 Authorization Header 示例（数据库仅落盘 SHA-256 哈希）"
+/>
+
+## 2. 侧栏三态、外观主题、权限裁剪与顶栏只读/工作组徽标
 
 - **侧栏三态（`expanded` / `collapsed` / `hidden`）**：
   - 独立打开控制台时，点击左下角折叠按钮可在**完整展开（`expanded`）**与**图标窄栏（`collapsed`）**之间平滑切换（锁死图标垂直中轴线避免视觉跳动）；
   - 嵌入企业宿主门户时，宿主可通过 `@atengk/job-embed` 传入 `sidebar: 'hidden'` 或动态调用 `bridge.setSidebar('hidden')` 完全隐藏控制台自带侧栏，由宿主门户统一左侧导航驱动路由，彻底避免“双侧栏”冗余；
 - **三态外观主题（`system` / `light` / `dark`）**：独立态支持跟随系统、亮色、暗色三态循环切换，并通过浏览器的多标签页 `storage` 同步（仅存主题偏好，绝不存任何凭据）；嵌入态则由宿主通过 `theme` / `primaryColor` / `density` 显式托管；
-- **按 6 项权限原子实时裁剪**：前端从 `GET /api/v1/bootstrap` 获取当前主体的权限集合与 `TenantScope` 列表——无 `definition:write` 隐藏新建/编辑/启停/批量操作按钮，无 `execution:trigger` 隐藏触发与重跑，无 `log:read` 隐藏日志页签，单租户模式下自动隐藏租户切换下拉框。
+- **按 6 项权限原子实时裁剪与全模式顶栏范围徽标**：前端从 `GET /api/v1/bootstrap` 获取当前主体的权限集合、`allowedWorkerGroups` 与 `TenantScope` 列表——无 `definition:write` 隐藏新建/编辑/启停/批量操作按钮并展示只读锁提示条，无 `execution:trigger` 隐藏触发与重跑，无 `log:read` 隐藏日志页签，单租户模式下自动隐藏租户切换下拉框；在**嵌入式与独立态全部鉴权模式**下，若主体仅含只读权限（`read` / `log:read`），顶栏身份胶囊自动点亮琥珀色**「只读」**徽标；若绑定了工作组数据域白名单，同步展示 **`组: <group>`** 范围徽标（多组自动紧凑折叠并支持悬浮查看全量）。
 
-## 3. 独立部署 401 访问令牌解锁页
+<DocShot
+  src="/images/screenshots/readonly-scoped-topbar.png"
+  alt="只读且限定 demo 工作组凭据的控制台顶栏徽标与权限裁剪画面"
+  caption="图 20：受限只读凭据视图——顶栏清晰标识「只读」与「组: demo」徽标，侧栏自动隐藏「访问令牌」，任务定义页仅呈现授权工作组并锁定全部写入口"
+/>
 
-当以独立服务端 `ateng-job-server` 启动并配置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN` 时，直接在浏览器打开控制台（非 `?embed=1` 模式）：
+## 3. 独立部署访问令牌解锁页（`STATIC_TOKEN` / `ACCESS_TOKEN`）
 
-1. 未携带令牌访问控制台时，服务端自动在页面 `<meta name="ateng-job-auth-mode" content="server-static-token" />` 声明认证模式，前端直接渲染专用**「访问令牌解锁」**页，实现 **0 次 `/api/v1/bootstrap` 401 探测红错**；
-2. 支持直接粘贴裸令牌或带 `Bearer ` 前缀的文本，提供明文显隐开关，校验失败提示具体错误信息；
+当以独立服务端 `ateng-job-server` 启动并配置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN` 或 `ACCESS_TOKEN` 时，直接在浏览器打开控制台（非 `?embed=1` 模式）：
+
+1. 未携带令牌访问控制台时，服务端自动在页面 `<meta name="ateng-job-auth-mode" content="server-static-token" />` 或 `server-access-token` 声明认证模式，前端直接渲染专用**「访问令牌解锁」**页，实现 **0 次 `/api/v1/bootstrap` 401 探测红错**；
+2. 支持直接粘贴引导根令牌或受限托管 `ajk_` 令牌（兼容带 `Bearer ` 前缀文本），提供明文显隐开关，校验失败提示具体错误信息；
 3. 令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage` 或 URL）；仅当用户主动勾选「仅在当前标签页记住」时才写入 `sessionStorage`；
-4. 解锁后顶部栏提供「退出 / 切换令牌」按钮，一键清空内存与 `sessionStorage` 回到锁定状态。
+4. 解锁后顶部栏提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 回到锁定状态；在 `ACCESS_TOKEN` 模式下，若当前会话凭据在后台被吊销或到达过期时间，任意控制面请求返回 `401 UNAUTHORIZED` 后前端会立即清空本地凭据并平滑回落解锁页提示重新输入。
 
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
-  alt="独立部署 STATIC_TOKEN 访问令牌解锁页"
-  caption="图 18：独立服务端 STATIC_TOKEN 模式下的访问令牌解锁页——零 401 预探测直达，令牌默认仅存内存闭包，绝不写入 localStorage"
+  alt="独立部署 STATIC_TOKEN / ACCESS_TOKEN 访问令牌解锁页"
+  caption="图 21：独立服务端 STATIC_TOKEN / ACCESS_TOKEN 模式下的访问令牌解锁页——零 401 预探测直达，支持引导根令牌与托管 ajk_ 令牌，默认仅存内存闭包"
 />

@@ -17,6 +17,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { ExecutionsPage } from './pages/ExecutionsPage';
 import { LogSearchPage } from './pages/LogSearchPage';
 import { NodesPage } from './pages/NodesPage';
+import { AccessTokensPage } from './pages/AccessTokensPage';
 import { Button } from './components/ui/Button';
 
 const queryClient = new QueryClient({
@@ -70,6 +71,14 @@ function EmbedRouteSync() {
   }, [embedMode, location.pathname, location.search, reportRouteChange]);
 
   return null;
+}
+
+function AccessTokensRouteGuard() {
+  const { embedMode, bootstrap } = useConsole();
+  if (embedMode || !bootstrap?.capabilities?.accessTokens) {
+    return <Navigate to="/definitions" replace />;
+  }
+  return <AccessTokensPage />;
 }
 
 function ConsoleRoutes() {
@@ -148,6 +157,7 @@ function ConsoleRoutes() {
         <Route path="/executions" element={<ExecutionsPage />} />
         <Route path="/log-search" element={<LogSearchPage />} />
         <Route path="/nodes" element={<NodesPage />} />
+        <Route path="/access-tokens" element={<AccessTokensRouteGuard />} />
         <Route path="*" element={<Navigate to="/definitions" replace />} />
       </Routes>
     </ConsoleShell>

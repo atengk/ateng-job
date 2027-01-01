@@ -207,7 +207,8 @@ public final class AdminControlPlaneService {
                 ),
                 new BootstrapResponse.CapabilitiesView(
                         jobEngine.supportsConditionExpression(ConditionExpressionType.CEL),
-                        jobEngine.supportsLogSearch()
+                        jobEngine.supportsLogSearch(),
+                        !embedMode && ctx.canManageAccessTokens()
                 )
         );
     }

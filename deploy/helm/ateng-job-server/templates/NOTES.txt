@@ -9,7 +9,8 @@ ateng-job-server 已部署至命名空间 {{ .Release.Namespace }}！
 
 3. 安全提示：
    当前鉴权模式：{{ .Values.config.authMode }}
-   如在生产环境部署，请确认已通过 existingSecret 注入强 database 密码与 STATIC_TOKEN / trusted-secret。
+   如在生产环境部署，请确认已通过 existingSecret 注入强 database 密码与 static-token（ACCESS_TOKEN 引导根令牌或 STATIC_TOKEN 单令牌）/ trusted-secret。
+   若生产关闭 schemaAutoMigrate="false" 且使用 ACCESS_TOKEN 模式，请确认已提前导入 SERVER_AUTH_V001（ateng_job_access_token）专属表 DDL。
 {{- if .Values.ingress.enabled }}
 
 4. Ingress 入口：

@@ -210,9 +210,13 @@ bash scripts/export-ddl.sh --dialect all --version V003 --out ./ddl
 bash scripts/export-ddl.sh --dialect postgresql --stdout
 bash scripts/export-ddl.sh --dialect postgresql --version V003 --stdout
 bash scripts/export-ddl.sh --dialect ansi --out ./ddl
+
+# 若独立部署 ateng-job-server 并启用 ACCESS_TOKEN 托管令牌模式，可附加导出专属 SERVER_AUTH_V001 建表脚本（纯嵌入式宿主无需导出）
+bash scripts/export-ddl.sh --dialect all --include-server-auth --out ./ddl
+bash scripts/export-ddl.sh --dialect postgresql --version SERVER_AUTH_V001 --stdout
 ```
 
-预期产物包含 12 张 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`、`calendar`、`definition_revision`、`workflow`、`workflow_revision`、`workflow_run`、`workflow_node_run`）、全部索引以及与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句（`V001`、`V002` 与 `V003`）。
+预期产物包含 12 张核心 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`、`calendar`、`definition_revision`、`workflow`、`workflow_revision`、`workflow_run`、`workflow_node_run`）、全部索引以及与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句（`V001`、`V002` 与 `V003`）；追加 `--include-server-auth` 或 `--version SERVER_AUTH_V001` 时额外包含独立服务端专属 `ateng_job_access_token` 单表 DDL。
 
 ### 步骤 B：创建独立 Schema 并授予应用账号最小 DML 权限（零 DDL）
 
@@ -227,7 +231,9 @@ CREATE ROLE ateng_job_app LOGIN PASSWORD 'YOUR_DB_PASSWORD';
 SET search_path TO ateng_job;
 -- \i ./ddl/ateng-job-postgresql-V003.sql
 
--- 3. 仅授予 Schema USAGE 与 12 张表的最小 DML 权限（零 CREATE / ALTER / DROP 权限）
+-- 3. 仅授予 Schema USAGE 与 12 张核心表的最小 DML 权限（零 CREATE / ALTER / DROP 权限）
+--    若为独立部署 ateng-job-server 并启用 ACCESS_TOKEN 模式，请同步执行 SERVER_AUTH_V001 建表脚本
+--    并在下方 GRANT 列表中追加 ateng_job.ateng_job_access_token（纯嵌入式宿主无需此表）
 GRANT USAGE ON SCHEMA ateng_job TO ateng_job_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   ateng_job.ateng_job_schema_version,

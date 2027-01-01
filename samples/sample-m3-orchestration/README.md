@@ -56,7 +56,7 @@ docker compose -f samples/sample-m3-orchestration/docker-compose.yml \
 ```
 
 启动完成后可访问：
-- **AtengJob M3 控制台**：`http://127.0.0.1:18180/ateng-job/`（静态解锁令牌见 `.env` 中 `ATENG_JOB_SERVER_STATIC_TOKEN`，默认占位 `YOUR_DEMO_M3_CONSOLE_TOKEN_32_CHARS`）
+- **AtengJob M3 控制台**：`http://127.0.0.1:18180/ateng-job/`（默认启用 `ACCESS_TOKEN` 托管令牌模式，引导根令牌见 `.env` 中 `ATENG_JOB_SERVER_STATIC_TOKEN`，默认占位 `YOUR_DEMO_M3_CONSOLE_TOKEN_32_CHARS`）
 - **就绪探针插件明细**：`http://127.0.0.1:18180/actuator/health/readiness`
 - **零 DB 业务微服务状态**：`http://127.0.0.1:18301/demo/status`（`etl-1`）、`18302`（`etl-2`）、`18303`（`risk`）、`18304`（`settlement`）
 

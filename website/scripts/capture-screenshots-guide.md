@@ -1,10 +1,10 @@
 # 文档截图与非系统图表复现指南
 
-当控制台 UI、架构拓扑或性能基准数据发生更新时，可按以下完整流程重新生成 `website/docs/public/images/` 下的全部 **40 项视觉资产**（**26 张**真机控制台截图 + **9 张** Draw.io 矢量架构图 + **5 张** ECharts 6 数据与演进信息图，全部对齐 M3 `v0.3.0` 与 V003 12 表全量模型）。
+当控制台 UI、架构拓扑或性能基准数据发生更新时，可按以下完整流程重新生成 `website/docs/public/images/` 下的全部 **44 项视觉资产**（**30 张**真机控制台截图 + **9 张** Draw.io 矢量架构图 + **5 张** ECharts 6 数据与演进信息图，全部对齐 M3 `v0.3.0`、V003 12 核心表与独立服务端 `ACCESS_TOKEN` `SERVER_AUTH_V001` 模型）。
 
 ---
 
-## 一、26 张控制台真机截图（PostgreSQL 16 + ClickHouse 24.8 仿真数据）
+## 一、30 张控制台真机截图（PostgreSQL 16 + ClickHouse 24.8 & 独立服务端 `ACCESS_TOKEN`）
 
 ### 1. 前置构建
 
@@ -76,7 +76,7 @@ docker exec -i ateng-job-doc-pg16 psql -U YOUR_DEMO_DB_USER -d ateng_job_demo -v
 > 2. **脱敏与帧稳定性**：确保 `ateng_job_worker_node` 全部使用脱敏虚拟主机名与 Pod 网段 IP（如 `10.244.*`），切换亮暗主题或路由前先导航 `about:blank` 再通过 `?theme=light|dark#<route>` 完整重载，以 `1440×900 @ 2x DPR` 截取；
 > 3. **`sample-host-integration` 接入同库 PG 16**：由于 `sample-host-integration` 默认自带 H2 驱动，启动采集 `host-iframe-embed.png` 时可通过 `org.springframework.boot.loader.launch.PropertiesLauncher` 与 `-Dloader.path=<postgresql-jdbc-jar-dir>` 挂载 PostgreSQL 驱动并传入 `--spring.datasource.driver-class-name=org.postgresql.Driver`。
 
-### 3. 全量 26 张截图清单与采集来源
+### 3. 全量 30 张截图清单与采集来源
 
 | 序号 | 文件名 | 启动来源（均直连 PG 16） | 视口与路由 / 操作 | 主题 |
 | :---: | :--- | :--- | :--- | :---: |
@@ -105,18 +105,22 @@ docker exec -i ateng-job-doc-pg16 psql -U YOUR_DEMO_DB_USER -d ateng_job_demo -v
 | 23 | `log-search-dark.png` | `ateng-job-server`（ClickHouse 模式） | `1440×900` `?theme=dark#/logs` 暗色模式跨执行全文日志检索视图 | 暗色 |
 | 24 | `nodes-cluster.png` | `ateng-job-server` | `1440×900` `?theme=light#/nodes` 展示纯控制面节点（`0/0` 槽位）、3 台 `DIRECT_JDBC` 与 6 台 `HTTP_PULL` 混合节点 | 亮色 |
 | 25 | `host-iframe-embed.png` | `sample-host-integration`（直连同库 PG 16） | `1440×900` `/host/index.html` 切换深色主题，展示免登 `iframe` 嵌入导航与 `tenant-alpha` 饱满运行大盘 | 深色 |
-| 26 | `standalone-token-unlock.png` | `ateng-job-server`（`STATIC_TOKEN` 模式） | `1440×900` 直接访问 `/ateng-job/` 展示基于 `ateng-job-auth-mode` 元数据零 401 噪音自动唤起的独立态访问令牌解锁页 | 亮色 |
+| 26 | `standalone-token-unlock.png` | `ateng-job-server`（`STATIC_TOKEN` / `ACCESS_TOKEN` 模式） | `1440×900` 直接访问 `/ateng-job/` 展示基于 `ateng-job-auth-mode` 元数据零 401 噪音自动唤起的独立态访问令牌解锁页 | 亮色 |
+| 27 | `access-tokens-light.png` | `ateng-job-server`（`ACCESS_TOKEN` 模式） | `1440×900` `?theme=light#/access-tokens` 引导根令牌解锁，展示保护卡与 4 条多态托管令牌表（全权管理员/值班触发/只读受限组/已吊销留痕） | 亮色 |
+| 28 | `access-tokens-dark.png` | `ateng-job-server`（`ACCESS_TOKEN` 模式） | `1440×900` `?theme=dark#/access-tokens` 暗色主题托管访问令牌管理页同屏 | 暗色 |
+| 29 | `access-token-reveal-dialog.png` | `ateng-job-server`（`ACCESS_TOKEN` 模式） | `1440×900` 签发新令牌后拦截响应替换脱敏占位明文 `ajk_DEMO_ONE_TIME_TOKEN_COPY_AND_STORE_SAFELY`，截取一次性明文弹窗 | 亮色 |
+| 30 | `readonly-scoped-topbar.png` | `ateng-job-server`（`ACCESS_TOKEN` 模式） | `1440×900` 隔离上下文使用 `demo-viewer` 只读令牌解锁 `?theme=light#/definitions`，展示顶栏「只读」与 `组: demo` 徽标、自动隐藏「访问令牌」与写操作锁定 | 亮色 |
 
 ---
 
 ## 二、9 张 Draw.io 矢量架构图与 5 张数据/演进图
 
 1. **Draw.io 矢量架构图（9 张）**：可编辑源文件保存在 `website/assets/diagrams/*.drawio`，使用本地 Draw.io 桌面端 CLI 离线导出至 `website/docs/public/images/diagrams/*.svg`：
-   - `architecture-overview.drawio` → `architecture-overview.svg`（三层物理隔离、V003 12 表与 10 大官方插件全景）
-   - `deployment-topologies.drawio` → `deployment-topologies.svg`（三大生产部署拓扑与 6 组工作组扩展）
-   - `hot-cold-storage.drawio` → `hot-cold-storage.svg`（V001+V002+V003 12 表热冷分表与四选一外置日志）
+   - `architecture-overview.drawio` → `architecture-overview.svg`（三层物理隔离、19 项领域模型、V003 12 核心表 + 独立态可选 `SERVER_AUTH_V001` 单表、四态轻鉴权与 10 大官方插件全景）
+   - `deployment-topologies.drawio` → `deployment-topologies.svg`（三大生产部署拓扑、四态轻鉴权与 6 组工作组扩展）
+   - `hot-cold-storage.drawio` → `hot-cold-storage.svg`（V001+V002+V003 12 核心表热冷分表、嵌入式零鉴权表铁律与独立态 `SERVER_AUTH_V001` 单表及四选一外置日志）
    - `execution-state-machine.drawio` → `execution-state-machine.svg`（6 态不可变状态机，含 `SHARD_PARENT` / `BROADCAST_PARENT` 聚合与不可变重跑/续跑）
-   - `distributed-pull-and-plugins.drawio` → `distributed-pull-and-plugins.svg`（跨库 `HttpPullTransport` 长轮询、HMAC 隔离与 10 大云原生/表达式插件）
+   - `distributed-pull-and-plugins.drawio` → `distributed-pull-and-plugins.svg`（跨库 `HttpPullTransport` 长轮询、人机四态鉴权与 HMAC 机器隔离及 10 大云原生/表达式插件）
    - `m2-governance-architecture.drawio` → `m2-governance-architecture.svg`（M2 四大治理能力架构参考）
    - `dynamic-sharding-lifecycle.drawio` → `dynamic-sharding-lifecycle.svg`（M3 动态切片三阶段状态机、公平并发配额与不可变失败分片续跑）
    - `workflow-dag-orchestration.drawio` → `workflow-dag-orchestration.svg`（M3 轻量工作流 DAG、`TASK`/`CONDITION`/`DELAY`、`RULE_TREE` + `CEL` 与零重算断点续跑）

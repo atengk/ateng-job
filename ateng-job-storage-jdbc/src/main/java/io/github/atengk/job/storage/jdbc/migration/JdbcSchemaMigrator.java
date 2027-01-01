@@ -130,6 +130,41 @@ public final class JdbcSchemaMigrator {
     }
 
     /**
+     * 幂等执行单条可选附加迁移脚本（例如独立 {@code ateng-job-server} 的 {@code SERVER_AUTH_V001}），
+     * 复用与核心迁移完全一致的版本账本、并发占位锁与 SHA-256 校验和核验。
+     *
+     * <p>当 {@link SchemaMigrationConfig#autoMigrate()} 为 {@code false} 时直接跳过，不获取数据库连接。</p>
+     *
+     * @param provider 可选迁移提供者
+     */
+    public void applyAdditionalMigration(OptionalSchemaMigrationProvider provider) {
+        Objects.requireNonNull(provider, "provider 不能为空");
+        String version = provider.version();
+        String description = provider.description();
+        if (version == null || version.isBlank()) {
+            throw new IllegalArgumentException("provider.version() 不能为空");
+        }
+        if (description == null || description.isBlank()) {
+            throw new IllegalArgumentException("provider.description() 不能为空");
+        }
+        if (!config.autoMigrate()) {
+            log.info("ateng-job 已禁用自动建表迁移（{}=false），跳过附加迁移 {}",
+                    SchemaMigrationConfig.PROPERTY_AUTO_MIGRATE, version.trim());
+            return;
+        }
+        SqlDialect dialect = this.explicitDialect != null
+                ? this.explicitDialect
+                : DialectDetector.detect(connectionProvider);
+        String sql = provider.loadScript(dialect);
+        if (sql == null || sql.isBlank()) {
+            throw new IllegalArgumentException("附加迁移脚本不能为空: " + version.trim());
+        }
+        ensureVersionTable(dialect);
+        String checksum = sha256(sql);
+        applyScript(dialect, new MigrationMeta(version.trim(), description.trim()), sql, checksum);
+    }
+
+    /**
      * 返回当前全部内置迁移版本清单（供 {@link SchemaDdlExporter} 复用）。
      *
      * @return 不可变迁移元信息列表
