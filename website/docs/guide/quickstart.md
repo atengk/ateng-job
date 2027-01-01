@@ -36,7 +36,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 # 联编内置 React 19 控制台静态 SPA 后启动
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-embedded-quickstart -am package -DskipTests
-java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.0.0-SNAPSHOT.jar
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.1.0-SNAPSHOT.jar
 
 # 前后端热更新联调（修改控制台前端时推荐）
 bash scripts/dev-stack.sh

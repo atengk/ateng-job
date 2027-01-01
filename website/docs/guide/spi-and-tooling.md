@@ -79,7 +79,7 @@ docker compose -f samples/sample-embedded-cluster/docker-compose.yml up -d
 
 # 3. 企业门户免登嵌入与双模式权限映射示例（:8081，含前端控制台联编）
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-host-integration -am package -DskipTests \
-  && java -jar samples/sample-host-integration/target/sample-host-integration-1.0.0-SNAPSHOT.jar
+  && java -jar samples/sample-host-integration/target/sample-host-integration-1.1.0-SNAPSHOT.jar
 
 # 4. 9 容器跨库云原生分布式集群与全链路冒烟（:18080）
 docker compose -f samples/sample-distributed-cluster/docker-compose.yml up -d --build
