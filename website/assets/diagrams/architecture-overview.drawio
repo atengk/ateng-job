@@ -6,7 +6,7 @@
         <mxCell id="1" parent="0"/>
 
         <!-- 标题栏 -->
-        <mxCell id="title" value="AtengJob 整体架构：三层物理依赖隔离与四大插件接缝（M1 + M2 + M3 全量交付 · v0.3.0）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=20;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="AtengJob 整体架构：三层物理依赖隔离与四大插件接缝（M1 + M2 + M3 全量交付）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=20;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="60" y="16" width="1240" height="34" as="geometry"/>
         </mxCell>
         <mxCell id="subtitle" value="嵌入式极简起步（单 RDBMS 零重中间件）  ·  插件化云原生升维（零 DB 跨库执行 + 10 大官方可选插件 + 动态切片与轻量工作流 DAG）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">

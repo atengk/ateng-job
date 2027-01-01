@@ -62,12 +62,12 @@ ateng-job/
   2. **Testcontainers 真多库并发/混沌集成测试**（PostgreSQL / MySQL 8 / MariaDB 并发抢占、宕机 Failover 与同事务回滚验证）；
   3. **Playwright E2E 全链路浏览器测试**（覆盖非根 `context-path`、免登 `iframe` 握手与暗黑主题同步、50,000 行 SSE 虚拟日志压测）；
   4. **国产信创库本地验证剧本**（`scripts/verify-xinchuang.sh` 供本地 Docker 验证达梦 DM8 / 人大金仓 / Oracle），辅以 `benchmarks/` 可复现性能压测套件。
-- **统合自动发版与提效脚本**：打 Tag 后单次构建测试并行发布 **GitHub Release（Fat Jar + Checksums）+ Maven Central（Sonatype Central Portal + GPG）+ npm（`@atengk/job-embed`，预发版走 `--tag next`）+ GHCR/阿里云 ACR 多架构 Docker 镜像 + Helm Chart OCI**；`scripts/` 除 `commit.sh` / `release.sh` 外，配套 `dev-stack.sh`（前后端并行热更新）、`export-ddl.sh`（导出全方言 DDL 供 DBA 审阅）与 `verify-xinchuang.sh`。
+- **统合自动发版与提效脚本**：打 Tag 或经 `workflow_dispatch` 触发后单次构建测试并行发布 **GitHub Release（Fat Jar + Checksums，支持 `docs/releases/<tag>.md` 发布前言自动前置拼装）+ Maven Central（Sonatype Central Portal + GPG，前置 `gate-test` 即校验 `javadoc:jar`）+ npm（`@atengk/job-embed`，预发版走 `--tag next`）+ GHCR/阿里云 ACR 多架构 Docker 镜像（正式版同步推送 `:<major>.<minor>.<patch>` / `:<major>.<minor>` / `:<major>` / `:latest`）+ Helm Chart OCI**；`scripts/` 除 `commit.sh` / `release.sh` 外，配套 `dev-stack.sh`（前后端并行热更新）、`export-ddl.sh`（导出全方言 DDL 供 DBA 审阅）与 `verify-xinchuang.sh`。
 
 ## Considered Options
 
 - **仅交付嵌入式 Starter 而不提供现成 `ateng-job-server` 发行包与 K8s Helm Chart**：已被否决。大量评估用户与集群用户希望直接一行 `docker compose up` 或 `helm install` 跑起高可用多副本服务端，提供现成多形态发行物可大幅降低尝鲜与生产落地门槛，且 M1→M2 原位演进零额外部署范式切换成本。
-- **使用公网长期托管云主机运行在线 Demo**：已被否决。长期维护公网可写演示环境存在持续费用与安全滥用风险，统一采用 `docker compose up` 与可执行 Fat Jar 30 秒本地一键体验替代。
+- **使用公网长期托管可写演示环境**：已被否决。长期维护公网可写演示环境存在持续安全滥用与脏数据失控风险；经 [ADR-0014](./0014-server-managed-access-tokens-and-zero-user-boundary.md) 落地独立服务端托管 `AccessToken` 与 `WorkerGroup` 数据域隔离后，允许额外托管受控的**公网只读在线演示环境**（严格限定仅授予 `ateng-job:read` + `ateng-job:log:read`、锁定单一 `demo` 工作组、`canManageTokens = false` 并经受限 SSH 网关自动滚动更新），同时完整读写体验继续统一引导使用 `docker compose up` 或可执行 Fat Jar 30 秒本地一键启动。
 - **文档站选用 `Fumadocs` 或 `Docusaurus`**：暂未采用。相比之下 `VitePress` 纯静态零 SSR 复杂度、构建速度与中文检索开箱体验对单人 + AI 维护最为友好。
 
 ## Consequences

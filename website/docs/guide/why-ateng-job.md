@@ -12,7 +12,7 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 | 框架（基准版本） | 定位阵营 | 协议 / 版本分层 | 核心存储与表数 | 并发抢占 / 锁机制 |
 | :--- | :--- | :--- | :--- | :--- |
-| **AtengJob** `0.3.0`（M1 + M2 + M3） | 嵌入式起步 + 跨库零 DB 分布式编排中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**12 张核心表**（纯嵌入式零新增；独立态按需可选 `SERVER_AUTH_V001` 无用户令牌单表；可选 Redis/Loki/S3/ES/ClickHouse/MQ/CEL 插件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
+| **AtengJob** `1.0.0` GA（M1 + M2 + M3） | 嵌入式起步 + 跨库零 DB 分布式编排中心 | Apache-2.0（全功能单版） | 仅 RDBMS，**12 张核心表**（纯嵌入式零新增；独立态按需可选 `SERVER_AUTH_V001` 无用户令牌单表；可选 Redis/Loki/S3/ES/ClickHouse/MQ/CEL 插件） | `FOR UPDATE SKIP LOCKED` / ANSI CAS |
 | **Quartz** `v2.5.2` | Java 嵌入式 | Apache-2.0 | RDBMS，11 张 `QRTZ_*` | `QRTZ_LOCKS` 全局悲观行锁 |
 | **db-scheduler** `v17.3.0` | Java 嵌入式 | Apache-2.0 | RDBMS，1 张表 | `SKIP LOCKED` / 乐观锁 |
 | **JobRunr** `v9.1.1` | Java 嵌入式 | LGPL-3.0 / 付费 Pro | RDBMS / Mongo / Redis，4~5 张表 | 乐观锁 `version` CAS |
@@ -53,4 +53,4 @@ AtengJob 的核心定位是：**嵌入式极简起步、插件化云原生升维
 
 - 如果你只需要单服务内的极简后台排队，且**完全不需要可视化控制台、执行历史、实时日志与在线启停**，直接采用 [`db-scheduler`](https://github.com/kagkarlsson/db-scheduler) 会更轻量；
 - 如果你需要**人工审批流、会签加签、BPMN 2.0 业务流程引擎或在线动态热编译脚本（GLUE）**，这属于 AtengJob 永久不做的高危/非目标边界；
-- 如果你需要**超大规模分布式流批计算引擎（如 Spark / Flink 级 Shuffle）**，应使用专业大数据计算框架；而面向企业日常百万级批处理的 [动态切片 `DynamicSharding`](./dynamic-sharding.md) 与任务级 [轻量工作流 `WorkflowDag`](./workflow-dag.md) 均已在 **M3 (`0.3.0`)** 全量交付，详见 [核心概念与架构原理](./concepts.md)。
+- 如果你需要**超大规模分布式流批计算引擎（如 Spark / Flink 级 Shuffle）**，应使用专业大数据计算框架；而面向企业日常百万级批处理的 [动态切片 `DynamicSharding`](./dynamic-sharding.md) 与任务级 [轻量工作流 `WorkflowDag`](./workflow-dag.md) 均已自 **M3 (`0.3.0`)** 起全量交付（**`1.0.0` GA** 稳定可用），详见 [核心概念与架构原理](./concepts.md)。

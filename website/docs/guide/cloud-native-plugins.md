@@ -105,7 +105,7 @@ ATENG_JOB_EVENT_KAFKA_BOOTSTRAP_SERVERS="127.0.0.1:9092" \
 ATENG_JOB_EVENT_ROCKETMQ_ENABLED=true \
 ATENG_JOB_EVENT_ROCKETMQ_ENDPOINTS="127.0.0.1:8081" \
 ATENG_JOB_EXPR_CEL_ENABLED=true \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-1.0.0.jar
 ```
 
 > 如需启用跨执行全文日志检索（四日志后端仅可单选其一），关闭 `ATENG_JOB_LOG_LOKI_ENABLED=false` 后任选其一即可：

@@ -1,7 +1,7 @@
 # ==============================================================================
 # ateng-job-server 多架构生产镜像 (linux/amd64 + linux/arm64)
 # 构建命令（先执行 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,ateng-job-server -am package -DskipTests）:
-#   docker build -f deploy/docker/Dockerfile -t ghcr.io/atengk/ateng-job-server:0.3.0 .
+#   docker build -f deploy/docker/Dockerfile -t ghcr.io/atengk/ateng-job-server:1.0.0 .
 # ==============================================================================
 FROM eclipse-temurin:21-jre-alpine
 

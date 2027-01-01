@@ -21,7 +21,7 @@
           <mxGeometry x="312" y="108" width="244" height="160" as="geometry"/>
         </mxCell>
 
-        <mxCell id="s3" value="&lt;b&gt;③ 滚动升级 0.3.0 副本&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 升级 BOM / Server 镜像&lt;br&gt;· 存量 .env/Helm 零改动&lt;br&gt;· 10 大插件默认全部关闭&lt;br&gt;· 核验 /health/readiness&lt;br&gt;· 核验 /api/v1/workflows&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+        <mxCell id="s3" value="&lt;b&gt;③ 滚动升级新版副本&lt;/b&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.5;&quot;&gt;· 升级 BOM / Server 镜像&lt;br&gt;· 存量 .env/Helm 零改动&lt;br&gt;· 10 大插件默认全部关闭&lt;br&gt;· 核验 /health/readiness&lt;br&gt;· 核验 /api/v1/workflows&lt;/div&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#7c3aed;strokeWidth=1.7;fontFamily=Microsoft YaHei;fontSize=11;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
           <mxGeometry x="596" y="108" width="236" height="160" as="geometry"/>
         </mxCell>
 

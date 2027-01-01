@@ -21,6 +21,7 @@
 
 ## 分框架与版本升级直达指南
 
+- [从 `0.3.x` 平滑升级至 `1.0.0` GA →](./v0.3-to-v1.0.md)（零 DDL 变更、`HttpJob` 环境变量前缀白名单收紧迁移、双 Starter `ateng.job.mode` 与无损回滚）
 - [从 M2（`V002`）平滑升级至 M3（`V003`） →](./v002-to-v003.md)（零停机 `V003` 增量 DDL、8 表 → 12 表、信创六阶段校验与默认全关安全升维）
 - [从 M1（`V001`）平滑升级至 M2（`V002`） →](./v001-to-v002.md)（零停机增量 DDL、9 套方言脚本导出、默认全关安全升维与回滚预案）
 - [从 XXL-JOB 2.4 / 3.x 迁移 →](./from-xxl-job.md)（覆盖 `@XxlJob`、`XxlJobHelper`、日志、动态分片 `DynamicSharding` 与 `WorkflowDag` 编排对照）

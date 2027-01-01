@@ -1,6 +1,6 @@
 {
   "name": "@atengk/job-embed",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "AtengJob 可视化任务调度控制台免登 iframe 桥接 SDK（零运行时依赖、严格起源校验、内存态令牌静默续期）",
   "license": "Apache-2.0",
   "author": "Ateng <https://github.com/atengk>",
