@@ -20,6 +20,7 @@ import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
 import io.github.atengk.job.admin.web.AdminWorkflowController;
 import io.github.atengk.job.admin.web.ScopedJsonWebMvcConfigurer;
+import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.engine.JobEngine;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -51,7 +52,7 @@ import org.springframework.core.Ordered;
         "org.springframework.web.servlet.DispatcherServlet",
         "jakarta.servlet.http.HttpServletRequest"
 })
-@ConditionalOnBean(JobEngine.class)
+@ConditionalOnBean({JobEngine.class, JobExecutionStore.class})
 @Conditional(AtengJobAdminWebAutoConfiguration.AdminWebEnabledCondition.class)
 @EnableConfigurationProperties(AtengJobProperties.class)
 public class AtengJobAdminWebAutoConfiguration {
@@ -238,8 +239,8 @@ public class AtengJobAdminWebAutoConfiguration {
     }
 
     /**
-     * 组合条件：同时满足全局 {@code ateng.job.enabled} 与 {@code ateng.job.console.enabled}，
-     * 使用 {@link AllNestedConditions} 保持 Spring Boot 3.0 ~ 3.5.x 字节码兼容（ADR-0002）。
+     * 组合条件：同时满足嵌入式运行模式守卫（含 {@code ateng.job.enabled} 与 {@code ateng.job.mode}）
+     * 与 {@code ateng.job.console.enabled}，使用 {@link AllNestedConditions} 保持 Spring Boot 3.0 ~ 3.5.x 字节码兼容（ADR-0002）。
      */
     static final class AdminWebEnabledCondition extends AllNestedConditions {
 
@@ -247,8 +248,8 @@ public class AtengJobAdminWebAutoConfiguration {
             super(ConfigurationPhase.PARSE_CONFIGURATION);
         }
 
-        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-        static class OnJobEnabled {
+        @Conditional(EmbeddedModeCondition.class)
+        static class OnEmbeddedMode {
         }
 
         @ConditionalOnProperty(prefix = "ateng.job.console", name = "enabled", havingValue = "true", matchIfMissing = true)

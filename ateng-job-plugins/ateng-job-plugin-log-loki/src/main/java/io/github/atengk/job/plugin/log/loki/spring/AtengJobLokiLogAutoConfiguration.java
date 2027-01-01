@@ -5,20 +5,25 @@ import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.plugin.log.loki.LokiExecutionMetadataProvider;
 import io.github.atengk.job.plugin.log.loki.LokiJobLogStore;
 import io.github.atengk.job.plugin.log.loki.LokiLogStoreConfig;
+import io.github.atengk.job.spring.AtengJobMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
+import org.springframework.boot.autoconfigure.condition.ConditionMessage;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.ConfigurationCondition;
 import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -31,7 +36,8 @@ import java.util.List;
  * 接缝三 Grafana Loki 3.0+ 纯 JDK 零 SDK 日志存储插件 Spring Boot 自动装配入口。
  *
  * <p>严格在 {@code AtengJobAutoConfiguration} 之前注册 {@link LokiJobLogStore}，
- * 仅在全局 {@code ateng.job.enabled=true} 且显式开启 {@code ateng.job.log.loki.enabled=true} 时生效；
+ * 仅在全局 {@code ateng.job.enabled=true}、非 {@code ateng.job.mode=remote} 且显式开启
+ * {@code ateng.job.log.loki.enabled=true} 时生效；
  * 通过懒加载 {@link ObjectProvider}{@code <JobExecutionStore>} 零循环依赖地获取低基数工作组标签与执行终态探测能力。</p>
  *
  * @author Ateng
@@ -126,18 +132,32 @@ public class AtengJobLokiLogAutoConfiguration {
         }
     }
 
-    static final class LokiLogEnabledCondition extends AllNestedConditions {
+    static final class LokiLogEnabledCondition extends SpringBootCondition implements ConfigurationCondition {
 
-        LokiLogEnabledCondition() {
-            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        @Override
+        public ConfigurationPhase getConfigurationPhase() {
+            return ConfigurationPhase.PARSE_CONFIGURATION;
         }
 
-        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-        static class OnJobEnabled {
-        }
-
-        @ConditionalOnProperty(prefix = "ateng.job.log.loki", name = "enabled", havingValue = "true")
-        static class OnLokiLogEnabled {
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            ConditionMessage.Builder message = ConditionMessage.forCondition("AtengJobLokiLog");
+            Binder binder = Binder.get(context.getEnvironment());
+            String rawEnabled = binder.bind(AtengJobMode.ENABLED_PROPERTY_NAME, String.class).orElse(null);
+            if (!AtengJobMode.isEnabledValue(rawEnabled)) {
+                return ConditionOutcome.noMatch(message.because(AtengJobMode.ENABLED_PROPERTY_NAME + "=false"));
+            }
+            AtengJobMode mode = AtengJobMode.parse(
+                    binder.bind(AtengJobMode.PROPERTY_NAME, String.class).orElse(null));
+            if (!mode.allowsEmbedded()) {
+                return ConditionOutcome.noMatch(message.because("ateng.job.mode=" + mode.configValue() + "，插件自动退让"));
+            }
+            String pluginEnabled = binder.bind(LOKI_ENABLED_PROPERTY, String.class).orElse(null);
+            if (pluginEnabled == null || !"true".equalsIgnoreCase(pluginEnabled.trim())) {
+                return ConditionOutcome.noMatch(message.because(LOKI_ENABLED_PROPERTY + " != true"));
+            }
+            return ConditionOutcome.match(
+                    message.because("ateng.job.mode=" + mode.configValue() + " 且 " + LOKI_ENABLED_PROPERTY + "=true"));
         }
     }
 }

@@ -1,11 +1,13 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
+import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.worker.spring.logging.WorkerLogbackMdcBridge;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -16,11 +18,15 @@ import org.springframework.context.annotation.Configuration;
  * @since 2026-12-29
  */
 @AutoConfiguration(
-        afterName = "io.github.atengk.job.spring.autoconfigure.AtengJobLogbackMdcAutoConfiguration",
+        afterName = {
+                "io.github.atengk.job.spring.autoconfigure.AtengJobLogbackMdcAutoConfiguration",
+                "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration"
+        },
         before = AtengJobWorkerAutoConfiguration.class
 )
 @ConditionalOnClass(name = "ch.qos.logback.classic.LoggerContext")
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(WorkerModeCondition.class)
+@ConditionalOnMissingBean(JobExecutionStore.class)
 public class AtengJobWorkerLogbackMdcAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)

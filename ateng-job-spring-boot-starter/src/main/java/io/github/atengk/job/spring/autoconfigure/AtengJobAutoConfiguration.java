@@ -59,13 +59,13 @@ import io.github.atengk.job.storage.jdbc.wakeup.PostgresListenWakeupNotifier;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
@@ -88,8 +88,7 @@ import java.util.List;
         "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
         "org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration"
 })
-@ConditionalOnBean(DataSource.class)
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional({EmbeddedModeCondition.class, EmbeddedDataSourceCondition.class})
 @EnableConfigurationProperties(AtengJobProperties.class)
 public class AtengJobAutoConfiguration {
 

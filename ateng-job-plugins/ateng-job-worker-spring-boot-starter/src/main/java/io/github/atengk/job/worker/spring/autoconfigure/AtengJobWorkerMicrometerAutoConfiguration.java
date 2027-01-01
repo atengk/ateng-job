@@ -1,5 +1,6 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
+import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.worker.spring.observability.WorkerMicrometerObservationListener;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -11,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -26,12 +28,14 @@ import org.springframework.context.annotation.Configuration;
         afterName = {
                 "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
                 "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration",
-                "io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerAutoConfiguration"
+                "io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerAutoConfiguration",
+                "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration"
         },
         before = AtengJobWorkerAutoConfiguration.class
 )
 @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(WorkerModeCondition.class)
+@ConditionalOnMissingBean(JobExecutionStore.class)
 public class AtengJobWorkerMicrometerAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)

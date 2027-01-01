@@ -1,5 +1,6 @@
 package io.github.atengk.job.spring;
 
+import io.github.atengk.job.admin.security.AtengJobAuthProvider;
 import io.github.atengk.job.admin.sse.ExecutionLogStreamService;
 import io.github.atengk.job.admin.web.AdminConsoleResourceWebMvcConfigurer;
 import io.github.atengk.job.admin.web.AdminConsoleUiController;
@@ -8,6 +9,7 @@ import io.github.atengk.job.admin.web.AdminExecutionController;
 import io.github.atengk.job.admin.web.AdminSystemController;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.spi.JobObservationListener;
+import io.github.atengk.job.core.spi.TraceContextProvider;
 import io.github.atengk.job.engine.JobEngine;
 import io.github.atengk.job.spring.autoconfigure.AtengJobAdminWebAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration;
@@ -16,11 +18,13 @@ import io.github.atengk.job.spring.autoconfigure.AtengJobConsoleRoleMarker;
 import io.github.atengk.job.spring.autoconfigure.AtengJobLogbackMdcAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerAutoConfiguration;
 import io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerTracingAutoConfiguration;
+import io.github.atengk.job.spring.autoconfigure.AtengJobProperties;
 import io.github.atengk.job.spring.autoconfigure.AtengJobSecurityBridgeAutoConfiguration;
 import io.github.atengk.job.spring.logging.AtengJobLogbackMdcBridge;
 import io.github.atengk.job.spring.observability.MicrometerJobObservationListener;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.tracing.Tracer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
@@ -302,6 +306,87 @@ class AtengJobAutoConfigurationTest {
                     assertThat(ctx).doesNotHaveBean(AdminConsoleUiController.class);
                     assertThat(ctx).doesNotHaveBean(AdminConsoleResourceWebMvcConfigurer.class);
                     assertThat(ctx).doesNotHaveBean("atengJobConsoleSecurityFilterRegistration");
+                });
+    }
+
+    @Test
+    void handlesModeValidationFailFastAndZeroResidueAutoBackoffWithoutDataSource() {
+        WebApplicationContextRunner noDsWebRunner = new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        JacksonAutoConfiguration.class,
+                        DispatcherServletAutoConfiguration.class,
+                        WebMvcAutoConfiguration.class,
+                        AtengJobMicrometerAutoConfiguration.class,
+                        AtengJobMicrometerTracingAutoConfiguration.class,
+                        AtengJobLogbackMdcAutoConfiguration.class,
+                        AtengJobAutoConfiguration.class,
+                        AtengJobConsoleAutoConfiguration.class,
+                        AtengJobSecurityBridgeAutoConfiguration.class,
+                        AtengJobAdminWebAutoConfiguration.class
+                ))
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+                .withBean(Tracer.class, () -> Tracer.NOOP);
+
+        // 1. mode=auto 且无 DataSource：嵌入式 7 类全部零残留退让（含 Spring Security 桥接与三类可观测 Bean）
+        noDsWebRunner.withPropertyValues(
+                        "ateng.job.console.enabled=true",
+                        "ateng.job.console.auth.spring-security.enabled=true",
+                        "ateng.job.log.mdc-bridge-enabled=true")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).doesNotHaveBean(AtengJobProperties.class);
+                    assertThat(ctx).doesNotHaveBean(JobEngine.class);
+                    assertThat(ctx).doesNotHaveBean(AtengJobConsoleRoleMarker.class);
+                    assertThat(ctx).doesNotHaveBean(AtengJobAuthProvider.class);
+                    assertThat(ctx).doesNotHaveBean(AdminSystemController.class);
+                    assertThat(ctx).doesNotHaveBean(MicrometerJobObservationListener.class);
+                    assertThat(ctx).doesNotHaveBean(TraceContextProvider.class);
+                    assertThat(ctx).doesNotHaveBean(AtengJobLogbackMdcBridge.class);
+                });
+
+        // 2. mode=embedded 但无 DataSource：启动期立即快速失败
+        noDsWebRunner.withPropertyValues("ateng.job.mode=embedded")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(ctx.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("ateng.job.mode=embedded")
+                            .hasMessageContaining("DataSource");
+                });
+
+        // 3. 单引嵌入式 Starter 且配置 mode=remote：缺失 Worker Starter 立即快速失败
+        baseRunner.withPropertyValues(
+                        "spring.datasource.url=" + uniqueH2Url(),
+                        "ateng.job.mode=remote")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(ctx.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalStateException.class)
+                            .rootCause()
+                            .hasMessageContaining("ateng-job-worker-spring-boot-starter");
+                });
+
+        // 4. 非法 mode 立即快速失败，但 enabled=false 时短路跳过校验
+        baseRunner.withPropertyValues(
+                        "spring.datasource.url=" + uniqueH2Url(),
+                        "ateng.job.mode=unknown")
+                .run(ctx -> {
+                    assertThat(ctx).hasFailed();
+                    assertThat(ctx.getStartupFailure())
+                            .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                            .rootCause()
+                            .hasMessageContaining("unknown");
+                });
+
+        baseRunner.withPropertyValues(
+                        "spring.datasource.url=" + uniqueH2Url(),
+                        "ateng.job.enabled=false",
+                        "ateng.job.mode=unknown")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).doesNotHaveBean(JobEngine.class);
+                    assertThat(ctx).doesNotHaveBean(AtengJobProperties.class);
                 });
     }
 }

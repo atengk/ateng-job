@@ -6,6 +6,7 @@ import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.spi.JobLogStore;
+import io.github.atengk.job.spring.AtengJobMode;
 import io.github.atengk.job.transport.http.protocol.WorkerAuthMode;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -34,7 +35,17 @@ public class AtengJobWorkerProperties {
     public static final Duration DEFAULT_LONG_POLL_WAIT = Duration.ofSeconds(20);
     public static final Duration MAX_LONG_POLL_WAIT = Duration.ofSeconds(30);
 
+    /**
+     * 总开关：设为 {@code false} 时彻底关闭远程 Worker 与 {@code HttpJobClient} 自动装配。
+     */
     private boolean enabled = true;
+
+    /**
+     * 自动装配运行模式：{@code auto}（默认，有 {@code DataSource} 时装配嵌入式，否则由远程 Worker 接管）、
+     * {@code embedded}（显式锁定嵌入式模式，强制远程 Worker 退让）或 {@code remote}（显式锁定远程执行器模式，
+     * 即使容器存在 {@code DataSource} 也强制嵌入式 Starter 与官方服务端扩展插件整体退让）。
+     */
+    private AtengJobMode mode = AtengJobMode.AUTO;
     private String nodeId;
     private String workerGroup = WorkerGroup.DEFAULT_NAME;
     private boolean virtualThreads = Boolean.getBoolean("ateng.job.virtual-threads");
@@ -52,6 +63,14 @@ public class AtengJobWorkerProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public AtengJobMode getMode() {
+        return mode;
+    }
+
+    public void setMode(AtengJobMode mode) {
+        this.mode = mode == null ? AtengJobMode.AUTO : mode;
     }
 
     public String getNodeId() {

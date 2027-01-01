@@ -7,6 +7,7 @@ import io.github.atengk.job.plugin.log.clickhouse.ClickHouseExecutionMetadataPro
 import io.github.atengk.job.plugin.log.clickhouse.ClickHouseJobLogStore;
 import io.github.atengk.job.plugin.log.clickhouse.ClickHouseLogStoreConfig;
 import io.github.atengk.job.plugin.log.clickhouse.ClickHouseLogStoreMetrics;
+import io.github.atengk.job.spring.AtengJobMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -14,16 +15,20 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
+import org.springframework.boot.autoconfigure.condition.ConditionMessage;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.ConfigurationCondition;
 import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.util.ClassUtils;
 
 import javax.net.ssl.SSLContext;
@@ -39,8 +44,8 @@ import java.util.List;
  *
  * <p>严格在 {@code AtengJobAutoConfiguration} 之前注册 {@link ClickHouseJobLogStore}（同时实现
  * {@code SearchableJobLogStore}）与终态立即排空监听器 {@code atengJobClickHouseLogFlushEventSink}；
- * 仅在全局 {@code ateng.job.enabled=true} 且显式开启 {@code ateng.job.log.clickhouse.enabled=true}
- * 时生效，并在 Bean 实例化前拦截与其他外置日志插件的互斥冲突。</p>
+ * 仅在全局 {@code ateng.job.enabled=true}、非 {@code ateng.job.mode=remote} 且显式开启
+ * {@code ateng.job.log.clickhouse.enabled=true} 时生效，并在 Bean 实例化前拦截与其他外置日志插件的互斥冲突。</p>
  *
  * @author Ateng
  * @since 2026-12-31
@@ -183,18 +188,32 @@ public class AtengJobClickHouseLogAutoConfiguration {
         }
     }
 
-    static final class ClickHouseLogEnabledCondition extends AllNestedConditions {
+    static final class ClickHouseLogEnabledCondition extends SpringBootCondition implements ConfigurationCondition {
 
-        ClickHouseLogEnabledCondition() {
-            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        @Override
+        public ConfigurationPhase getConfigurationPhase() {
+            return ConfigurationPhase.PARSE_CONFIGURATION;
         }
 
-        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-        static class OnJobEnabled {
-        }
-
-        @ConditionalOnProperty(prefix = "ateng.job.log.clickhouse", name = "enabled", havingValue = "true")
-        static class OnClickHouseLogEnabled {
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            ConditionMessage.Builder message = ConditionMessage.forCondition("AtengJobClickHouseLog");
+            Binder binder = Binder.get(context.getEnvironment());
+            String rawEnabled = binder.bind(AtengJobMode.ENABLED_PROPERTY_NAME, String.class).orElse(null);
+            if (!AtengJobMode.isEnabledValue(rawEnabled)) {
+                return ConditionOutcome.noMatch(message.because(AtengJobMode.ENABLED_PROPERTY_NAME + "=false"));
+            }
+            AtengJobMode mode = AtengJobMode.parse(
+                    binder.bind(AtengJobMode.PROPERTY_NAME, String.class).orElse(null));
+            if (!mode.allowsEmbedded()) {
+                return ConditionOutcome.noMatch(message.because("ateng.job.mode=" + mode.configValue() + "，插件自动退让"));
+            }
+            String pluginEnabled = binder.bind(CLICKHOUSE_ENABLED_PROPERTY, String.class).orElse(null);
+            if (pluginEnabled == null || !"true".equalsIgnoreCase(pluginEnabled.trim())) {
+                return ConditionOutcome.noMatch(message.because(CLICKHOUSE_ENABLED_PROPERTY + " != true"));
+            }
+            return ConditionOutcome.match(
+                    message.because("ateng.job.mode=" + mode.configValue() + " 且 " + CLICKHOUSE_ENABLED_PROPERTY + "=true"));
         }
     }
 }

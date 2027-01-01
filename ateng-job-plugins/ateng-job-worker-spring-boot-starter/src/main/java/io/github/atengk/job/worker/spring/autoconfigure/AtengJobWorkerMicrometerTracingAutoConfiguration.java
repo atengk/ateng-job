@@ -1,14 +1,15 @@
 package io.github.atengk.job.worker.spring.autoconfigure;
 
 import io.github.atengk.job.core.spi.TraceContextProvider;
+import io.github.atengk.job.core.store.JobExecutionStore;
 import io.github.atengk.job.worker.spring.observability.WorkerMicrometerTraceContextProvider;
 import io.micrometer.tracing.Tracer;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -20,12 +21,14 @@ import org.springframework.context.annotation.Configuration;
 @AutoConfiguration(
         afterName = {
                 "org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
-                "io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerTracingAutoConfiguration"
+                "io.github.atengk.job.spring.autoconfigure.AtengJobMicrometerTracingAutoConfiguration",
+                "io.github.atengk.job.spring.autoconfigure.AtengJobAutoConfiguration"
         },
         before = AtengJobWorkerAutoConfiguration.class
 )
 @ConditionalOnClass(name = "io.micrometer.tracing.Tracer")
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(WorkerModeCondition.class)
+@ConditionalOnMissingBean(JobExecutionStore.class)
 public class AtengJobWorkerMicrometerTracingAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)

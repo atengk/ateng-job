@@ -5,29 +5,35 @@ import io.github.atengk.job.core.security.DnsResolver;
 import io.github.atengk.job.core.spi.ExecutionEventSink;
 import io.github.atengk.job.plugin.event.webhook.WebhookEventConfig;
 import io.github.atengk.job.plugin.event.webhook.WebhookExecutionEventSink;
+import io.github.atengk.job.spring.AtengJobMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.AllNestedConditions;
+import org.springframework.boot.autoconfigure.condition.ConditionMessage;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.ConfigurationCondition;
 import org.springframework.core.env.Environment;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.util.ClassUtils;
 
 /**
  * 接缝四纯 JDK Webhook 旁路事件插件 Spring Boot 自动装配入口。
  *
- * <p>在 {@code AtengJobAutoConfiguration} 之前注册 {@link WebhookExecutionEventSink} Bean，
- * 以便核心引擎自动将其聚合进 {@code CompositeExecutionEventSink}；指标解析优先复用宿主自定义
- * 或 Starter 共享注册的 {@link EventDeliveryMetrics} Bean，脱离 Starter 使用且类路径存在
+ * <p>仅在全局 {@code ateng.job.enabled=true}、非 {@code ateng.job.mode=remote} 且显式开启
+ * {@code ateng.job.event.webhook.enabled=true} 时激活；在 {@code AtengJobAutoConfiguration} 之前注册
+ * {@link WebhookExecutionEventSink} Bean，以便核心引擎自动将其聚合进 {@code CompositeExecutionEventSink}；
+ * 指标解析优先复用宿主自定义或 Starter 共享注册的 {@link EventDeliveryMetrics} Bean，脱离 Starter 使用且类路径存在
  * {@code MeterRegistry} 时按需软桥接，完全移除 {@code micrometer-core} 亦零报错优雅降级。</p>
  *
  * @author Ateng
@@ -94,18 +100,34 @@ public class AtengJobWebhookEventAutoConfiguration {
         return ClassUtils.getDefaultClassLoader();
     }
 
-    static final class WebhookEventEnabledCondition extends AllNestedConditions {
+    static final class WebhookEventEnabledCondition extends SpringBootCondition implements ConfigurationCondition {
 
-        WebhookEventEnabledCondition() {
-            super(ConfigurationPhase.PARSE_CONFIGURATION);
+        private static final String PLUGIN_ENABLED_PROPERTY = "ateng.job.event.webhook.enabled";
+
+        @Override
+        public ConfigurationPhase getConfigurationPhase() {
+            return ConfigurationPhase.PARSE_CONFIGURATION;
         }
 
-        @ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
-        static class OnJobEnabled {
-        }
-
-        @ConditionalOnProperty(prefix = "ateng.job.event.webhook", name = "enabled", havingValue = "true")
-        static class OnWebhookEventEnabled {
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            ConditionMessage.Builder message = ConditionMessage.forCondition("AtengJobWebhookEvent");
+            Binder binder = Binder.get(context.getEnvironment());
+            String rawEnabled = binder.bind(AtengJobMode.ENABLED_PROPERTY_NAME, String.class).orElse(null);
+            if (!AtengJobMode.isEnabledValue(rawEnabled)) {
+                return ConditionOutcome.noMatch(message.because(AtengJobMode.ENABLED_PROPERTY_NAME + "=false"));
+            }
+            AtengJobMode mode = AtengJobMode.parse(
+                    binder.bind(AtengJobMode.PROPERTY_NAME, String.class).orElse(null));
+            if (!mode.allowsEmbedded()) {
+                return ConditionOutcome.noMatch(message.because("ateng.job.mode=" + mode.configValue() + "，插件自动退让"));
+            }
+            String pluginEnabled = binder.bind(PLUGIN_ENABLED_PROPERTY, String.class).orElse(null);
+            if (pluginEnabled == null || !"true".equalsIgnoreCase(pluginEnabled.trim())) {
+                return ConditionOutcome.noMatch(message.because(PLUGIN_ENABLED_PROPERTY + " != true"));
+            }
+            return ConditionOutcome.match(
+                    message.because("ateng.job.mode=" + mode.configValue() + " 且 " + PLUGIN_ENABLED_PROPERTY + "=true"));
         }
     }
 }

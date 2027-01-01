@@ -299,7 +299,8 @@ ateng:
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭自动装配 |
+| `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭自动装配（直接短路并跳过 `ateng.job.mode` 校验） |
+| `ateng.job.mode` | `auto` | 自动装配运行模式（环境变量 `ATENG_JOB_MODE`，大小写不敏感，留空等价于 `auto`）：`auto`（有 `DataSource` 时装配嵌入式，无 `DataSource` 时嵌入式 7 类零残留退让由远程 Worker 接管）、`embedded`（显式锁定嵌入式，强制远程 Worker 退让；缺嵌入式 Starter 或缺 `DataSource` 启动快速失败）、`remote`（显式锁定远程执行器，即使容器存在 `DataSource` 与 WebMVC 也强制嵌入式 7 类及全部 10 个官方扩展插件整体退让；缺 Worker Starter 或独立 `ateng-job-server` 误配时启动快速失败）。非法取值启动期立即快速失败 |
 | `ateng.job.node-id` | 随机生成 | 当前节点唯一标识，生产建议显式注入 Pod 名或主机名 |
 | `ateng.job.worker-group` | `default` | 节点默认归属 `WorkerGroup`；`@AtengJob` 未显式指定 `workerGroup` 时自动继承该值 |
 | `ateng.job.virtual-threads` | `false`（读取 `-Dateng.job.virtual-threads`） | JDK 21+ 环境下启用虚拟线程执行器 |
@@ -1186,7 +1187,8 @@ public class OrderScheduleFacade {
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭远程 Worker 与 `HttpJobClient` 自动装配 |
+| `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭远程 Worker 与 `HttpJobClient` 自动装配（直接短路并跳过 `ateng.job.mode` 校验） |
+| `ateng.job.mode` | `auto` | 自动装配运行模式（环境变量 `ATENG_JOB_MODE`，`auto` / `embedded` / `remote`）。双 Starter 同类路径脚手架中设为 `remote` 可在持有宿主 `DataSource` 与 WebMVC 时强制退让嵌入式 Starter 与官方服务端插件；单引 Worker Starter 误设为 `embedded` 时启动期快速失败 |
 | `ateng.job.node-id` / `worker-group` / `virtual-threads` | 随机 / `default` / `false` | 节点标识、默认归属 `WorkerGroup`（`@AtengJob` 留空自动继承）与 JDK 21+ 虚拟线程开关 |
 | `ateng.job.remote.server-urls` | `[]`（必填） | `ateng-job-server` 地址列表（支持 YAML 列表或逗号分隔环境变量 `ATENG_JOB_REMOTE_SERVER_URLS`，仅允许 `http`/`https`，严禁内嵌凭据、查询串或控制字符） |
 | `ateng.job.remote.long-poll-wait` | `20s` | `/internal/worker/claim` 非阻塞长轮询挂起上限（`0s..30s`，超限启动快速失败） |
@@ -1207,7 +1209,7 @@ public class OrderScheduleFacade {
 #### 预期运行态诊断日志与安全隔离形态
 
 ```text
-INFO  AtengJobWorkerStartupDiagnosticReporter -- [AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要: mode=REMOTE_HTTP_PULL, nodeId=orders-worker-1, workerGroup=orders, serverUrls=[https://hub1.internal:8080, https://hub2.internal:8080], authMode=HMAC_SHA256, registeredHandlers=3, registrationStatus=REGISTERED, maxConcurrency=16, longPollWait=PT20S, virtualThreads=true, gzipLogs=true, note=跨库 HttpJobClient 为显式非同事务调用（如需本地同事务入队请配合 bizKey 事务提交后补偿或切换同库嵌入式 Starter）
+INFO  AtengJobWorkerStartupDiagnosticReporter -- [AtengJob][Worker] 零 DB 跨库执行端启动完成诊断摘要: mode=REMOTE_HTTP_PULL, runMode=REMOTE(configured=auto), nodeId=orders-worker-1, workerGroup=orders, serverUrls=[https://hub1.internal:8080, https://hub2.internal:8080], authMode=HMAC_SHA256, registeredHandlers=3, registrationStatus=REGISTERED, maxConcurrency=16, longPollWait=PT20S, virtualThreads=true, gzipLogs=true, note=跨库 HttpJobClient 为显式非同事务调用（如需本地同事务入队请配合 bizKey 事务提交后补偿或切换同库嵌入式 Starter）
 ```
 
 - **自动上报、DB-Wins 与冷启动容错补报**：启动期自动提取本地 `@AtengJob` 与 `JobHandler` Bean 的强类型 DTO JSON Schema（含 Jackson 与 Jakarta Validation 注解）并经 `POST /internal/worker/handlers/register` 上报建档，重启绝不覆盖控制台运维修改；当 `ateng-job-server` 处于冷启动竞态或短暂离线且默认 `fail-fast-on-startup-register=false` 时，宿主业务服务正常启动并在诊断摘要输出 `registrationStatus=DEFERRED_PENDING_RETRY(pendingGroups=[...])`，待后续节点心跳恢复连通后自动按 `WorkerGroup` 幂等补报；

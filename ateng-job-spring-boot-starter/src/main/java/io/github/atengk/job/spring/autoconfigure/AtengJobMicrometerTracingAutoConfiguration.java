@@ -7,8 +7,10 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
+
+import javax.sql.DataSource;
 
 /**
  * {@code micrometer-tracing} W3C {@code trace_parent} 提取器软依赖自动装配类。
@@ -20,11 +22,15 @@ import org.springframework.context.annotation.Bean;
  * @since 2026-12-27
  */
 @AutoConfiguration(
-        afterName = "org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
+        afterName = {
+                "org.springframework.boot.actuate.autoconfigure.tracing.MicrometerTracingAutoConfiguration",
+                "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration"
+        },
         before = AtengJobAutoConfiguration.class
 )
 @ConditionalOnClass(name = "io.micrometer.tracing.Tracer")
-@ConditionalOnProperty(prefix = "ateng.job", name = "enabled", havingValue = "true", matchIfMissing = true)
+@Conditional(EmbeddedModeCondition.class)
+@ConditionalOnBean(DataSource.class)
 public class AtengJobMicrometerTracingAutoConfiguration {
 
     @Bean
