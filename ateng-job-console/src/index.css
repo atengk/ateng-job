@@ -36,6 +36,7 @@
 
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+  --console-header-height: 3.5rem;
 
   accent-color: var(--brand);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -365,20 +366,23 @@ progress.console-progress::-moz-progress-bar {
   white-space: nowrap !important;
 }
 
-/* 紧凑密度模式（由 ?density=compact 或宿主 THEME_CHANGE 驱动） */
-html[data-density="compact"] header {
-  height: 3rem;
+/* 紧凑密度模式（由 ?density=compact 或宿主 THEME_CHANGE 驱动）：通过统一高度令牌与壳体属性避免误伤内部元素 */
+html[data-density="compact"] {
+  --console-header-height: 3rem;
+}
+
+html[data-density="compact"] [data-console-topbar="main"] {
   padding-inline: 1rem;
 }
 
-html[data-density="compact"] main {
-  padding: 0.875rem 1rem;
+html[data-density="compact"] [data-console-main] {
+  padding-block: 0.875rem;
+  padding-inline: 1rem;
 }
 
 html[data-density="compact"] table th,
 html[data-density="compact"] table td {
-  padding-top: 0.45rem;
-  padding-bottom: 0.45rem;
+  padding-block: 0.45rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

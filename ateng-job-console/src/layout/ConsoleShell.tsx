@@ -167,7 +167,10 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           sidebarWidthClass,
         )}
       >
-        <div className="flex h-14 shrink-0 items-center gap-2.5 overflow-hidden border-b border-[var(--border-subtle)] px-4">
+        <div
+          data-console-topbar="brand"
+          className="flex h-[var(--console-header-height)] shrink-0 items-center gap-2.5 overflow-hidden border-b border-[var(--border-subtle)] px-4"
+        >
           <BrandMark className="size-8 shrink-0 drop-shadow-xs" />
           <div
             className={cn(
@@ -176,14 +179,14 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             )}
           >
             <div className="flex items-center gap-1.5">
-              <p className="truncate text-[15px] font-bold tracking-tight text-[var(--text-primary)]">
+              <p className="truncate text-[15px] leading-tight font-bold tracking-tight text-[var(--text-primary)]">
                 AtengJob
               </p>
-              <span className="rounded bg-[var(--brand-soft)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--brand)]">
+              <span className="rounded bg-[var(--brand-soft)] px-1.5 py-0.5 text-[9px] leading-none font-semibold uppercase tracking-wider text-[var(--brand)]">
                 Console
               </span>
             </div>
-            <p className="truncate text-[10px] font-mono-tabular text-[var(--text-muted)]">
+            <p className="mt-0.5 truncate text-[10px] leading-tight font-mono-tabular text-[var(--text-muted)]">
               v{bootstrap?.version ?? (import.meta.env.VITE_APP_VERSION || '0.1.0')}
             </p>
           </div>
@@ -313,13 +316,16 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
       {/* 右侧主内容区 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-4 backdrop-blur-md sm:gap-4 sm:px-6">
+        <header
+          data-console-topbar="main"
+          className="flex h-[var(--console-header-height)] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-4 backdrop-blur-md sm:gap-4 sm:px-6"
+        >
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="min-w-0">
-              <h1 className="truncate whitespace-nowrap text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="truncate whitespace-nowrap text-[15px] leading-tight font-semibold tracking-tight text-[var(--text-primary)]">
                 {meta.title}
               </h1>
-              <p className="hidden truncate text-[11px] text-[var(--text-muted)] lg:block">
+              <p className="mt-0.5 hidden truncate text-[11px] leading-tight text-[var(--text-muted)] lg:block">
                 {meta.subtitle}
               </p>
             </div>
@@ -435,7 +441,12 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</main>
+        <main
+          data-console-main
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
+        >
+          {children}
+        </main>
       </div>
     </div>
   );
