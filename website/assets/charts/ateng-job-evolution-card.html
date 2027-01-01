@@ -194,7 +194,7 @@
           <li><strong>零独立进程 / 零重中间件</strong>：复用宿主库与事务，支持 <code>TransactionalEnqueue</code> 同事务延迟与 <code>bizKey</code> 幂等改期</li>
           <li><strong>Active-Active 多活自愈</strong>：PG/MySQL/MariaDB <code>SKIP LOCKED</code> + 信创库 ANSI CAS，心跳租约宕机自动接管</li>
           <li><strong>现代控制台双模交付</strong>：单 Jar 内置 React 19 SPA + 50k 原生 SSE 日志 + <code>@atengk/job-embed</code> 免登嵌入</li>
-          <li><strong>零账号表权限委派</strong>：6 项权限原子直接桥接 Spring Security / Sa-Token / 企业 SSO 网关</li>
+          <li><strong>零用户/RBAC 表委派</strong>：6 项权限原子直接桥接 Spring Security / Sa-Token / 企业 SSO 网关</li>
         </ul>
         <footer class="stage-foot">6 张核心表（V001）· 适合单体 / 中小微服务 / 门户内嵌</footer>
       </article>
@@ -228,14 +228,14 @@
           <li><strong>DynamicSharding 三阶段 Pull</strong>：<code>MAP → N × TASK → 流式 REDUCE</code>，单父配额限流与不可变「续跑失败分片」零重算</li>
           <li><strong>WorkflowDag 轻量工作流</strong>：<code>TASK/CONDITION/DELAY</code>、零反射 <code>RULE_TREE</code> + <code>CEL</code> 沙箱、<code>ALL_ACTIVE_SUCCESS</code> 菱形汇聚与断点续跑</li>
           <li><strong>企业级全文检索日志</strong>：纯 JDK 零 SDK <code>ES / OpenSearch</code> 与 <code>ClickHouse</code> 跨执行检索，动态挂载控制台「日志检索」</li>
-          <li><strong>按需懒加载编排画布</strong>：<code>@xyflow/react</code> 异步 chunk 隔离，首屏零体积增长</li>
+          <li><strong>懒加载画布与分级托管令牌</strong>：<code>@xyflow/react</code> 首屏零增长；独立态新增 <code>ACCESS_TOKEN</code>（<code>SERVER_AUTH_V001</code>）免重启签发与 0 秒吊销</li>
         </ul>
-        <footer class="stage-foot">12 张核心表（V003）· 零 Worker 内嵌 H2 / 零 Worker 间 RPC</footer>
+        <footer class="stage-foot">12 张核心表（V003；嵌入式零新增）· 独立态可选令牌单表 · 零 Worker 间 RPC</footer>
       </article>
     </section>
 
     <footer class="bottom-bar">
-      <span><strong>不可妥协底线</strong>：RDBMS 永远是任务/切片/工作流唯一事实源 · Redis/MQ 宕机零丢任务 · 拒绝在线动态脚本 (GLUE) 与自建 RBAC 表</span>
+      <span><strong>不可妥协底线</strong>：RDBMS 永远是任务/切片/工作流唯一事实源 · Redis/MQ 宕机零丢任务 · 拒绝在线动态脚本 (GLUE) 与自建用户/RBAC 表</span>
       <span class="pill">ateng-job v0.3.0</span>
     </footer>
   </body>

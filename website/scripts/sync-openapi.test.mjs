@@ -131,6 +131,9 @@ test('buildApiMarkdown 输出包含权限字典、端点详情、占位 Token cu
   assert.ok(!md.includes('{runId}"'), 'curl 示例中不应残留未替换的 {runId} 占位符');
   assert.ok(md.includes('(/openapi/ateng-job-admin-v1.json){target="_blank"}'));
   assert.ok(md.includes('Last-Event-ID'));
+  assert.ok(md.includes('ACCESS_TOKEN'));
+  assert.ok(md.includes('POST') && md.includes('/access-tokens/{id}/revoke'));
+  assert.ok(md.includes('ACCESS_TOKEN_MANAGE_FORBIDDEN'));
   assert.ok(!md.includes('\r\n'), '必须固定 LF 换行');
 });
 

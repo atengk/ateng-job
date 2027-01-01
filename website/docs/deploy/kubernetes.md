@@ -30,7 +30,7 @@ kubectl -n ateng-job create secret generic ateng-job-server-secret \
 # 1. 导出并查看完整默认 values.yaml
 helm show values oci://ghcr.io/atengk/charts/ateng-job-server --version 0.3.0 > values.yaml
 
-# 2. 直接从 GHCR OCI 仓库幂等安装或滚动升级（推荐）
+# 2. 直接从 GHCR OCI 仓库幂等安装或滚动升级（推荐；默认启用 ACCESS_TOKEN，纯无表可改为 STATIC_TOKEN）
 helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-server \
   --version 0.3.0 \
   --namespace ateng-job --create-namespace \
@@ -38,7 +38,7 @@ helm upgrade --install ateng-job-server oci://ghcr.io/atengk/charts/ateng-job-se
   --set image.tag="0.3.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
-  --set config.authMode="STATIC_TOKEN" \
+  --set config.authMode="ACCESS_TOKEN" \
   --set secret.existingSecret="ateng-job-server-secret" \
   --set serviceMonitor.enabled=true
 
@@ -55,7 +55,7 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
   --set image.tag="0.3.0" \
   --set config.datasourceUrl="jdbc:postgresql://postgres:5432/ateng_job" \
   --set config.datasourceUsername="YOUR_DB_USER" \
-  --set config.authMode="STATIC_TOKEN" \
+  --set config.authMode="ACCESS_TOKEN" \
   --set secret.existingSecret="ateng-job-server-secret"
 ```
 
@@ -66,10 +66,10 @@ helm upgrade --install ateng-job-server deploy/helm/ateng-job-server \
 | `replicaCount` | `2` | Active-Active 副本数 |
 | `image.repository` / `image.tag` | `ghcr.io/atengk/ateng-job-server` / Chart `appVersion` | 容器镜像仓库与标签（国内可切阿里云 ACR） |
 | `config.datasourceUrl` / `datasourceUsername` | `jdbc:postgresql://postgres:5432/ateng_job` / `ateng_job` | 数据库连接串与用户名 |
-| `config.workerGroup` / `virtualThreads` / `schemaAutoMigrate` | `default` / `"false"` / `"true"` | 工作组、虚拟线程与建表开关（生产建议 `schemaAutoMigrate: "false"`） |
+| `config.workerGroup` / `virtualThreads` / `schemaAutoMigrate` | `default` / `"false"` / `"true"` | 工作组、虚拟线程与建表开关（生产建议 `schemaAutoMigrate: "false"`；使用 `ACCESS_TOKEN` 时同步由 DBA 预导 `SERVER_AUTH_V001` 单表 DDL） |
 | `config.schedulerEnabled` / `workerEnabled` / `consoleEnabled` | `"true"` / `"false"` / `"true"` | 三正交角色开关 |
 | `config.consoleBasePath` / `consoleFrameAncestors` | `"/ateng-job"` / `"'self'"` | 控制台挂载路径与 `CSP frame-ancestors` 白名单 |
-| `config.authMode` / `multiTenantEnabled` | `"STATIC_TOKEN"` / `"false"` | 鉴权模式（`STATIC_TOKEN`/`TRUSTED_HEADER`/`NONE`）与多租户开关 |
+| `config.authMode` / `multiTenantEnabled` | `"ACCESS_TOKEN"` / `"false"` | 四态轻鉴权（`ACCESS_TOKEN`/`STATIC_TOKEN`/`TRUSTED_HEADER`/`NONE`）与多租户开关 |
 | `config.workerAuthMode` / `workerTransport*` | `"NONE"` / `20s..30s` | M2 跨库 `/internal/worker/*` 独立机器鉴权（生产建议 `HMAC_SHA256`）与长轮询参数 |
 | `config.httpJob.*` / `config.plugins.*` | 全部默认 `"false"` | 一键按需启用内置 `HttpJob`、Redis 唤醒、Loki/S3/ES/ClickHouse 四日志（模板内置任意两两冲突互斥拦截）、`celExpr` 沙箱与 Webhook/Kafka/RabbitMQ/RocketMQ 5.x 旁路事件 |
 | `config.javaOpts` | `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError` | JVM 内存与 OOM 退出参数 |

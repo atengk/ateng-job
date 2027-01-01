@@ -37,7 +37,7 @@ features:
     linkText: 架构演进与官方插件
   - icon: 🖥️
     title: 内置控制台与免登嵌入
-    details: 单 Jar 自带 React 19 管理台、DAG 画布与 50k 实时日志；零自建账号表，支持独立鉴权与 iframe 免登融入宿主。
+    details: 单 Jar 自带 React 19 管理台、DAG 画布与 50k 实时日志；零自建账号/RBAC 表，支持独立态分级托管令牌与 iframe 免登融入宿主。
     link: /guide/console-guide
     linkText: 控制台与系统集成
 ---
@@ -47,7 +47,7 @@ features:
   src="/images/screenshots/overview-light.png"
   dark-src="/images/screenshots/overview-dark.png"
   alt="AtengJob 调度控制台运行大盘（亮/暗双主题）"
-  caption="单 Jar 内置 React 19 管理台（v0.3.0）——覆盖 7 大视图，实时掌控窗口成功率、热表水位、ECharts 6 趋势、广播与动态切片进度、工作流编排画布及集群节点（点击放大预览）"
+  caption="单 Jar 内置 React 19 管理台（v0.3.0）——覆盖 7+1 视图（含条件日志检索与独立态访问令牌管理），实时掌控窗口有效成功率、热表水位、ECharts 6 趋势、广播与动态切片进度、工作流编排画布及集群节点（点击放大预览）"
 />
 
 <div class="home-section">
@@ -59,7 +59,7 @@ features:
 <DocShot
   src="/images/charts/ateng-job-evolution-card.png"
   alt="AtengJob 嵌入式起步到云原生分布式编排中心演进路线卡片"
-  caption="M1（v0.1.0）→ M2（v0.2.0）→ M3（v0.3.0）全量交付：12 张核心表、10 大官方可选插件、0 内核重构"
+  caption="M1（v0.1.0）→ M2（v0.2.0）→ M3（v0.3.0）全量交付：12 张核心表（纯嵌入式零新增；独立态可选 SERVER_AUTH_V001 令牌单表）、10 大官方可选插件、0 内核重构"
 />
 
 </div>

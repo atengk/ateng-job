@@ -34,7 +34,7 @@ docker compose -f samples/sample-distributed-cluster/docker-compose.yml up -d --
 ```
 
 启动完成后可访问：
-- **AtengJob 控制台**：`http://127.0.0.1:18080/ateng-job/`（静态解锁令牌见 `.env` 中的 `ATENG_JOB_SERVER_STATIC_TOKEN`，默认占位 `YOUR_DEMO_CONSOLE_TOKEN_MIN_32_CHARS`）
+- **AtengJob 控制台**：`http://127.0.0.1:18080/ateng-job/`（默认启用 `ACCESS_TOKEN` 托管令牌模式，引导根令牌见 `.env` 中的 `ATENG_JOB_SERVER_STATIC_TOKEN`，默认占位 `YOUR_DEMO_CONSOLE_TOKEN_MIN_32_CHARS`）
 - **MinIO 控制台**：`http://127.0.0.1:19001/`（用于观察 S3 模式归档的 `.jsonl.gz` 冷日志对象）
 - **Grafana Loki API**：`http://127.0.0.1:13100/ready`
 - **零 DB 业务微服务**：`http://127.0.0.1:18201/demo/status`（`orders` 组）与 `http://127.0.0.1:18202/demo/status`（`billing` 组）

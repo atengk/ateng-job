@@ -47,7 +47,9 @@ config:
   consoleEnabled: "true"
   consoleBasePath: "/ateng-job"
   consoleFrameAncestors: "'self'"
-  authMode: "STATIC_TOKEN"
+  # 四态轻鉴权：ACCESS_TOKEN（默认推荐，以 static-token 作引导根令牌并启用控制台「访问令牌」管理与多副本 0 秒吊销）/ STATIC_TOKEN（纯无表）/ TRUSTED_HEADER（企业 SSO 网关）/ NONE（仅本地评估）
+  # 生产关闭 schemaAutoMigrate="false" 时，启用 ACCESS_TOKEN 需先由 DBA 导入 SERVER_AUTH_V001（scripts/export-ddl.sh --include-server-auth）
+  authMode: "ACCESS_TOKEN"
   trustedUserHeader: "X-Forwarded-User"
   trustedPermissionsHeader: "X-Forwarded-Permissions"
   trustedWorkerGroupsHeader: "X-Forwarded-Worker-Groups"

@@ -54,6 +54,7 @@ public final class AdminContextResolver {
     private AdminRequestContext resolveContext(HttpServletRequest request, boolean includeAvailableTenants) {
         JobPrincipal principal = authProvider.resolve(request)
                 .orElseThrow(() -> new AdminUnauthorizedException("当前请求未通过宿主身份认证"));
+        boolean canManageAccessTokens = authProvider.canManageAccessTokens(request, principal);
 
         if (tenantScopeResolver == null) {
             return new AdminRequestContext(
@@ -61,7 +62,8 @@ public final class AdminContextResolver {
                     TenantScope.DEFAULT,
                     false,
                     List.of(TenantScope.DEFAULT_ID),
-                    authProvider.mode()
+                    authProvider.mode(),
+                    canManageAccessTokens
             );
         }
 
@@ -91,7 +93,8 @@ public final class AdminContextResolver {
                 effectiveScope,
                 true,
                 available,
-                authProvider.mode()
+                authProvider.mode(),
+                canManageAccessTokens
         );
     }
 

@@ -116,9 +116,93 @@ export const JOB_PERMISSIONS = {
 
 export type JobPermissionCode = (typeof JOB_PERMISSIONS)[keyof typeof JOB_PERMISSIONS];
 
+/**
+ * 判断权限码集合是否属于只读主体（至少具备读或日志读权限之一，且不含任何定义写入、触发、取消或租户管理权限）。
+ * 零权限主体返回 false，避免顶栏同时展示「只读」与「0 权限」产生语义矛盾。
+ */
+export function isReadOnlyPermissions(permissions: readonly string[] | undefined | null): boolean {
+  const permSet = new Set(permissions ?? []);
+  const hasAnyRead = permSet.has(JOB_PERMISSIONS.READ) || permSet.has(JOB_PERMISSIONS.LOG_READ);
+  if (!hasAnyRead) {
+    return false;
+  }
+  return (
+    !permSet.has(JOB_PERMISSIONS.DEFINITION_WRITE) &&
+    !permSet.has(JOB_PERMISSIONS.EXECUTION_TRIGGER) &&
+    !permSet.has(JOB_PERMISSIONS.EXECUTION_CANCEL) &&
+    !permSet.has(JOB_PERMISSIONS.TENANT_ADMIN)
+  );
+}
+
 export interface TriggerConfigPayload {
   cron?: string;
   zoneId?: string;
   intervalMs?: number;
   delayMs?: number;
+}
+
+// ===== 独立服务端托管 AccessToken 契约（ADR-0014，仅 ateng-job-server ACCESS_TOKEN 模式启用） =====
+
+export type AccessTokenStatus = 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+
+export interface AccessTokenItemResponse {
+  id: string;
+  principalId: string;
+  displayName: string;
+  tokenPrefix: string;
+  status: AccessTokenStatus;
+  permissions: string[];
+  allowedWorkerGroups: string[];
+  canManageTokens: boolean;
+  description?: string | null;
+  expiresAt?: number | null;
+  revokedAt?: number | null;
+  revokedBy?: string | null;
+  lastUsedAt?: number | null;
+  createdBy: string;
+  createdAt: number;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+export interface BootstrapRootTokenView {
+  principalId: string;
+  displayName: string;
+  envVarName: string;
+  active: boolean;
+}
+
+export interface AccessTokenListResponse {
+  bootstrapRoot: BootstrapRootTokenView;
+  currentTokenId?: string | null;
+  currentIsBootstrapRoot: boolean;
+  page: number;
+  size: number;
+  total: number;
+  items: AccessTokenItemResponse[];
+}
+
+export interface CreateAccessTokenRequest {
+  principalId: string;
+  displayName?: string | null;
+  permissions: string[];
+  allowedWorkerGroups?: string[];
+  canManageTokens?: boolean;
+  description?: string | null;
+  expiresAt?: number | null;
+}
+
+export interface CreateAccessTokenResponse {
+  token: AccessTokenItemResponse;
+  plainTextToken: string;
+}
+
+export interface UpdateAccessTokenRequest {
+  principalId?: string | null;
+  displayName?: string | null;
+  permissions: string[];
+  allowedWorkerGroups?: string[];
+  canManageTokens?: boolean;
+  description?: string | null;
+  expiresAt?: number | null;
 }

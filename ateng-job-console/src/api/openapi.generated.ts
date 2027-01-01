@@ -819,6 +819,7 @@ export interface components {
             authMode?: string;
             basePath?: string;
             capabilities?: {
+                accessTokens?: boolean;
                 celExpression?: boolean;
                 logSearch?: boolean;
             };

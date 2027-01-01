@@ -10,7 +10,9 @@ import {
   Activity,
   CalendarClock,
   CalendarOff,
+  Eye,
   FileSearch,
+  KeyRound,
   Layers3,
   LogOut,
   Monitor,
@@ -22,6 +24,7 @@ import {
   Sun,
   Workflow,
 } from 'lucide-react';
+import { isReadOnlyPermissions } from '../api/types';
 import { useConsole, type ThemePreference } from '../context/ConsoleContext';
 import { cn } from '../components/ui/cn';
 import { Badge } from '../components/ui/Badge';
@@ -57,6 +60,10 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
     title: '集群节点',
     subtitle: 'Active-Active 节点心跳、角色分布与并发槽位负载',
   },
+  '/access-tokens': {
+    title: '访问令牌',
+    subtitle: '独立服务端无用户凭据签发、权限裁剪、工作组数据域与一键永久吊销',
+  },
 };
 
 export function ConsoleShell({ children }: { children: ReactNode }) {
@@ -79,6 +86,14 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const tenantScope = bootstrap?.tenantScope;
   const roles = bootstrap?.roles;
   const logSearchEnabled = Boolean(bootstrap?.capabilities?.logSearch);
+  const accessTokensEnabled = !embedMode && Boolean(bootstrap?.capabilities?.accessTokens);
+
+  const principalPermissions = bootstrap?.principal?.permissions ?? [];
+  const principalAllowedGroups = bootstrap?.principal?.allowedWorkerGroups ?? [];
+  const isReadOnlyPrincipal = useMemo(
+    () => Boolean(bootstrap?.principal) && isReadOnlyPermissions(principalPermissions),
+    [bootstrap?.principal, principalPermissions],
+  );
 
   const navGroups = useMemo(
     () => [
@@ -95,10 +110,13 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
       },
       {
         label: '基础设施',
-        items: [{ to: '/nodes', label: '集群节点', icon: Server }],
+        items: [
+          { to: '/nodes', label: '集群节点', icon: Server },
+          ...(accessTokensEnabled ? [{ to: '/access-tokens', label: '访问令牌', icon: KeyRound }] : []),
+        ],
       },
     ],
-    [logSearchEnabled],
+    [accessTokensEnabled, logSearchEnabled],
   );
 
   const themeOptions: Array<{
@@ -373,14 +391,32 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
               </div>
             )}
 
-            {/* 当前操作主体与权限徽标 */}
+            {/* 当前操作主体、只读状态与工作组数据域徽标 */}
             <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 py-1.5 text-xs">
               <ShieldCheck className="size-3.5 shrink-0 text-[var(--brand)]" aria-hidden="true" />
               <span className="max-w-28 truncate whitespace-nowrap font-medium text-[var(--text-primary)] sm:max-w-36">
                 {bootstrap?.principal?.displayName ?? bootstrap?.principal?.id ?? '匿名'}
               </span>
+              {isReadOnlyPrincipal && (
+                <span
+                  title="当前操作主体仅具备只读查看能力，无定义修改、触发或取消权限"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                >
+                  <Eye className="size-2.5" aria-hidden="true" />
+                  只读
+                </span>
+              )}
+              {principalAllowedGroups.length > 0 && (
+                <span
+                  title={`受限工作组数据域：${principalAllowedGroups.join(', ')}`}
+                  className="hidden shrink-0 whitespace-nowrap rounded bg-[var(--brand-soft)] px-1.5 py-0.5 text-[10px] font-mono-tabular font-medium text-[var(--brand)] sm:inline"
+                >
+                  组: {principalAllowedGroups[0]}
+                  {principalAllowedGroups.length > 1 ? ` +${principalAllowedGroups.length - 1}` : ''}
+                </span>
+              )}
               <span className="hidden shrink-0 whitespace-nowrap rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)] md:inline">
-                {bootstrap?.principal?.permissions?.length ?? 0} 权限
+                {principalPermissions.length} 权限
               </span>
             </div>
 

@@ -68,6 +68,9 @@
           },
           "capabilities" : {
             "properties" : {
+              "accessTokens" : {
+                "type" : "boolean"
+              },
               "celExpression" : {
                 "type" : "boolean"
               },

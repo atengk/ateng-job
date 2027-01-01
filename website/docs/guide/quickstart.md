@@ -95,7 +95,7 @@ ateng:
       enabled: true             # 含 Micrometer 时自动暴露 9 项 ateng.job.* 指标，无依赖零报错
 ```
 
-> 上述仅为开发起步最小片段。生产嵌入式集群、多数据源隔离、独立服务端 `STATIC_TOKEN` / `TRUSTED_HEADER`、高并发虚拟线程与跨库云原生分布式集群等 **7 套复制即用完整配置模板**，请查阅 [全量配置参考与场景模板](../reference/configuration.md)。
+> 上述仅为开发起步最小片段。生产嵌入式集群、多数据源隔离、独立服务端四态轻鉴权（`ACCESS_TOKEN` / `STATIC_TOKEN` / `TRUSTED_HEADER`）、高并发虚拟线程与跨库云原生分布式集群等 **7 套复制即用完整配置模板**，请查阅 [全量配置参考与场景模板](../reference/configuration.md)。
 
 ::: tip 集成避坑：限定宿主全局 `@RestControllerAdvice` 作用域
 AtengJob 内置的 `AdminExceptionHandler` 已通过 `assignableTypes = AdminApiControllerMarker.class` 与高优先级 `@Order(Ordered.HIGHEST_PRECEDENCE + 100)` 保护控制面 RFC 9457 `ProblemDetail` 响应，但若业务工程编写了带最高优先级的无范围 `@RestControllerAdvice`，仍可能拦截并改写控制面错误响应。建议始终按业务包显式限定宿主异常切面作用域：
@@ -173,7 +173,7 @@ curl "http://localhost:8080/demo/orders/job-schema"
 | 实现大批量动态切片批处理与不可变失败分片续跑 | [动态切片批处理（`DynamicSharding`）](./dynamic-sharding.md) |
 | 编排带条件路由、延迟节点与零重算断点续跑的工作流 | [轻量工作流 DAG 与断点续跑](./workflow-dag.md) |
 | 零 DB 微服务跨库长轮询接入与 Redis / Loki / S3 / ES / ClickHouse / CEL / MQ 插件组合 | [零 DB 跨库执行器](./remote-worker.md) · [官方云原生插件](./cloud-native-plugins.md) |
-| 全面了解控制台 7 大视图（含工作流画布与条件日志检索）、批量启停与侧栏三态 | [可视化控制台使用指南](./console-guide.md) |
+| 全面了解控制台 7+1 视图（含工作流画布、条件日志检索与独立态「访问令牌」管理）、批量启停与侧栏三态 | [可视化控制台使用指南](./console-guide.md) |
 | 对接 Spring Security / Sa-Token / 企业 SSO 与免登 `iframe` | [宿主权限与鉴权](./host-integration.md) · [免登 `iframe` 与 SDK](./embed-sdk.md) |
 | 配置 Prometheus 指标、W3C 链路追踪、MDC 日志桥接与告警 | [可观测性、双通道日志与告警 SPI](./observability-and-alerts.md) |
 | 生产独立服务端（Fat Jar / Docker / K8s）与多副本集群 | [生产部署分类手册](../deploy/index.md) |

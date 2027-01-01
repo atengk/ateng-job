@@ -75,3 +75,7 @@ _Avoid_: WorkflowAuditLog, DagHistory, FlowVersion, WorkflowSnapshot
 **WorkflowRun**:
 某条 `WorkflowDefinition` 单次触发或断点续跑产生的不可变运行实例，独立记录全局入参、节点状态快照、流转上下文与聚合终态，任务节点关联标准 `JobExecution`。
 _Avoid_: DagInstance, FlowExecution, PipelineRun, WorkflowInstance
+
+**AccessToken**:
+独立服务端（`ateng-job-server`）托管的无用户访问凭据，承载操作主体标识、6 项控制面权限子集、可选 `WorkerGroup` 数据域、有效期与永久吊销状态，用于替代自建账号/RBAC 体系实现免重启分级授权与审计归因。
+_Avoid_: ApiKey, UserAccount, PersonalToken, AuthSecret

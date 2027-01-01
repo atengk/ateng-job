@@ -55,42 +55,142 @@ Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
 将目标数据库 JDBC 驱动（MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 等）及可选自定义方言扩展 JAR 放入 `./drivers`（三方扩展插件放入 `./plugins`）后，使用相对路径 `-Dloader.path=./drivers,./plugins` 启动：
 
 ```bash
-# 生产示例：连接 PostgreSQL 16 + 启用 STATIC_TOKEN 鉴权 + 生产关闭自动建表
+# 生产示例：连接 PostgreSQL 16 + 启用 ACCESS_TOKEN 托管令牌模式（纯无表可改为 STATIC_TOKEN） + 生产关闭自动建表
 SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
 SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
 SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
 ATENG_JOB_STORAGE_DIALECT="auto" \
 ATENG_JOB_SCHEMA_AUTO_MIGRATE="false" \
 ATENG_JOB_NODE_ID="job-server-01" \
-ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
-ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
 java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
 ```
 
 > 默认内置的 H2 内存库仅用于本地快速评估；访问根路径 `http://127.0.0.1:8080/` 会自动由 `ServerRootRedirectController` 302 重定向至 `${basePath}/`（默认 `/ateng-job/`）。若目标库为内置 8 库之外的协议兼容库（如 TiDB、OceanBase MySQL 模式、GaussDB），可将 `ATENG_JOB_STORAGE_DIALECT` 显式设为 `mysql` / `postgresql` / `oracle` / `ansi` 或放入自定义方言 JAR（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。全量服务端环境变量映射见 [全量配置参考](../reference/configuration.md#_6-独立服务端-ateng-job-server-完整环境变量映射表)。
 
-## 3. 无表三态轻鉴权模式
+## 3. 独立服务端四态轻鉴权模式（零用户/RBAC 红线）
 
-`ateng-job-server` 延续「零自建用户/RBAC 表」架构红线，通过 `ATENG_JOB_SERVER_AUTH_MODE` 提供三态轻鉴权：
+`ateng-job-server` 延续「永不自建用户、密码与角色 RBAC 体系」架构红线，通过 `ATENG_JOB_SERVER_AUTH_MODE` 提供四态轻鉴权（详见 [ADR-0014](https://github.com/atengk/ateng-job/blob/main/docs/adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)）：
 
 | 模式（`ATENG_JOB_SERVER_AUTH_MODE`） | 行为机制与适用场景 |
 | :--- | :--- |
 | **`NONE`** | 仅限本地评估；启动时输出醒目 `[SECURITY WARNING]` 横幅，**严禁用于生产** |
-| **`STATIC_TOKEN`** | 使用恒定时间比对校验 `Authorization: Bearer` 令牌，适合中小团队独立部署与自动化 API 调起；未配置令牌时启动直接快速失败 |
-| **`TRUSTED_HEADER`** | 面向企业级生产部署，配合前置认证网关（Nginx + OAuth2 Proxy / Envoy / APISIX / Kong）透传用户身份、细粒度 6 项权限原子、`WorkerGroup` 数据域与租户标识，支持共享密钥防绕过伪造 |
+| **`STATIC_TOKEN`** | 纯无表环境变量单令牌模式，常量时间比对校验 `Authorization: Bearer` 令牌；未配置令牌时启动直接快速失败 |
+| **`ACCESS_TOKEN`** | **无前置网关分级运维与公网只读体验推荐**：保留必填环境变量引导根令牌（`ATENG_JOB_SERVER_STATIC_TOKEN`）防锁死，同时通过 `ateng-job-server` 专属单表 `ateng_job_access_token`（`SERVER_AUTH_V001`，纯嵌入式业务库零新增）与独立控制台「访问令牌」菜单实现免重启签发 `ajk_` 令牌、细粒度 6 项权限裁剪、`WorkerGroup` 数据域限定、有效期控制与多副本 0 秒吊销 |
+| **`TRUSTED_HEADER`** | 面向企业级生产 SSO 部署，配合前置认证网关（Nginx + OAuth2 Proxy / Envoy / APISIX / Kong）透传用户身份、细粒度 6 项权限原子、`WorkerGroup` 数据域与租户标识，支持共享密钥防绕过伪造 |
 
-### 独立控制台 `STATIC_TOKEN` 浏览器访问令牌解锁机制
+### 独立控制台 `STATIC_TOKEN` / `ACCESS_TOKEN` 浏览器访问令牌解锁机制
 
-当独立部署开启 `STATIC_TOKEN` 后，直接在浏览器访问 `https://jobs.example.com/ateng-job/` 时：
+当独立部署开启 `STATIC_TOKEN` 或 `ACCESS_TOKEN` 后，直接在浏览器访问 `https://jobs.example.com/ateng-job/` 时：
 
-1. 服务端渲染 `/ateng-job/` 入口 HTML 时自动注入 `<meta name="ateng-job-auth-mode" content="server-static-token" />`；React 19 控制台初始化阶段读取该元数据，若识别为独立访问且本地尚无令牌，直接展示专用**「访问令牌解锁」**表单，首屏免发未认证 `/bootstrap` 请求（零 `401` 网络报错噪音）；
-2. 管理员输入 Bearer 令牌并点击解锁后，令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage`、不写入 Cookie、不透传 URL Query）；如希望刷新当前标签页不重复输入，可显式勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
-3. 顶部栏同步提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 凭证并回到锁定页；若后续令牌轮换失效，控制面返回 `401 UNAUTHORIZED` 后自动回落至解锁页提示重新输入。
+1. 服务端渲染 `/ateng-job/` 入口 HTML 时自动注入 `<meta name="ateng-job-auth-mode" content="server-static-token" />` 或 `server-access-token`；React 19 控制台初始化阶段读取该元数据，若识别为独立访问且本地尚无令牌，直接展示专用**「访问令牌解锁」**表单，首屏免发未认证 `/bootstrap` 请求（零 `401` 网络报错噪音）；
+2. 使用方输入引导根令牌或受限托管 `ajk_` 令牌解锁后，令牌**默认仅驻留当前页面内存闭包**（绝不写入 `localStorage`、不写入 Cookie、不透传 URL Query）；如希望刷新当前标签页不重复输入，可显式勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
+3. 顶部栏同步提供「退出/切换令牌」按钮，一键清空内存与 `sessionStorage` 凭证并回到锁定页；若登录的是只读或受限工作组令牌，顶栏自动呈现「只读」与工作组范围徽标，控制台写按钮自动隐藏；若后续令牌过期或被吊销，控制面返回 `401 UNAUTHORIZED` 后自动回落至解锁页提示重新输入。
+
+### `ACCESS_TOKEN` 模式：零网关公网只读体验与值班运维分离
+
+> **场景痛点**：团队希望裸跑单个或多个 `ateng-job-server`（无前置认证网关），同时向外部体验者或值班人员分发只读/受限 `WorkerGroup` 凭据，且无需改配置文件重启即可随时调整权限或一键吊销。
+
+#### `ACCESS_TOKEN` 全生命周期与多副本 0 秒吊销流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Admin as 管理员 (引导根令牌 / 令牌管理员)
+    participant Browser as 体验者 / 值班浏览器
+    participant Server as ateng-job-server 多副本
+    participant DB as RDBMS (ateng_job_access_token)
+
+    Admin->>Server: POST /api/v1/access-tokens (权限子集 + allowedWorkerGroups + 有效期)
+    Server->>Server: 生成 256-bit 高熵 ajk_ 明文 + SHA-256 哈希
+    Server->>DB: INSERT token_prefix + UNIQUE(token_hash) + 元数据（不存明文）
+    Server-->>Admin: 201 一次性返回 plainTextToken（关闭弹窗后永久不可再查）
+
+    Browser->>Server: 打开 /ateng-job/，读取 meta="server-access-token" 直达解锁页
+    Browser->>Server: 提交 ajk_ 令牌 → GET /api/v1/bootstrap（仅存内存闭包）
+    Server->>DB: 按 UNIQUE(token_hash) 亚毫秒直查（零本地状态缓存）
+    DB-->>Server: 命中 ACTIVE 未过期记录，节流刷新 last_used_at（5 分钟）
+    Server-->>Browser: 200 下发裁剪后权限 + allowedWorkerGroups（顶栏展示只读/工作组徽标）
+
+    Admin->>Server: POST /api/v1/access-tokens/{id}/revoke
+    Server->>DB: UPDATE revoked_at = NOW(), revoked_by = principalId
+    Server-->>Admin: 200 永久吊销留痕（多副本 0 秒全局失效）
+
+    Browser->>Server: 任意后续控制面请求携已吊销令牌
+    Server->>DB: UNIQUE(token_hash) 直查发现 revoked_at != NULL
+    Server-->>Browser: 401 UNAUTHORIZED → 自动清空本地凭据并回落令牌解锁页
+```
+
+#### 第一步：以 `ACCESS_TOKEN` 模式启动服务端
+
+```bash
+SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
+SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
+SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
+ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
+ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-0.3.0.jar
+```
+
+> 若生产环境关闭了 `ATENG_JOB_SCHEMA_AUTO_MIGRATE=false`，请提前使用 `bash scripts/export-ddl.sh --dialect postgresql --include-server-auth --out ./ddl`（或单版本 `--version SERVER_AUTH_V001`）导出专属建表 SQL 交 DBA 审批执行；嵌入式 `ateng-job-spring-boot-starter` 业务库无需执行此表。
+
+#### 第二步：通过控制台「访问令牌」菜单或 REST API 签发与吊销分级凭据
+
+使用引导根令牌登录独立控制台后，左侧「基础设施 → 访问令牌」菜单自动出现（嵌入式部署、`?embed=1` 嵌入态及无令牌管理权的普通令牌均自动隐藏）。也可通过 REST API 自动化签发只读体验令牌：
+
+```bash
+# 1. 使用引导根令牌签发一条限定 demo 工作组的只读体验令牌（返回 ajk_ 明文仅展示一次）
+curl -s -X POST "http://127.0.0.1:8080/ateng-job/api/v1/access-tokens" \
+  -H "Authorization: Bearer YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "principalId": "demo-viewer",
+    "displayName": "Public Demo Viewer",
+    "permissions": ["ateng-job:read", "ateng-job:log:read"],
+    "allowedWorkerGroups": ["demo"],
+    "canManageTokens": false,
+    "description": "公网只读体验凭据"
+  }'
+
+# 2. 使用签发得到的只读令牌调用 /bootstrap（验证权限裁剪与 capabilities.accessTokens=false）
+curl -s -H "Authorization: Bearer YOUR_ISSUED_AJK_ACCESS_TOKEN" \
+  "http://127.0.0.1:8080/ateng-job/api/v1/bootstrap"
+
+# 3. 吊销指定令牌（多副本集群 0 秒全局失效，保留吊销审计留痕）
+curl -s -X POST "http://127.0.0.1:8080/ateng-job/api/v1/access-tokens/<TOKEN_ID>/revoke" \
+  -H "Authorization: Bearer YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS"
+```
+
+预期安全与运行形态：
+- 签发响应返回 `201 Created` 与一次性 `plainTextToken`（`ajk_` 前缀 256-bit 高熵串），数据库仅存前 12 字符公开前缀与 `UNIQUE(token_hash)` SHA-256 哈希；
+- 只读令牌访问 `/bootstrap` 返回 `permissions: ["ateng-job:log:read","ateng-job:read"]`、`allowedWorkerGroups: ["demo"]` 与 `capabilities.accessTokens: false`；调用写接口返回 `403 PERMISSION_DENIED`，越权访问其他工作组返回 `403 WORKER_GROUP_FORBIDDEN`，访问 `/api/v1/access-tokens` 返回 `403 ACCESS_TOKEN_MANAGE_FORBIDDEN`；
+- 仅同时具备全部 6 项 `JobPermission` 且不限工作组的全局运维令牌可勾选 `canManageTokens=true`，且非根令牌管理员禁止自吊销、取消自身管理权或操作引导根令牌；
+- 若同时开启 `ACCESS_TOKEN` 与 `ATENG_JOB_SERVER_MULTI_TENANT_ENABLED=true`，启动期会输出 `[SECURITY WARNING]` 提示无前置网关时 `X-Forwarded-Tenant` 伪造风险，跨租户生产硬隔离请切换为 `TRUSTED_HEADER`。
 
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
-  alt="独立部署 STATIC_TOKEN 访问令牌解锁页"
-  caption="图 1：独立服务端开启 STATIC_TOKEN 后，控制台读取服务端注入的 ateng-job-auth-mode 元数据直接展示的访问令牌解锁页（默认仅存内存闭包，可选当前标签页 sessionStorage）"
+  alt="独立部署 STATIC_TOKEN / ACCESS_TOKEN 访问令牌解锁页"
+  caption="图 1：独立服务端开启 STATIC_TOKEN 或 ACCESS_TOKEN 后，控制台读取服务端注入的 ateng-job-auth-mode 元数据直接展示的访问令牌解锁页（默认仅存内存闭包，可选当前标签页 sessionStorage）"
+/>
+
+<DocShot
+  src="/images/screenshots/access-tokens-light.png"
+  dark-src="/images/screenshots/access-tokens-dark.png"
+  alt="独立服务端 ACCESS_TOKEN 访问令牌管理控制台视图（亮/暗双主题）"
+  caption="图 2：引导根令牌解锁后自动出现的「访问令牌」管理视图——含环境变量引导根令牌保护卡与多态托管令牌列表（亮/暗双主题）"
+/>
+
+<DocShot
+  src="/images/screenshots/access-token-reveal-dialog.png"
+  alt="签发访问令牌一次性明文展示弹窗"
+  caption="图 3：签发托管访问令牌后的一次性明文弹窗——ajk_ 明文仅展示这一次，服务端数据库仅持久化 SHA-256 哈希"
+/>
+
+<DocShot
+  src="/images/screenshots/readonly-scoped-topbar.png"
+  alt="受限只读令牌登录后的控制台顶栏徽标与权限裁剪"
+  caption="图 4：使用 demo-viewer 只读令牌解锁后——顶栏自动点亮「只读」与「组: demo」徽标、隐藏「访问令牌」入口并锁定全部写操作"
 />
 
 ## 4. 生产推荐：Nginx + OAuth2 Proxy `TRUSTED_HEADER` 完整配置范例
@@ -194,10 +294,13 @@ server {
 # 1. 存活与就绪探针
 curl -s http://127.0.0.1:8080/actuator/health/readiness
 
-# 2. STATIC_TOKEN 模式：未携带令牌返回 401，携带令牌返回 200
+# 2. ACCESS_TOKEN / STATIC_TOKEN 模式：未携带令牌返回 401，携带合法令牌返回 200
 curl -i -s http://127.0.0.1:8080/ateng-job/api/v1/bootstrap | head -n 1
-curl -s -H "Authorization: Bearer YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+curl -s -H "Authorization: Bearer YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
   http://127.0.0.1:8080/ateng-job/api/v1/bootstrap
+# ACCESS_TOKEN 模式下使用引导根令牌查询托管令牌列表（返回 currentIsBootstrapRoot: true）
+curl -s -H "Authorization: Bearer YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
+  http://127.0.0.1:8080/ateng-job/api/v1/access-tokens
 
 # 3. TRUSTED_HEADER 模式：缺少共享密钥返回 401，携带合法可信头与共享密钥返回 200
 curl -i -s -H "X-Forwarded-User: ops-alice" \
@@ -212,7 +315,7 @@ curl -s \
 预期形态：
 - `/actuator/health/readiness` 返回 `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`；其中 `AtengJobEngineHealthIndicator` 暴露 `nodeId`、`workerGroup`、`roles`、`activeExecutions`、`maxConcurrency`、`authMode` 及 `plugins` 激活插件摘要，引擎停机或未就绪时返回 `OUT_OF_SERVICE`）；
 - 未认证或共享密钥不匹配返回 `401 application/problem+json`（`code: "UNAUTHORIZED"`）；
-- 认证通过返回 `200`，JSON 中准确包含当前主体 `principal.id`、`principal.permissions`、`principal.allowedWorkerGroups`、`tenantScope.current` 与 `authMode`（`server-static-token` 或 `server-trusted-header`）。
+- 认证通过返回 `200`，JSON 中准确包含当前主体 `principal.id`、`principal.permissions`、`principal.allowedWorkerGroups`、`tenantScope.current`、`capabilities.accessTokens` 与 `authMode`（`server-static-token`、`server-access-token` 或 `server-trusted-header`）。
 
 ## 6. 跨库远程执行节点 `/internal/worker/*` 独立机器鉴权
 

@@ -5,6 +5,9 @@
  * @since 2026-12-28
  */
 import type {
+  AccessTokenItemResponse,
+  AccessTokenListResponse,
+  AccessTokenStatus,
   BatchToggleDefinitionsResponse,
   BootstrapResponse,
   CalendarExportResponse,
@@ -14,6 +17,8 @@ import type {
   CancelWorkflowRunByBizKeyRequest,
   CancelWorkflowRunByBizKeyResponse,
   CancelWorkflowRunResponse,
+  CreateAccessTokenRequest,
+  CreateAccessTokenResponse,
   CreateCalendarRequest,
   CreateDefinitionRequest,
   CreateWorkflowRequest,
@@ -53,6 +58,7 @@ import type {
   TriggerDefinitionRequest,
   TriggerSource,
   TriggerWorkflowApiRequest,
+  UpdateAccessTokenRequest,
   UpdateCalendarRequest,
   UpdateDefinitionRequest,
   UpdateWorkflowRequest,
@@ -73,12 +79,14 @@ import type {
 
 export type AuthRefreshReason = 'expiring' | 'unauthorized';
 export type AuthRefreshHandler = (reason: AuthRefreshReason) => Promise<string | null>;
+export type StandaloneUnauthorizedHandler = () => void;
 
 let memoryAccessToken: string | null = null;
 let memoryTokenExpiresAt: number | null = null;
 let memoryTenantOverride: string | null = null;
 let runtimeApiPrefix: string | null = null;
 let authRefreshHandler: AuthRefreshHandler | null = null;
+let standaloneUnauthorizedHandler: StandaloneUnauthorizedHandler | null = null;
 let inFlightRefreshPromise: Promise<string | null> | null = null;
 
 export function setMemoryAccessToken(token: string | null, expiresAt?: number | null): void {
@@ -111,6 +119,10 @@ export function setAuthRefreshHandler(handler: AuthRefreshHandler | null): void 
   if (!handler) {
     inFlightRefreshPromise = null;
   }
+}
+
+export function setStandaloneUnauthorizedHandler(handler: StandaloneUnauthorizedHandler | null): void {
+  standaloneUnauthorizedHandler = handler;
 }
 
 /**
@@ -322,6 +334,8 @@ async function fetchWithSingleAuthRetry(
         credentials: 'same-origin',
       });
     }
+  } else if (response.status === 401 && !authRefreshHandler && standaloneUnauthorizedHandler && memoryAccessToken !== null) {
+    standaloneUnauthorizedHandler();
   }
   return response;
 }
@@ -901,6 +915,48 @@ export const adminApi = {
     return requestJson(`/workflow-runs/${encodeURIComponent(runId)}/resume`, {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  },
+
+  // ===== 独立服务端托管 AccessToken 管理（仅 ACCESS_TOKEN 模式注册） =====
+
+  listAccessTokens(params: {
+    status?: AccessTokenStatus | '';
+    keyword?: string;
+    page?: number;
+    size?: number;
+  } = {}): Promise<AccessTokenListResponse> {
+    return requestJson(
+      `/access-tokens${toQueryString({
+        status: params.status === '' ? undefined : params.status,
+        keyword: params.keyword,
+        page: params.page ?? 1,
+        size: params.size ?? 20,
+      })}`,
+    );
+  },
+
+  getAccessToken(id: string): Promise<AccessTokenItemResponse> {
+    return requestJson(`/access-tokens/${encodeURIComponent(id)}`);
+  },
+
+  createAccessToken(body: CreateAccessTokenRequest): Promise<CreateAccessTokenResponse> {
+    return requestJson('/access-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateAccessToken(id: string, body: UpdateAccessTokenRequest): Promise<AccessTokenItemResponse> {
+    return requestJson(`/access-tokens/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  revokeAccessToken(id: string): Promise<AccessTokenItemResponse> {
+    return requestJson(`/access-tokens/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
     });
   },
 };

@@ -43,12 +43,21 @@
 | `400` | `VALIDATION_FAILED` | Jakarta Bean Validation 校验失败 | 根据 `detail` 提示修正字段取值 |
 | `400` | `VERSION_REQUIRED` | `PUT /definitions/{key}` 缺失乐观锁 `version` | 先 `GET` 最新定义携带当前 `version` 提交 |
 | `400` | `INVALID_LAST_EVENT_ID` | SSE 请求头 `Last-Event-ID` 不是 `<attempt>:<seq>` 格式 | 确保格式形如 `1:42`，首连可省略或传 `1:0` |
-| `401` | `UNAUTHORIZED` | 未携带令牌、令牌无效/过期或 `TRUSTED_HEADER` 共享密钥不匹配 | 确认 `Authorization: Bearer`、独立解锁令牌或网关 `X-Ateng-Job-Proxy-Secret` |
+| `400` | `PRINCIPAL_ID_IMMUTABLE` | 在线更新托管 `AccessToken` 时尝试修改已固化的 `principalId` | `principalId` 创建后不可变以保障审计连续；如需更换主体请签发新令牌并吊销旧令牌 |
+| `400` | `INVALID_PERMISSIONS` | 签发或更新 `AccessToken` 时权限列表为空或包含未定义的权限原子 | 仅可从 6 项固定 `JobPermission` 中至少选择 1 项 |
+| `400` | `INVALID_WORKER_GROUPS` | 签发或更新 `AccessToken` 时 `allowedWorkerGroups` 含空白项或超长度上限 | 清理空分隔符并确保每个工作组名合法（长度 `≤ 64`） |
+| `400` | `INVALID_TOKEN_MANAGER_SCOPE` | 为缺少全部 6 项权限或限定了 `allowedWorkerGroups` 的受限令牌开启 `canManageTokens=true` | 仅允许向拥有全部 6 项权限且不限工作组的全局运维令牌授予令牌管理权 |
+| `400` | `INVALID_EXPIRES_AT` | 签发或更新 `AccessToken` 时传入的 `expiresAt` 早于或等于当前服务端时间 | 传入未来 UTC 毫秒时间戳或传 `null` 表示永不过期 |
+| `401` | `UNAUTHORIZED` | 未携带令牌、令牌无效/过期/已吊销或 `TRUSTED_HEADER` 共享密钥不匹配 | 确认 `Authorization: Bearer`、独立解锁令牌（如被吊销请重新签发）或网关 `X-Ateng-Job-Proxy-Secret` |
 | `401` | `AUTH_INVALID_SIGNATURE` | `/internal/worker/*` 跨库机器请求 `HMAC_SHA256` 签名校验失败 | 核对中心与 Worker 对应 `WorkerGroup` 密钥一致，并确认反向代理未改写原始请求路径 |
 | `401` | `AUTH_TIMESTAMP_EXPIRED` | `/internal/worker/*` 机器请求 `X-Ateng-Worker-Timestamp` 超出 `max-clock-skew`（默认 `5m`） | 校对中心与业务微服务节点 NTP 时钟同步 |
 | `401` | `AUTH_NONCE_REPLAYED` | `/internal/worker/*` 机器请求重复提交相同 `X-Ateng-Worker-Nonce` 防重放头 | 排查中间代理错误重放非幂等请求或自定义客户端未按次生成随机 Nonce |
-| `403` | `PERMISSION_DENIED` | 缺少目标操作所需的 6 项语义权限原子之一 | 检查响应扩展字段 `requiredPermission` 并核对宿主角色映射 |
-| `403` | `WORKER_GROUP_FORBIDDEN` | 越权访问不在 `allowedWorkerGroups` 范围内的任务/执行，或远程 Worker 跨组调用 | 为控制台主体补充 `ateng-job:group:<name>`，或核对远程 Worker 密钥归属的 `WorkerGroup` |
+| `403` | `PERMISSION_DENIED` | 缺少目标操作所需的 6 项语义权限原子之一 | 检查响应扩展字段 `requiredPermission` 并核对宿主角色映射或托管令牌权限 |
+| `403` | `WORKER_GROUP_FORBIDDEN` | 越权访问不在 `allowedWorkerGroups` 范围内的任务/执行，或远程 Worker 跨组调用 | 为控制台主体补充 `ateng-job:group:<name>` / 放宽托管令牌工作组范围，或核对远程 Worker 密钥归属的 `WorkerGroup` |
+| `403` | `ACCESS_TOKEN_MANAGE_FORBIDDEN` | 普通托管令牌调用 `/api/v1/access-tokens/**` 管理接口 | 使用环境变量引导根令牌或具备 `canManageTokens=true` 的全局运维管理员令牌操作 |
+| `403` | `BOOTSTRAP_ROOT_PROTECTED` | 尝试编辑或吊销受系统保护的环境变量引导根令牌 | 引导根令牌不可在界面或 API 改动；如需轮换请修改 `ATENG_JOB_SERVER_STATIC_TOKEN` 并滚动重启 |
+| `403` | `SELF_REVOKE_FORBIDDEN` | 托管令牌管理员尝试吊销当前会话正在使用的自身令牌 | 请切换至引导根令牌或其他令牌管理员凭据执行吊销 |
+| `403` | `SELF_MANAGEMENT_LOCKED` | 托管令牌管理员尝试在线降权或取消当前会话自身令牌的 `canManageTokens` | 为防锁死自身管理通道，请切换至引导根令牌或其他管理员令牌调整 |
 | `404` | `NOT_FOUND` | 定义、执行实例不存在或属于其他租户域 | 核对 `X-Tenant-Id` 与目标标识 |
 | `405` | `METHOD_NOT_ALLOWED` | HTTP 方法与端点不匹配 | 对照 [OpenAPI 3.1.0 契约](../api/index.md) 修正方法 |
 | `409` | `DEFINITION_ALREADY_EXISTS` | 新建的 `(tenantId, definitionKey)` 已存在 | 改用 `PUT /definitions/{key}` 或 Java `saveOrUpdateDefinition` |
@@ -64,6 +73,7 @@
 | `409` | `ACTIVE_WORKFLOW_RUNS_EXIST` | 尝试删除仍存在活跃 `PENDING`/`RUNNING` 运行实例的 `WorkflowDefinition` | 先取消或等待在途 `WorkflowRun` 进入终态后再删除 |
 | `409` | `WORKFLOW_NOT_RESUMABLE` | 对非终态或终态非 `FAILED`/`CANCELLED`（如 `SUCCEEDED` / `DISCARDED`）的 `WorkflowRun` 调用「断点续跑」 | 仅面向已进入 `FAILED` 或 `CANCELLED` 终态的历史 `WorkflowRun` 触发断点续跑 |
 | `409` | `SHARDING_NOT_RESUMABLE` | 对非终态、已 `SUCCEEDED`、`SHARD_MAP` 未成功或所属定义已切换非 `SHARDING` 模式的动态切片父实例调用「续跑失败分片」 | 仅面向已进入 `FAILED`/`CANCELLED` 终态且拆片成功的 `SHARD_PARENT` 调用续跑；拆片未成功时请改用整批重跑（`rerun`） |
+| `409` | `ACCESS_TOKEN_REVOKED` | 尝试在线编辑一条已被永久吊销的托管 `AccessToken` | 已吊销令牌仅作不可变审计留痕，不可恢复或修改；请直接签发全新访问令牌 |
 | `409` | `CONFLICT` | 其他领域状态冲突 | 根据响应 `detail` 排查当前实体状态 |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | 请求体 `Content-Type` 不受支持 | 使用 `application/json` |
 | `500` | `INTERNAL_ERROR` | 服务器发生未预期内部异常 | 查看服务端日志堆栈并核对数据库连接与配置 |
@@ -83,12 +93,12 @@
 2. 若为其他标准 ANSI SQL 数据库，显式设为 `ansi` 并使用 `bash scripts/export-ddl.sh --dialect ansi` 导出校验建表 SQL；
 3. 若存在专有语法差异，继承 `AbstractAnsiSqlDialect` 并通过 `@Bean SqlDialect` 或 `SqlDialectProvider` SPI 扩展（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）。
 
-### 2. 独立部署开启 `STATIC_TOKEN` 后，浏览器打开控制台出现令牌解锁页是正常的吗？
+### 2. 独立部署开启 `STATIC_TOKEN` 或 `ACCESS_TOKEN` 后，浏览器打开控制台出现令牌解锁页是正常的吗？
 
 完全正常。这是独立部署（非 `?embed=1` 嵌入模式）下的专用安全解锁体验：
-- 控制台绝不把 Bearer 令牌存入 `localStorage` 或 URL 参数；
-- 输入令牌解锁后默认仅驻留页面内存闭包，若希望刷新当前标签页不重复输入可勾选「仅在当前标签页记住（使用 `sessionStorage`）」；
-- 若希望对接企业 SSO 实现浏览器完全免登，请切换为 `TRUSTED_HEADER` 模式并前置 Nginx / OAuth2 Proxy（详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)）。
+- 服务端自动注入 `<meta name="ateng-job-auth-mode" content="server-static-token" />` 或 `server-access-token`，控制台免发未认证预探测直达解锁页，绝不把 Bearer 令牌存入 `localStorage` 或 URL 参数；
+- 输入引导根令牌或受限托管 `ajk_` 令牌解锁后默认仅驻留页面内存闭包，若希望刷新当前标签页不重复输入可勾选「仅在当前标签页记住（使用 `sessionStorage`）」；在 `ACCESS_TOKEN` 模式下，若令牌过期或被多副本 0 秒吊销，控制面返回 `401` 后前端会立即清空本地凭据并回落解锁页提示重新输入；
+- 无前置认证网关但需要按人/按组分发只读或值班凭据时推荐使用 `ACCESS_TOKEN`；若企业已有 SSO 网关并希望浏览器完全免登，或需要生产级多租户硬隔离，请切换为 `TRUSTED_HEADER` 模式并前置 Nginx / OAuth2 Proxy（详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)）。
 
 ### 3. 嵌入式启动看到 `[AtengJob][SECURITY ADVISORY]` 告警是什么意思？
 

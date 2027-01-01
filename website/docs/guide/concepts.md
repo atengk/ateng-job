@@ -2,7 +2,7 @@
 
 > **场景痛点**：团队在协作与排查问题时，常因混用 `JobInfo`、`JobLog`、`Executor` 等历史别名产生语义歧义，或在未理解热冷分表与 DB-Wins 规则前误判“重启为什么没覆盖在线改过的 Cron”。
 
-本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **18 个核心领域术语**，并解释 AtengJob 的分层架构、12 表热冷分离持久化（`V001 → V002 → V003`）与不可变执行状态机。
+本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **19 个核心领域术语**，并解释 AtengJob 的分层架构、12 张核心表热冷分离持久化（`V001 → V002 → V003`，纯嵌入式零新增；独立服务端启用 `ACCESS_TOKEN` 时按需附加专属单表 `SERVER_AUTH_V001`）与不可变执行状态机。
 
 ## 整体三层架构与四大插件接缝
 
@@ -12,7 +12,7 @@
   caption="图 1：三层物理依赖隔离与四大插件接缝（M1 嵌入式内核 + M2/M3 跨库与 10 大官方插件 + 动态切片与轻量工作流 DAG 全量交付）"
 />
 
-## 18 项核心领域术语表
+## 19 项核心领域术语表
 
 | 规范术语 | 领域定义 | 建议规避词 |
 | :--- | :--- | :--- |
@@ -34,6 +34,7 @@
 | **`WorkflowDefinition`** | 承载 `WorkflowDag` 及其触发计划、排除日历、并发防重叠策略与租户归属的一等受管工作流配置，可跨多个 `WorkerGroup` 编排已注册的 `JobDefinition`（M3 已交付）。 | ~~DagConfig / FlowTemplate / PipelineSpec / WorkflowJob~~ |
 | **`WorkflowRevision`** | `WorkflowDefinition` 受管配置与拓扑每次人工或 API 变更产生的不可变 Append-Only 顺序快照记录，承载配置与 DAG 全量快照、`dagDiff` 与操作归因，支持追加式回滚（M3 已交付）。 | ~~WorkflowAuditLog / DagHistory / FlowVersion / WorkflowSnapshot~~ |
 | **`WorkflowRun`** | 某条 `WorkflowDefinition` 单次触发或断点续跑产生的不可变运行实例，固化 `dag_snapshot_json`，独立记录全局入参、7 态节点快照、流转上下文与聚合终态，任务节点关联标准 `JobExecution`（M3 已交付）。 | ~~DagInstance / FlowExecution / PipelineRun / WorkflowInstance~~ |
+| **`AccessToken`** | 仅属于独立服务端 `ateng-job-server` 的无用户托管访问凭据（`ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN`，独立迁移 `SERVER_AUTH_V001`，纯嵌入式业务库零新增），承载 `principalId`、6 项 `JobPermission` 子集、`allowedWorkerGroups`、有效期与吊销状态，库表仅持久化公开前缀与 `UNIQUE(token_hash)` SHA-256 哈希，不引入账号密码或 RBAC 角色体系（详见 [ADR-0014](https://github.com/atengk/ateng-job/blob/main/docs/adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)）。 | ~~ApiKey / UserAccount / PersonalToken / AuthSecret~~ |
 
 ## 为什么不引入 `Namespace`？二维隔离模型与竞品概念对照
 
@@ -72,7 +73,7 @@ AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://githu
 
 关键底层不变量（详见 [ADR-0008](https://github.com/atengk/ateng-job/blob/main/docs/adr/0008-storage-schema-clock-and-auth-invariants.md) 与 [ADR-0012](https://github.com/atengk/ateng-job/blob/main/docs/adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)）：
 
-- **双表热冷分离与 12 表全景**：`ateng_job_execution_active` 仅存 `PENDING` / `RUNNING` 活跃行，进入终态时同事务 `DELETE` 并归档更新冷表 `ateng_job_execution`；在 M1 6 张核心表基础上，M2 增量新增 `ateng_job_calendar` / `ateng_job_definition_revision`，M3 增量新增 `ateng_job_workflow` / `ateng_job_workflow_revision` / `ateng_job_workflow_run` / `ateng_job_workflow_node_run` 共 12 张核心表；
+- **双表热冷分离与 12 核心表全景**：`ateng_job_execution_active` 仅存 `PENDING` / `RUNNING` 活跃行，进入终态时同事务 `DELETE` 并归档更新冷表 `ateng_job_execution`；在 M1 6 张核心表基础上，M2 增量新增 `ateng_job_calendar` / `ateng_job_definition_revision`，M3 增量新增 `ateng_job_workflow` / `ateng_job_workflow_revision` / `ateng_job_workflow_run` / `ateng_job_workflow_node_run` 共 **12 张核心表**（纯嵌入式业务库严格零新增；仅独立 `ateng-job-server` 启用 `ACCESS_TOKEN` 模式时按需附加 1 张无用户 `ateng_job_access_token` 表，通过独立迁移 `SERVER_AUTH_V001` 维护）；
 - **跨 8 库单列 `active_biz_key_hash` 唯一键**：对长度定界的 `(tenant_id, definition_key, biz_key)` 计算 SHA-256 十六进制存入可空单列 `UNIQUE` 索引；无 `bizKey` 时置 `NULL`，彻底规避 Oracle 与达梦 DM8 对复合唯一索引含 `NULL` 判重的生产陷阱；
 - **统一物理数据类型**：主键统一采用时间有序 **UUIDv7（`VARCHAR(36)`）**，时间统一 **UTC 毫秒（`BIGINT`）**，布尔统一 **`SMALLINT`（`0`/`1`）**，杜绝跨库时区漂移与机器号分配难题；
 - **数据库校准时钟（`DatabaseSyncedClock`）与原子配额（`running_count`）**：多副本默认每 60 秒校准 DB 时间偏移（带连续 3 次跳变保护），并在定义行维护原子 `running_count` 杜绝并发超发。
@@ -93,4 +94,4 @@ AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://githu
 | :--- | :--- | :--- |
 | **M1（已交付 `0.1.0`）** | 嵌入式核心闭环、React 19 控制台、免登 `iframe`、`ateng-job-server` 多形态发行物与 8 库方言 | 首发基线（6 张表 `V001`） |
 | **M2（已交付 `0.2.0`）** | `HttpPullTransport` 跨库微服务 Worker、`Lettuce` Redis 无状态唤醒、`Loki 3.0+` / `S3` 日志插件、旁路 MQ/Webhook 事件、`BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚与零代码 `HttpJob` | **零内核重构、零表推倒、零业务 `JobHandler` 改造**（8 张表 `V002`） |
-| **M3（当前 `0.3.0`）** | 数据库集中状态机驱动 `DynamicSharding` 动态切片与失败分片续跑、`WorkflowDag` 轻量 JSON 编排与断点续跑（`@xyflow/react` 按需懒加载）、纯 JDK ES/OpenSearch 与 ClickHouse 跨执行全文日志检索、`cel-java` 沙箱表达式插件 | **零破坏纯增量 `V003`（12 张表），全量复用 M1 预留列与四大接缝** |
+| **M3（当前 `0.3.0`）** | 数据库集中状态机驱动 `DynamicSharding` 动态切片与失败分片续跑、`WorkflowDag` 轻量 JSON 编排与断点续跑（`@xyflow/react` 按需懒加载）、纯 JDK ES/OpenSearch 与 ClickHouse 跨执行全文日志检索、`cel-java` 沙箱表达式插件，以及独立 `ateng-job-server` 无用户托管 `AccessToken`（`ACCESS_TOKEN` 模式） | **零破坏纯增量 `V003`（12 张核心表；独立态按需可选 `SERVER_AUTH_V001` 单表），全量复用 M1 预留列与四大接缝** |

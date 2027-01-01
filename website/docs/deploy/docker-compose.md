@@ -32,8 +32,8 @@ docker run -d --name ateng-job-server \
   -e SPRING_DATASOURCE_URL="jdbc:postgresql://10.0.0.10:5432/ateng_job" \
   -e SPRING_DATASOURCE_USERNAME="YOUR_DB_USER" \
   -e SPRING_DATASOURCE_PASSWORD="YOUR_DB_PASSWORD" \
-  -e ATENG_JOB_SERVER_AUTH_MODE="STATIC_TOKEN" \
-  -e ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
+  -e ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
+  -e ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_BOOTSTRAP_ROOT_TOKEN_MIN_32_CHARS" \
   -v "$(pwd)/drivers:/app/drivers:ro" \
   ghcr.io/atengk/ateng-job-server:0.3.0
 ```
@@ -55,7 +55,7 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/docker-compose.clu
 
 ### 开箱支持的 `.env` 变量（`deploy/docker/.env.example`）
 
-以下 6 项变量由官方 `docker-compose.yml` 与 `docker-compose.cluster.yml` 原生引用（内置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN`）：
+以下 7 项核心变量由官方 `docker-compose.yml` 与 `docker-compose.cluster.yml` 原生引用（两套编排均默认开启 `ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN`，以 `ATENG_JOB_SERVER_STATIC_TOKEN` 作引导根令牌开箱启用「访问令牌」管理菜单与多副本 0 秒吊销；纯无表场景可将 `ATENG_JOB_SERVER_AUTH_MODE` 覆写为 `STATIC_TOKEN`）：
 
 ```bash
 # 镜像地址（国内环境可替换为 registry.cn-chengdu.aliyuncs.com/atengk/ateng-job-server:0.3.0）
@@ -63,6 +63,7 @@ ATENG_JOB_IMAGE=ghcr.io/atengk/ateng-job-server:0.3.0
 POSTGRES_DB=ateng_job
 POSTGRES_USER=ateng_job
 POSTGRES_PASSWORD=YOUR_DB_PASSWORD
+ATENG_JOB_SERVER_AUTH_MODE=ACCESS_TOKEN
 ATENG_JOB_SERVER_STATIC_TOKEN=YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS
 ATENG_JOB_SERVER_HOST_PORT=8080
 ```
@@ -108,9 +109,10 @@ curl -s -H "Authorization: Bearer YOUR_STRONG_STATIC_TOKEN_MIN_32_CHARS" \
 - `GET /actuator/health/liveness` → `200 {"status":"UP"}`
 - `GET /actuator/health/readiness` → `200 {"status":"UP"}`（综合 `readinessState`、`db` 与 `atengJobEngine`）
 - `GET /actuator/prometheus` → `200`（包含 `ateng_job_*` 核心调度与执行指标）
-- `GET /ateng-job/` → `200`（返回内置 React 19 控制台 SPA；开启 `STATIC_TOKEN` 后进入令牌解锁页）
+- `GET /ateng-job/` → `200`（返回内置 React 19 控制台 SPA；默认 `ACCESS_TOKEN` 模式下通过 `<meta name="ateng-job-auth-mode" content="server-access-token" />` 零 401 噪音直达访问令牌解锁页）
 - 未携带令牌访问 `GET /ateng-job/api/v1/bootstrap` → `401`
-- 携带正确 Bearer 访问 `GET /ateng-job/api/v1/bootstrap` → `200`（`authMode: "server-static-token"`）
+- 携带引导根令牌访问 `GET /ateng-job/api/v1/bootstrap` → `200`（`authMode: "server-access-token"`，`capabilities.accessTokens: true`）
+- 携带引导根令牌访问 `GET /ateng-job/api/v1/access-tokens` → `200`（`currentIsBootstrapRoot: true`）
 - 双副本集群 `GET /ateng-job/api/v1/nodes` → 返回 2 个 `ONLINE` 节点（`server-node-1`、`server-node-2`，角色 `["SCHEDULER","CONSOLE"]`）
 
 ## 下一步：接入业务执行端（Worker-Only）

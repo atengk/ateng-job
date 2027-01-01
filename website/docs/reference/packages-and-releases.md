@@ -270,7 +270,7 @@ Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
 ateng-job-server-0.3.0.jar: OK
 ```
 
-详细启动命令、相对路径 `-Dloader.path=./drivers,./plugins` 外挂驱动/插件与三态无表鉴权见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
+详细启动命令、相对路径 `-Dloader.path=./drivers,./plugins` 外挂驱动/插件与四态轻鉴权（含 `ACCESS_TOKEN` 托管令牌与 `SERVER_AUTH_V001`）见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
 
 ---
 

@@ -124,4 +124,33 @@ describe('StandaloneTokenUnlockPage', () => {
     expect(await screen.findByTestId('auth-probe')).toHaveTextContent('auth-required');
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('服务端注入 server-access-token 元数据时未登录首屏同样零 /bootstrap 401 探测请求', async () => {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'ateng-job-auth-mode');
+    meta.setAttribute('content', 'server-access-token');
+    document.head.appendChild(meta);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    function AuthProbe() {
+      const { standaloneAuthRequired, loading } = useConsole();
+      return (
+        <div data-testid="auth-probe">
+          {loading ? 'loading' : standaloneAuthRequired ? 'auth-required' : 'ready'}
+        </div>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ConsoleProvider>
+          <AuthProbe />
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId('auth-probe')).toHaveTextContent('auth-required');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

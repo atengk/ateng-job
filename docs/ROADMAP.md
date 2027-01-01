@@ -117,7 +117,7 @@ flowchart LR
 3. **三正交节点角色解耦**：内核严禁假设调度器、执行器与控制台在同一 JVM 进程内运行。
 4. **分层依赖与零杂牌红线**：内核层仅允许 JDK 17 标准库 + `slf4j-api`；Spring 适配层经 `ConnectionProvider` / `JobJsonCodec` SPI 隔离事务与 Jackson 2/3（预留 Spring Boot 4 薄 Starter 扩展）；Maven Enforcer 在 CI 硬阻断黑名单依赖与非 OSI/传染性许可证。
 5. **全链路 JDK 21 / 25 虚拟线程友好**：阻塞 I/O 临界区一律使用 `ReentrantLock`、并发槽位采用 `Semaphore` 背压、禁止 `ThreadLocal` 缓存大对象。
-6. **核心红线绝不越界（明确不做）**：不支持在线动态脚本执行（GLUE）、不自建用户与 RBAC 权限表、不交付跨框架 Shadow DOM Web Component、严禁将 MQ 或 Redis ZSet 引入调度派发主链路或状态真源。
+6. **核心红线绝不越界（明确不做）**：不支持在线动态脚本执行（GLUE）、不自建用户与 RBAC 权限表（独立 `ateng-job-server` 可按需启用专属单表无用户 `AccessToken` 托管，详见 [ADR-0014](./adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)）、不交付跨框架 Shadow DOM Web Component、严禁将 MQ 或 Redis ZSet 引入调度派发主链路或状态真源。
 
 ---
 
@@ -138,6 +138,7 @@ flowchart LR
   - [ADR-0011：M2 父子广播执行状态机、`ExclusionCalendar`、变更审计回滚与零代码 `HttpJob` 安全契约](./adr/0011-m2-broadcast-calendar-revision-and-http-job-contracts.md)
   - [ADR-0012：M3 动态切片三阶段 Pull 状态机、`WorkflowDag` 一等聚合建模、不可变续跑与 `V003` 存储契约](./adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)
   - [ADR-0013：M3 企业级日志（ES / ClickHouse）、`cel-java` 表达式沙箱插件与前端 `@xyflow/react` 懒加载治理](./adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md)
+  - [ADR-0014：独立服务端托管 `AccessToken`、专属迁移隔离与永不自建用户/RBAC 边界](./adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)

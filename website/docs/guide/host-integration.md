@@ -8,36 +8,38 @@ AtengJob 全形态坚守**零自建账号表与零自建 RBAC 表**原则，所�
 
 ```mermaid
 flowchart LR
-    subgraph Standalone["独立部署 ateng-job-server"]
+    subgraph Standalone["独立部署 ateng-job-server（四态轻鉴权）"]
         S1["浏览器 / API 调用方"] --> S2{"ATENG_JOB_SERVER_AUTH_MODE"}
-        S2 -->|"STATIC_TOKEN"| S3["Bearer 令牌恒定时间比对<br/>(控制台 401 内存令牌解锁)"]
-        S2 -->|"TRUSTED_HEADER"| S4["Nginx / OAuth2 Proxy / Envoy<br/>X-Forwarded-* + 共享密钥校验"]
+        S2 -->|"ACCESS_TOKEN (默认推荐)"| S6["引导根令牌防锁死 +<br/>ateng_job_access_token SHA-256 直查<br/>(免重启签发 / 0 秒吊销 / 5 管理端点)"]
+        S2 -->|"STATIC_TOKEN (纯无表)"| S3["Bearer 令牌恒定时间比对<br/>(控制台内存令牌解锁)"]
+        S2 -->|"TRUSTED_HEADER (企业 SSO)"| S4["Nginx / OAuth2 Proxy / Envoy<br/>X-Forwarded-* + 共享密钥校验"]
         S2 -->|"NONE (仅本地评估)"| S5["开放评估模式<br/>(启动安全告警横幅)"]
     end
 
-    subgraph Embedded["嵌入式 Spring Boot 宿主"]
+    subgraph Embedded["嵌入式 Spring Boot 宿主（严格 12 核心表零新增）"]
         E1["宿主管理后台 / 浏览器"] -->|"单 Jar SPA 或 @atengk/job-embed<br/>(?embed=1 内存态 postMessage)"| E2{"宿主鉴权接入方式"}
         E2 -->|"零代码软桥接"| E3["Spring Security<br/>authority-mappings +<br/>ateng-job:group: 前缀"]
         E2 -->|"自定义 SPI"| E4["AtengJobAuthProvider +<br/>TenantScopeResolver<br/>(Sa-Token / Shiro / 自研 JWT)"]
     end
 
-    S3 --> Core["AdminContextResolver<br/>6 项固定语义权限原子 +<br/>allowedWorkerGroups + TenantScope"]
+    S6 --> Core["AdminContextResolver<br/>6 项固定语义权限原子 +<br/>allowedWorkerGroups + TenantScope"]
+    S3 --> Core
     S4 --> Core
     S5 --> Core
     E3 --> Core
     E4 --> Core
-    Core --> API["控制面 REST / SSE (55 端点)<br/>越权返回 RFC 9457 401 / 403"]
+    Core --> API["控制面 REST / SSE (55 通用 + 5 独立态)<br/>越权返回 RFC 9457 401 / 403"]
 ```
 
 ### 两种部署形态的认证与权限对照
 
 | 关注点 | 独立部署（`ateng-job-server`） | 嵌入式接入业务系统（`ateng-job-spring-boot-starter`） |
 | :--- | :--- | :--- |
-| **认证由谁完成** | `STATIC_TOKEN`（令牌比对）或前置 SSO 网关（`TRUSTED_HEADER`） | 直接复用宿主业务既有登录态（JWT / Session / Cookie / Sa-Token / Spring Security） |
-| **细粒度接口权限怎么接** | `TRUSTED_HEADER` 由网关下发 `X-Forwarded-Permissions` 与 `X-Forwarded-Worker-Groups` | Spring Security 零代码 `authority-mappings` 配置，或实现 `AtengJobAuthProvider` 返回 `JobPrincipal` |
-| **浏览器控制台怎么登录** | `STATIC_TOKEN` 自动弹出 401 **独立控制台令牌解锁页**（默认仅存内存闭包，可选 `sessionStorage`）；`TRUSTED_HEADER` 由前置 SSO 网关拦截登录 | 直接复用宿主登录页；跨源或统一门户嵌入使用 `@atengk/job-embed`（或 `/ateng-job/embed-sdk.js`）通过 `postMessage` 内存态注入与续期 |
+| **认证由谁完成** | 四态轻鉴权：`ACCESS_TOKEN`（推荐，引导根令牌 + 托管 `ajk_` 令牌）、`STATIC_TOKEN`（纯无表）、前置 SSO 网关（`TRUSTED_HEADER`）或 `NONE`（仅评估） | 直接复用宿主业务既有登录态（JWT / Session / Cookie / Sa-Token / Spring Security） |
+| **细粒度接口权限怎么接** | `ACCESS_TOKEN` 在控制台「访问令牌」页或 API 按 6 项权限与 `allowedWorkerGroups` 签发/在线编辑/0 秒吊销；`TRUSTED_HEADER` 由网关透传 `X-Forwarded-Permissions` 与 `X-Forwarded-Worker-Groups` | Spring Security 零代码 `authority-mappings` 配置，或实现 `AtengJobAuthProvider` 返回 `JobPrincipal` |
+| **浏览器控制台怎么登录** | `ACCESS_TOKEN` / `STATIC_TOKEN` 零 401 噪音直达**访问令牌解锁页**（默认仅存内存闭包，可选 `sessionStorage`；吊销/过期自动回落解锁页）；`TRUSTED_HEADER` 由前置 SSO 网关拦截登录；全模式顶栏自动呈现「只读」与工作组徽标 | 直接复用宿主登录页；跨源或统一门户嵌入使用 `@atengk/job-embed`（或 `/ateng-job/embed-sdk.js`）通过 `postMessage` 内存态注入与续期；全模式顶栏自动呈现「只读」与工作组徽标 |
 | **未配置鉴权时的安全提醒** | `NONE` 模式启动输出 `[SECURITY WARNING]` 横幅 | 回落 `AllowAllAtengJobAuthProvider` 时启动输出 `[AtengJob][SECURITY ADVISORY]` 告警 |
-| **是否需要新建账号/角色表** | **否**（零账号表） | **否**（零账号表，100% 委派宿主 RBAC） |
+| **数据库表影响（零用户/RBAC 红线）** | **永不自建用户/密码/角色表**；`STATIC_TOKEN` / `TRUSTED_HEADER` 零新增表，`ACCESS_TOKEN` 按需附加 1 张专属无用户 `ateng_job_access_token`（`SERVER_AUTH_V001`） | **严格 12 张核心表零新增**（无令牌表、无管理端点、无管理菜单，100% 委派宿主 RBAC） |
 
 > 独立部署的 `Nginx + OAuth2 Proxy` 完整生产配置、共享密钥防绕过规则与 `curl` 验证命令，详见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。跨库远程执行器使用的 `/internal/worker/*` 机器通道与人机控制台鉴权完全物理隔离（支持按 `WorkerGroup` 绑定的 `HMAC_SHA256` 防重放签名），详见 [零 DB 跨库执行器与 `HttpJobClient`](./remote-worker.md)。
 

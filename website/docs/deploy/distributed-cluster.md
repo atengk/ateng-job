@@ -30,7 +30,7 @@ docker compose -f samples/sample-distributed-cluster/docker-compose.yml up -d --
 ```
 
 启动后可直接打开：
-- **可视化控制台**：`http://127.0.0.1:18080/ateng-job/`（默认示例静态令牌见 `.env.example` 中的 `ATENG_JOB_SERVER_STATIC_TOKEN`）
+- **可视化控制台**：`http://127.0.0.1:18080/ateng-job/`（默认启用 `ACCESS_TOKEN` 模式，引导根令牌见 `.env.example` 中的 `ATENG_JOB_SERVER_STATIC_TOKEN`，解锁后可在左侧「访问令牌」菜单在线签发只读/受限工作组凭据）
 - **MinIO 对象存储控制台**：`http://127.0.0.1:19001/`
 - **Grafana Loki 就绪探针**：`http://127.0.0.1:13100/ready`
 

@@ -73,18 +73,27 @@ public record BootstrapResponse(
      *
      * @param celExpression 当前运行时是否已装配并激活 {@code CEL} 条件表达式沙箱引擎插件
      * @param logSearch     当前运行时是否已装配支持跨执行全文检索的 {@code SearchableJobLogStore} 插件（ES / ClickHouse）
+     * @param accessTokens  当前会话是否可在独立控制台访问「访问令牌」管理能力（仅独立 {@code ateng-job-server}
+     *                      开启 {@code ACCESS_TOKEN}、非 {@code ?embed=1} 嵌入态且主体拥有令牌管理权时为 {@code true}）
      */
-    public record CapabilitiesView(boolean celExpression, boolean logSearch) {
+    public record CapabilitiesView(boolean celExpression, boolean logSearch, boolean accessTokens) {
 
         /**
-         * 兼容历史单参构造签名，默认关闭跨执行全文日志检索能力。
+         * 兼容历史单参构造签名，默认关闭跨执行全文日志检索与访问令牌管理能力。
          */
         public CapabilitiesView(boolean celExpression) {
-            this(celExpression, false);
+            this(celExpression, false, false);
+        }
+
+        /**
+         * 兼容历史双参构造签名，默认关闭访问令牌管理能力。
+         */
+        public CapabilitiesView(boolean celExpression, boolean logSearch) {
+            this(celExpression, logSearch, false);
         }
 
         public static CapabilitiesView disabled() {
-            return new CapabilitiesView(false, false);
+            return new CapabilitiesView(false, false, false);
         }
     }
 }
