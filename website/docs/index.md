@@ -13,6 +13,9 @@ hero:
       text: 5 分钟快速上手
       link: /guide/quickstart
     - theme: alt
+      text: 🌐 在线演示
+      link: /#live-demo
+    - theme: alt
       text: 动态切片与工作流
       link: /guide/workflow-dag
     - theme: alt
@@ -49,6 +52,34 @@ features:
   alt="AtengJob 调度控制台运行大盘（亮/暗双主题）"
   caption="单 Jar 内置 React 19 管理台（v0.3.0）——覆盖 7+1 视图（含条件日志检索与独立态访问令牌管理），实时掌控窗口有效成功率、热表水位、ECharts 6 趋势、广播与动态切片进度、工作流编排画布及集群节点（点击放大预览）"
 />
+
+<div class="home-section">
+
+## 🌐 在线演示环境（零安装即刻体验） {#live-demo}
+
+<p class="home-section-lead">官方云端已部署 <code>ateng-job-server v0.3.0</code>（PostgreSQL + S3 实时日志 + <code>ACCESS_TOKEN</code> 分级托管鉴权模式），后台定时巡检与 3 节点工作流 DAG 持续运行。复制下方纯只读体验令牌即可零安装观摩真实控制台与最小权限隔离效果。</p>
+
+<div class="home-demo-card">
+  <div class="home-demo-head">
+    <div class="home-m3-card-title-group">
+      <span class="home-m3-badge">v0.3.0 在线运行中</span>
+      <h3>公网只读体验控制台（限定 <code>demo</code> 工作组）</h3>
+    </div>
+    <a class="home-demo-cta" href="http://103.236.89.156:38180/ateng-job/" target="_blank" rel="noopener noreferrer">打开在线控制台 ↗</a>
+  </div>
+  <p class="home-demo-desc">打开上方地址后，将以下体验令牌粘贴到登录页即可免注册解锁控制台（顶栏将自动显示「只读」与 <code>demo</code> 工作组徽标）：</p>
+
+```text
+ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
+```
+
+  <ul class="home-demo-meta">
+    <li><strong>开放权限</strong>：仅授予 <code>ateng-job:read</code> 与 <code>ateng-job:log:read</code>，可完整浏览运行大盘 24h 趋势图、任务定义（<code>HttpJob</code> 表单 / Cron 预演 / 变更历史红绿 Diff）、排除日历、<code>@xyflow/react</code> 工作流画布与 7 态运行追踪、执行历史及 S3 日志导出。</li>
+    <li><strong>严格拦截（<code>403</code>）</strong>：严格限定 <code>allowedWorkerGroups = ["demo"]</code> 且 <code>canManageTokens = false</code>，禁止一切新增/编辑/删除/启停/回滚、禁止手动触发/重跑/取消执行、禁止访问「访问令牌」管理页及非 <code>demo</code> 工作组。</li>
+  </ul>
+</div>
+
+</div>
 
 <div class="home-section">
 

@@ -64,6 +64,7 @@ export default withMermaid(
           activeMatch: '^(/reference/|/api/)',
           items: REFERENCE_GROUPS,
         },
+        { text: '在线演示', link: '/#live-demo' },
       ],
 
       sidebar: {
