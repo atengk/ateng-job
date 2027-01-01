@@ -536,6 +536,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ATENG_JOB_HTTP_JOB_SSRF_ALLOW_CIDRS` | `ateng.job.http-job.ssrf.allow-cidrs` | `[]` | 显式放行的受信任内网 CIDR 白名单（逗号分隔） |
 | `ATENG_JOB_HTTP_JOB_SSRF_ALLOW_HOSTS` | `ateng.job.http-job.ssrf.allow-hosts` | `[]` | 显式放行的受信任主机名白名单（支持精确名与 `*.domain`，禁止纯 `*`） |
 | `ATENG_JOB_HTTP_JOB_SSRF_BLOCK_CLOUD_METADATA` | `ateng.job.http-job.ssrf.block-cloud-metadata` | `true` | 云厂商元数据地址硬阻断（开启时优先级高于宽泛白名单） |
+| `ATENG_JOB_HTTP_JOB_ENV_ALLOWED_PREFIXES` | `ateng.job.http-job.env.allowed-prefixes` | `["ATENG_JOB_HTTP_SECRET_"]` | 允许 `${ENV_VAR}` 占位符解析的环境变量前缀白名单（大小写敏感，逗号分隔；显式置空禁用全部占位符，严禁 `*`；未命中返回不可重试 `HTTP_ENV_VAR_NOT_ALLOWED`） |
 | `ATENG_JOB_SCHEDULER_ENABLED` | `ateng.job.scheduler.enabled` | `true` | 周期调度与过期租约巡检开关 |
 | `ATENG_JOB_WORKER_ENABLED` | `ateng.job.worker.enabled` | `false` | 独立服务端本地执行开关（默认关闭） |
 | `ATENG_JOB_WORKER_MAX_CONCURRENCY` | `ateng.job.worker.max-concurrency` | `8` | 启用本地执行时的并发槽位上限 |
@@ -622,6 +623,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ateng.job.http-job.ssrf.allow-cidrs` | `[]` | 显式放行的受信任内网 CIDR 白名单（如 `10.20.0.0/16`、`172.16.10.0/24`） |
 | `ateng.job.http-job.ssrf.allow-hosts` | `[]` | 显式放行的受信任主机名白名单（支持精确主机名与 `*.svc.cluster.local` 前缀通配符，禁止纯 `*`） |
 | `ateng.job.http-job.ssrf.block-cloud-metadata` | `true` | 云厂商元数据地址硬阻断（AWS/GCP/Azure/阿里云/腾讯云等），默认即使配置了宽泛白名单亦不可意外放通 |
+| `ateng.job.http-job.env.allowed-prefixes` | `["ATENG_JOB_HTTP_SECRET_"]` | 允许 `${ENV_VAR}` 占位符解析的环境变量前缀白名单（大小写敏感，每项须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`，严禁空串与 `*`；显式设为 `[]` 彻底禁用环境变量替换，防止读取数据库密码或服务端根令牌） |
 
 ### 9. 跨库 HTTP 长轮询传输与机器鉴权（`ateng-job-transport-http`）
 
@@ -1196,6 +1198,7 @@ public class OrderScheduleFacade {
 | `ateng.job.remote.auth.hmac.group-secrets.<group>` | `{}` | 按 `WorkerGroup` 维度隔离的专属 HMAC 密钥映射 |
 | `ateng.job.remote.auth.hmac.fixed-worker-group` | `""` | 可选显式锁定 `X-Ateng-Worker-Group` 签发头，防跨组漂移 |
 | `ateng.job.worker.*` / `log.*` / `metrics.*` | 同第 2、4 节 | 复用 `enabled`、`max-concurrency`、`lease-duration`、`heartbeat-interval`、`shutdown-timeout`、`fatal-exceptions`、`log.batch-size`、`log.mdc-bridge-enabled` 与 `metrics.enabled` |
+| `ateng.job.http-job.*` | 同第 8 节 | 支持在零 DB 远程 Worker 中按需启用内置 `HttpJob`（`ateng.http`），与主 Starter 共享 100% 同构的 `worker-group`、`ssrf.*` 与 `env.allowed-prefixes`（默认仅放行 `ATENG_JOB_HTTP_SECRET_`）配置；推荐生产环境由零数据库密码、零根令牌的独立远程 Worker 专职承载 `ateng.http` 出网流量 |
 
 #### 预期运行态诊断日志与安全隔离形态
 

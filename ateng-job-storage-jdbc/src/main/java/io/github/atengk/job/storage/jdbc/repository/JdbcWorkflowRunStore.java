@@ -5,6 +5,8 @@ import io.github.atengk.job.core.exception.ExecutionAlreadyRunningException;
 import io.github.atengk.job.core.exception.JobConflictException;
 import io.github.atengk.job.core.exception.JobResourceNotFoundException;
 import io.github.atengk.job.core.exception.JobValidationException;
+import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.http.HttpSecretProtector;
 import io.github.atengk.job.core.id.BizKeyHasher;
 import io.github.atengk.job.core.id.UuidV7Generator;
 import io.github.atengk.job.core.model.BizKeyConflictPolicy;
@@ -767,16 +769,27 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             }
             TargetDefinition targetDef = loadTargetDefinition(conn, run.tenantId(), nodeDef.definitionKey());
             if (targetDef == null) {
-                WorkflowNodeRun current = nodes.get(idx);
-                WorkflowNodeRun failed = new WorkflowNodeRun(
-                        current.id(), current.runId(), current.tenantId(), current.nodeId(), current.nodeType(),
-                        WorkflowNodeRunStatus.FAILED, current.definitionKey(), null, current.reusedFromExecutionId(),
-                        null, null, JobValidationException.CODE_WORKFLOW_DEFINITION_REF_NOT_FOUND,
+                failNodeImmediately(
+                        conn, nodes, idx,
+                        JobValidationException.CODE_WORKFLOW_DEFINITION_REF_NOT_FOUND,
                         "派发 TASK 节点时未找到同租户 JobDefinition: " + nodeDef.definitionKey(),
-                        nowMs, nowMs, current.version() + 1L, current.createdAt(), nowMs
+                        nowMs
                 );
-                persistNodeUpdate(conn, failed);
-                nodes.set(idx, failed);
+                anyImmediateFailure = true;
+                continue;
+            }
+            // 防护工作流二阶占位符注入：当目标任务为 HttpJob（ateng.http）且节点通过 paramsTemplate 动态渲染入参时，
+            // 严禁 workflow.input 或上游节点输出向 URL / Query / Header 夹带 ${ENV_VAR} 环境变量占位符
+            if (HttpJobHandler.HANDLER_NAME.equals(targetDef.handlerName())
+                    && cmd.renderedParamsJson() != null
+                    && hasInjectedHttpEnvPlaceholder(cmd.renderedParamsJson())) {
+                failNodeImmediately(
+                        conn, nodes, idx,
+                        JobValidationException.CODE_WORKFLOW_PARAM_TEMPLATE_ERROR,
+                        "禁止通过工作流动态入参模板向 HttpJob（ateng.http）注入 ${ENV_VAR} 环境变量占位符；"
+                                + "如需使用受控密钥请清空节点 paramsTemplate 以继承 JobDefinition.defaultParams",
+                        nowMs
+                );
                 anyImmediateFailure = true;
                 continue;
             }
@@ -912,6 +925,36 @@ public final class JdbcWorkflowRunStore implements WorkflowRunStore {
             }
         }
         return anyImmediateFailure;
+    }
+
+    private void failNodeImmediately(Connection conn,
+                                     List<WorkflowNodeRun> nodes,
+                                     int idx,
+                                     String errorCode,
+                                     String errorMessage,
+                                     long nowMs) throws SQLException {
+        WorkflowNodeRun current = nodes.get(idx);
+        WorkflowNodeRun failed = new WorkflowNodeRun(
+                current.id(), current.runId(), current.tenantId(), current.nodeId(), current.nodeType(),
+                WorkflowNodeRunStatus.FAILED, current.definitionKey(), null, current.reusedFromExecutionId(),
+                null, null, errorCode, errorMessage,
+                nowMs, nowMs, current.version() + 1L, current.createdAt(), nowMs
+        );
+        persistNodeUpdate(conn, failed);
+        nodes.set(idx, failed);
+    }
+
+    private boolean hasInjectedHttpEnvPlaceholder(String renderedParamsJson) {
+        if (renderedParamsJson == null || renderedParamsJson.indexOf('$') < 0) {
+            return false;
+        }
+        try {
+            Object parsed = jsonCodec.fromJson(renderedParamsJson, Object.class);
+            return HttpSecretProtector.containsEnvPlaceholderInHttpFields(parsed);
+        } catch (RuntimeException ex) {
+            // 极端非标准 JSON 形态且含占位符时按 fail-closed 阻断
+            return HttpSecretProtector.containsEnvPlaceholder(renderedParamsJson);
+        }
     }
 
     // ===== 2.5 人工取消、不可变断点续跑与并发计数自愈 =====

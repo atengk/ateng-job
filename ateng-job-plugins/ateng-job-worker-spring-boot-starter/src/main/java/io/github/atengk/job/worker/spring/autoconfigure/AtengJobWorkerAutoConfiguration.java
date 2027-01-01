@@ -3,6 +3,11 @@ package io.github.atengk.job.worker.spring.autoconfigure;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
+import io.github.atengk.job.core.http.HttpJobConfig;
+import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.security.DnsResolver;
+import io.github.atengk.job.core.security.SsrfGuard;
+import io.github.atengk.job.core.security.SsrfPolicy;
 import io.github.atengk.job.core.spi.CompositeJobObservationListener;
 import io.github.atengk.job.core.spi.ExecutionTransport;
 import io.github.atengk.job.core.spi.InMemoryScheduleWakeupNotifier;
@@ -113,6 +118,49 @@ public class AtengJobWorkerAutoConfiguration {
     @ConditionalOnMissingBean
     public ScheduleWakeupNotifier atengJobWorkerScheduleWakeupNotifier() {
         return new InMemoryScheduleWakeupNotifier();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "ateng.job.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public SsrfPolicy atengJobWorkerSsrfPolicy(AtengJobWorkerProperties properties) {
+        AtengJobWorkerProperties.Ssrf ssrf = properties.getHttpJob().getSsrf();
+        return SsrfPolicy.builder()
+                .allowCidrs(ssrf.getAllowCidrs())
+                .allowHosts(ssrf.getAllowHosts())
+                .blockCloudMetadata(ssrf.isBlockCloudMetadata())
+                .build();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "ateng.job.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public SsrfGuard atengJobWorkerSsrfGuard(SsrfPolicy ssrfPolicy,
+                                             ObjectProvider<DnsResolver> dnsResolverProvider) {
+        DnsResolver resolver = dnsResolverProvider.getIfAvailable(DnsResolver::systemDefault);
+        return new SsrfGuard(ssrfPolicy, resolver);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HttpJobHandler.class)
+    @ConditionalOnProperty(prefix = "ateng.job.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "ateng.job.http-job", name = "enabled", havingValue = "true")
+    public HttpJobHandler atengJobWorkerHttpJobHandler(AtengJobWorkerProperties properties,
+                                                       SsrfGuard ssrfGuard) {
+        AtengJobWorkerProperties.HttpJob httpJob = properties.getHttpJob();
+        HttpJobConfig config = HttpJobConfig.builder()
+                .workerGroup(httpJob.getWorkerGroup())
+                .ssrfGuard(ssrfGuard)
+                .defaultConnectTimeout(httpJob.getConnectTimeout())
+                .maxConnectTimeout(httpJob.getMaxConnectTimeout())
+                .defaultReadTimeout(httpJob.getReadTimeout())
+                .maxReadTimeout(httpJob.getMaxReadTimeout())
+                .maxRedirects(httpJob.getMaxRedirects())
+                .maxResponseBodyBytes(httpJob.getMaxResponseBodyBytes())
+                .logBodyPreviewChars(httpJob.getLogBodyPreviewChars())
+                .allowedEnvPrefixes(httpJob.getEnv().getAllowedPrefixes())
+                .build();
+        return new HttpJobHandler(config);
     }
 
     /**

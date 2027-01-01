@@ -662,7 +662,7 @@ export function detectPlaintextSecretWarnings(draft: HttpJobFormDraft): string[]
 
   if (URL_EMBEDDED_CREDENTIAL_PATTERN.test(draft.url.trim()) && !ENV_PLACEHOLDER_PATTERN.test(draft.url)) {
     warnings.push(
-      '目标 URL 疑似内嵌明文用户名密码，强烈建议改用环境变量占位符（如 ${ENV_VAR}）并移入受保护请求头。',
+      '目标 URL 疑似内嵌明文用户名密码，强烈建议改用白名单环境变量占位符（如 ${ATENG_JOB_HTTP_SECRET_TOKEN}）并移入受保护请求头。',
     );
   }
 
@@ -674,7 +674,7 @@ export function detectPlaintextSecretWarnings(draft: HttpJobFormDraft): string[]
     }
     if (SENSITIVE_KEY_PATTERN.test(name) && !ENV_PLACEHOLDER_PATTERN.test(val)) {
       warnings.push(
-        `请求头 ${name} 疑似包含明文凭证，强烈建议改用环境变量占位符（如 \${ENV_VAR}），避免敏感信息落库。`,
+        `请求头 ${name} 疑似包含明文凭证，强烈建议改用白名单环境变量占位符（如 \${ATENG_JOB_HTTP_SECRET_API_TOKEN}），避免敏感信息落库。`,
       );
     }
   }
@@ -687,7 +687,7 @@ export function detectPlaintextSecretWarnings(draft: HttpJobFormDraft): string[]
     }
     if (SENSITIVE_KEY_PATTERN.test(name) && !ENV_PLACEHOLDER_PATTERN.test(val)) {
       warnings.push(
-        `查询参数 ${name} 疑似包含明文凭证，强烈建议改用环境变量占位符（如 \${ENV_VAR}），避免敏感信息落库。`,
+        `查询参数 ${name} 疑似包含明文凭证，强烈建议改用白名单环境变量占位符（如 \${ATENG_JOB_HTTP_SECRET_API_KEY}），避免敏感信息落库。`,
       );
     }
   }

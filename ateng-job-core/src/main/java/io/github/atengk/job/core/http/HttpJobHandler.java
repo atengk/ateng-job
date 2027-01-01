@@ -343,7 +343,7 @@ public final class HttpJobHandler implements JobHandler<HttpJobParams> {
     private URI buildResolvedUri(String rawUrlTemplate,
                                  Map<String, String> rawQueryParams,
                                  Set<String> resolvedSecrets) {
-        String resolvedUrl = HttpSecretProtector.resolveEnvPlaceholders(rawUrlTemplate, config.envLookup(), resolvedSecrets);
+        String resolvedUrl = resolveEnv(rawUrlTemplate, resolvedSecrets);
         // 若原始 URL 含 #fragment，将附加查询参数插入 # 之前避免被吞进锚点片段
         int hashIdx = resolvedUrl.indexOf('#');
         String baseWithoutFragment = hashIdx >= 0 ? resolvedUrl.substring(0, hashIdx) : resolvedUrl;
@@ -356,9 +356,9 @@ public final class HttpJobHandler implements JobHandler<HttpJobParams> {
                 if (key == null || key.isBlank()) {
                     continue;
                 }
-                String resolvedKey = HttpSecretProtector.resolveEnvPlaceholders(key, config.envLookup(), resolvedSecrets);
+                String resolvedKey = resolveEnv(key, resolvedSecrets);
                 String rawVal = entry.getValue() == null ? "" : entry.getValue();
-                String resolvedVal = HttpSecretProtector.resolveEnvPlaceholders(rawVal, config.envLookup(), resolvedSecrets);
+                String resolvedVal = resolveEnv(rawVal, resolvedSecrets);
                 fullUrl.append(hasQuery ? '&' : '?');
                 hasQuery = true;
                 fullUrl.append(URLEncoder.encode(resolvedKey, StandardCharsets.UTF_8))
@@ -391,7 +391,7 @@ public final class HttpJobHandler implements JobHandler<HttpJobParams> {
             String trimmedKey = key.trim();
             validateHeaderToken(trimmedKey);
             String rawVal = entry.getValue() == null ? "" : entry.getValue();
-            String resolvedVal = HttpSecretProtector.resolveEnvPlaceholders(rawVal, config.envLookup(), resolvedSecrets);
+            String resolvedVal = resolveEnv(rawVal, resolvedSecrets);
             if (resolvedVal.indexOf('\r') >= 0 || resolvedVal.indexOf('\n') >= 0) {
                 throw new NonRetryableJobException(INVALID_PARAMS_ERROR_CODE, "HTTP 请求头值禁止包含换行符: " + trimmedKey);
             }
@@ -411,6 +411,11 @@ public final class HttpJobHandler implements JobHandler<HttpJobParams> {
             }
         }
         return resolved;
+    }
+
+    private String resolveEnv(String template, Set<String> resolvedSecrets) {
+        return HttpSecretProtector.resolveEnvPlaceholders(
+                template, config.envLookup(), config.allowedEnvPrefixes(), resolvedSecrets);
     }
 
     private static void validateHeaderToken(String headerName) {

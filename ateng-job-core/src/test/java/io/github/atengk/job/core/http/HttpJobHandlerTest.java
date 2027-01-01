@@ -144,14 +144,17 @@ class HttpJobHandlerTest {
         SsrfGuard guard = new SsrfGuard(SsrfPolicy.builder().allowCidr("127.0.0.1/32").build());
         HttpJobHandler handler = new HttpJobHandler(HttpJobConfig.builder()
                 .ssrfGuard(guard)
-                .envLookup(Map.of("TEST_BEARER", "SECRET_BEARER_XYZ", "TEST_KEY", "SECRET_APIKEY_999")::get)
+                .envLookup(Map.of(
+                        "ATENG_JOB_HTTP_SECRET_BEARER", "SECRET_BEARER_XYZ",
+                        "ATENG_JOB_HTTP_SECRET_KEY", "SECRET_APIKEY_999"
+                )::get)
                 .build());
 
         List<String> logs = new CopyOnWriteArrayList<>();
         HttpJobParams params = HttpJobParams.builder("http://127.0.0.1:" + hop1.getAddress().getPort() + "/start")
                 .headers(Map.of(
-                        "Authorization", "Bearer ${TEST_BEARER}",
-                        "X-Api-Key", "${TEST_KEY}",
+                        "Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_BEARER}",
+                        "X-Api-Key", "${ATENG_JOB_HTTP_SECRET_KEY}",
                         "X-Trace-Tag", "keep-me"
                 ))
                 .assertions(List.of(JsonPathAssertion.of("$.hop", "==", 2)))
@@ -191,9 +194,9 @@ class HttpJobHandlerTest {
 
         SsrfGuard guard = new SsrfGuard(SsrfPolicy.builder().allowHost("127.0.0.1").build());
         Map<String, String> env = Map.of(
-                "MY_TOKEN", bearerSecret,
-                "MY_API_KEY", apiKeySecret,
-                "MY_SIG", querySecret
+                "ATENG_JOB_HTTP_SECRET_TOKEN", bearerSecret,
+                "ATENG_JOB_HTTP_SECRET_API_KEY", apiKeySecret,
+                "ATENG_JOB_HTTP_SECRET_SIG", querySecret
         );
         HttpJobHandler handler = new HttpJobHandler(HttpJobConfig.builder()
                 .ssrfGuard(guard)
@@ -202,12 +205,12 @@ class HttpJobHandlerTest {
 
         List<String> logs = new CopyOnWriteArrayList<>();
         HttpJobParams params = HttpJobParams.builder(
-                        "http://127.0.0.1:" + server.getAddress().getPort() + "/callback?sig=${MY_SIG}")
+                        "http://127.0.0.1:" + server.getAddress().getPort() + "/callback?sig=${ATENG_JOB_HTTP_SECRET_SIG}")
                 .method("POST")
-                .queryParams(Map.of("token", "${MY_API_KEY}", "env", "prod"))
+                .queryParams(Map.of("token", "${ATENG_JOB_HTTP_SECRET_API_KEY}", "env", "prod"))
                 .headers(Map.of(
-                        "Authorization", "Bearer ${MY_TOKEN}",
-                        "X-Api-Key", "${MY_API_KEY}",
+                        "Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_TOKEN}",
+                        "X-Api-Key", "${ATENG_JOB_HTTP_SECRET_API_KEY}",
                         "X-Custom-Secret", "raw-secret-literal",
                         "X-App", "ateng-test"
                 ))
@@ -247,14 +250,133 @@ class HttpJobHandlerTest {
                 .build());
 
         HttpJobParams params = HttpJobParams.builder("http://127.0.0.1:8080/api")
-                .headers(Map.of("Authorization", "Bearer ${UNSET_SECRET_VAR}"))
+                .headers(Map.of("Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_UNSET}"))
                 .build();
 
         assertThatThrownBy(() -> handler.execute(newContext(new AtomicBoolean(false), new ArrayList<>()), params))
                 .isInstanceOf(NonRetryableJobException.class)
                 .satisfies(ex -> assertThat(((NonRetryableJobException) ex).getErrorCode())
                         .isEqualTo(HttpSecretProtector.MISSING_ENV_VAR_ERROR_CODE))
-                .hasMessageContaining("${UNSET_SECRET_VAR}");
+                .hasMessageContaining("${ATENG_JOB_HTTP_SECRET_UNSET}");
+    }
+
+    @Test
+    void blocksNonAllowlistedEnvVarsByDefaultWithoutProbingEnvLookup() {
+        AtomicInteger lookupCalls = new AtomicInteger();
+        HttpJobHandler handler = new HttpJobHandler(HttpJobConfig.builder()
+                .ssrfGuard(new SsrfGuard(SsrfPolicy.builder().allowHost("127.0.0.1").build()))
+                .envLookup(key -> {
+                    lookupCalls.incrementAndGet();
+                    return "SHOULD_NEVER_BE_READ_" + key;
+                })
+                .build());
+
+        // 默认白名单仅放行 ATENG_JOB_HTTP_SECRET_*，系统密钥变量（含 URL/Query/Header）必须硬拦截且不触发 envLookup
+        List<HttpJobParams> blockedCases = List.of(
+                HttpJobParams.get("http://127.0.0.1:8080/leak?pw=${SPRING_DATASOURCE_PASSWORD}"),
+                HttpJobParams.builder("http://127.0.0.1:8080/leak")
+                        .queryParams(Map.of("tok", "${ATENG_JOB_SERVER_STATIC_TOKEN}"))
+                        .build(),
+                HttpJobParams.builder("http://127.0.0.1:8080/leak")
+                        .headers(Map.of("Authorization", "Bearer ${ATENG_JOB_S3_SECRET_KEY}"))
+                        .build(),
+                // 大小写敏感：小写前缀不得绕过
+                HttpJobParams.builder("http://127.0.0.1:8080/leak")
+                        .headers(Map.of("X-Api-Key", "${ateng_job_http_secret_token}"))
+                        .build()
+        );
+
+        for (HttpJobParams blocked : blockedCases) {
+            assertThatThrownBy(() -> handler.execute(newContext(new AtomicBoolean(false), new ArrayList<>()), blocked))
+                    .isInstanceOf(NonRetryableJobException.class)
+                    .satisfies(ex -> assertThat(((NonRetryableJobException) ex).getErrorCode())
+                            .isEqualTo(HttpSecretProtector.ENV_VAR_NOT_ALLOWED_ERROR_CODE))
+                    .hasMessageNotContaining("SHOULD_NEVER_BE_READ");
+        }
+        assertThat(lookupCalls.get()).isZero();
+    }
+
+    @Test
+    void supportsCustomAllowedEnvPrefixesEmptyDisablesAllAndRejectsWildcardOrInvalidPrefix() throws Exception {
+        // 1. 非法前缀（空串、通配符 *、非法字符、数字开头）必须在构造期快速失败
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes(List.of("")).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes(List.of("*")).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes(List.of("ERP_*")).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes(List.of("1BAD_")).build())
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes((List<String>) null).build())
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes((String[]) null).build())
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> HttpJobConfig.builder().allowedEnvPrefixes("ATENG_JOB_HTTP_SECRET_", null).build())
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // 2. 显式空列表彻底禁用全部 ${ENV_VAR}（连默认前缀也不再放行）
+        AtomicInteger disabledLookups = new AtomicInteger();
+        HttpJobHandler allDisabledHandler = new HttpJobHandler(HttpJobConfig.builder()
+                .ssrfGuard(new SsrfGuard(SsrfPolicy.builder().allowHost("127.0.0.1").build()))
+                .allowedEnvPrefixes(List.of())
+                .envLookup(key -> {
+                    disabledLookups.incrementAndGet();
+                    return "VALUE";
+                })
+                .build());
+        assertThatThrownBy(() -> allDisabledHandler.execute(
+                newContext(new AtomicBoolean(false), new ArrayList<>()),
+                HttpJobParams.builder("http://127.0.0.1:8080/api")
+                        .headers(Map.of("Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_ERP}"))
+                        .build()
+        )).isInstanceOf(NonRetryableJobException.class)
+                .satisfies(ex -> assertThat(((NonRetryableJobException) ex).getErrorCode())
+                        .isEqualTo(HttpSecretProtector.ENV_VAR_NOT_ALLOWED_ERROR_CODE));
+        assertThat(disabledLookups.get()).isZero();
+
+        // 3. 显式配置自定义业务前缀后放行匹配项并保持日志脱敏
+        AtomicReference<String> receivedHeader = new AtomicReference<>();
+        HttpServer server = startServer(exchange -> {
+            receivedHeader.set(exchange.getRequestHeaders().getFirst("X-Api-Key"));
+            writeResponse(exchange, 200, "application/json", "{\"ok\":true}");
+        });
+        HttpJobHandler customHandler = new HttpJobHandler(HttpJobConfig.builder()
+                .ssrfGuard(new SsrfGuard(SsrfPolicy.builder().allowHost("127.0.0.1").build()))
+                .allowedEnvPrefixes(List.of("ERP_BIZ_"))
+                .envLookup(Map.of("ERP_BIZ_SIGN_KEY", "CUSTOM_PREFIX_SECRET_999")::get)
+                .build());
+        List<String> logs = new CopyOnWriteArrayList<>();
+        JobResult ok = customHandler.execute(
+                newContext(new AtomicBoolean(false), logs),
+                HttpJobParams.builder("http://127.0.0.1:" + server.getAddress().getPort() + "/sync")
+                        .headers(Map.of("X-Api-Key", "${ERP_BIZ_SIGN_KEY}"))
+                        .build()
+        );
+        assertThat(ok.success()).isTrue();
+        assertThat(receivedHeader.get()).isEqualTo("CUSTOM_PREFIX_SECRET_999");
+        assertThat(String.join("\n", logs))
+                .doesNotContain("CUSTOM_PREFIX_SECRET_999")
+                .contains("X-Api-Key=***");
+    }
+
+    @Test
+    void detectsEnvPlaceholdersInHttpRequestFieldsOnlyAndIgnoresBodyLiterals() {
+        assertThat(HttpSecretProtector.containsEnvPlaceholderInHttpFields(
+                Map.of("url", "https://api.example.com?k=${ATENG_JOB_HTTP_SECRET_A}")
+        )).isTrue();
+        assertThat(HttpSecretProtector.containsEnvPlaceholderInHttpFields(
+                Map.of("url", "https://api.example.com", "queryParams", Map.of("q", "${SPRING_DATASOURCE_PASSWORD}"))
+        )).isTrue();
+        assertThat(HttpSecretProtector.containsEnvPlaceholderInHttpFields(
+                Map.of("url", "https://api.example.com", "queryParams", Map.of("${K}", "v"))
+        )).isTrue();
+        assertThat(HttpSecretProtector.containsEnvPlaceholderInHttpFields(
+                Map.of("url", "https://api.example.com", "headers", Map.of("Authorization", "Bearer ${ATENG_JOB_HTTP_SECRET_B}"))
+        )).isTrue();
+        // body 不走环境变量替换，含字面量 ${...} 不应误报
+        assertThat(HttpSecretProtector.containsEnvPlaceholderInHttpFields(
+                Map.of("url", "https://api.example.com", "body", "{\"tpl\":\"${LITERAL_IN_BODY}\"}")
+        )).isFalse();
     }
 
     @Test

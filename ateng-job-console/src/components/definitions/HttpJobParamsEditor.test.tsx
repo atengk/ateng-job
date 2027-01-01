@@ -38,8 +38,9 @@ describe('HttpJobParamsEditor 组件交互与双向转换', () => {
 
     await user.clear(headerValInput);
     await user.click(headerValInput);
-    await user.paste('Bearer ${API_TOKEN}');
+    await user.paste('Bearer ${ATENG_JOB_HTTP_SECRET_API_TOKEN}');
     expect(screen.queryByText(/疑似包含明文凭证/)).not.toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('ATENG_JOB_HTTP_SECRET_');
 
     // 2. 退格改写默认状态码下限 200 -> 201，不因中间态 "20" 被重置回 200
     const statusMin = screen.getByLabelText('期望状态码下限') as HTMLInputElement;

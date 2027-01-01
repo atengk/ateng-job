@@ -15,8 +15,12 @@ public final class AdminPermissionDeniedException extends AdminApiException {
     private final JobPermission requiredPermission;
 
     public AdminPermissionDeniedException(JobPermission requiredPermission) {
+        this(requiredPermission, "缺少所需权限: " + requiredPermission.code());
+    }
+
+    public AdminPermissionDeniedException(JobPermission requiredPermission, String message) {
         super(403, "Forbidden", "PERMISSION_DENIED",
-                "缺少所需权限: " + requiredPermission.code(),
+                message == null || message.isBlank() ? "缺少所需权限: " + requiredPermission.code() : message,
                 Map.of("requiredPermission", requiredPermission.code()));
         this.requiredPermission = requiredPermission;
     }

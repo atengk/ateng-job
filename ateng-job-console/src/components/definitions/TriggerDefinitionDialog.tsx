@@ -14,12 +14,20 @@ import {
   Copy,
   Check,
   Loader2,
+  Lock,
   Terminal,
   XCircle,
 } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
-import type { BizKeyConflictPolicy, JobDefinitionResponse, JobExecutionResponse } from '../../api/types';
-import { formatExecutionDuration } from '../../utils/format';
+import {
+  JOB_PERMISSIONS,
+  type BizKeyConflictPolicy,
+  type JobDefinitionResponse,
+  type JobExecutionResponse,
+} from '../../api/types';
+import { useConsole } from '../../context/ConsoleContext';
+import { formatExecutionDuration, prettyPrintJson } from '../../utils/format';
+import { HTTP_JOB_HANDLER_NAME } from '../../utils/httpJobParams';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -41,6 +49,8 @@ export function TriggerDefinitionDialog({
   onTriggered,
   onInspectLogs,
 }: TriggerDefinitionDialogProps) {
+  const { hasPermission } = useConsole();
+  const canWriteDefinition = hasPermission(JOB_PERMISSIONS.DEFINITION_WRITE);
   const open = target !== null;
   const definitionKey = target?.definitionKey ?? '';
 
@@ -49,6 +59,14 @@ export function TriggerDefinitionDialog({
     queryFn: () => adminApi.getDefinitionSchema(definitionKey),
     enabled: open && definitionKey.length > 0,
   });
+
+  const isHttpJobParamsLocked =
+    (target?.handlerName === HTTP_JOB_HANDLER_NAME ||
+      schemaQuery.data?.handlerName === HTTP_JOB_HANDLER_NAME) &&
+    !canWriteDefinition;
+  const defaultParamsPreview = prettyPrintJson(
+    schemaQuery.data?.defaultParams ?? target?.defaultParams,
+  );
 
   const [bizKey, setBizKey] = useState('');
   const [delayMs, setDelayMs] = useState('');
@@ -165,6 +183,59 @@ export function TriggerDefinitionDialog({
     };
   };
 
+  const advancedFieldsSection = (
+    <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2.5">
+      <summary className="cursor-pointer text-xs font-medium text-[var(--text-secondary)]">
+        高级选项（bizKey 幂等与延迟触发）
+      </summary>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <label htmlFor="trigger-biz-key" className="block text-xs text-[var(--text-secondary)]">
+            业务幂等键 (bizKey)
+          </label>
+          <input
+            id="trigger-biz-key"
+            type="text"
+            value={bizKey}
+            onChange={(e) => setBizKey(e.target.value)}
+            className={`${INPUT_CLASS} font-mono-tabular`}
+            placeholder="可选"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="trigger-delay-ms" className="block text-xs text-[var(--text-secondary)]">
+            延迟执行（毫秒）
+          </label>
+          <input
+            id="trigger-delay-ms"
+            type="number"
+            min={0}
+            value={delayMs}
+            onChange={(e) => setDelayMs(e.target.value)}
+            className={`${INPUT_CLASS} font-mono-tabular`}
+            placeholder="0（立即）"
+          />
+        </div>
+        {bizKey.trim().length > 0 && (
+          <div className="space-y-1 sm:col-span-2">
+            <label htmlFor="trigger-conflict-policy" className="block text-xs text-[var(--text-secondary)]">
+              活跃态 bizKey 冲突策略
+            </label>
+            <select
+              id="trigger-conflict-policy"
+              value={conflictPolicy}
+              onChange={(e) => setConflictPolicy(e.target.value as BizKeyConflictPolicy)}
+              className={INPUT_CLASS}
+            >
+              <option value="IGNORE_EXISTING">IGNORE_EXISTING（返回既有活跃实例）</option>
+              <option value="RESCHEDULE_IF_PENDING">RESCHEDULE_IF_PENDING（待执行则改期）</option>
+            </select>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+
   return (
     <Dialog
       open={open}
@@ -266,67 +337,68 @@ export function TriggerDefinitionDialog({
             </div>
           )}
 
-          <SchemaDynamicForm
-            key={`${definitionKey}-${schemaQuery.dataUpdatedAt}`}
-            schemaJson={schemaQuery.data?.paramsSchema ?? target?.paramsSchema}
-            defaultParamsJson={schemaQuery.data?.defaultParams ?? target?.defaultParams}
-            submitLabel="确认触发"
-            submitting={submitting}
-            onCancel={() => onOpenChange(false)}
-            onSubmit={handleSubmit}
-            extraFields={
-              <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2.5">
-                <summary className="cursor-pointer text-xs font-medium text-[var(--text-secondary)]">
-                  高级选项（bizKey 幂等与延迟触发）
-                </summary>
-                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label htmlFor="trigger-biz-key" className="block text-xs text-[var(--text-secondary)]">
-                      业务幂等键 (bizKey)
-                    </label>
-                    <input
-                      id="trigger-biz-key"
-                      type="text"
-                      value={bizKey}
-                      onChange={(e) => setBizKey(e.target.value)}
-                      className={`${INPUT_CLASS} font-mono-tabular`}
-                      placeholder="可选"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="trigger-delay-ms" className="block text-xs text-[var(--text-secondary)]">
-                      延迟执行（毫秒）
-                    </label>
-                    <input
-                      id="trigger-delay-ms"
-                      type="number"
-                      min={0}
-                      value={delayMs}
-                      onChange={(e) => setDelayMs(e.target.value)}
-                      className={`${INPUT_CLASS} font-mono-tabular`}
-                      placeholder="0（立即）"
-                    />
-                  </div>
-                  {bizKey.trim().length > 0 && (
-                    <div className="space-y-1 sm:col-span-2">
-                      <label htmlFor="trigger-conflict-policy" className="block text-xs text-[var(--text-secondary)]">
-                        活跃态 bizKey 冲突策略
-                      </label>
-                      <select
-                        id="trigger-conflict-policy"
-                        value={conflictPolicy}
-                        onChange={(e) => setConflictPolicy(e.target.value as BizKeyConflictPolicy)}
-                        className={INPUT_CLASS}
-                      >
-                        <option value="IGNORE_EXISTING">IGNORE_EXISTING（返回既有活跃实例）</option>
-                        <option value="RESCHEDULE_IF_PENDING">RESCHEDULE_IF_PENDING（待执行则改期）</option>
-                      </select>
-                    </div>
-                  )}
-                </div>
-              </details>
-            }
-          />
+          {isHttpJobParamsLocked ? (
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleSubmit(undefined);
+              }}
+            >
+              <div
+                id="http-trigger-params-lock-note"
+                role="note"
+                className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+              >
+                <Lock className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span>
+                  当前账号仅具备触发权限，覆写 <code className="font-mono-tabular font-semibold">HttpJob</code>{' '}
+                  请求参数需要 <code className="font-mono-tabular font-semibold">ateng-job:definition:write</code>{' '}
+                  权限；将按原定义默认参数原样触发。
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="http-trigger-readonly-params"
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  默认请求参数（只读）
+                </label>
+                <textarea
+                  id="http-trigger-readonly-params"
+                  rows={6}
+                  readOnly
+                  spellCheck={false}
+                  aria-describedby="http-trigger-params-lock-note"
+                  value={defaultParamsPreview || '{}'}
+                  className={`${INPUT_CLASS} bg-[var(--surface-panel)] font-mono-tabular text-xs text-[var(--text-secondary)]`}
+                />
+              </div>
+
+              {advancedFieldsSection}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+                  取消
+                </Button>
+                <Button type="submit" variant="primary" disabled={submitting}>
+                  {submitting ? '触发中...' : '确认触发'}
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <SchemaDynamicForm
+              key={`${definitionKey}-${schemaQuery.dataUpdatedAt}`}
+              schemaJson={schemaQuery.data?.paramsSchema ?? target?.paramsSchema}
+              defaultParamsJson={schemaQuery.data?.defaultParams ?? target?.defaultParams}
+              submitLabel="确认触发"
+              submitting={submitting}
+              onCancel={() => onOpenChange(false)}
+              onSubmit={handleSubmit}
+              extraFields={advancedFieldsSection}
+            />
+          )}
         </div>
       )}
     </Dialog>

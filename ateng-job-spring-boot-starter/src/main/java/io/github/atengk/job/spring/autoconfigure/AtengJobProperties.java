@@ -1,6 +1,7 @@
 package io.github.atengk.job.spring.autoconfigure;
 
 import io.github.atengk.job.core.http.HttpJobConfig;
+import io.github.atengk.job.core.http.HttpSecretProtector;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
@@ -855,6 +856,7 @@ public class AtengJobProperties {
         private int logBodyPreviewChars = HttpJobConfig.DEFAULT_LOG_BODY_PREVIEW_CHARS;
 
         private final Ssrf ssrf = new Ssrf();
+        private final Env env = new Env();
 
         public boolean isEnabled() {
             return enabled;
@@ -930,6 +932,30 @@ public class AtengJobProperties {
 
         public Ssrf getSsrf() {
             return ssrf;
+        }
+
+        public Env getEnv() {
+            return env;
+        }
+
+        /**
+         * {@code HttpJob} 环境变量占位符白名单配置（{@code ateng.job.http-job.env.*}）。
+         */
+        public static class Env {
+
+            /**
+             * 允许 {@code ${ENV_VAR}} 占位符解析的环境变量前缀白名单（大小写敏感，默认仅放行
+             * {@code ATENG_JOB_HTTP_SECRET_}；显式设为空列表 {@code []} 表示彻底禁用环境变量替换，禁止 {@code *}）。
+             */
+            private List<String> allowedPrefixes = new ArrayList<>(HttpSecretProtector.DEFAULT_ALLOWED_ENV_PREFIXES);
+
+            public List<String> getAllowedPrefixes() {
+                return allowedPrefixes;
+            }
+
+            public void setAllowedPrefixes(List<String> allowedPrefixes) {
+                this.allowedPrefixes = allowedPrefixes == null ? new ArrayList<>() : new ArrayList<>(allowedPrefixes);
+            }
         }
     }
 
