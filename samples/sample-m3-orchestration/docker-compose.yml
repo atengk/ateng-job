@@ -20,7 +20,7 @@ x-worker-common: &worker-common
     - sh
     - -c
     - |
-      JAR=$$(find /app -maxdepth 1 -name 'sample-m3-orchestration-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)
+      JAR=$$(ls -1t /app/sample-m3-orchestration-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\.jar$$/ && !/\.original$$/ { if (!found) { print; found=1 } }')
       test -n "$$JAR" || { echo '请先执行 ./mvnw -B -pl samples/sample-m3-orchestration -am package -DskipTests' >&2; exit 1; }
       exec java -Xms96m -Xmx192m -jar "$$JAR"
 

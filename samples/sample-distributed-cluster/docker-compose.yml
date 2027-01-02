@@ -58,7 +58,7 @@ x-worker-common: &worker-common
     - sh
     - -c
     - |
-      JAR=$$(find /app -maxdepth 1 -name 'sample-distributed-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)
+      JAR=$$(ls -1t /app/sample-distributed-cluster-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\.jar$$/ && !/\.original$$/ { if (!found) { print; found=1 } }')
       test -n "$$JAR" || { echo '请先执行 ./mvnw -B -pl samples/sample-distributed-cluster -am package -DskipTests' >&2; exit 1; }
       exec java -Xms128m -Xmx256m -jar "$$JAR"
 
@@ -106,7 +106,7 @@ services:
       - "${MINIO_CONSOLE_HOST_PORT:-19001}:9001"
 
   ateng-job-server-1:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.2.0}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:1.0.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
@@ -127,7 +127,7 @@ services:
     stop_grace_period: 35s
 
   ateng-job-server-2:
-    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:0.2.0}
+    image: ${ATENG_JOB_IMAGE:-ghcr.io/atengk/ateng-job-server:1.0.0}
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile

@@ -1,5 +1,6 @@
 package io.github.atengk.job.engine;
 
+import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.NodeIdentitySupport;
 import io.github.atengk.job.core.model.ShardingDefaults;
@@ -588,15 +589,22 @@ public record JobEngineConfig(
     }
 
     public JobEngineConfig {
+        NodeIdentitySupport.rejectControlChars(workerGroup, "workerGroup");
         if (workerGroup == null || workerGroup.isBlank()) {
             workerGroup = WorkerGroup.DEFAULT_NAME;
         } else {
             workerGroup = workerGroup.trim();
+            if (workerGroup.length() > JobInputValidator.MAX_WORKER_GROUP_LENGTH) {
+                throw new IllegalArgumentException(
+                        "workerGroup 长度不能超过 " + JobInputValidator.MAX_WORKER_GROUP_LENGTH
+                                + " 个字符（当前 " + workerGroup.length() + "）");
+            }
         }
-        if (nodeId == null || nodeId.isBlank()) {
+        String explicitNodeId = NodeIdentitySupport.validateExplicitNodeId(nodeId);
+        if (explicitNodeId == null) {
             nodeId = NodeIdentitySupport.resolveDefaultNodeId(null, workerGroup, null, null);
         } else {
-            nodeId = nodeId.trim();
+            nodeId = explicitNodeId;
         }
         requirePositive(schedulerScanInterval, "schedulerScanInterval");
         if (schedulerBatchSize <= 0) {

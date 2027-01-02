@@ -482,6 +482,26 @@ class WorkerHttpPullIntegrationTest {
                             assertThat(hte.httpStatus()).isEqualTo(403);
                             assertThat(hte.errorCode()).isEqualTo("WORKER_GROUP_FORBIDDEN");
                         });
+
+                // 3c-4. 非法超长或含控制字符 nodeId 心跳 -> 400 INVALID_ARGUMENT（前置拦截，避免落库抛 500）
+                assertThatThrownBy(() -> transportA.registerNodeHeartbeat(
+                        new io.github.atengk.job.core.model.WorkerNodeHeartbeat(
+                                "n".repeat(129), "group-a", "host-a", "10.0.0.9", 2, List.of("job-a"), 4, 0, 1L, 1L)))
+                        .isInstanceOf(HttpTransportException.class)
+                        .satisfies(ex -> {
+                            HttpTransportException hte = (HttpTransportException) ex;
+                            assertThat(hte.httpStatus()).isEqualTo(400);
+                            assertThat(hte.errorCode()).isEqualTo("INVALID_ARGUMENT");
+                        });
+                assertThatThrownBy(() -> transportA.registerNodeHeartbeat(
+                        new io.github.atengk.job.core.model.WorkerNodeHeartbeat(
+                                "bad-node\nid", "group-a", "host-a", "10.0.0.9", 2, List.of("job-a"), 4, 0, 1L, 1L)))
+                        .isInstanceOf(HttpTransportException.class)
+                        .satisfies(ex -> {
+                            HttpTransportException hte = (HttpTransportException) ex;
+                            assertThat(hte.httpStatus()).isEqualTo(400);
+                            assertThat(hte.errorCode()).isEqualTo("INVALID_ARGUMENT");
+                        });
             }
 
             // 3d. 原始报文篡改、过期时间戳重放与同 Nonce 重放均被 401 拒绝

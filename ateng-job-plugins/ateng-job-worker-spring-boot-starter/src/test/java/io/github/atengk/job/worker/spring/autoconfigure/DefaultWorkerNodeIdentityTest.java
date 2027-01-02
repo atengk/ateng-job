@@ -157,4 +157,34 @@ class DefaultWorkerNodeIdentityTest {
                     assertThat(cfg.nodeId()).isEqualTo("remote-pod-7");
                 });
     }
+
+    @Test
+    void failsFastWhenExplicitNodeIdExceedsMaxLengthOnRemoteWorker() {
+        String overlong = "w".repeat(129);
+        new ApplicationContextRunner(StubWebServerApplicationContext::new)
+                .withConfiguration(AutoConfigurations.of(AtengJobWorkerAutoConfiguration.class))
+                .withBean(ExecutionTransport.class, NoOpTransport::new)
+                .withPropertyValues(
+                        "server.port=8080",
+                        "ateng.job.node-id=" + overlong,
+                        "ateng.job.worker-group=solid-server"
+                )
+                .run(ctx -> assertThat(ctx)
+                        .hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("128"));
+
+        // 纯客户端模式（worker.enabled=false）也须在启动期校验显式 node-id 长度上限
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(AtengJobWorkerAutoConfiguration.class))
+                .withPropertyValues(
+                        "ateng.job.worker.enabled=false",
+                        "ateng.job.node-id=" + overlong,
+                        "ateng.job.remote.server-urls=http://127.0.0.1:18080"
+                )
+                .run(ctx -> assertThat(ctx)
+                        .hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("128"));
+    }
 }

@@ -4,6 +4,7 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.TriggerJobRequest;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.DailyReconcileParams;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,22 +36,32 @@ public class OrchestrationDemoController {
     private final JobClient jobClient;
     private final WorkflowClient workflowClient;
     private final ObjectProvider<DataSource> dataSourceProvider;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
     private final OrchestrationFaultRegistry faultRegistry;
-    private final String nodeId;
-    private final String workerGroup;
+    private final String fallbackWorkerGroup;
 
     public OrchestrationDemoController(JobClient jobClient,
                                        WorkflowClient workflowClient,
                                        ObjectProvider<DataSource> dataSourceProvider,
+                                       ObjectProvider<JobEngineConfig> engineConfigProvider,
                                        OrchestrationFaultRegistry faultRegistry,
-                                       @Value("${ateng.job.node-id:worker-etl-1}") String nodeId,
-                                       @Value("${ateng.job.worker-group:etl}") String workerGroup) {
+                                       @Value("${ateng.job.worker-group:etl}") String fallbackWorkerGroup) {
         this.jobClient = jobClient;
         this.workflowClient = workflowClient;
         this.dataSourceProvider = dataSourceProvider;
+        this.engineConfigProvider = engineConfigProvider;
         this.faultRegistry = faultRegistry;
-        this.nodeId = nodeId;
-        this.workerGroup = workerGroup;
+        this.fallbackWorkerGroup = fallbackWorkerGroup;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "";
+    }
+
+    private String resolveWorkerGroup() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.workerGroup() : fallbackWorkerGroup;
     }
 
     /**
@@ -59,8 +70,8 @@ public class OrchestrationDemoController {
     @GetMapping("/status")
     public Map<String, Object> status() {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("nodeId", nodeId);
-        result.put("workerGroup", workerGroup);
+        result.put("nodeId", resolveNodeId());
+        result.put("workerGroup", resolveWorkerGroup());
         result.put("hasDataSource", dataSourceProvider.getIfAvailable() != null);
         result.put("jobClientType", jobClient.getClass().getSimpleName());
         result.put("workflowClientType", workflowClient.getClass().getSimpleName());
@@ -87,7 +98,7 @@ public class OrchestrationDemoController {
         }
         faultRegistry.setFailingShardIndices(indices);
         return Map.of(
-                "nodeId", nodeId,
+                "nodeId", resolveNodeId(),
                 "failingShards", faultRegistry.failingShardIndices()
         );
     }
@@ -99,7 +110,7 @@ public class OrchestrationDemoController {
     public Map<String, Object> configureSettlementFault(@RequestParam boolean fail) {
         faultRegistry.setSettlementPayoutFail(fail);
         return Map.of(
-                "nodeId", nodeId,
+                "nodeId", resolveNodeId(),
                 "settlementPayoutFail", faultRegistry.isSettlementPayoutFailEnabled()
         );
     }
@@ -110,7 +121,7 @@ public class OrchestrationDemoController {
     @PostMapping("/counters/reset")
     public Map<String, Object> resetCounters() {
         faultRegistry.resetCounters();
-        return Map.of("nodeId", nodeId, "reset", true);
+        return Map.of("nodeId", resolveNodeId(), "reset", true);
     }
 
     /**
@@ -130,7 +141,7 @@ public class OrchestrationDemoController {
                 "definitionKey", parent.definitionKey(),
                 "executionKind", parent.executionKind().name(),
                 "status", parent.status().name(),
-                "triggeredByNode", nodeId
+                "triggeredByNode", resolveNodeId()
         );
     }
 }

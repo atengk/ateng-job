@@ -8,13 +8,14 @@ import io.github.atengk.job.core.handler.ShardTaskContext;
 import io.github.atengk.job.core.handler.ShardingJobHandler;
 import io.github.atengk.job.core.model.JobResult;
 import io.github.atengk.job.core.model.ShardResultItem;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.BatchExtractParams;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.DailyReconcileParams;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.ReconcileShardPayload;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -48,16 +49,21 @@ public class EtlWorkerHandlers {
     private static final Logger log = LoggerFactory.getLogger(EtlWorkerHandlers.class);
     private static final String[] REGIONS = {"CN-EAST", "CN-SOUTH", "EU-WEST", "US-EAST"};
 
-    private final String nodeId;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
     private final OrchestrationFaultRegistry faultRegistry;
     private final ObjectMapper objectMapper;
 
-    public EtlWorkerHandlers(@Value("${ateng.job.node-id:worker-etl-1}") String nodeId,
+    public EtlWorkerHandlers(ObjectProvider<JobEngineConfig> engineConfigProvider,
                              OrchestrationFaultRegistry faultRegistry,
                              ObjectMapper objectMapper) {
-        this.nodeId = nodeId;
+        this.engineConfigProvider = engineConfigProvider;
         this.faultRegistry = faultRegistry;
         this.objectMapper = objectMapper;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "unknown";
     }
 
     // ===== 2. DynamicSharding 动态切片处理器 =====
@@ -114,6 +120,7 @@ public class EtlWorkerHandlers {
                 int shardCount = params != null && params.shardCount() > 0 ? Math.min(params.shardCount(), 64) : 8;
                 int baseRecords = params != null && params.recordsPerShard() > 0 ? params.recordsPerShard() : 100;
 
+                String nodeId = resolveNodeId();
                 faultRegistry.recordExecution("sharding:map");
                 context.logInfo("[etl][" + nodeId + "] M3_SHARD_TRACE MAP 开始拆片 batchId=" + batchId
                         + ", shardCount=" + shardCount + ", recordsPerShard=" + baseRecords);
@@ -131,6 +138,7 @@ public class EtlWorkerHandlers {
 
             @Override
             public JobResult process(ShardTaskContext<ReconcileShardPayload> context) throws Exception {
+                String nodeId = resolveNodeId();
                 ReconcileShardPayload shard = context.shard();
                 int shardIdx = context.shardIndex();
                 int runs = faultRegistry.recordExecution("sharding:shard:" + shardIdx);
@@ -166,6 +174,7 @@ public class EtlWorkerHandlers {
 
             @Override
             public JobResult reduce(ShardReduceContext context) {
+                String nodeId = resolveNodeId();
                 faultRegistry.recordExecution("sharding:reduce");
                 ReduceAccumulator acc = new ReduceAccumulator();
 
@@ -210,6 +219,7 @@ public class EtlWorkerHandlers {
         String currency = params != null && params.currency() != null ? params.currency() : "CNY";
         boolean vip = params == null || params.vip();
 
+        String nodeId = resolveNodeId();
         int runs = faultRegistry.recordExecution("task:batch-extract");
         context.logInfo("[etl][" + nodeId + "] M3_WF_TRACE 抽取清结算批次 batchId=" + batchId
                 + ", totalAmount=" + totalAmount + ", currency=" + currency + ", vip=" + vip + ", runs=" + runs);

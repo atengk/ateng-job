@@ -19,6 +19,7 @@ import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.JobExecutionStatus;
 import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.NodeIdentitySupport;
 import io.github.atengk.job.core.model.ShardDispatchItem;
 import io.github.atengk.job.core.model.ShardDispatchRequest;
 import io.github.atengk.job.core.model.ShardDispatchResult;
@@ -235,7 +236,7 @@ public final class WorkerTransportService {
      */
     public RegisterHandlersResponse registerHandlers(AuthenticatedWorker auth, RegisterHandlersPayload payload) {
         requirePayload(payload, "handlers/register");
-        String nodeId = requireNonBlank(payload.nodeId(), "nodeId");
+        String nodeId = requireValidNodeId(payload.nodeId(), "nodeId");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -329,7 +330,7 @@ public final class WorkerTransportService {
      */
     public DeferredResult<ClaimBatchResponse> claimBatch(AuthenticatedWorker auth, ClaimBatchPayload payload) {
         requirePayload(payload, "claim");
-        String nodeId = requireNonBlank(payload.nodeId(), "nodeId");
+        String nodeId = requireValidNodeId(payload.nodeId(), "nodeId");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -354,7 +355,7 @@ public final class WorkerTransportService {
      */
     public HeartbeatResultPayload heartbeat(AuthenticatedWorker auth, HeartbeatPayload payload) {
         requirePayload(payload, "heartbeat");
-        String nodeId = requireNonBlank(payload.nodeId(), "nodeId");
+        String nodeId = requireValidNodeId(payload.nodeId(), "nodeId");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -386,7 +387,7 @@ public final class WorkerTransportService {
      */
     public AppendLogsResponse appendLogs(AuthenticatedWorker auth, AppendLogsPayload payload) {
         requirePayload(payload, "logs");
-        requireNonBlank(payload.nodeId(), "nodeId");
+        requireValidNodeId(payload.nodeId(), "nodeId");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -433,7 +434,7 @@ public final class WorkerTransportService {
                                               String idempotencyKey) {
         requirePayload(payload, "complete");
         String executionId = requireNonBlank(payload.executionId(), "executionId");
-        String leaseOwner = requireNonBlank(payload.leaseOwner(), "leaseOwner");
+        String leaseOwner = requireValidNodeId(payload.leaseOwner(), "leaseOwner");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -510,7 +511,7 @@ public final class WorkerTransportService {
                                         String idempotencyKey) {
         requirePayload(payload, "retry");
         String executionId = requireNonBlank(payload.executionId(), "executionId");
-        String leaseOwner = requireNonBlank(payload.leaseOwner(), "leaseOwner");
+        String leaseOwner = requireValidNodeId(payload.leaseOwner(), "leaseOwner");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -561,7 +562,7 @@ public final class WorkerTransportService {
      */
     public void registerNodeHeartbeat(AuthenticatedWorker auth, NodeHeartbeatPayload payload) {
         requirePayload(payload, "node/heartbeat");
-        String nodeId = requireNonBlank(payload.nodeId(), "nodeId");
+        String nodeId = requireValidNodeId(payload.nodeId(), "nodeId");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -611,7 +612,7 @@ public final class WorkerTransportService {
      */
     public void deregisterNode(AuthenticatedWorker auth, NodeDeregisterPayload payload) {
         requirePayload(payload, "node/deregister");
-        String nodeId = requireNonBlank(payload.nodeId(), "nodeId");
+        String nodeId = requireValidNodeId(payload.nodeId(), "nodeId");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -633,7 +634,7 @@ public final class WorkerTransportService {
         requirePayload(payload, "shards/dispatch");
         String parentExecutionId = requireNonBlank(payload.parentExecutionId(), "parentExecutionId");
         String mapExecutionId = requireNonBlank(payload.mapExecutionId(), "mapExecutionId");
-        String leaseOwner = requireNonBlank(payload.leaseOwner(), "leaseOwner");
+        String leaseOwner = requireValidNodeId(payload.leaseOwner(), "leaseOwner");
         String workerGroup = JobInputValidator.requireNonBlankWithinLength(
                 payload.workerGroup(), "workerGroup", JobInputValidator.MAX_WORKER_GROUP_LENGTH);
         auth.requireAllowedWorkerGroup(workerGroup);
@@ -911,6 +912,28 @@ public final class WorkerTransportService {
         String trimmed = trimToNull(value);
         if (trimmed == null) {
             throw WorkerRequestException.badRequest("INVALID_ARGUMENT", fieldName + " 不能为空白");
+        }
+        return trimmed;
+    }
+
+    private static String requireValidNodeId(String value, String fieldName) {
+        if (value == null) {
+            throw WorkerRequestException.badRequest("INVALID_ARGUMENT", fieldName + " 不能为空白");
+        }
+        try {
+            NodeIdentitySupport.rejectControlChars(value, fieldName);
+        } catch (IllegalArgumentException ex) {
+            throw WorkerRequestException.badRequest("INVALID_ARGUMENT", ex.getMessage());
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            throw WorkerRequestException.badRequest("INVALID_ARGUMENT", fieldName + " 不能为空白");
+        }
+        if (trimmed.length() > NodeIdentitySupport.MAX_NODE_ID_LENGTH) {
+            throw WorkerRequestException.badRequest(
+                    "INVALID_ARGUMENT",
+                    fieldName + " 长度不能超过 " + NodeIdentitySupport.MAX_NODE_ID_LENGTH
+                            + " 个字符（当前 " + trimmed.length() + "）");
         }
         return trimmed;
     }

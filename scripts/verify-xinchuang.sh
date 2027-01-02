@@ -1090,7 +1090,7 @@ run_single_target() {
   esac
 
   javac -encoding UTF-8 "${probe_src}"
-  java -Dfile.encoding=UTF-8 -cp "${classes_dir}${cp_sep}${driver_cp}" \
+  java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "${classes_dir}${cp_sep}${driver_cp}" \
     XinchuangProbe "${dialect}" "${url}" "${DB_USER}" "${DB_PASS}" \
     "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v4_inc_ddl_file}" "${full_ddl_file}" "${wait_ready}"
 }

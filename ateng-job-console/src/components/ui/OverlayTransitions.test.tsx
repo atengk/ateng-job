@@ -181,6 +181,7 @@ describe('浮层、侧边抽屉与弹出菜单双向动效与退场防闪白契�
     expect(indexCss).toContain('[data-ending-style]');
     expect(indexCss).toContain('details::details-content');
     expect(indexCss).toContain('transition-behavior: allow-discrete;');
+    expect(indexCss).toContain('.console-table-scroll:focus-visible');
 
     // 确认不再残留旧的单向硬切 keyframes 或全局通配 0.01ms 强杀过渡规则
     expect(indexCss).not.toContain('.console-drawer-enter');

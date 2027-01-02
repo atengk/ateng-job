@@ -2,6 +2,7 @@ package io.github.atengk.job.sample.distributed;
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.atengk.job.core.client.JobClient;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.transport.http.HttpJobClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
@@ -89,6 +90,7 @@ class SampleDistributedWorkerTest {
                         HttpResponse.BodyHandlers.ofString());
                 assertThat(status.statusCode()).isEqualTo(200);
                 assertThat(status.body())
+                        .contains("\"nodeId\":\"worker-orders-ut\"")
                         .contains("\"hasDataSource\":false")
                         .contains("\"workerGroup\":\"orders\"")
                         .contains("\"jobClientType\":\"HttpJobClient\"");
@@ -115,7 +117,29 @@ class SampleDistributedWorkerTest {
                         .contains("ateng-http-job");
             }
 
-            // 2. 验证 billing Profile 独立隔离加载 BillingWorkerHandlers
+            // 2. 验证未配置 ateng.job.node-id 时 /demo/status 与引擎自动派生 nodeId 保持一致（不再为空或陈旧默认值）
+            try (ConfigurableApplicationContext autoNodeCtx = new SpringApplication(
+                    SampleDistributedWorkerApplication.class).run(
+                    "--server.port=0",
+                    "--spring.profiles.active=orders",
+                    "--ateng.job.worker-group=orders",
+                    "--ateng.job.remote.server-urls=" + hubUrl,
+                    "--ateng.job.remote.long-poll-wait=100ms",
+                    "--ateng.job.remote.auth.mode=NONE",
+                    "--ateng.job.worker.poll-min-backoff=100ms",
+                    "--ateng.job.worker.poll-max-backoff=200ms"
+            )) {
+                String derivedNodeId = autoNodeCtx.getBean(JobEngineConfig.class).nodeId();
+                assertThat(derivedNodeId).matches("orders@.+-[0-9a-f]{8}");
+                int port = Integer.parseInt(autoNodeCtx.getBean(Environment.class).getRequiredProperty("local.server.port"));
+                HttpResponse<String> status = HTTP.send(
+                        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/demo/status")).GET().build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertThat(status.statusCode()).isEqualTo(200);
+                assertThat(status.body()).contains("\"nodeId\":\"" + derivedNodeId + "\"");
+            }
+
+            // 3. 验证 billing Profile 独立隔离加载 BillingWorkerHandlers
             try (ConfigurableApplicationContext billingCtx = new SpringApplication(
                     SampleDistributedWorkerApplication.class).run(
                     "--server.port=0",

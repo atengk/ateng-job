@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 纯 Java 模式下 {@code JobHandler.workerGroup()} 缺省继承 {@code JobEngineConfig.workerGroup()}
@@ -206,6 +207,22 @@ class PureJavaWorkerGroupInheritanceTest {
             assertThat(node.workerGroup()).isEqualTo("batch");
             assertThat(node.registeredHandlers()).isEmpty();
         }
+    }
+
+    @Test
+    void rejectsOverlongOrControlCharNodeIdAndWorkerGroupInEngineConfig() {
+        assertThatThrownBy(() -> JobEngineConfig.builder().nodeId("n".repeat(129)).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("128");
+        assertThatThrownBy(() -> JobEngineConfig.builder().nodeId("pure-node\r\n").build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("控制字符");
+        assertThatThrownBy(() -> JobEngineConfig.builder().workerGroup("g".repeat(65)).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("64");
+        assertThatThrownBy(() -> JobEngineConfig.builder().workerGroup("bad\tgroup").build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("控制字符");
     }
 
     private static JobEngine createEngine(Clock clock,

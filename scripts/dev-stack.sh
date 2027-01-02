@@ -156,7 +156,7 @@ trap cleanup INT TERM EXIT
 (
   cd "${REPO_ROOT}"
   ./mvnw -B -pl samples/sample-embedded-quickstart -am package -DskipTests
-  JAR_PATH="$(find samples/sample-embedded-quickstart/target -maxdepth 1 -name 'sample-embedded-quickstart-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1)"
+  JAR_PATH="$(ls -1t samples/sample-embedded-quickstart/target/sample-embedded-quickstart-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\.jar$/ && !/\.original$/ { if (!found) { print; found=1 } }' || true)"
   if [ -z "${JAR_PATH}" ]; then
     echo "[ERROR] 构建完成后未找到 sample-embedded-quickstart 可执行 JAR" >&2
     exit 1
