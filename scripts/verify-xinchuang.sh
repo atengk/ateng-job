@@ -2,14 +2,14 @@
 # ==============================================================================
 # 国产信创与 Oracle 本地 Docker 兼容性验证剧本（DM8 / KingbaseES / Oracle）
 #
-# 六阶段验证契约（完整覆盖 V001 -> V002 -> V003 平滑升级与全量直建一致性）：
+# 六阶段验证契约（完整覆盖 V001 -> V002 -> V003 -> V004 平滑升级与全量直建一致性）：
 #   1. 先应用 V001 基线并写入存量记录，再连续两次执行 V002 增量并写入活跃广播子行，
-#      随后连续两次执行 V003 增量脚本（验证平滑升级、默认值生效、热表字段回填、幂等与三版本 SHA-256 校验和）；
+#      随后连续两次执行 V003 增量与两次 V004 增量脚本（验证平滑升级、默认值生效、热表字段回填、幂等与四版本 SHA-256 校验和）；
 #   2. 验证热表复合空 bizKey 共存（两行 NULL）与非空重复 active_biz_key_hash 唯一约束拦截；
 #   3. 验证标准 ANSI 乐观锁 version CAS 抢占（双连接并发仅首次更新返回 1 行）；
 #   4. 验证 TransactionalEnqueue 冲突 SAVEPOINT 局部回滚（外层业务事务不中止、冷表零孤儿）；
 #   5. 验证 V002 两表与 V003 四表（含分片幂等键、工作流定义/修订/运行/节点运行）唯一约束与查询索引可用；
-#   6. 验证全量 V003 直建 DDL 与 V001->V002->V003 增量升级表结构、关键列集合及版本账本校验和完全一致。
+#   6. 验证全量 V004 直建 DDL 与 V001->V002->V003->V004 增量升级表结构、关键列集合及版本账本校验和完全一致。
 #
 # 说明：脚本不包含任何真实凭据，所有镜像地址与临时测试口令均可通过环境变量覆写。
 #
@@ -58,7 +58,7 @@ print_help() {
 
 选项:
   --target <dm8|kingbase|oracle|all>  目标数据库（默认 all）
-  --dry-run                           仅导出三套 V001/V002/V003 DDL、核验校验和与 12 表契约并预览六阶段剧本，不启动 Docker 容器
+  --dry-run                           仅导出 V001/V002/V003/V004 DDL、核验校验和与 12 表契约并预览六阶段剧本，不启动 Docker 容器
   --keep-container                    验证完成后保留测试容器以便人工排查
   --driver-jar <path>                 指定目标数据库官方 JDBC 驱动 JAR 路径（直连验证模式）
   --jdbc-url <url>                    复用外部已启动数据库的 JDBC URL（需配合 --driver-jar）
@@ -185,22 +185,25 @@ verify_exported_ddl_consistency() {
   local v1_file="$2"
   local v2_file="$3"
   local v3_file="$4"
-  local full_file="$5"
+  local v4_file="$5"
+  local full_file="$6"
 
-  local c1 c2 c3 f1 f2 f3
+  local c1 c2 c3 c4 f1 f2 f3 f4
   c1="$(extract_ddl_checksum "${v1_file}" "V001")"
   c2="$(extract_ddl_checksum "${v2_file}" "V002")"
   c3="$(extract_ddl_checksum "${v3_file}" "V003")"
+  c4="$(extract_ddl_checksum "${v4_file}" "V004")"
   f1="$(extract_ddl_checksum "${full_file}" "V001")"
   f2="$(extract_ddl_checksum "${full_file}" "V002")"
   f3="$(extract_ddl_checksum "${full_file}" "V003")"
+  f4="$(extract_ddl_checksum "${full_file}" "V004")"
 
-  if [ -z "${c1}" ] || [ -z "${c2}" ] || [ -z "${c3}" ]; then
+  if [ -z "${c1}" ] || [ -z "${c2}" ] || [ -z "${c3}" ] || [ -z "${c4}" ]; then
     echo "[ERROR] ${dialect} 增量/基线 DDL 缺少 SHA-256 校验和头" >&2
     exit 1
   fi
-  if [ "${c1}" != "${f1}" ] || [ "${c2}" != "${f2}" ] || [ "${c3}" != "${f3}" ]; then
-    echo "[ERROR] ${dialect} 全量 V003 DDL 与分版本 DDL 校验和不一致！" >&2
+  if [ "${c1}" != "${f1}" ] || [ "${c2}" != "${f2}" ] || [ "${c3}" != "${f3}" ] || [ "${c4}" != "${f4}" ]; then
+    echo "[ERROR] ${dialect} 全量 V004 DDL 与分版本 DDL 校验和不一致！" >&2
     exit 1
   fi
 
@@ -219,7 +222,7 @@ verify_exported_ddl_consistency() {
     ateng_job_workflow_run \
     ateng_job_workflow_node_run; do
     if ! grep -Fq "${table}" "${full_file}"; then
-      echo "[ERROR] ${dialect} 全量 V003 DDL 缺少核心表定义: ${table}" >&2
+      echo "[ERROR] ${dialect} 全量 V004 DDL 缺少核心表定义: ${table}" >&2
       exit 1
     fi
   done
@@ -250,8 +253,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 信创与 Oracle 六阶段兼容性探针（V001->V002->V003 平滑升级与幂等 / 双空 bizKey / 并发 CAS 抢占 /
- * Savepoint 局部回滚 / V002+V003 新表唯一约束 / 全量直建 V003 与增量升级 12 表一致性校验）。
+ * 信创与 Oracle 六阶段兼容性探针（V001->V002->V003->V004 平滑升级与幂等 / 双空 bizKey / 并发 CAS 抢占 /
+ * Savepoint 局部回滚 / V002+V003 新表唯一约束 / 全量直建 V004 与增量升级 12 表一致性校验）。
  *
  * @author Ateng
  * @since 2026-12-27
@@ -281,8 +284,9 @@ public class XinchuangProbe {
         Path v1DdlPath = Path.of(args[4]);
         Path v2IncDdlPath = Path.of(args[5]);
         Path v3IncDdlPath = Path.of(args[6]);
-        Path v3FullDdlPath = Path.of(args[7]);
-        boolean waitReady = args.length > 8 && Boolean.parseBoolean(args[8]);
+        Path v4IncDdlPath = Path.of(args[7]);
+        Path fullDdlPath = Path.of(args[8]);
+        boolean waitReady = args.length > 9 && Boolean.parseBoolean(args[9]);
 
         if (waitReady) {
             waitForDatabaseReady(url, user, pass, 120_000L);
@@ -291,12 +295,13 @@ public class XinchuangProbe {
         String v1Ddl = Files.readString(v1DdlPath, StandardCharsets.UTF_8);
         String v2IncDdl = Files.readString(v2IncDdlPath, StandardCharsets.UTF_8);
         String v3IncDdl = Files.readString(v3IncDdlPath, StandardCharsets.UTF_8);
-        String v3FullDdl = Files.readString(v3FullDdlPath, StandardCharsets.UTF_8);
+        String v4IncDdl = Files.readString(v4IncDdlPath, StandardCharsets.UTF_8);
+        String fullDdl = Files.readString(fullDdlPath, StandardCharsets.UTF_8);
 
         try (Connection conn = DriverManager.getConnection(url, user, pass)) {
             conn.setAutoCommit(true);
 
-            // 1. V001 基线 -> V002 两次幂等增量 -> V003 两次幂等增量，验证默认值、热表回填与三版本校验和
+            // 1. V001 基线 -> V002 两次幂等增量 -> V003 两次幂等增量 -> V004 两次幂等增量，验证默认值、热表回填与四版本校验和
             executeDdlOnce(conn, dialect, v1Ddl);
             cleanupProbeRows(conn, false, false);
             insertLegacyV1Rows(conn);
@@ -315,8 +320,13 @@ public class XinchuangProbe {
             String expectedV3Checksum = extractChecksumHeader(v3IncDdl, "V003");
             verifySchemaVersionRow(conn, "V003", expectedV3Checksum);
             verifyLegacyDefaultsAndBackfillAfterV3Upgrade(conn);
+
+            executeDdlOnce(conn, dialect, v4IncDdl);
+            executeDdlOnce(conn, dialect, v4IncDdl);
+            String expectedV4Checksum = extractChecksumHeader(v4IncDdl, "V004");
+            verifySchemaVersionRow(conn, "V004", expectedV4Checksum);
             System.out.println("[PASS] 阶段 1: " + dialect
-                    + " V001 -> V002 -> V003 增量平滑升级、存量默认值、热表回填、校验和与两次幂等执行全部成功");
+                    + " V001 -> V002 -> V003 -> V004 增量平滑升级、存量默认值、热表回填、校验和与两次幂等执行全部成功");
 
             // 2. 复合空 bizKey 共存 + 非空重复唯一键拦截
             cleanupProbeRows(conn, true, true);
@@ -420,22 +430,25 @@ public class XinchuangProbe {
             System.out.println("[PASS] 阶段 5: " + dialect
                     + " V002（日历/定义修订）与 V003（分片去重/工作流四表）唯一约束与查询索引验证通过");
 
-            // 6. 验证全量 V003 直建脚本与 V001->V002->V003 升级后表结构及校验和一致性
-            String fullV1Checksum = extractChecksumHeader(v3FullDdl, "V001");
-            String fullV2Checksum = extractChecksumHeader(v3FullDdl, "V002");
-            String fullV3Checksum = extractChecksumHeader(v3FullDdl, "V003");
+            // 6. 验证全量 V004 直建脚本与 V001->V002->V003->V004 升级后表结构及校验和一致性
+            String fullV1Checksum = extractChecksumHeader(fullDdl, "V001");
+            String fullV2Checksum = extractChecksumHeader(fullDdl, "V002");
+            String fullV3Checksum = extractChecksumHeader(fullDdl, "V003");
+            String fullV4Checksum = extractChecksumHeader(fullDdl, "V004");
             if (!expectedV1Checksum.equals(fullV1Checksum)
                     || !expectedV2Checksum.equals(fullV2Checksum)
-                    || !expectedV3Checksum.equals(fullV3Checksum)) {
-                throw new IllegalStateException("阶段 6 失败: 全量 V003 DDL 校验和与增量脚本不一致");
+                    || !expectedV3Checksum.equals(fullV3Checksum)
+                    || !expectedV4Checksum.equals(fullV4Checksum)) {
+                throw new IllegalStateException("阶段 6 失败: 全量 V004 DDL 校验和与增量脚本不一致");
             }
-            executeDdlOnce(conn, dialect, v3FullDdl);
+            executeDdlOnce(conn, dialect, fullDdl);
             verifySchemaVersionRow(conn, "V001", fullV1Checksum);
             verifySchemaVersionRow(conn, "V002", fullV2Checksum);
             verifySchemaVersionRow(conn, "V003", fullV3Checksum);
+            verifySchemaVersionRow(conn, "V004", fullV4Checksum);
             verifyTwelveTablesAndKeyColumns(conn);
             System.out.println("[PASS] 阶段 6: " + dialect
-                    + " 全量 V003 直建幂等重放与 12 表结构/关键列/版本账本校验和一致性全部通过");
+                    + " 全量 V004 直建幂等重放与 12 表结构/关键列/版本账本校验和一致性全部通过");
         }
     }
 
@@ -792,7 +805,7 @@ public class XinchuangProbe {
                 "shard_dedup_key", "resumed_from_execution_id", "workflow_node_id"));
         requiredColumns.put("ateng_job_execution_active", Set.of(
                 "active_biz_key_hash", "parent_execution_id", "execution_kind"));
-        requiredColumns.put("ateng_job_worker_node", Set.of("transport_mode"));
+        requiredColumns.put("ateng_job_worker_node", Set.of("transport_mode", "offline_reason", "runtime_metadata"));
         requiredColumns.put("ateng_job_calendar", Set.of("calendar_key", "rules_json"));
         requiredColumns.put("ateng_job_definition_revision", Set.of("revision_no", "snapshot_json"));
         requiredColumns.put("ateng_job_workflow", Set.of("workflow_key", "dag_json", "failure_policy"));
@@ -977,23 +990,25 @@ run_single_target() {
   local v1_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V001.sql"
   local v2_inc_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V002-incremental.sql"
   local v3_inc_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V003-incremental.sql"
-  local v3_full_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V003.sql"
+  local v4_inc_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V004-incremental.sql"
+  local full_ddl_file="${TMP_WORK_DIR}/ateng-job-${dialect}-V004.sql"
 
-  echo "[INFO] 导出 ${dialect} V001 基线、V002/V003 增量与全量 V003 幂等 DDL -> ${TMP_WORK_DIR}"
+  echo "[INFO] 导出 ${dialect} V001 基线、V002/V003/V004 增量与全量 V004 幂等 DDL -> ${TMP_WORK_DIR}"
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V001 --out "${TMP_WORK_DIR}" >/dev/null
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V002 --out "${TMP_WORK_DIR}" >/dev/null
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V003 --out "${TMP_WORK_DIR}" >/dev/null
+  bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --version V004 --out "${TMP_WORK_DIR}" >/dev/null
   bash "${REPO_ROOT}/scripts/export-ddl.sh" --dialect "${dialect}" --out "${TMP_WORK_DIR}" >/dev/null
 
   local f
-  for f in "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v3_full_ddl_file}"; do
+  for f in "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v4_inc_ddl_file}" "${full_ddl_file}"; do
     if [ ! -s "${f}" ]; then
       echo "[ERROR] DDL 文件为空或未生成: ${f}" >&2
       exit 1
     fi
   done
 
-  verify_exported_ddl_consistency "${dialect}" "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v3_full_ddl_file}"
+  verify_exported_ddl_consistency "${dialect}" "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v4_inc_ddl_file}" "${full_ddl_file}"
 
   if [ "${DRY_RUN}" = "true" ]; then
     echo "=================================================================="
@@ -1001,13 +1016,14 @@ run_single_target() {
     echo "  V001 基线 DDL: ${v1_ddl_file} ($(wc -l < "${v1_ddl_file}" | tr -d ' ') 行)"
     echo "  V002 增量 DDL: ${v2_inc_ddl_file} ($(wc -l < "${v2_inc_ddl_file}" | tr -d ' ') 行)"
     echo "  V003 增量 DDL: ${v3_inc_ddl_file} ($(wc -l < "${v3_inc_ddl_file}" | tr -d ' ') 行)"
-    echo "  V003 全量 DDL: ${v3_full_ddl_file} ($(wc -l < "${v3_full_ddl_file}" | tr -d ' ') 行，12 表与三版本 SHA-256 一致)"
-    echo "  验证步骤 1: 执行 V001 -> 两次 V002 -> 两次 V003 增量升级，校验默认列、热表回填与版本账本(V001/V002/V003, success=1)"
+    echo "  V004 增量 DDL: ${v4_inc_ddl_file} ($(wc -l < "${v4_inc_ddl_file}" | tr -d ' ') 行)"
+    echo "  V004 全量 DDL: ${full_ddl_file} ($(wc -l < "${full_ddl_file}" | tr -d ' ') 行，12 表与四版本 SHA-256 一致)"
+    echo "  验证步骤 1: 执行 V001 -> 两次 V002 -> 两次 V003 -> 两次 V004 增量升级，校验默认列、热表回填与版本账本(V001/V002/V003/V004, success=1)"
     echo "  验证步骤 2: 插入两行 active_biz_key_hash=NULL 共存 + 重复非空 hash 拦截"
     echo "  验证步骤 3: 执行标准 ANSI version=0 乐观锁 CAS 抢占（1 -> 0）"
     echo "  验证步骤 4: 外层业务事务内 SAVEPOINT 局部回滚冲突并完整提交宿主业务行"
     echo "  验证步骤 5: 验证 V002 两表与 V003 四表（含分片去重键与工作流定义/修订/运行/节点运行）唯一约束及索引"
-    echo "  验证步骤 6: 验证全量 V003 直建 DDL 幂等重放与增量升级 12 表/关键列/版本账本校验和一致性"
+    echo "  验证步骤 6: 验证全量 V004 直建 DDL 幂等重放与增量升级 12 表/关键列/版本账本校验和一致性"
     return 0
   fi
 
@@ -1067,7 +1083,8 @@ run_single_target() {
         v1_ddl_file="$(cygpath -w "${v1_ddl_file}")"
         v2_inc_ddl_file="$(cygpath -w "${v2_inc_ddl_file}")"
         v3_inc_ddl_file="$(cygpath -w "${v3_inc_ddl_file}")"
-        v3_full_ddl_file="$(cygpath -w "${v3_full_ddl_file}")"
+        v4_inc_ddl_file="$(cygpath -w "${v4_inc_ddl_file}")"
+        full_ddl_file="$(cygpath -w "${full_ddl_file}")"
       fi
       ;;
   esac
@@ -1075,7 +1092,7 @@ run_single_target() {
   javac -encoding UTF-8 "${probe_src}"
   java -Dfile.encoding=UTF-8 -cp "${classes_dir}${cp_sep}${driver_cp}" \
     XinchuangProbe "${dialect}" "${url}" "${DB_USER}" "${DB_PASS}" \
-    "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v3_full_ddl_file}" "${wait_ready}"
+    "${v1_ddl_file}" "${v2_inc_ddl_file}" "${v3_inc_ddl_file}" "${v4_inc_ddl_file}" "${full_ddl_file}" "${wait_ready}"
 }
 
 while IFS= read -r target_dialect; do

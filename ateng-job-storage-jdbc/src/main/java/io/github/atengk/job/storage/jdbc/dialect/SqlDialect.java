@@ -228,6 +228,7 @@ public interface SqlDialect {
             case "V001" -> "__init_ateng_job_schema.sql";
             case "V002" -> "__m2_governance_and_broadcast.sql";
             case "V003" -> "__m3_sharding_and_workflow.sql";
+            case "V004" -> "__v1_1_worker_node_observability_and_lease_index.sql";
             default -> "__migration.sql";
         };
         return "io/github/atengk/job/storage/jdbc/migration/" + name() + "/" + version + suffix;

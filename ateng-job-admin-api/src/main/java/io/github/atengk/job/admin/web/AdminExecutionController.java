@@ -80,6 +80,7 @@ public final class AdminExecutionController implements AdminApiControllerMarker 
             @RequestParam(name = "to", required = false) String to,
             @RequestParam(name = "executionKind", required = false) ExecutionKind executionKind,
             @RequestParam(name = "topLevelOnly", defaultValue = "false") boolean topLevelOnly,
+            @RequestParam(name = "leaseOwner", required = false) String leaseOwner,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "size", defaultValue = "20") int size) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
@@ -87,7 +88,7 @@ public final class AdminExecutionController implements AdminApiControllerMarker 
         Long toMs = AdminSystemController.parseTimestamp(to, "to");
         return service.listExecutions(
                 ctx, definitionKey, workerGroup, status, triggerSource, bizKey, traceParent,
-                fromMs, toMs, executionKind, topLevelOnly, page, size);
+                fromMs, toMs, executionKind, topLevelOnly, leaseOwner, page, size);
     }
 
     @GetMapping("/executions/{id}")

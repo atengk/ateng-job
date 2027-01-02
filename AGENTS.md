@@ -26,6 +26,7 @@
 | 实现 M3 ES/ClickHouse 纯 JDK 日志与全局检索、`cel-java` 表达式沙箱插件或前端 `@xyflow/react` 懒加载治理 | [ADR-0013](./docs/adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md) |
 | 实现独立 `ateng-job-server` `ACCESS_TOKEN` 模式、专属 `SERVER_AUTH_V001` 迁移或「访问令牌」管理菜单 | [ADR-0014](./docs/adr/0014-server-managed-access-tokens-and-zero-user-boundary.md) |
 | 判断 `1.x` 公开 API/SPI 兼容边界、内部实现免锁范围、废弃策略、Spring Boot 3/4 适配路线或安全支持窗口 | [ADR-0015](./docs/adr/0015-v1-semver-compatibility-and-support-policy.md) |
+| 实现默认 `node-id` 端口防撞派生、离线 `WorkerNode` 生命周期与清理权限、`V004` 节点观测与索引或控制台统一交互基线 | [ADR-0016](./docs/adr/0016-console-ux-worker-node-lifecycle-and-v004-observability.md) |
 | 复核选型背后的业界竞品、许可证与源码实证 | [docs/research/](./docs/research/) |
 
 ---
@@ -81,4 +82,4 @@
 
 ### Domain docs
 
-采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0015`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。
+采用单上下文（`single-context`）领域文档布局，已沉淀根目录 [CONTEXT.md](./CONTEXT.md) 与 [docs/adr/](./docs/adr/)（`ADR-0001` ~ `ADR-0016`）。详见 [docs/agents/domain.md](./docs/agents/domain.md)。

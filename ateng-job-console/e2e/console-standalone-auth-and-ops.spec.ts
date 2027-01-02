@@ -162,7 +162,7 @@ test.describe('独立态令牌解锁、定义批量启停与日志导出闭环',
 
     const execRow = page.locator('tbody tr', { hasText: createdExec.id });
     await expect(execRow).toBeVisible();
-    await execRow.click();
+    await execRow.getByRole('button', { name: `查看执行 ${createdExec.id} 详情` }).click();
 
     const drawer = page.getByRole('dialog');
     await expect(drawer).toBeVisible();

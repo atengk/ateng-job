@@ -7,6 +7,7 @@ import io.github.atengk.job.admin.dto.CalendarExportResponse;
 import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.CleanupOfflineNodesResponse;
 import io.github.atengk.job.admin.dto.CreateCalendarRequest;
 import io.github.atengk.job.admin.dto.CreateDefinitionRequest;
 import io.github.atengk.job.admin.dto.CronPreviewRequest;
@@ -35,8 +36,10 @@ import io.github.atengk.job.admin.dto.RollbackDefinitionResponse;
 import io.github.atengk.job.admin.dto.TriggerDefinitionRequest;
 import io.github.atengk.job.admin.dto.UpdateCalendarRequest;
 import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
+import io.github.atengk.job.admin.dto.WorkerNodeDetailResponse;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.exception.AdminBadRequestException;
+import io.github.atengk.job.admin.exception.AdminConflictException;
 import io.github.atengk.job.admin.exception.AdminNotFoundException;
 import io.github.atengk.job.admin.exception.AdminNotImplementedException;
 import io.github.atengk.job.admin.exception.AdminPermissionDeniedException;
@@ -210,7 +213,8 @@ public final class AdminControlPlaneService {
                         jobEngine.supportsConditionExpression(ConditionExpressionType.CEL),
                         jobEngine.supportsLogSearch(),
                         !embedMode && ctx.canManageAccessTokens()
-                )
+                ),
+                clock.millis()
         );
     }
 
@@ -218,6 +222,14 @@ public final class AdminControlPlaneService {
                                                    Long fromMs,
                                                    Long toMs,
                                                    Integer buckets) {
+        return overviewMetrics(ctx, fromMs, toMs, buckets, null);
+    }
+
+    public OverviewMetricsResponse overviewMetrics(AdminRequestContext ctx,
+                                                   Long fromMs,
+                                                   Long toMs,
+                                                   Integer buckets,
+                                                   String workerGroup) {
         long nowMs = clock.millis();
         long safeTo = toMs == null ? nowMs : toMs;
         long safeFrom = fromMs == null ? safeTo - DEFAULT_METRICS_WINDOW_MS : fromMs;
@@ -228,14 +240,19 @@ public final class AdminControlPlaneService {
             throw new AdminBadRequestException("INVALID_TIME_RANGE", "大盘指标查询时间窗不能超过 31 天");
         }
         int bucketCount = buckets == null ? 12 : Math.max(1, Math.min(buckets, 60));
-        Set<String> allowedGroups = ctx.principal().allowedWorkerGroups();
+        String groupFilter = trimToNull(workerGroup);
+        if (groupFilter != null) {
+            contextResolver.requireWorkerGroupAllowed(ctx.principal(), groupFilter);
+        }
+        Set<String> effectiveGroups = groupFilter != null ? Set.of(groupFilter) : ctx.principal().allowedWorkerGroups();
 
-        List<WorkerNodeInfo> nodes = filterNodesByDataScope(workerNodeStore.findAll(), allowedGroups);
+        List<WorkerNodeInfo> nodes = filterNodesByDataScope(workerNodeStore.findAll(), effectiveGroups);
         Map<String, List<String>> onlineHandlersByGroup = buildOnlineHandlersByGroup(nodes);
         Set<String> localHandlers = collectLocalHandlerNames();
 
         List<JobDefinition> definitions = definitionStore.findAllByTenant(ctx.effectiveTenantId()).stream()
                 .filter(d -> ctx.principal().isWorkerGroupAllowed(d.workerGroup()))
+                .filter(d -> groupFilter == null || groupFilter.equals(d.workerGroup()))
                 .toList();
 
         long enabledCount = 0L;
@@ -253,7 +270,7 @@ public final class AdminControlPlaneService {
         }
 
         ExecutionMetricsSummary summary = executionStore.aggregateMetrics(
-                ctx.effectiveTenantId(), allowedGroups, safeFrom, safeTo, bucketCount);
+                ctx.effectiveTenantId(), effectiveGroups, safeFrom, safeTo, bucketCount);
         // 遵循 ADR-0004 非故障终态语义：CANCELLED（业务主动撤单/人工中止/前序取消）与 DISCARDED（SKIP 防重叠）
         // 不属于执行故障，窗口成功率按有效执行样本 SUCCEEDED / (SUCCEEDED + FAILED) 计算；无样本时保持 1.0 向后兼容
         long effectiveTotal = summary.succeededInWindow() + summary.failedInWindow();
@@ -349,10 +366,85 @@ public final class AdminControlPlaneService {
             return new PageResult<>(safePage, safeSize, total, List.of());
         }
         int toIdx = Math.min(filtered.size(), fromIdx + safeSize);
+        long serverNowMs = clock.millis();
         List<WorkerNodeResponse> items = filtered.subList(fromIdx, toIdx).stream()
-                .map(WorkerNodeResponse::from)
+                .map(n -> WorkerNodeResponse.from(n, serverNowMs))
                 .toList();
         return new PageResult<>(safePage, safeSize, total, items);
+    }
+
+    /**
+     * 查询单个 {@code WorkerNode} 详情快照，含该节点当前在途执行与近期执行历史。
+     */
+    public WorkerNodeDetailResponse getNodeDetail(AdminRequestContext ctx, String nodeId) {
+        String normalizedNodeId = trimToNull(nodeId);
+        if (normalizedNodeId == null) {
+            throw new AdminBadRequestException("INVALID_NODE_ID", "nodeId 不能为空");
+        }
+        WorkerNodeInfo info = workerNodeStore.findByNodeId(normalizedNodeId)
+                .orElseThrow(() -> new AdminNotFoundException("未找到 WorkerNode: " + normalizedNodeId));
+        contextResolver.requireWorkerGroupAllowed(ctx.principal(), info.workerGroup());
+
+        long serverNowMs = clock.millis();
+        List<JobExecution> activeRaw = executionStore.findActiveByLeaseOwner(
+                ctx.effectiveTenantId(), ctx.principal().allowedWorkerGroups(), info.nodeId(), 50);
+        List<JobExecutionResponse> activeExecutions = activeRaw.stream()
+                .map(e -> JobExecutionResponse.from(e, true))
+                .toList();
+
+        PageResult<JobExecution> recentRaw = executionStore.query(new ExecutionQuery(
+                ctx.effectiveTenantId(),
+                ctx.principal().allowedWorkerGroups(),
+                null, null, null, null, null, null, null, null,
+                1, 10, null, false, info.nodeId()
+        ));
+        Set<String> activeIdSet = activeRaw.stream().map(JobExecution::id).collect(java.util.stream.Collectors.toSet());
+        List<JobExecutionResponse> recentExecutions = recentRaw.items().stream()
+                .map(e -> JobExecutionResponse.from(e, activeIdSet.contains(e.id()) || e.status().isActive()))
+                .toList();
+
+        return new WorkerNodeDetailResponse(
+                WorkerNodeResponse.from(info, serverNowMs),
+                serverNowMs,
+                activeExecutions,
+                recentExecutions
+        );
+    }
+
+    /**
+     * 手动删除单个处于 {@code OFFLINE} 状态的 {@code WorkerNode} 记录（严禁删除 {@code ONLINE} 节点）。
+     */
+    public void deleteOfflineNode(AdminRequestContext ctx, String nodeId) {
+        String normalizedNodeId = trimToNull(nodeId);
+        if (normalizedNodeId == null) {
+            throw new AdminBadRequestException("INVALID_NODE_ID", "nodeId 不能为空");
+        }
+        WorkerNodeInfo info = workerNodeStore.findByNodeId(normalizedNodeId)
+                .orElseThrow(() -> new AdminNotFoundException("未找到 WorkerNode: " + normalizedNodeId));
+        contextResolver.requireWorkerGroupAllowed(ctx.principal(), info.workerGroup());
+        if (info.status() == WorkerNodeStatus.ONLINE) {
+            throw new AdminConflictException("NODE_ONLINE", "禁止删除在线中的 WorkerNode: " + info.nodeId());
+        }
+        boolean deleted = workerNodeStore.deleteOfflineByNodeId(info.nodeId());
+        if (!deleted) {
+            Optional<WorkerNodeInfo> current = workerNodeStore.findByNodeId(info.nodeId());
+            if (current.isPresent() && current.get().status() == WorkerNodeStatus.ONLINE) {
+                throw new AdminConflictException("NODE_ONLINE", "目标 WorkerNode 已重新上线，禁止删除: " + info.nodeId());
+            }
+            throw new AdminNotFoundException("未找到 WorkerNode: " + normalizedNodeId);
+        }
+    }
+
+    /**
+     * 按可选工作组与主体数据域边界批量清理处于 {@code OFFLINE} 状态的历史节点记录。
+     */
+    public CleanupOfflineNodesResponse cleanupOfflineNodes(AdminRequestContext ctx, String workerGroup) {
+        String groupFilter = trimToNull(workerGroup);
+        if (groupFilter != null) {
+            contextResolver.requireWorkerGroupAllowed(ctx.principal(), groupFilter);
+        }
+        int deleted = workerNodeStore.deleteOfflineNodes(groupFilter, ctx.principal().allowedWorkerGroups());
+        return new CleanupOfflineNodesResponse(deleted, groupFilter, clock.millis());
     }
 
     // ===== 2. JobDefinition 管理与 Cron 预演 =====
@@ -1048,6 +1140,25 @@ public final class AdminControlPlaneService {
                                                            boolean topLevelOnly,
                                                            int page,
                                                            int size) {
+        return listExecutions(
+                ctx, definitionKey, workerGroup, status, triggerSource, bizKey, traceParent,
+                fromMs, toMs, executionKind, topLevelOnly, null, page, size);
+    }
+
+    public PageResult<JobExecutionResponse> listExecutions(AdminRequestContext ctx,
+                                                           String definitionKey,
+                                                           String workerGroup,
+                                                           JobExecutionStatus status,
+                                                           TriggerSource triggerSource,
+                                                           String bizKey,
+                                                           String traceParent,
+                                                           Long fromMs,
+                                                           Long toMs,
+                                                           ExecutionKind executionKind,
+                                                           boolean topLevelOnly,
+                                                           String leaseOwner,
+                                                           int page,
+                                                           int size) {
         if (fromMs != null && toMs != null && fromMs > toMs) {
             throw new AdminBadRequestException("INVALID_TIME_RANGE", "时间窗起始时间不能晚于截止时间");
         }
@@ -1069,7 +1180,8 @@ public final class AdminControlPlaneService {
                 page,
                 size,
                 executionKind,
-                topLevelOnly
+                topLevelOnly,
+                trimToNull(leaseOwner)
         ));
         List<String> activeCandidates = new ArrayList<>();
         for (JobExecution exec : raw.items()) {

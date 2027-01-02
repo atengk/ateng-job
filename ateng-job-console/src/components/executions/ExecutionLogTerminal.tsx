@@ -5,7 +5,7 @@
  * <ul>
  *   <li>底层持有默认容量 50,000 行的 LogRingBuffer，防无限增长打爆浏览器堆内存；</li>
  *   <li>通过 requestAnimationFrame 微批合帧（配合 50ms 兜底定时器）合并高频 SSE 推流渲染；</li>
- *   <li>日志视口声明独立 color-scheme: only dark 与深炭背景，在浅色与深色外层主题下均具备极佳终端可读性。</li>
+ *   <li>支持「保留上下文高亮定位（上/下处跳转）」与「仅看命中行过滤」双模检索、单行复制、全屏沉浸查看与当前视图导出。</li>
  * </ul>
  *
  * @author Ateng
@@ -16,6 +16,15 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDownToLine,
   ArrowUpToLine,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  Filter,
+  Highlighter,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RefreshCw,
@@ -32,6 +41,12 @@ import {
 } from '../../api/logStream';
 import type { ExecutionLogItemResponse, LogLevel } from '../../api/types';
 import { formatLogTime } from '../../utils/format';
+import { splitHighlightSegments } from '../../utils/highlightText';
+import {
+  buildExecutionLogDocument,
+  buildLogExportFilename,
+  triggerTextFileDownload,
+} from '../../utils/logExport';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
 
@@ -87,6 +102,7 @@ const STATUS_META: Record<LogStreamStatus, { label: string; pillClass: string; d
 
 export interface ExecutionLogTerminalProps {
   executionId: string;
+  definitionKey?: string;
   latestAttempt: number;
   canReadLog: boolean;
   initialAttemptFilter?: number | 'ALL';
@@ -97,6 +113,7 @@ export interface ExecutionLogTerminalProps {
 
 export function ExecutionLogTerminal({
   executionId,
+  definitionKey,
   latestAttempt,
   canReadLog,
   initialAttemptFilter = 'ALL',
@@ -113,6 +130,8 @@ export function ExecutionLogTerminal({
   const flushTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const terminalRootRef = useRef<HTMLDivElement>(null);
 
   const [snapshotVersion, setSnapshotVersion] = useState(0);
   const [streamStatus, setStreamStatus] = useState<LogStreamStatus>('connecting');
@@ -121,8 +140,12 @@ export function ExecutionLogTerminal({
   const [attemptFilter, setAttemptFilter] = useState<number | 'ALL'>(initialAttemptFilter);
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'ALL'>('ALL');
   const [keyword, setKeyword] = useState('');
+  const [searchMode, setSearchMode] = useState<'highlight' | 'filter'>('highlight');
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [autoFollow, setAutoFollow] = useState(() => highlightSeq === null || highlightSeq === undefined);
   const [wrapLines, setWrapLines] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [copiedRowKey, setCopiedRowKey] = useState<string | null>(null);
   const [reconnectToken, setReconnectToken] = useState(0);
   const [lastEventId, setLastEventId] = useState<string | undefined>();
   const scrolledHighlightKeyRef = useRef<string | null>(null);
@@ -130,6 +153,37 @@ export function ExecutionLogTerminal({
   useEffect(() => {
     setAttemptFilter(initialAttemptFilter);
   }, [initialAttemptFilter]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc, true);
+    return () => window.removeEventListener('keydown', handleEsc, true);
+  }, [fullscreen]);
+
+  // 日志终端区域内按 Ctrl/Cmd + F 拦截原生查找并聚焦环形缓冲搜索框，解决虚拟滚动未渲染行搜不到的问题
+  useEffect(() => {
+    if (!canReadLog) return;
+    const handleFindShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        const root = terminalRootRef.current;
+        if (!root) return;
+        const active = document.activeElement;
+        if (fullscreen || (active && root.contains(active))) {
+          e.preventDefault();
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleFindShortcut);
+    return () => window.removeEventListener('keydown', handleFindShortcut);
+  }, [canReadLog, fullscreen]);
 
   const scheduleFlush = useCallback(() => {
     if (!mountedRef.current || rafRef.current !== null || flushTimerRef.current !== null) {
@@ -179,6 +233,7 @@ export function ExecutionLogTerminal({
     setLastEventId(undefined);
     setLastHeartbeatAt(null);
     setStatusDetail(undefined);
+    setActiveMatchIdx(0);
   }, [executionId]);
 
   useEffect(() => {
@@ -231,28 +286,67 @@ export function ExecutionLogTerminal({
   const bufferedCount = activeRing?.length ?? 0;
   const droppedCount = activeRing?.droppedCount ?? 0;
   const totalReceived = activeRing?.totalReceived ?? 0;
-  const hasFilter = attemptFilter !== 'ALL' || levelFilter !== 'ALL' || keyword.trim().length > 0;
+  const trimmedKeyword = keyword.trim();
+  const hasRowFilter =
+    attemptFilter !== 'ALL' ||
+    levelFilter !== 'ALL' ||
+    (searchMode === 'filter' && trimmedKeyword.length > 0);
 
   const filteredIndices = useMemo(() => {
     void snapshotVersion;
     const ring = ringRef.current;
-    if (!ring || !hasFilter) {
+    if (!ring || !hasRowFilter) {
       return null;
     }
-    const kw = keyword.trim().toLowerCase();
+    const kw = trimmedKeyword.toLowerCase();
     const indices: number[] = [];
     for (let i = 0; i < ring.length; i++) {
       const item = ring.get(i);
       if (!item) continue;
       if (attemptFilter !== 'ALL' && (item.attempt ?? 1) !== attemptFilter) continue;
       if (levelFilter !== 'ALL' && item.level !== levelFilter) continue;
-      if (kw.length > 0 && !(item.message ?? '').toLowerCase().includes(kw)) continue;
+      if (searchMode === 'filter' && kw.length > 0 && !(item.message ?? '').toLowerCase().includes(kw)) {
+        continue;
+      }
       indices.push(i);
     }
     return indices;
-  }, [snapshotVersion, hasFilter, attemptFilter, levelFilter, keyword]);
+  }, [snapshotVersion, hasRowFilter, attemptFilter, levelFilter, searchMode, trimmedKeyword]);
 
   const visibleCount = filteredIndices ? filteredIndices.length : bufferedCount;
+
+  // 在可见视图中计算所有关键词命中的虚拟行索引，支持上下文保留态上/下处精准定位
+  const matchedVisibleIndices = useMemo(() => {
+    void snapshotVersion;
+    const ring = ringRef.current;
+    if (!ring || trimmedKeyword.length === 0) {
+      return [] as number[];
+    }
+    const tokens = trimmedKeyword
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length > 0);
+    if (tokens.length === 0) return [] as number[];
+
+    const matches: number[] = [];
+    for (let vIdx = 0; vIdx < visibleCount; vIdx++) {
+      const bufferIdx = filteredIndices ? filteredIndices[vIdx] : vIdx;
+      const item = ring.get(bufferIdx);
+      if (!item?.message) continue;
+      const lower = item.message.toLowerCase();
+      if (tokens.some((tok) => lower.includes(tok))) {
+        matches.push(vIdx);
+      }
+    }
+    return matches;
+  }, [snapshotVersion, visibleCount, filteredIndices, trimmedKeyword]);
+
+  const clampedMatchIdx =
+    matchedVisibleIndices.length > 0
+      ? Math.min(activeMatchIdx, matchedVisibleIndices.length - 1)
+      : 0;
+  const activeMatchVisibleRow =
+    matchedVisibleIndices.length > 0 ? matchedVisibleIndices[clampedMatchIdx] : -1;
 
   const virtualizer = useVirtualizer({
     count: visibleCount,
@@ -267,7 +361,7 @@ export function ExecutionLogTerminal({
 
   useEffect(() => {
     virtualizer.measure();
-  }, [wrapLines, virtualizer]);
+  }, [wrapLines, fullscreen, virtualizer]);
 
   useEffect(() => {
     if (autoFollow && visibleCount > 0) {
@@ -293,14 +387,34 @@ export function ExecutionLogTerminal({
       if (!item) continue;
       if (
         item.seq === highlightSeq &&
-        (highlightAttempt === null || highlightAttempt === undefined || (item.attempt ?? 1) === highlightAttempt)
+        (highlightAttempt === null ||
+          highlightAttempt === undefined ||
+          (item.attempt ?? 1) === highlightAttempt)
       ) {
         scrolledHighlightKeyRef.current = targetKey;
         virtualizer.scrollToIndex(vIdx, { align: 'center' });
         break;
       }
     }
-  }, [executionId, highlightSeq, highlightAttempt, visibleCount, filteredIndices, snapshotVersion, virtualizer]);
+  }, [
+    executionId,
+    highlightSeq,
+    highlightAttempt,
+    visibleCount,
+    filteredIndices,
+    snapshotVersion,
+    virtualizer,
+  ]);
+
+  const jumpToMatch = (nextIdx: number) => {
+    if (matchedVisibleIndices.length === 0) return;
+    const normalized =
+      ((nextIdx % matchedVisibleIndices.length) + matchedVisibleIndices.length) %
+      matchedVisibleIndices.length;
+    setActiveMatchIdx(normalized);
+    setAutoFollow(false);
+    virtualizer.scrollToIndex(matchedVisibleIndices[normalized], { align: 'center' });
+  };
 
   const handleManualScroll = useCallback(() => {
     const el = scrollContainerRef.current;
@@ -328,6 +442,7 @@ export function ExecutionLogTerminal({
   const handleClear = () => {
     ringRef.current?.clear();
     setSnapshotVersion((v) => v + 1);
+    setActiveMatchIdx(0);
   };
 
   const handleReconnect = () => {
@@ -336,6 +451,39 @@ export function ExecutionLogTerminal({
     setSnapshotVersion((v) => v + 1);
     setLastEventId(undefined);
     setReconnectToken((t) => t + 1);
+  };
+
+  const handleExportVisibleView = () => {
+    const ring = ringRef.current;
+    if (!ring || visibleCount === 0) return;
+    const rows: ExecutionLogItemResponse[] = [];
+    for (let vIdx = 0; vIdx < visibleCount; vIdx++) {
+      const bufferIdx = filteredIndices ? filteredIndices[vIdx] : vIdx;
+      const item = ring.get(bufferIdx);
+      if (item) rows.push(item);
+    }
+    const content = buildExecutionLogDocument(
+      {
+        executionId,
+        definitionKey,
+        totalAttempts: latestAttempt,
+      },
+      rows,
+    );
+    const filename = buildLogExportFilename(definitionKey, `${executionId}-view`);
+    triggerTextFileDownload(filename, content);
+  };
+
+  const handleCopyLine = async (rowKey: string, entry: ExecutionLogItemResponse) => {
+    if (!navigator.clipboard?.writeText) return;
+    const text = `[#${entry.attempt ?? 1}][${formatLogTime(entry.ts)}][${entry.level ?? 'INFO'}] ${entry.message ?? ''}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedRowKey(rowKey);
+      window.setTimeout(() => setCopiedRowKey((prev) => (prev === rowKey ? null : prev)), 1300);
+    } catch {
+      // 忽略剪贴板受限环境
+    }
   };
 
   if (!canReadLog) {
@@ -358,7 +506,14 @@ export function ExecutionLogTerminal({
   const isStreamEnded = streamStatus === 'ended' || streamStatus === 'closed';
 
   return (
-    <div className="flex flex-col gap-3">
+    <div
+      ref={terminalRootRef}
+      className={cn(
+        'flex flex-col gap-3',
+        fullscreen &&
+          'console-reveal-in fixed inset-4 z-[60] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-panel)] p-4 shadow-2xl',
+      )}
+    >
       {/* 筛选控制行 */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1.5">
@@ -404,13 +559,94 @@ export function ExecutionLogTerminal({
             aria-hidden="true"
           />
           <input
+            ref={searchInputRef}
             type="search"
-            aria-label="筛选日志关键词"
+            aria-label="检索日志关键词"
             value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="过滤日志关键词..."
+            onChange={(e) => {
+              setKeyword(e.target.value);
+              setActiveMatchIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matchedVisibleIndices.length > 0) {
+                e.preventDefault();
+                jumpToMatch(e.shiftKey ? clampedMatchIdx - 1 : clampedMatchIdx + 1);
+              }
+            }}
+            placeholder={
+              searchMode === 'highlight'
+                ? '高亮定位关键词（终端内 Ctrl+F 聚焦 · Enter 跳下一处）...'
+                : '仅显示包含关键词的日志行...'
+            }
             className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
+        </div>
+
+        {/* 命中定位跳转（保留上下文排障） */}
+        {trimmedKeyword.length > 0 && (
+          <div className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 text-xs font-mono-tabular text-[var(--text-secondary)]">
+            <span>
+              {matchedVisibleIndices.length > 0
+                ? `${clampedMatchIdx + 1} / ${matchedVisibleIndices.length}`
+                : '0 命中'}
+            </span>
+            <button
+              type="button"
+              aria-label="上一处匹配"
+              disabled={matchedVisibleIndices.length === 0}
+              onClick={() => jumpToMatch(clampedMatchIdx - 1)}
+              className="rounded p-0.5 hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronUp className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="下一处匹配"
+              disabled={matchedVisibleIndices.length === 0}
+              onClick={() => jumpToMatch(clampedMatchIdx + 1)}
+              className="rounded p-0.5 hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronDown className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* 检索模式切换：高亮保留上下文 vs 仅看命中 */}
+        <div
+          role="group"
+          aria-label="关键词匹配模式"
+          className="inline-flex h-8 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={searchMode === 'highlight'}
+            onClick={() => setSearchMode('highlight')}
+            title="保留上下文并高亮定位关键词"
+            className={cn(
+              'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer',
+              searchMode === 'highlight'
+                ? 'bg-[var(--brand-soft)] text-[var(--brand)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+            )}
+          >
+            <Highlighter className="size-3" aria-hidden="true" />
+            高亮定位
+          </button>
+          <button
+            type="button"
+            aria-pressed={searchMode === 'filter'}
+            onClick={() => setSearchMode('filter')}
+            title="仅显示命中关键词的行"
+            className={cn(
+              'inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer',
+              searchMode === 'filter'
+                ? 'bg-[var(--brand-soft)] text-[var(--brand)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+            )}
+          >
+            <Filter className="size-3" aria-hidden="true" />
+            仅看命中
+          </button>
         </div>
       </div>
 
@@ -427,14 +663,29 @@ export function ExecutionLogTerminal({
       {statusDetail && streamStatus === 'error' && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300"
         >
-          日志流异常：{statusDetail}
+          <span>日志流异常：{statusDetail}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={handleReconnect}
+            className="h-7 border-rose-500/35 bg-[var(--surface-panel)] text-rose-700 hover:bg-rose-500/10 dark:text-rose-300"
+          >
+            <RefreshCw className="size-3" aria-hidden="true" />
+            重新连接
+          </Button>
         </div>
       )}
 
       {/* 沉浸式深炭终端容器 */}
-      <div className="console-log-terminal overflow-hidden rounded-2xl shadow-lg">
+      <div
+        className={cn(
+          'console-log-terminal flex flex-col overflow-hidden rounded-2xl shadow-lg',
+          fullscreen && 'min-h-0 flex-1',
+        )}
+      >
         {/* 终端顶部状态栏与操作条 */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-[#0f1624] px-3.5 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -453,7 +704,7 @@ export function ExecutionLogTerminal({
               已接收 {totalReceived.toLocaleString('zh-CN')} 行
             </span>
             <span className="font-mono-tabular text-[11px] text-slate-400">
-              缓冲 {bufferedCount.toLocaleString('zh-CN')} / {capacity.toLocaleString('zh-CN')}
+              视图 {visibleCount.toLocaleString('zh-CN')} / 缓冲 {bufferedCount.toLocaleString('zh-CN')}
             </span>
             {highlightSeq !== null &&
               highlightSeq !== undefined &&
@@ -541,6 +792,19 @@ export function ExecutionLogTerminal({
               <ArrowDownToLine className="size-3" aria-hidden="true" />
               底部
             </Button>
+            {visibleCount > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={handleExportVisibleView}
+                title="导出当前筛选缓冲视图日志"
+                className="h-7 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <Download className="size-3" aria-hidden="true" />
+                导出当前
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -561,6 +825,27 @@ export function ExecutionLogTerminal({
               <Trash2 className="size-3" aria-hidden="true" />
               清屏
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setFullscreen((prev) => !prev)}
+              aria-pressed={fullscreen}
+              title={fullscreen ? '退出全屏（Esc）' : '全屏放大终端'}
+              className="h-7 px-2 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              {fullscreen ? (
+                <>
+                  <Minimize2 className="size-3" aria-hidden="true" />
+                  还原
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="size-3" aria-hidden="true" />
+                  全屏
+                </>
+              )}
+            </Button>
           </div>
         </div>
 
@@ -572,7 +857,10 @@ export function ExecutionLogTerminal({
           aria-label="执行实时日志终端"
           onScroll={handleManualScroll}
           data-testid="log-virtual-viewport"
-          className="h-[460px] w-full overflow-auto bg-[#0b101b] font-mono-tabular text-xs leading-6 text-slate-200 overscroll-contain focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+          className={cn(
+            'w-full overflow-auto bg-[#0b101b] font-mono-tabular text-xs leading-6 text-slate-200 overscroll-contain focus-visible:outline-2 focus-visible:outline-[var(--brand)]',
+            fullscreen ? 'min-h-0 flex-1' : 'h-[460px]',
+          )}
         >
           {visibleCount === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-1.5 text-xs text-slate-500">
@@ -596,20 +884,25 @@ export function ExecutionLogTerminal({
                 const entry = activeRing?.get(bufferIdx);
                 if (!entry) return null;
                 const lv: LogLevel = entry.level ?? 'INFO';
-                const isHighlighted =
+                const rowKey = `${entry.attempt ?? 1}:${entry.seq ?? vRow.index}`;
+                const isSeqHighlighted =
                   highlightSeq !== null &&
                   highlightSeq !== undefined &&
                   entry.seq === highlightSeq &&
                   (highlightAttempt === null ||
                     highlightAttempt === undefined ||
                     (entry.attempt ?? 1) === highlightAttempt);
+                const isActiveSearchMatch = vRow.index === activeMatchVisibleRow;
+                const msg = entry.message ?? '';
+                const segments = trimmedKeyword ? splitHighlightSegments(msg, trimmedKeyword) : null;
+
                 return (
                   <div
-                    key={`${entry.attempt ?? 1}:${entry.seq ?? vRow.index}`}
+                    key={rowKey}
                     ref={wrapLines ? virtualizer.measureElement : undefined}
                     data-index={vRow.index}
                     data-testid="log-virtual-row"
-                    data-highlighted={isHighlighted ? 'true' : undefined}
+                    data-highlighted={isSeqHighlighted ? 'true' : undefined}
                     style={{
                       position: 'absolute',
                       top: 0,
@@ -620,12 +913,13 @@ export function ExecutionLogTerminal({
                       transform: `translateY(${vRow.start}px)`,
                     }}
                     className={cn(
-                      'flex gap-2.5 px-3.5 hover:bg-white/[0.04]',
-                      wrapLines
-                        ? 'min-h-6 items-start py-0.5'
-                        : 'items-center whitespace-pre',
+                      'group flex gap-2.5 px-3.5 hover:bg-white/[0.05]',
+                      wrapLines ? 'min-h-6 items-start py-0.5' : 'items-center whitespace-pre',
                       LEVEL_ROW_TINT[lv],
-                      isHighlighted && 'bg-amber-400/20 ring-1 ring-inset ring-amber-400/60',
+                      isSeqHighlighted && 'bg-amber-400/20 ring-1 ring-inset ring-amber-400/60',
+                      isActiveSearchMatch &&
+                        !isSeqHighlighted &&
+                        'bg-sky-400/15 ring-1 ring-inset ring-sky-400/50',
                     )}
                   >
                     <span className="w-8 shrink-0 text-right text-[11px] text-slate-400 select-none">
@@ -654,8 +948,39 @@ export function ExecutionLogTerminal({
                           : 'whitespace-pre pr-4',
                       )}
                     >
-                      {entry.message ?? ''}
+                      {segments
+                        ? segments.map((seg, sIdx) =>
+                            seg.matched ? (
+                              <mark
+                                key={sIdx}
+                                className={cn(
+                                  'rounded px-0.5',
+                                  isActiveSearchMatch
+                                    ? 'bg-amber-400 text-slate-950 font-semibold'
+                                    : 'bg-amber-400/30 text-amber-100',
+                                )}
+                              >
+                                {seg.text}
+                              </mark>
+                            ) : (
+                              <span key={sIdx}>{seg.text}</span>
+                            ),
+                          )
+                        : msg}
                     </span>
+                    <button
+                      type="button"
+                      aria-label={`复制日志行 ${entry.seq ?? vRow.index + 1}`}
+                      title="复制本行"
+                      onClick={() => void handleCopyLine(rowKey, entry)}
+                      className="console-hover-reveal shrink-0 rounded p-0.5 text-slate-400 opacity-0 transition-opacity hover:bg-slate-700 hover:text-white group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                    >
+                      {copiedRowKey === rowKey ? (
+                        <Check className="size-3 text-emerald-400" aria-hidden="true" />
+                      ) : (
+                        <Copy className="size-3" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 );
               })}

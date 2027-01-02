@@ -422,7 +422,7 @@ function WorkflowRevisionCard({
       </div>
 
       {confirmingRollback && (
-        <div className="space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+        <div className="console-reveal-in space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
           <p className="font-semibold text-amber-800 dark:text-amber-200">
             确认追加式回滚至版本 #{rev.revisionNo}？将生成全新修订号并恢复该版本的 DAG 与配置。
           </p>
@@ -510,7 +510,7 @@ function WorkflowRevisionCard({
       )}
 
       {expandedSnapshot && (
-        <div className="space-y-1">
+        <div className="console-reveal-in space-y-1">
           <p className="text-[11px] font-medium text-[var(--text-secondary)]">
             版本 #{rev.revisionNo} 完整快照
           </p>

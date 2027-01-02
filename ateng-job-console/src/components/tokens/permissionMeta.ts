@@ -54,16 +54,20 @@ export const ACCESS_TOKEN_PERMISSION_ITEMS: readonly AccessTokenPermissionMeta[]
 
 export const ALL_JOB_PERMISSION_COUNT = ACCESS_TOKEN_PERMISSION_ITEMS.length;
 
-const PERMISSION_SHORT_LABEL_MAP = new Map<string, string>(
-  ACCESS_TOKEN_PERMISSION_ITEMS.map((item) => [item.code, item.shortLabel]),
+const PERMISSION_META_MAP = new Map<string, AccessTokenPermissionMeta>(
+  ACCESS_TOKEN_PERMISSION_ITEMS.map((item) => [item.code, item]),
 );
 
 const PERMISSION_ORDER_MAP = new Map<string, number>(
   ACCESS_TOKEN_PERMISSION_ITEMS.map((item, idx) => [item.code, idx]),
 );
 
+export function getPermissionMeta(code: string): AccessTokenPermissionMeta | undefined {
+  return PERMISSION_META_MAP.get(code);
+}
+
 export function getPermissionShortLabel(code: string): string {
-  return PERMISSION_SHORT_LABEL_MAP.get(code) ?? code;
+  return PERMISSION_META_MAP.get(code)?.shortLabel ?? code;
 }
 
 export function sortPermissionsForDisplay(permissions: readonly string[]): string[] {

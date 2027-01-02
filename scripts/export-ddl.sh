@@ -25,7 +25,7 @@ print_help() {
 
 选项:
   --dialect <name|all>                         目标方言（postgresql|mysql|mariadb|dm8|kingbase|oracle|h2|sqlite|ansi|<custom>|all，默认 all）
-  --version <all|V001|V002|V003|SERVER_AUTH_V001> 导出版本（all=全量核心 V001+V002+V003，SERVER_AUTH_V001=独立服务端托管 AccessToken 专属表，默认 all）
+  --version <all|V001|V002|V003|V004|SERVER_AUTH_V001> 导出版本（all=全量核心 V001..V004，SERVER_AUTH_V001=独立服务端托管 AccessToken 专属表，默认 all）
   --include-server-auth                        附加导出独立 ateng-job-server 专属的 SERVER_AUTH_V001 托管 AccessToken DDL
   --out <dir>                                  导出目录（默认 ./ddl）
   --stdout                                     直接输出 SQL 到标准输出（不写文件）
@@ -38,7 +38,7 @@ print_help() {
   bash scripts/export-ddl.sh --dialect all --include-server-auth --out ./ddl
   bash scripts/export-ddl.sh --dialect postgresql --version SERVER_AUTH_V001 --stdout
   bash scripts/export-ddl.sh --dialect oracle --out ./ddl
-  bash scripts/export-ddl.sh --dialect postgresql --version V003 --stdout
+  bash scripts/export-ddl.sh --dialect postgresql --version V004 --stdout
 EOF
 }
 

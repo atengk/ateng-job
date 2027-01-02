@@ -57,7 +57,7 @@ test.describe('控制台 M2 治理视图（排除日历、HttpJob、版本回滚
     await calDrawer.locator('#cal-display-name').fill('上午维护封窗');
     await calDrawer.locator('#cal-zone-id').fill('Asia/Shanghai');
     await calDrawer.locator('#cal-add-date').fill('2026-12-31');
-    await calDrawer.getByRole('button', { name: '添加日期' }).click();
+    await calDrawer.getByRole('button', { name: '添加单日' }).click();
     await expect(calDrawer).toContainText('2026-12-31');
     await calDrawer.getByRole('button', { name: '添加时段' }).click();
     await calDrawer.getByLabel('第 1 条每日时段开始时刻').fill('00:00:00');
@@ -135,10 +135,10 @@ test.describe('控制台 M2 治理视图（排除日历、HttpJob、版本回滚
     await expect(cronPanel).toContainText('已排除：e2e-morning-block');
     const previewRows = cronPanel.locator('ol li');
     await expect(previewRows).toHaveCount(5);
-    await expect(previewRows.first()).toContainText(/T(?:1[2-9]|2[0-3]):\d{2}/);
+    await expect(previewRows.first()).toContainText(/(?:^|\s|T)(?:1[2-9]|2[0-3]):\d{2}:\d{2}/);
     const previewTexts = await previewRows.allInnerTexts();
     for (const line of previewTexts) {
-      const hourMatch = line.match(/T(\d{2}):\d{2}(?::\d{2})?/);
+      const hourMatch = line.match(/(?:^|\s|T)(\d{2}):\d{2}:\d{2}/);
       expect(hourMatch).not.toBeNull();
       expect(Number(hourMatch![1])).toBeGreaterThanOrEqual(12);
     }
@@ -249,8 +249,9 @@ test.describe('控制台 M2 治理视图（排除日历、HttpJob、版本回滚
     await expect(httpRow).toContainText('HTTP 巡检探测-单节点版');
     await expect(httpRow).not.toContainText('BROADCAST');
 
-    // 打开「变更历史」查看字段级 Diff 并一键回滚至 #1 恢复 BROADCAST 配置
-    await httpRow.getByRole('button', { name: '查看 e2e-http-probe 变更历史' }).click();
+    // 打开「配置修订历史」（位于行尾更多操作菜单）查看字段级 Diff 并一键回滚至 #1 恢复 BROADCAST 配置
+    await httpRow.getByRole('button', { name: 'e2e-http-probe 更多操作' }).click();
+    await page.getByRole('menuitem', { name: '配置修订历史' }).click();
     const revDrawer = page.getByRole('dialog');
     await expect(revDrawer).toBeVisible();
     const rev2 = revDrawer.getByTestId('revision-item-2');
@@ -276,7 +277,8 @@ test.describe('控制台 M2 治理视图（排除日历、HttpJob、版本回滚
       });
     });
     await page.reload();
-    await page.locator('tbody tr', { hasText: 'e2e-http-probe' }).getByRole('button', { name: '查看 e2e-http-probe 变更历史' }).click();
+    await page.locator('tbody tr', { hasText: 'e2e-http-probe' }).getByRole('button', { name: 'e2e-http-probe 更多操作' }).click();
+    await page.getByRole('menuitem', { name: '配置修订历史' }).click();
     const roRevDrawer = page.getByRole('dialog');
     await expect(roRevDrawer.getByTestId('revision-timeline')).toBeVisible();
     await expect(roRevDrawer.getByRole('button', { name: /回滚至版本/ })).toHaveCount(0);
@@ -297,7 +299,7 @@ test.describe('控制台 M2 治理视图（排除日历、HttpJob、版本回滚
     await expect(parentRow.getByTestId('broadcast-progress')).toContainText('已完成 2 / 2 节点');
     await expect(parentRow.locator('progress')).toBeVisible();
 
-    await parentRow.click();
+    await parentRow.getByRole('button', { name: /详情/ }).click();
     const execDrawer = page.getByRole('dialog');
     await expect(execDrawer).toBeVisible();
     const childrenPanel = execDrawer.getByTestId('broadcast-children-panel');

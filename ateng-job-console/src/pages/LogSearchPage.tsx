@@ -8,13 +8,11 @@
  * @author Ateng
  * @since 2026-12-31
  */
-import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
   FileSearch,
   RefreshCw,
   RotateCcw,
@@ -33,6 +31,13 @@ import { formatEpochMs, formatShortId } from '../utils/format';
 import { splitHighlightSegments } from '../utils/highlightText';
 import { Badge, type BadgeTone } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { PaginationBar } from '../components/ui/PaginationBar';
+import {
+  QueryErrorBanner,
+  TableEmptyState,
+  TableFetchingBar,
+  TableSkeletonRows,
+} from '../components/ui/TableStates';
 import { cn } from '../components/ui/cn';
 import {
   DateTimeRangePicker,
@@ -52,27 +57,97 @@ const LEVEL_BADGE_TONE: Record<LogLevel, BadgeTone> = {
 
 const DEFAULT_PAGE_SIZE = 50;
 
+function parsePositiveNum(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 export function LogSearchPage() {
-  // ===== 权限与能力开关 + 表单状态 =====
-  const { bootstrap, hasPermission } = useConsole();
+  // ===== 权限与能力开关 + 表单状态（双向同步 URL，回退不丢失检索条件） =====
+  const { bootstrap, hasPermission, globalWorkerGroup, tenantChangeSeq } = useConsole();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const logSearchEnabled = Boolean(bootstrap?.capabilities?.logSearch);
   const canReadLog = hasPermission(JOB_PERMISSIONS.LOG_READ);
 
-  const [draftKeyword, setDraftKeyword] = useState('');
-  const [draftDefKey, setDraftDefKey] = useState('');
-  const [draftWorkerGroup, setDraftWorkerGroup] = useState('');
-  const [draftLevel, setDraftLevel] = useState<LogLevel | ''>('');
-  const [draftRange, setDraftRange] = useState<DateTimeRangeValue>({});
+  const initialApplied = useMemo<LogSearchParams>(() => {
+    const pageNum = parsePositiveNum(searchParams.get('page'));
+    const sizeNum = parsePositiveNum(searchParams.get('size'));
+    return {
+      keyword: searchParams.get('keyword')?.trim() || undefined,
+      definitionKey: searchParams.get('definitionKey')?.trim() || undefined,
+      workerGroup: searchParams.get('workerGroup')?.trim() || globalWorkerGroup || undefined,
+      level: (searchParams.get('level') as LogLevel | null) || '',
+      from: parsePositiveNum(searchParams.get('from')),
+      to: parsePositiveNum(searchParams.get('to')),
+      page: pageNum && Number.isInteger(pageNum) ? pageNum : 1,
+      size: sizeNum && Number.isInteger(sizeNum) ? sizeNum : DEFAULT_PAGE_SIZE,
+    };
+    // 仅首屏初始化一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [draftKeyword, setDraftKeyword] = useState(initialApplied.keyword ?? '');
+  const [draftDefKey, setDraftDefKey] = useState(initialApplied.definitionKey ?? '');
+  const [draftWorkerGroup, setDraftWorkerGroup] = useState(initialApplied.workerGroup ?? '');
+  const [draftLevel, setDraftLevel] = useState<LogLevel | ''>(
+    (initialApplied.level as LogLevel | '') ?? '',
+  );
+  const [draftRange, setDraftRange] = useState<DateTimeRangeValue>({
+    fromMs: initialApplied.from,
+    toMs: initialApplied.to,
+  });
   const [rangeError, setRangeError] = useState<string | null>(null);
   // 默认开启自动换行（含超长无空格 JSON/URL 强制断行），避免桌面视口出现横向滚动条并裁切右侧「查看上下文」列
   const [wrapLines, setWrapLines] = useState(true);
 
-  const [applied, setApplied] = useState<LogSearchParams>({
-    page: 1,
-    size: DEFAULT_PAGE_SIZE,
-  });
+  const [applied, setApplied] = useState<LogSearchParams>(initialApplied);
+
+  const syncUrlFromApplied = (next: LogSearchParams) => {
+    const sp = new URLSearchParams();
+    if (next.keyword) sp.set('keyword', next.keyword);
+    if (next.definitionKey) sp.set('definitionKey', next.definitionKey);
+    if (next.workerGroup) sp.set('workerGroup', next.workerGroup);
+    if (next.level) sp.set('level', next.level);
+    if (next.from !== undefined) sp.set('from', String(next.from));
+    if (next.to !== undefined) sp.set('to', String(next.to));
+    if ((next.page ?? 1) > 1) sp.set('page', String(next.page));
+    if ((next.size ?? DEFAULT_PAGE_SIZE) !== DEFAULT_PAGE_SIZE) sp.set('size', String(next.size));
+    if (sp.toString() !== searchParams.toString()) {
+      setSearchParams(sp, { replace: true });
+    }
+  };
+
+  // 响应顶栏全局工作组切换
+  const prevGlobalGroupRef = useRef(globalWorkerGroup);
+  useEffect(() => {
+    if (prevGlobalGroupRef.current !== globalWorkerGroup) {
+      prevGlobalGroupRef.current = globalWorkerGroup;
+      setDraftWorkerGroup(globalWorkerGroup);
+      setApplied((prev) => {
+        const next = { ...prev, workerGroup: globalWorkerGroup || undefined, page: 1 };
+        syncUrlFromApplied(next);
+        return next;
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalWorkerGroup]);
+
+  // 租户切换时复位页码，避免停留在旧租户深分页
+  const prevTenantSeqRef = useRef(tenantChangeSeq);
+  useEffect(() => {
+    if (prevTenantSeqRef.current !== tenantChangeSeq) {
+      prevTenantSeqRef.current = tenantChangeSeq;
+      setApplied((prev) => {
+        const next = { ...prev, page: 1 };
+        syncUrlFromApplied(next);
+        return next;
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantChangeSeq]);
 
   const searchQuery = useQuery({
     queryKey: ['log-search', applied],
@@ -86,7 +161,7 @@ export function LogSearchPage() {
     if (rangeError) {
       return;
     }
-    setApplied({
+    const next: LogSearchParams = {
       keyword: draftKeyword.trim() || undefined,
       definitionKey: draftDefKey.trim() || undefined,
       workerGroup: draftWorkerGroup.trim() || undefined,
@@ -95,17 +170,25 @@ export function LogSearchPage() {
       to: draftRange.toMs,
       page: 1,
       size: applied.size ?? DEFAULT_PAGE_SIZE,
-    });
+    };
+    setApplied(next);
+    syncUrlFromApplied(next);
   };
 
   const handleReset = () => {
     setDraftKeyword('');
     setDraftDefKey('');
-    setDraftWorkerGroup('');
+    setDraftWorkerGroup(globalWorkerGroup);
     setDraftLevel('');
     setDraftRange({});
     setRangeError(null);
-    setApplied({ page: 1, size: DEFAULT_PAGE_SIZE });
+    const next: LogSearchParams = {
+      workerGroup: globalWorkerGroup || undefined,
+      page: 1,
+      size: DEFAULT_PAGE_SIZE,
+    };
+    setApplied(next);
+    syncUrlFromApplied(next);
   };
 
   const handleOpenHitContext = (hit: LogSearchHitResponse) => {
@@ -170,7 +253,13 @@ export function LogSearchPage() {
   const total = searchQuery.data?.total ?? 0;
   const page = applied.page ?? 1;
   const size = applied.size ?? DEFAULT_PAGE_SIZE;
-  const totalPages = Math.max(1, Math.ceil(total / size));
+  const hasSearchFilters = Boolean(
+    applied.keyword ||
+      applied.definitionKey ||
+      applied.level ||
+      applied.from !== undefined ||
+      applied.to !== undefined,
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5">
@@ -313,21 +402,21 @@ export function LogSearchPage() {
       </search>
 
       {searchQuery.isError && (
-        <div
-          role="alert"
-          className="shrink-0 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300"
-        >
-          日志检索失败：
-          {searchQuery.error instanceof AdminApiError
-            ? `[${searchQuery.error.code}] ${searchQuery.error.message}`
-            : searchQuery.error instanceof Error
-              ? searchQuery.error.message
-              : '未知错误'}
-        </div>
+        <QueryErrorBanner
+          title="日志检索失败"
+          error={
+            searchQuery.error instanceof AdminApiError
+              ? new Error(`[${searchQuery.error.code}] ${searchQuery.error.message}`)
+              : searchQuery.error
+          }
+          retrying={searchQuery.isFetching}
+          onRetry={() => void searchQuery.refetch()}
+        />
       )}
 
       {/* 命中结果表格（支持关键词 <mark> 高亮、自动换行切换与点击直达执行上下文） */}
       <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+        <TableFetchingBar active={searchQuery.isFetching && !searchQuery.isLoading} />
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
           <span>点击任意命中行可携 Attempt 与行号直达对应执行日志上下文</span>
           <Button
@@ -386,15 +475,27 @@ export function LogSearchPage() {
             </thead>
             <tbody>
               {searchQuery.isLoading ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                    正在检索日志...
-                  </td>
-                </tr>
+                <TableSkeletonRows columns={6} rows={6} label="正在检索日志..." />
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                    未检索到匹配的日志记录
+                  <td colSpan={6} className="px-4 py-2">
+                    <TableEmptyState
+                      icon={<FileSearch className="size-5 opacity-75" aria-hidden="true" />}
+                      title="未检索到匹配的日志记录"
+                      description={
+                        hasSearchFilters
+                          ? '可尝试放宽关键词、日志级别或时间窗口后重新检索。'
+                          : '输入关键词、定义键或选择时间范围，跨执行实例全文定位日志上下文。'
+                      }
+                      actions={
+                        hasSearchFilters ? (
+                          <Button type="button" size="sm" variant="secondary" onClick={handleReset}>
+                            <RotateCcw className="size-3.5" aria-hidden="true" />
+                            重置检索条件
+                          </Button>
+                        ) : undefined
+                      }
+                    />
                   </td>
                 </tr>
               ) : (
@@ -486,35 +587,25 @@ export function LogSearchPage() {
         </div>
       </div>
 
-      {/* 分页底栏 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-        <span data-testid="log-search-summary" role="status" aria-live="polite" className="font-mono-tabular">
-          共命中 <strong className="font-semibold text-[var(--text-primary)]">{total}</strong> 条 · 第 {page} /{' '}
-          {totalPages} 页
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={page <= 1}
-            onClick={() => setApplied((prev) => ({ ...prev, page: Math.max(1, (prev.page ?? 1) - 1) }))}
-          >
-            <ChevronLeft className="size-3.5" aria-hidden="true" />
-            上一页
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={page >= totalPages}
-            onClick={() => setApplied((prev) => ({ ...prev, page: Math.min(totalPages, (prev.page ?? 1) + 1) }))}
-          >
-            下一页
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
+      {/* 统一分页底栏（保留 log-search-summary 锚点并新增每页条数切换） */}
+      <PaginationBar
+        page={page}
+        size={size}
+        total={total}
+        totalPrefix="共命中"
+        summaryTestId="log-search-summary"
+        pageSizeOptions={[20, 50, 100]}
+        onPageChange={(nextPage) => {
+          const next = { ...applied, page: nextPage };
+          setApplied(next);
+          syncUrlFromApplied(next);
+        }}
+        onSizeChange={(nextSize) => {
+          const next = { ...applied, page: 1, size: nextSize };
+          setApplied(next);
+          syncUrlFromApplied(next);
+        }}
+      />
     </div>
   );
 }

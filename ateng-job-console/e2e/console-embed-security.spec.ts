@@ -228,8 +228,8 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
     );
 
     const frame = page.frameLocator('#mount iframe');
-    // 1. 首次传入 e2e-expired 触发真实 401 -> 自动发 AUTH_REFRESH_REQUEST -> 静默续期重放为「续期管理员」
-    await expect(frame.getByRole('heading', { name: '任务定义' })).toBeVisible({ timeout: 15_000 });
+    // 1. 首次传入 e2e-expired 触发真实 401 -> 自动发 AUTH_REFRESH_REQUEST -> 静默续期重放为「续期管理员」（默认落地运行大盘）
+    await expect(frame.getByRole('heading', { name: '运行大盘', exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(frame.locator('header')).toContainText('续期管理员');
     // 嵌入态严格禁止弹出独立解锁页或展示独立态退出/切换令牌按钮
     await expect(frame.getByRole('heading', { name: '访问令牌解锁' })).toHaveCount(0);
@@ -333,7 +333,10 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
     };
     await checkNoTokenPersisted();
 
-    // 5. 只读权限实时切换：AUTH_TOKEN 切为 e2e-readonly 后自动刷新 /bootstrap 并隐藏操作按钮
+    // 5. 只读权限实时切换：先进入任务定义页，AUTH_TOKEN 切为 e2e-readonly 后自动刷新 /bootstrap 并隐藏操作按钮
+    await frame.getByRole('link', { name: '任务定义' }).click();
+    await expect(frame.getByRole('heading', { name: '任务定义', exact: true })).toBeVisible();
+    await expect(frame.getByRole('button', { name: '新建定义' })).toBeVisible();
     await page.evaluate(() => {
       (
         window as unknown as { __hostCtrl: { bridge: { setToken: (t: string) => void } } }
@@ -425,7 +428,7 @@ test.describe('免登 iframe 桥接 SDK 与全链路安全 E2E', () => {
     );
     await page.goto(sameOriginHostUrl);
     const frame = page.frameLocator('#same-origin-cookie-frame');
-    await expect(frame.getByRole('heading', { name: '任务定义' })).toBeVisible();
+    await expect(frame.getByRole('heading', { name: '运行大盘', exact: true })).toBeVisible();
     await expect(frame.locator('header')).toContainText('同源Cookie操作员');
     expect(authHeaders.length).toBeGreaterThan(0);
     expect(authHeaders.every((h) => !h)).toBe(true);

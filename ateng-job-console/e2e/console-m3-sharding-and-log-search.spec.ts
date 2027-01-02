@@ -57,8 +57,9 @@ test.describe('控制台 M3 动态切片分片钻取与条件「日志检索」�
     await expect(editDrawer).toBeHidden();
     await expect(shardingDefRow).toContainText('SHARDING · ≤3');
 
-    // 打开变更历史验证 3 项切片治理字段的中文 Diff 标签
-    await shardingDefRow.getByRole('button', { name: '查看 e2e-order-sharding 变更历史' }).click();
+    // 打开配置修订历史（位于行尾更多操作菜单）验证 3 项切片治理字段的中文 Diff 标签
+    await shardingDefRow.getByRole('button', { name: 'e2e-order-sharding 更多操作' }).click();
+    await page.getByRole('menuitem', { name: '配置修订历史' }).click();
     const revDrawer = page.getByRole('dialog');
     await expect(revDrawer).toBeVisible();
     await expect(revDrawer).toContainText('分片并发上限 (shardMaxConcurrency)');
@@ -116,7 +117,7 @@ test.describe('控制台 M3 动态切片分片钻取与条件「日志检索」�
     await expect(parentRow.getByRole('progressbar')).toBeVisible();
 
     // 打开 SHARD_PARENT 详情抽屉，演练分页、状态筛选与单分片 output_json / 日志钻取
-    await parentRow.click();
+    await parentRow.getByRole('button', { name: `查看执行 ${parentExecId} 详情` }).click();
     const execDrawer = page.getByRole('dialog');
     await expect(execDrawer).toBeVisible();
     const shardsPanel = execDrawer.getByTestId('sharding-shards-panel');

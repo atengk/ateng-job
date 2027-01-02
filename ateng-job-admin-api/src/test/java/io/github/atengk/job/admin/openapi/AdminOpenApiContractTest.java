@@ -80,7 +80,7 @@ class AdminOpenApiContractTest {
         });
 
         Set<String> controllerOps = collectControllerOperations();
-        assertThat(controllerOps).hasSize(55);
+        assertThat(controllerOps).hasSize(58);
         assertThat(documentedOps).containsExactlyInAnyOrderElementsOf(controllerOps);
         assertThat(JobPermission.values()).hasSize(6);
 
@@ -142,8 +142,21 @@ class AdminOpenApiContractTest {
         assertThat(root.path("components").path("schemas").path("JobExecutionResponse").path("properties").has("reusedSnapshot")).isTrue();
         assertThat(paths.path("/executions").path("get").path("parameters").toString())
                 .contains("executionKind")
-                .contains("topLevelOnly");
+                .contains("topLevelOnly")
+                .contains("leaseOwner");
         assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("transportMode")).isTrue();
+        assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("offlineReason")).isTrue();
+        assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("runtimeMetadata")).isTrue();
+        assertThat(root.path("components").path("schemas").path("WorkerNodeResponse").path("properties").has("serverTimeMs")).isTrue();
+        assertThat(root.path("components").path("schemas").path("BootstrapResponse").path("properties").has("serverTimeMs")).isTrue();
+        assertThat(root.path("components").path("schemas").has("WorkerNodeDetailResponse")).isTrue();
+        assertThat(root.path("components").path("schemas").has("CleanupOfflineNodesResponse")).isTrue();
+        assertThat(paths.path("/nodes/{nodeId}").path("get").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.READ.code());
+        assertThat(paths.path("/nodes/{nodeId}").path("delete").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
+        assertThat(paths.path("/nodes/offline").path("delete").path("x-required-permission").asText())
+                .isEqualTo(JobPermission.DEFINITION_WRITE.code());
 
         JsonNode cancelByBizKey = paths.path("/executions/cancel-by-biz-key").path("post");
         assertThat(cancelByBizKey.path("x-required-permission").asText()).isEqualTo(JobPermission.EXECUTION_CANCEL.code());

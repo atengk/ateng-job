@@ -25,6 +25,8 @@ export interface CalendarFormDrawerProps {
   onOpenChange: (open: boolean) => void;
   editing: ExclusionCalendarResponse | null;
   canTenantAdmin: boolean;
+  /** 只读详情浏览模式（用于普通用户查阅 global 公共日历或只读账号查看规则详情）。 */
+  readOnly?: boolean;
   onSaved: (saved: ExclusionCalendarResponse, isNew: boolean) => void;
 }
 
@@ -33,11 +35,24 @@ const INPUT_CLASS =
 
 const COMMON_ZONES = ['Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'America/New_York', 'Europe/London'];
 
+function buildDefaultRangeBounds(): { start: string; end: string } {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const formatDay = (d: Date, hour: string) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${hour}`;
+  const tomorrow = new Date(now.getTime() + 24 * 60 * 60_000);
+  return {
+    start: formatDay(now, '20:00:00'),
+    end: formatDay(tomorrow, '08:00:00'),
+  };
+}
+
 export function CalendarFormDrawer({
   open,
   onOpenChange,
   editing,
   canTenantAdmin,
+  readOnly = false,
   onSaved,
 }: CalendarFormDrawerProps) {
   const isNew = editing === null;
@@ -50,12 +65,15 @@ export function CalendarFormDrawer({
   const [isGlobal, setIsGlobal] = useState(false);
   const [rules, setRules] = useState<CalendarRulesDraft>(() => createEmptyCalendarRulesDraft());
   const [newDateInput, setNewDateInput] = useState('');
+  const [batchStartDate, setBatchStartDate] = useState('');
+  const [batchEndDate, setBatchEndDate] = useState('');
   const [dateHintError, setDateHintError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const sessionSeqRef = useRef(0);
   const rowSeqRef = useRef(0);
+  const initialSnapshotRef = useRef('');
   const [windowRowIds, setWindowRowIds] = useState<string[]>([]);
   const [rangeRowIds, setRangeRowIds] = useState<string[]>([]);
 
@@ -70,6 +88,8 @@ export function CalendarFormDrawer({
     setFieldErrors({});
     setDateHintError(null);
     setNewDateInput('');
+    setBatchStartDate('');
+    setBatchEndDate('');
     if (editing) {
       const hydrated = fromCalendarRulesPayload(editing.rules, editing.rulesJson);
       setCalendarKey(editing.calendarKey ?? '');
@@ -80,17 +100,44 @@ export function CalendarFormDrawer({
       setRules(hydrated);
       setWindowRowIds(hydrated.excludedDailyWindows.map(() => `win-${++rowSeqRef.current}`));
       setRangeRowIds(hydrated.excludedRanges.map(() => `rng-${++rowSeqRef.current}`));
+      initialSnapshotRef.current = JSON.stringify({
+        calendarKey: editing.calendarKey ?? '',
+        displayName: editing.displayName ?? '',
+        description: editing.description ?? '',
+        zoneId: editing.zoneId ?? 'Asia/Shanghai',
+        isGlobal: editing.tenantId === 'global',
+        rules: hydrated,
+      });
     } else {
+      const emptyRules = createEmptyCalendarRulesDraft();
       setCalendarKey('');
       setDisplayName('');
       setDescription('');
       setZoneId('Asia/Shanghai');
       setIsGlobal(false);
-      setRules(createEmptyCalendarRulesDraft());
+      setRules(emptyRules);
       setWindowRowIds([]);
       setRangeRowIds([]);
+      initialSnapshotRef.current = JSON.stringify({
+        calendarKey: '',
+        displayName: '',
+        description: '',
+        zoneId: 'Asia/Shanghai',
+        isGlobal: false,
+        rules: emptyRules,
+      });
     }
   }, [open, editing]);
+
+  const currentSnapshot = JSON.stringify({
+    calendarKey,
+    displayName,
+    description,
+    zoneId,
+    isGlobal,
+    rules,
+  });
+  const isDirty = open && !readOnly && initialSnapshotRef.current !== '' && currentSnapshot !== initialSnapshotRef.current;
 
   const handleAddDate = () => {
     const normalized = parseStrictIsoDate(newDateInput);
@@ -104,6 +151,38 @@ export function CalendarFormDrawer({
       excludedDates: Array.from(new Set([...prev.excludedDates, normalized])).sort(),
     }));
     setNewDateInput('');
+  };
+
+  const handleAddDateRange = () => {
+    const startNorm = parseStrictIsoDate(batchStartDate);
+    const endNorm = parseStrictIsoDate(batchEndDate);
+    if (!startNorm || !endNorm) {
+      setDateHintError('请同时选择连续日期区间的起止日期');
+      return;
+    }
+    const startMs = Date.parse(`${startNorm}T00:00:00Z`);
+    const endMs = Date.parse(`${endNorm}T00:00:00Z`);
+    if (startMs > endMs) {
+      setDateHintError('起始日期不能晚于结束日期');
+      return;
+    }
+    const daySpan = Math.round((endMs - startMs) / 86_400_000) + 1;
+    if (daySpan > 60) {
+      setDateHintError('单次连续区间批量添加上限为 60 天，超长跨度建议使用精确区间规则');
+      return;
+    }
+    const added: string[] = [];
+    for (let i = 0; i < daySpan; i++) {
+      const d = new Date(startMs + i * 86_400_000);
+      added.push(d.toISOString().slice(0, 10));
+    }
+    setDateHintError(null);
+    setRules((prev) => ({
+      ...prev,
+      excludedDates: Array.from(new Set([...prev.excludedDates, ...added])).sort(),
+    }));
+    setBatchStartDate('');
+    setBatchEndDate('');
   };
 
   const toggleWeekday = (dayValue: string) => {
@@ -193,25 +272,41 @@ export function CalendarFormDrawer({
       open={open}
       onOpenChange={onOpenChange}
       variant="drawer"
+      dirty={isDirty && !submitting}
       maxWidthClass="max-w-2xl"
-      title={isNew ? '新建排除日历' : `编辑排除日历：${editing.calendarKey}`}
+      title={
+        readOnly && editing
+          ? `排除日历详情（只读）：${editing.calendarKey}`
+          : isNew
+            ? '新建排除日历'
+            : `编辑排除日历：${editing.calendarKey}`
+      }
       description={
-        isNew
-          ? '配置结构化法定节假日、封窗区间与维护时段（零脚本，原生接入 Cron 调度跳过）'
-          : `所属域：${editing.tenantId ?? 'default'} · 乐观锁版本 v${editing.version ?? 0}，保存将自动重算关联定义的下次触发时间`
+        readOnly && editing
+          ? `所属域：${editing.tenantId ?? 'default'} · 乐观锁版本 v${editing.version ?? 0}（只读浏览模式）`
+          : isNew
+            ? '配置结构化法定节假日、封窗区间与维护时段（零脚本，原生接入 Cron 调度跳过）'
+            : `所属域：${editing.tenantId ?? 'default'} · 乐观锁版本 v${editing.version ?? 0}，保存将自动重算关联定义的下次触发时间`
       }
       footer={
-        <>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
-            取消
+        readOnly ? (
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            关闭
           </Button>
-          <Button type="submit" form="ateng-calendar-form" variant="primary" disabled={submitting}>
-            {submitting ? '保存中...' : isNew ? '创建日历' : '保存变更'}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+              取消
+            </Button>
+            <Button type="submit" form="ateng-calendar-form" variant="primary" disabled={submitting}>
+              {submitting ? '保存中...' : isNew ? '创建日历' : '保存变更'}
+            </Button>
+          </>
+        )
       }
     >
       <form id="ateng-calendar-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        <fieldset disabled={readOnly} className="space-y-4">
         {formError && (
           <div
             role="alert"
@@ -339,25 +434,56 @@ export function CalendarFormDrawer({
           <p className="text-[11px] text-[var(--text-muted)]">
             按日历时区跳过指定自然日全天（格式 YYYY-MM-DD，适合法定节假日与封网日）。
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="cal-add-date" className="visually-hidden">
-              新增固定排除日期
-            </label>
-            <input
-              id="cal-add-date"
-              type="date"
-              value={newDateInput}
-              onChange={(e) => {
-                setNewDateInput(e.target.value);
-                if (dateHintError) setDateHintError(null);
-              }}
-              className="console-field-input h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
-            />
-            <Button type="button" size="sm" variant="secondary" onClick={handleAddDate}>
-              <Plus className="size-3.5" aria-hidden="true" />
-              添加日期
-            </Button>
-          </div>
+          {!readOnly && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="cal-add-date" className="visually-hidden">
+                  新增固定排除日期
+                </label>
+                <input
+                  id="cal-add-date"
+                  type="date"
+                  value={newDateInput}
+                  onChange={(e) => {
+                    setNewDateInput(e.target.value);
+                    if (dateHintError) setDateHintError(null);
+                  }}
+                  className="console-field-input h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+                />
+                <Button type="button" size="sm" variant="secondary" onClick={handleAddDate}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  添加单日
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                <span>连续假期批量添加：</span>
+                <input
+                  type="date"
+                  aria-label="连续排除起始日期"
+                  value={batchStartDate}
+                  onChange={(e) => {
+                    setBatchStartDate(e.target.value);
+                    if (dateHintError) setDateHintError(null);
+                  }}
+                  className="console-field-input h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 font-mono-tabular text-xs text-[var(--text-primary)]"
+                />
+                <span>至</span>
+                <input
+                  type="date"
+                  aria-label="连续排除结束日期"
+                  value={batchEndDate}
+                  onChange={(e) => {
+                    setBatchEndDate(e.target.value);
+                    if (dateHintError) setDateHintError(null);
+                  }}
+                  className="console-field-input h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 font-mono-tabular text-xs text-[var(--text-primary)]"
+                />
+                <Button type="button" size="sm" variant="ghost" onClick={handleAddDateRange}>
+                  批量加入
+                </Button>
+              </div>
+            </div>
+          )}
           {dateHintError && (
             <p role="alert" className="text-xs text-[var(--status-danger)]">
               {dateHintError}
@@ -471,7 +597,8 @@ export function CalendarFormDrawer({
               {rules.excludedDailyWindows.map((win, idx) => (
                 <div key={windowRowIds[idx] ?? `win-fb-${idx}`} className="flex flex-wrap items-center gap-2">
                   <input
-                    type="text"
+                    type="time"
+                    step="1"
                     aria-label={`第 ${idx + 1} 条每日时段开始时刻`}
                     value={win.start}
                     onChange={(e) => {
@@ -482,12 +609,12 @@ export function CalendarFormDrawer({
                         return { ...prev, excludedDailyWindows: next };
                       });
                     }}
-                    placeholder="22:00:00"
-                    className="console-field-input h-8 w-32 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+                    className="console-field-input h-8 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
                   />
                   <span className="text-xs text-[var(--text-muted)]">至</span>
                   <input
-                    type="text"
+                    type="time"
+                    step="1"
                     aria-label={`第 ${idx + 1} 条每日时段结束时刻`}
                     value={win.end}
                     onChange={(e) => {
@@ -498,8 +625,7 @@ export function CalendarFormDrawer({
                         return { ...prev, excludedDailyWindows: next };
                       });
                     }}
-                    placeholder="06:00:00"
-                    className="console-field-input h-8 w-32 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+                    className="console-field-input h-8 w-36 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
                   />
                   <Button
                     type="button"
@@ -538,12 +664,10 @@ export function CalendarFormDrawer({
               className="shrink-0"
               onClick={() => {
                 setRangeRowIds((prev) => [...prev, `rng-${++rowSeqRef.current}`]);
+                const defBounds = buildDefaultRangeBounds();
                 setRules((prev) => ({
                   ...prev,
-                  excludedRanges: [
-                    ...prev.excludedRanges,
-                    { start: '2026-11-10T20:00:00', end: '2026-11-12T08:00:00' },
-                  ],
+                  excludedRanges: [...prev.excludedRanges, defBounds],
                 }));
               }}
             >
@@ -555,58 +679,63 @@ export function CalendarFormDrawer({
             <p className="text-xs text-[var(--text-muted)]">暂未配置精确时间区间</p>
           ) : (
             <div className="space-y-2">
-              {rules.excludedRanges.map((range, idx) => (
-                <div key={rangeRowIds[idx] ?? `rng-fb-${idx}`} className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    aria-label={`第 ${idx + 1} 条排除区间开始时间`}
-                    value={range.start}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRules((prev) => {
-                        const next = [...prev.excludedRanges];
-                        next[idx] = { ...next[idx], start: val };
-                        return { ...prev, excludedRanges: next };
-                      });
-                    }}
-                    placeholder="2026-11-10T20:00:00"
-                    className="console-field-input h-8 min-w-44 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
-                  />
-                  <span className="text-xs text-[var(--text-muted)]">至</span>
-                  <input
-                    type="text"
-                    aria-label={`第 ${idx + 1} 条排除区间结束时间`}
-                    value={range.end}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRules((prev) => {
-                        const next = [...prev.excludedRanges];
-                        next[idx] = { ...next[idx], end: val };
-                        return { ...prev, excludedRanges: next };
-                      });
-                    }}
-                    placeholder="2026-11-12T08:00:00"
-                    className="console-field-input h-8 min-w-44 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`删除第 ${idx + 1} 条排除区间`}
-                    onClick={() => {
-                      setRangeRowIds((prev) => prev.filter((_, i) => i !== idx));
-                      setRules((prev) => ({
-                        ...prev,
-                        excludedRanges: prev.excludedRanges.filter((_, i) => i !== idx),
-                      }));
-                    }}
-                  >
-                    <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                  </Button>
-                </div>
-              ))}
+              {rules.excludedRanges.map((range, idx) => {
+                const startForInput = range.start.replace(/(Z|[+-]\d{2}:\d{2})$/, '');
+                const endForInput = range.end.replace(/(Z|[+-]\d{2}:\d{2})$/, '');
+                return (
+                  <div key={rangeRowIds[idx] ?? `rng-fb-${idx}`} className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="datetime-local"
+                      step="1"
+                      aria-label={`第 ${idx + 1} 条排除区间开始时间`}
+                      value={startForInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRules((prev) => {
+                          const next = [...prev.excludedRanges];
+                          next[idx] = { ...next[idx], start: val };
+                          return { ...prev, excludedRanges: next };
+                        });
+                      }}
+                      className="console-field-input h-8 min-w-48 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+                    />
+                    <span className="text-xs text-[var(--text-muted)]">至</span>
+                    <input
+                      type="datetime-local"
+                      step="1"
+                      aria-label={`第 ${idx + 1} 条排除区间结束时间`}
+                      value={endForInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRules((prev) => {
+                          const next = [...prev.excludedRanges];
+                          next[idx] = { ...next[idx], end: val };
+                          return { ...prev, excludedRanges: next };
+                        });
+                      }}
+                      className="console-field-input h-8 min-w-48 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs font-mono-tabular text-[var(--text-primary)]"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`删除第 ${idx + 1} 条排除区间`}
+                      onClick={() => {
+                        setRangeRowIds((prev) => prev.filter((_, i) => i !== idx));
+                        setRules((prev) => ({
+                          ...prev,
+                          excludedRanges: prev.excludedRanges.filter((_, i) => i !== idx),
+                        }));
+                      }}
+                    >
+                      <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           )}
+        </fieldset>
         </fieldset>
       </form>
     </Dialog>

@@ -144,4 +144,38 @@ describe('SchemaDynamicForm', () => {
     await user.click(screen.getByRole('button', { name: '提交' }));
     expect(onSubmit).toHaveBeenCalledWith({ priority: 10 });
   });
+
+  it('含联合类型或缺失 type 的单字段原地降级为任意 JSON 输入而不拖累整表单', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const schema = JSON.stringify({
+      type: 'object',
+      properties: {
+        url: { type: 'string', title: '目标地址' },
+        expected: { title: '期望值', description: '可为字符串、数字或布尔值' },
+      },
+      required: ['url'],
+    });
+
+    render(
+      <SchemaDynamicForm
+        schemaJson={schema}
+        defaultParamsJson='{"url":"https://example.com","expected":200}'
+        submitLabel="触发"
+        onSubmit={onSubmit}
+      />,
+    );
+
+    // 整表单保持可视化模式，不出现全表单降级横幅
+    expect(screen.queryByText(/已自动降级为原始 JSON 模式/)).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '可视化表单' })).not.toBeDisabled();
+    expect(screen.getByLabelText(/目标地址/)).toHaveValue('https://example.com');
+    const expectedField = screen.getByLabelText(/期望值/);
+    expect(expectedField).toHaveValue('200');
+
+    await user.clear(expectedField);
+    await user.type(expectedField, 'true');
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    expect(onSubmit).toHaveBeenCalledWith({ url: 'https://example.com', expected: true });
+  });
 });

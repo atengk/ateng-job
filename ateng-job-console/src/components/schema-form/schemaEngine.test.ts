@@ -197,4 +197,41 @@ describe('schemaEngine', () => {
     expect(rowErr['$.items[0].sku']).toBeTruthy();
     expect(rowErr['$.items[0].qty']).toBeTruthy();
   });
+
+  it('单个字段缺失 type 或为多基础类型联合时仅降级为 any 字段，不导致整表降级（如 HttpJob assertions[].expected）', () => {
+    const schema = {
+      type: 'object',
+      required: ['url'],
+      properties: {
+        url: { type: 'string', format: 'uri' },
+        assertions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['path'],
+            properties: {
+              path: { type: 'string' },
+              expected: { type: ['string', 'number', 'boolean', 'null'] },
+              rawFallback: { description: '任意值字段' },
+            },
+          },
+        },
+      },
+    };
+    const parsed = parseSchemaDocument(JSON.stringify(schema));
+    expect(parsed.supported).toBe(true);
+    if (!parsed.supported) return;
+
+    const okErrs = validateValueAgainstSchema(parsed.root, {
+      url: 'https://example.com/health',
+      assertions: [{ path: '$.code', expected: 0, rawFallback: { ok: true } }],
+    });
+    expect(Object.keys(okErrs)).toHaveLength(0);
+
+    const badTypeErrs = validateValueAgainstSchema(parsed.root, {
+      url: 'https://example.com/health',
+      assertions: [{ path: '$.code', expected: { unexpected: true } }],
+    });
+    expect(badTypeErrs['$.assertions[0].expected']).toContain('string / number / boolean');
+  });
 });

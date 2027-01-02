@@ -378,7 +378,7 @@ export function ShardingShardsPanel({
                             {isExpanded && (
                               <pre
                                 onClick={(e) => e.stopPropagation()}
-                                className="max-h-40 overflow-auto rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 font-mono-tabular text-[11px] leading-4 text-[var(--text-primary)] whitespace-pre-wrap break-all"
+                                className="console-reveal-in max-h-40 overflow-auto rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 font-mono-tabular text-[11px] leading-4 text-[var(--text-primary)] whitespace-pre-wrap break-all"
                               >
                                 {prettyPrintJson(shard.outputJson)}
                               </pre>

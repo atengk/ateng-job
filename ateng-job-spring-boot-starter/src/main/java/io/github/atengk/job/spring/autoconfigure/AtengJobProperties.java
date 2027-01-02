@@ -43,7 +43,8 @@ public class AtengJobProperties {
     private AtengJobMode mode = AtengJobMode.AUTO;
 
     /**
-     * 当前节点唯一标识，为空时由内核自动生成随机节点 ID。
+     * 当前节点唯一标识；留空时在固定端口 Web 应用下派生 {@code <workerGroup>@<host>:<port>}，
+     * 非 Web 或随机端口下回落 {@code <workerGroup>@<host>-<8位短随机>}。
      */
     private String nodeId;
 
@@ -310,6 +311,7 @@ public class AtengJobProperties {
         private Duration pollMinBackoff = Duration.ofMillis(200);
         private Duration pollMaxBackoff = Duration.ofSeconds(2);
         private Duration shutdownTimeout = Duration.ofSeconds(10);
+        private boolean removeNodeOnGracefulShutdown = false;
         private int maxOutputBytes = JobResult.DEFAULT_MAX_OUTPUT_BYTES;
         private List<Class<? extends Throwable>> fatalExceptions = new ArrayList<>();
 
@@ -383,6 +385,14 @@ public class AtengJobProperties {
 
         public void setShutdownTimeout(Duration shutdownTimeout) {
             this.shutdownTimeout = shutdownTimeout;
+        }
+
+        public boolean isRemoveNodeOnGracefulShutdown() {
+            return removeNodeOnGracefulShutdown;
+        }
+
+        public void setRemoveNodeOnGracefulShutdown(boolean removeNodeOnGracefulShutdown) {
+            this.removeNodeOnGracefulShutdown = removeNodeOnGracefulShutdown;
         }
 
         public int getMaxOutputBytes() {
@@ -638,7 +648,7 @@ public class AtengJobProperties {
         private Duration interval = Duration.ofHours(1);
         private Duration executionRetention = Duration.ofDays(30);
         private Duration logRetention = Duration.ofDays(7);
-        private Duration offlineNodeRetention = Duration.ofHours(24);
+        private Duration offlineNodeRetention = Duration.ofHours(1);
         /**
          * 单个 {@code JobDefinition} 保留的最新 {@code DefinitionRevision} 审计条数上限（默认 100）。
          */

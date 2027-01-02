@@ -174,7 +174,8 @@ class JdbcSchemaMigratorTest {
             assertThat(versions).containsExactly(
                     Map.entry("V001", JdbcSchemaMigrator.computeChecksum(h2, "V001")),
                     Map.entry("V002", JdbcSchemaMigrator.computeChecksum(h2, "V002")),
-                    Map.entry("V003", JdbcSchemaMigrator.computeChecksum(h2, "V003"))
+                    Map.entry("V003", JdbcSchemaMigrator.computeChecksum(h2, "V003")),
+                    Map.entry("V004", JdbcSchemaMigrator.computeChecksum(h2, "V004"))
             );
         }
     }
@@ -446,7 +447,7 @@ class JdbcSchemaMigratorTest {
              PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM ateng_job_schema_version");
              ResultSet rs = ps.executeQuery()) {
             assertThat(rs.next()).isTrue();
-            assertThat(rs.getInt(1)).isEqualTo(3);
+            assertThat(rs.getInt(1)).isEqualTo(4);
         }
     }
 

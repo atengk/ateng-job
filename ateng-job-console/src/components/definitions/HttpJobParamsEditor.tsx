@@ -38,6 +38,8 @@ export interface HttpJobParamsEditorProps {
   value: string;
   onChange: (nextJson: string) => void;
   externalError?: string;
+  /** 可选覆盖模式切换 tablist 的无障碍名称（默认 "HttpJob 参数编辑模式"）。 */
+  tabListAriaLabel?: string;
 }
 
 const BASE_FIELD_CLASS =
@@ -48,6 +50,7 @@ export function HttpJobParamsEditor({
   value,
   onChange,
   externalError,
+  tabListAriaLabel = 'HttpJob 参数编辑模式',
 }: HttpJobParamsEditorProps) {
   const idPrefix = useId();
   const rowSeqRef = useRef(0);
@@ -183,7 +186,7 @@ export function HttpJobParamsEditor({
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
         <div
           role="tablist"
-          aria-label="HttpJob 参数编辑模式"
+          aria-label={tabListAriaLabel}
           className="flex items-center gap-4"
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {

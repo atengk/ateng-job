@@ -145,5 +145,62 @@ describe('TriggerDefinitionDialog HttpJob 低权触发参数锁定', () => {
       expect(triggerSpy).toHaveBeenCalledTimes(1);
     });
     expect(triggerSpy.mock.calls[0]?.[1]?.params).toBeDefined();
+    // 使用内置 HttpJob 结构化表单时不应弹出整表降级黄条，也不应重复拉取 /schema 接口
+    expect(screen.queryByText(/已自动降级为原始 JSON 模式/)).not.toBeInTheDocument();
+  });
+
+  it('列表 DTO 已携带 paramsSchema 时首帧即刻渲染表单，无二次加载占位抖动且不额外调用 getDefinitionSchema', async () => {
+    const schemaSpy = vi.spyOn(adminApi, 'getDefinitionSchema');
+    vi.spyOn(adminApi, 'fetchBootstrap').mockResolvedValue({
+      apiPrefix: '/ateng-job/api/v1',
+      principal: {
+        id: 'ops-1',
+        displayName: '值班员',
+        permissions: [JOB_PERMISSIONS.READ, JOB_PERMISSIONS.EXECUTION_TRIGGER],
+      },
+      roles: { console: true, scheduler: true, worker: true },
+      tenantScope: { current: 'default', multiTenantEnabled: false, globalSupported: false },
+    });
+
+    const defWithInlineSchema: JobDefinitionResponse = {
+      id: 'def-inline-1',
+      tenantId: 'default',
+      definitionKey: 'inline-schema-job',
+      displayName: '首帧零抖动任务',
+      workerGroup: 'demo',
+      handlerName: 'demo.inline',
+      executionMode: 'CLUSTER',
+      triggerType: 'MANUAL',
+      onlineWorkerCount: 0,
+      paramsSchema: JSON.stringify({
+        type: 'object',
+        required: ['orderNo'],
+        properties: {
+          orderNo: { type: 'string', default: 'ORD-001' },
+        },
+      }),
+      defaultParams: JSON.stringify({ orderNo: 'ORD-888' }),
+      enabled: true,
+      version: 1,
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ConsoleProvider>
+          <TriggerDefinitionDialog
+            target={defWithInlineSchema}
+            onOpenChange={vi.fn()}
+            onTriggered={vi.fn()}
+          />
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+
+    // 同步首帧即可见字段，无任何 loading 占位闪烁，同时提示零在线节点风险
+    expect(screen.queryByText(/正在加载参数 Schema/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/orderNo/)).toHaveValue('ORD-888');
+    expect(screen.getByText(/暂无在线可执行节点/)).toBeInTheDocument();
+    expect(schemaSpy).not.toHaveBeenCalled();
   });
 });

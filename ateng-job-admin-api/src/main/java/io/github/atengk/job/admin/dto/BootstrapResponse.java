@@ -14,6 +14,7 @@ import java.util.List;
  * @param principal    当前操作主体权限与数据域快照
  * @param tenantScope  多租户上下文快照
  * @param capabilities 当前运行时动态激活的可选扩展能力标志（控制台据此按需启用高级交互）
+ * @param serverTimeMs 服务端权威时钟 UTC 毫秒时间戳（源自 {@code DatabaseSyncedClock}，供前端校准相对时间显示）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -26,11 +27,29 @@ public record BootstrapResponse(
         String authMode,
         PrincipalView principal,
         TenantScopeView tenantScope,
-        CapabilitiesView capabilities
+        CapabilitiesView capabilities,
+        long serverTimeMs
 ) {
 
     public BootstrapResponse {
         capabilities = capabilities == null ? CapabilitiesView.disabled() : capabilities;
+    }
+
+    /**
+     * 兼容历史 9 参构造签名（缺省 {@code serverTimeMs = 0L}）。
+     */
+    public BootstrapResponse(
+            String apiPrefix,
+            String basePath,
+            String version,
+            boolean embedMode,
+            RolesView roles,
+            String authMode,
+            PrincipalView principal,
+            TenantScopeView tenantScope,
+            CapabilitiesView capabilities
+    ) {
+        this(apiPrefix, basePath, version, embedMode, roles, authMode, principal, tenantScope, capabilities, 0L);
     }
 
     /**
@@ -46,7 +65,8 @@ public record BootstrapResponse(
             PrincipalView principal,
             TenantScopeView tenantScope
     ) {
-        this(apiPrefix, basePath, version, embedMode, roles, authMode, principal, tenantScope, CapabilitiesView.disabled());
+        this(apiPrefix, basePath, version, embedMode, roles, authMode, principal, tenantScope,
+                CapabilitiesView.disabled(), 0L);
     }
 
     public record RolesView(boolean scheduler, boolean worker, boolean console) {

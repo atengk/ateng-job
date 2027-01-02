@@ -37,6 +37,7 @@ function legacyCopyText(text: string): boolean {
 
 export function TokenPlaintextRevealDialog({ created, onClose }: TokenPlaintextRevealDialogProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [headerCopied, setHeaderCopied] = useState(false);
   const [liveMessage, setLiveMessage] = useState('');
   const lastMessageRef = useRef('');
   const timerRef = useRef<number | null>(null);
@@ -206,7 +207,44 @@ export function TokenPlaintextRevealDialog({ created, onClose }: TokenPlaintextR
           </div>
 
           <div className="space-y-1">
-            <p className="text-[11px] font-medium text-[var(--text-muted)]">调用示例（Authorization Header）：</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-[var(--text-muted)]">调用示例（Authorization Header）：</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  const snippet = `Authorization: Bearer ${plainText}`;
+                  let ok = false;
+                  try {
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(snippet);
+                      ok = true;
+                    } else {
+                      ok = legacyCopyText(snippet);
+                    }
+                  } catch {
+                    ok = legacyCopyText(snippet);
+                  }
+                  if (ok) {
+                    setHeaderCopied(true);
+                    window.setTimeout(() => setHeaderCopied(false), 1600);
+                  }
+                }}
+              >
+                {headerCopied ? (
+                  <>
+                    <Check className="size-3 text-emerald-500" aria-hidden="true" />
+                    已复制 Header
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3" aria-hidden="true" />
+                    复制 Header
+                  </>
+                )}
+              </Button>
+            </div>
             <pre className="overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 font-mono-tabular text-[11px] text-[var(--text-secondary)]">
               {`Authorization: Bearer ${plainText}`}
             </pre>

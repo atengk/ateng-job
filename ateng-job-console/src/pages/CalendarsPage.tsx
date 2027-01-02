@@ -4,7 +4,8 @@
  * @author Ateng
  * @since 2026-12-30
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createColumnHelper,
@@ -13,14 +14,15 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import {
-  ChevronLeft,
-  ChevronRight,
+  CalendarOff,
   Download,
+  Eye,
   Globe2,
   Lock,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -28,6 +30,7 @@ import {
 import { adminApi, AdminApiError } from '../api/client';
 import { JOB_PERMISSIONS, type ExclusionCalendarResponse } from '../api/types';
 import { useConsole } from '../context/ConsoleContext';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { formatEpochMs } from '../utils/format';
 import {
   formatCalendarExportFilename,
@@ -36,6 +39,13 @@ import {
 import { triggerTextFileDownload } from '../utils/logExport';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { PaginationBar } from '../components/ui/PaginationBar';
+import {
+  QueryErrorBanner,
+  TableEmptyState,
+  TableFetchingBar,
+  TableSkeletonRows,
+} from '../components/ui/TableStates';
 import { cn } from '../components/ui/cn';
 import { CalendarFormDrawer } from '../components/calendars/CalendarFormDrawer';
 import { CalendarImportDialog } from '../components/calendars/CalendarImportDialog';
@@ -44,28 +54,63 @@ import { DeleteCalendarDialog } from '../components/calendars/DeleteCalendarDial
 const columnHelper = createColumnHelper<ExclusionCalendarResponse>();
 
 export function CalendarsPage() {
-  const { hasPermission, notify } = useConsole();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { hasPermission, notify, tenantChangeSeq } = useConsole();
   const queryClient = useQueryClient();
 
   const canWrite = hasPermission(JOB_PERMISSIONS.DEFINITION_WRITE);
   const canTenantAdmin = hasPermission(JOB_PERMISSIONS.TENANT_ADMIN);
 
-  const [keyword, setKeyword] = useState('');
-  const [includeGlobal, setIncludeGlobal] = useState(true);
-  const [page, setPage] = useState(1);
-  const size = 20;
+  const [keyword, setKeyword] = useState(() => searchParams.get('keyword') ?? '');
+  const [includeGlobal, setIncludeGlobal] = useState(() => searchParams.get('includeGlobal') !== 'false');
+  const [page, setPage] = useState(() => {
+    const n = Number(searchParams.get('page'));
+    return Number.isInteger(n) && n > 0 ? n : 1;
+  });
+  const [size, setSize] = useState(() => {
+    const n = Number(searchParams.get('size'));
+    return Number.isInteger(n) && n > 0 ? n : 20;
+  });
+
+  const debouncedKeyword = useDebouncedValue(keyword, 280);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerReadOnly, setDrawerReadOnly] = useState(false);
   const [editing, setEditing] = useState<ExclusionCalendarResponse | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ExclusionCalendarResponse | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  const prevTenantSeqRef = useRef(tenantChangeSeq);
+  useEffect(() => {
+    if (prevTenantSeqRef.current !== tenantChangeSeq) {
+      prevTenantSeqRef.current = tenantChangeSeq;
+      setDrawerOpen(false);
+      setEditing(null);
+      setImportOpen(false);
+      setDeleteTarget(null);
+      setPage(1);
+    }
+  }, [tenantChangeSeq]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (debouncedKeyword.trim()) next.set('keyword', debouncedKeyword.trim());
+    if (!includeGlobal) next.set('includeGlobal', 'false');
+    if (page > 1) next.set('page', String(page));
+    if (size !== 20) next.set('size', String(size));
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedKeyword, includeGlobal, page, size]);
+
   const listQuery = useQuery({
-    queryKey: ['calendars', keyword.trim(), includeGlobal, page, size],
+    queryKey: ['calendars', debouncedKeyword.trim(), includeGlobal, page, size],
     queryFn: () =>
       adminApi.listCalendars({
-        keyword: keyword.trim() || undefined,
+        keyword: debouncedKeyword.trim() || undefined,
         includeGlobal,
         page,
         size,
@@ -96,7 +141,6 @@ export function CalendarsPage() {
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / size));
 
   const columns = useMemo(
     () => [
@@ -169,10 +213,27 @@ export function CalendarsPage() {
         header: '关联定义',
         cell: (info) => {
           const count = info.getValue() ?? 0;
+          if (count <= 0) {
+            return (
+              <Badge tone="neutral" className="font-mono-tabular">
+                0 个定义
+              </Badge>
+            );
+          }
           return (
-            <Badge tone={count > 0 ? 'ok' : 'neutral'} className="font-mono-tabular">
-              {count} 个定义
-            </Badge>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate('/definitions');
+              }}
+              title="点击前往任务定义列表查看绑定该日历的调度任务"
+              className="cursor-pointer"
+            >
+              <Badge tone="ok" className="font-mono-tabular hover:ring-1 hover:ring-emerald-500/40">
+                {count} 个定义
+              </Badge>
+            </button>
           );
         },
       }),
@@ -197,7 +258,26 @@ export function CalendarsPage() {
           const cal = info.row.original;
           const editable = canWrite && !cal.readOnly;
           return (
-            <div className="inline-flex items-center gap-1 whitespace-nowrap">
+            <div
+              className="inline-flex items-center gap-1 whitespace-nowrap"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {!editable && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`查看日历 ${cal.calendarKey} 规则详情`}
+                  onClick={() => {
+                    setEditing(cal);
+                    setDrawerReadOnly(true);
+                    setDrawerOpen(true);
+                  }}
+                >
+                  <Eye className="size-3.5" aria-hidden="true" />
+                  查看
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -221,6 +301,7 @@ export function CalendarsPage() {
                     aria-label={`编辑日历 ${cal.calendarKey}`}
                     onClick={() => {
                       setEditing(cal);
+                      setDrawerReadOnly(false);
                       setDrawerOpen(true);
                     }}
                   >
@@ -333,6 +414,7 @@ export function CalendarsPage() {
                 size="sm"
                 onClick={() => {
                   setEditing(null);
+                  setDrawerReadOnly(false);
                   setDrawerOpen(true);
                 }}
               >
@@ -358,15 +440,16 @@ export function CalendarsPage() {
       )}
 
       {listQuery.isError && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300"
-        >
-          加载排除日历失败：{listQuery.error instanceof Error ? listQuery.error.message : '未知错误'}
-        </div>
+        <QueryErrorBanner
+          title="加载排除日历失败"
+          error={listQuery.error}
+          retrying={listQuery.isFetching}
+          onRetry={() => void listQuery.refetch()}
+        />
       )}
 
       <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+        <TableFetchingBar active={listQuery.isFetching && !listQuery.isLoading} />
         <div
           tabIndex={0}
           role="region"
@@ -391,72 +474,116 @@ export function CalendarsPage() {
                 </tr>
               ))}
             </thead>
-            {!listQuery.isLoading && items.length > 0 && (
-              <tbody>
-                {table.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.original.id ?? `${row.original.tenantId}:${row.original.calendarKey}`}
-                    className="transition-colors hover:bg-[var(--surface-hover)]/45"
-                  >
-                    {row.getVisibleCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle last:text-right"
-                      >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            )}
+            <tbody>
+              {listQuery.isLoading ? (
+                <TableSkeletonRows columns={columns.length} rows={5} label="正在加载排除日历..." />
+              ) : items.length === 0 ? (
+                <tr>
+                  <td colSpan={columns.length} className="px-4 py-2">
+                    <TableEmptyState
+                      icon={<CalendarOff className="size-5 opacity-75" aria-hidden="true" />}
+                      title={keyword.trim() ? '未找到匹配的排除日历' : '暂无排除日历'}
+                      description={
+                        keyword.trim()
+                          ? '可调整搜索关键词或勾选「包含平台公共日历 (global)」查看公共节假日配置。'
+                          : '点击「新建日历」或「批量导入」配置法定节假日、封网区间与每日维护时段。'
+                      }
+                      actions={
+                        <>
+                          {keyword.trim() && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setKeyword('');
+                                setIncludeGlobal(true);
+                                setPage(1);
+                              }}
+                            >
+                              <RotateCcw className="size-3.5" aria-hidden="true" />
+                              清空筛选
+                            </Button>
+                          )}
+                          {canWrite && (
+                            <>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => setImportOpen(true)}
+                              >
+                                <Upload className="size-3.5" aria-hidden="true" />
+                                批量导入
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                onClick={() => {
+                                  setEditing(null);
+                                  setDrawerReadOnly(false);
+                                  setDrawerOpen(true);
+                                }}
+                              >
+                                <Plus className="size-3.5" aria-hidden="true" />
+                                创建首个日历
+                              </Button>
+                            </>
+                          )}
+                        </>
+                      }
+                    />
+                  </td>
+                </tr>
+              ) : (
+                table.getRowModel().rows.map((row) => {
+                  const cal = row.original;
+                  const editable = canWrite && !cal.readOnly;
+                  return (
+                    <tr
+                      key={cal.id ?? `${cal.tenantId}:${cal.calendarKey}`}
+                      onClick={() => {
+                        setEditing(cal);
+                        setDrawerReadOnly(!editable);
+                        setDrawerOpen(true);
+                      }}
+                      className="cursor-pointer transition-colors hover:bg-[var(--surface-hover)]/45"
+                    >
+                      {row.getVisibleCells().map((cell) => (
+                        <td
+                          key={cell.id}
+                          className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle last:text-right"
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
           </table>
-          {(listQuery.isLoading || items.length === 0) && (
-            <div
-              role="status"
-              className="flex flex-1 items-center justify-center px-4 py-12 text-center text-sm text-[var(--text-muted)]"
-            >
-              {listQuery.isLoading
-                ? '正在加载排除日历...'
-                : '暂无匹配的 ExclusionCalendar 记录，可点击右上角「新建日历」或「批量导入」创建'}
-            </div>
-          )}
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center justify-between text-xs text-[var(--text-muted)]">
-        <span className="font-mono-tabular">
-          共 <strong className="font-semibold text-[var(--text-primary)]">{total}</strong> 条 · 第 {page} / {totalPages} 页
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            <ChevronLeft className="size-3.5" aria-hidden="true" />
-            上一页
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-          >
-            下一页
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
+      <PaginationBar
+        page={page}
+        size={size}
+        total={total}
+        onPageChange={setPage}
+        onSizeChange={(nextSize) => {
+          setSize(nextSize);
+          setPage(1);
+        }}
+      />
 
       <CalendarFormDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         editing={editing}
         canTenantAdmin={canTenantAdmin}
+        readOnly={drawerReadOnly}
         onSaved={(saved, isNew) => {
           void queryClient.invalidateQueries({ queryKey: ['calendars'] });
           void queryClient.invalidateQueries({ queryKey: ['definitions'] });

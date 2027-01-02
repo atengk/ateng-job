@@ -569,9 +569,20 @@ public final class JobEngine implements AutoCloseable {
                 reportedMaxConcurrency,
                 reportedActiveCount,
                 startedAt,
-                nowMs
+                nowMs,
+                io.github.atengk.job.core.model.WorkerTransportMode.DIRECT_JDBC,
+                effectiveRuntimeMetadata()
         );
         executionTransport.registerNodeHeartbeat(heartbeat);
+    }
+
+    private String effectiveRuntimeMetadata() {
+        String configured = config.runtimeMetadata();
+        if (configured != null && !configured.isBlank()) {
+            return configured;
+        }
+        return io.github.atengk.job.core.model.NodeIdentitySupport.buildRuntimeMetadataJson(
+                null, null, null, null, isVirtualThreadsActive());
     }
 
     /**
@@ -1477,7 +1488,7 @@ public final class JobEngine implements AutoCloseable {
 
     private void deregisterNodeQuietly() {
         try {
-            executionTransport.deregisterNode(config.nodeId(), clock.millis());
+            executionTransport.deregisterNode(config.nodeId(), clock.millis(), config.removeNodeOnGracefulShutdown());
         } catch (Exception e) {
             log.warn("ateng-job 优雅停机主动注销 WorkerNode 离线状态失败，已忽略避免阻塞退出: nodeId={}",
                     config.nodeId(), e);
@@ -1653,9 +1664,11 @@ public final class JobEngine implements AutoCloseable {
         long scanIntervalMs = config.schedulerScanInterval().toMillis();
         long sweepIntervalNanos = config.leaseSweepInterval().toNanos();
         long retentionIntervalNanos = config.retentionInterval().toNanos();
-        // 后台周期节拍采用真实单调 nanoTime，避免测试期推进 Clock 时误触发租约过期扫描或 Retention
+        // 后台周期节拍采用真实单调 nanoTime，避免测试期推进 Clock 时误触发租约过期扫描或 Retention；
+        // 首次 Retention 延迟上限收口至 1 分钟，消除进程重启后等待整个 retentionInterval（默认 1h）的清扫盲区
         long nextSweepNano = System.nanoTime() + sweepIntervalNanos;
-        long nextRetentionNano = System.nanoTime() + retentionIntervalNanos;
+        long initialRetentionDelayNanos = Math.min(retentionIntervalNanos, TimeUnit.MINUTES.toNanos(1));
+        long nextRetentionNano = System.nanoTime() + initialRetentionDelayNanos;
         while (running.get()) {
             try {
                 scanDueDefinitionsOnce();

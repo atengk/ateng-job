@@ -79,6 +79,7 @@ export function WorkflowRunDrawer({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedInput, setCopiedInput] = useState(false);
   const runIdRef = useRef<string | null>(runId);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -277,7 +278,7 @@ export function WorkflowRunDrawer({
   return (
     <>
       <Dialog
-        open={runId !== null}
+        open={runId !== null && inspectExecutionId === null}
         onOpenChange={onOpenChange}
         variant="drawer"
         maxWidthClass="max-w-[min(96vw,1280px)]"
@@ -403,13 +404,40 @@ export function WorkflowRunDrawer({
               </div>
             )}
 
+            {run.inputJson && (
+              <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2 text-xs">
+                <summary className="flex cursor-pointer items-center justify-between font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  <span>全局入参快照 (workflow.input)</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(prettyPrintJson(run.inputJson));
+                        setCopiedInput(true);
+                        window.setTimeout(() => setCopiedInput(false), 1400);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--brand)] hover:bg-[var(--brand-soft)] cursor-pointer"
+                  >
+                    {copiedInput ? <Check className="size-3 text-emerald-500" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+                    {copiedInput ? '已复制' : '复制'}
+                  </button>
+                </summary>
+                <pre className="mt-2 max-h-40 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 font-mono-tabular text-[11px] text-[var(--text-primary)]">
+                  {prettyPrintJson(run.inputJson)}
+                </pre>
+              </details>
+            )}
+
             {/* 不可变「断点续跑」配置面板 */}
             {resumeFormOpen && canResume && (
               <form
                 data-testid="workflow-resume-panel"
                 onSubmit={handleSubmitResume}
                 noValidate
-                className="space-y-3 rounded-xl border border-[var(--brand)]/40 bg-[var(--brand-soft)]/35 p-3.5 text-xs"
+                className="console-reveal-in space-y-3 rounded-xl border border-[var(--brand)]/40 bg-[var(--brand-soft)]/35 p-3.5 text-xs"
               >
                 <p className="font-semibold text-[var(--text-primary)]">
                   派生全新不可变 WorkflowRun 断点续跑（自动复用已成功节点的 output_json 快照）

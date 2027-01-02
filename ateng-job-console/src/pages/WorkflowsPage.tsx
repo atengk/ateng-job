@@ -9,13 +9,14 @@
  * @author Ateng
  * @since 2026-12-31
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
-  ChevronLeft,
-  ChevronRight,
+  Ban,
+  Check,
+  Copy,
   Eye,
   GitBranch,
   History,
@@ -36,6 +37,7 @@ import {
   type WorkflowRunStatus,
 } from '../api/types';
 import { useConsole } from '../context/ConsoleContext';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import {
   formatEpochMs,
   formatExecutionDuration,
@@ -43,11 +45,20 @@ import {
   formatShortId,
   formatTriggerSummary,
 } from '../utils/format';
+import { useServerNowTick } from '../utils/serverClock';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { cn } from '../components/ui/cn';
 import { Dialog } from '../components/ui/Dialog';
+import { PaginationBar } from '../components/ui/PaginationBar';
+import { RowActionMenu } from '../components/ui/RowActionMenu';
 import { Switch } from '../components/ui/Switch';
+import {
+  QueryErrorBanner,
+  TableEmptyState,
+  TableFetchingBar,
+  TableSkeletonRows,
+} from '../components/ui/TableStates';
 import { WorkflowEditorModal } from '../components/workflows/WorkflowEditorModal';
 import { WorkflowRevisionsDrawer } from '../components/workflows/WorkflowRevisionsDrawer';
 import { WorkflowRunDrawer } from '../components/workflows/WorkflowRunDrawer';
@@ -66,12 +77,14 @@ const RUN_STATUS_OPTIONS: WorkflowRunStatus[] = [
 ];
 
 export function WorkflowsPage() {
-  const { hasPermission, notify } = useConsole();
+  const { hasPermission, notify, tenantChangeSeq } = useConsole();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const liveNowMs = useServerNowTick(5000);
 
   const canWrite = hasPermission(JOB_PERMISSIONS.DEFINITION_WRITE);
   const canTrigger = hasPermission(JOB_PERMISSIONS.EXECUTION_TRIGGER);
+  const canCancel = hasPermission(JOB_PERMISSIONS.EXECUTION_CANCEL);
 
   const [activeTab, setActiveTab] = useState<'definitions' | 'runs'>(() =>
     searchParams.get('tab') === 'runs' || searchParams.get('runId') ? 'runs' : 'definitions',
@@ -82,15 +95,23 @@ export function WorkflowsPage() {
   const [defTriggerType, setDefTriggerType] = useState('');
   const [defEnabled, setDefEnabled] = useState<'' | 'true' | 'false'>('');
   const [defPage, setDefPage] = useState(1);
+  const [defSize, setDefSize] = useState(20);
 
   // 运行记录筛选与分页状态
   const [runWfKey, setRunWfKey] = useState(() => searchParams.get('workflowKey') ?? '');
   const [runStatus, setRunStatus] = useState<WorkflowRunStatus | ''>('');
   const [runBizKey, setRunBizKey] = useState('');
   const [runPage, setRunPage] = useState(1);
+  const [runSize, setRunSize] = useState(20);
+  const [autoRefreshRuns, setAutoRefreshRuns] = useState(false);
+
+  const debouncedDefKeyword = useDebouncedValue(defKeyword, 280);
+  const debouncedRunWfKey = useDebouncedValue(runWfKey, 280);
+  const debouncedRunBizKey = useDebouncedValue(runBizKey, 280);
 
   // 弹窗与抽屉状态
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorReadOnly, setEditorReadOnly] = useState(false);
   const [editingWorkflow, setEditingWorkflow] = useState<WorkflowDefinitionResponse | null>(null);
   const [revisionsTarget, setRevisionsTarget] = useState<WorkflowDefinitionResponse | null>(null);
   const [triggerTarget, setTriggerTarget] = useState<WorkflowDefinitionResponse | null>(null);
@@ -98,6 +119,27 @@ export function WorkflowsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(() => searchParams.get('runId'));
   const [pendingToggleKeys, setPendingToggleKeys] = useState<Set<string>>(() => new Set());
+  const [copiedRunId, setCopiedRunId] = useState<string | null>(null);
+  const [cancelBizOpen, setCancelBizOpen] = useState(false);
+  const [cancelBizWfKey, setCancelBizWfKey] = useState('');
+  const [cancelBizKeyVal, setCancelBizKeyVal] = useState('');
+
+  // 租户切换时重置全部弹窗抽屉与分页
+  const prevTenantSeqRef = useRef(tenantChangeSeq);
+  useEffect(() => {
+    if (prevTenantSeqRef.current !== tenantChangeSeq) {
+      prevTenantSeqRef.current = tenantChangeSeq;
+      setEditorOpen(false);
+      setEditingWorkflow(null);
+      setRevisionsTarget(null);
+      setTriggerTarget(null);
+      setDeleteTarget(null);
+      setSelectedRunId(null);
+      setCancelBizOpen(false);
+      setDefPage(1);
+      setRunPage(1);
+    }
+  }, [tenantChangeSeq]);
 
   useEffect(() => {
     const qRunId = searchParams.get('runId');
@@ -137,31 +179,52 @@ export function WorkflowsPage() {
   // ===== 数据查询与写操作变更 =====
 
   const workflowsQuery = useQuery({
-    queryKey: ['workflows', defKeyword, defTriggerType, defEnabled, defPage],
+    queryKey: ['workflows', debouncedDefKeyword, defTriggerType, defEnabled, defPage, defSize],
     queryFn: () =>
       adminApi.listWorkflows({
-        keyword: defKeyword.trim() || undefined,
+        keyword: debouncedDefKeyword.trim() || undefined,
         triggerType: defTriggerType || undefined,
         enabled: defEnabled === '' ? '' : defEnabled === 'true',
         page: defPage,
-        size: 20,
+        size: defSize,
       }),
     enabled: activeTab === 'definitions',
     placeholderData: keepPreviousData,
   });
 
   const runsQuery = useQuery({
-    queryKey: ['workflow-runs', runWfKey, runStatus, runBizKey, runPage],
+    queryKey: ['workflow-runs', debouncedRunWfKey, runStatus, debouncedRunBizKey, runPage, runSize],
     queryFn: () =>
       adminApi.listWorkflowRuns({
-        workflowKey: runWfKey.trim() || undefined,
+        workflowKey: debouncedRunWfKey.trim() || undefined,
         status: runStatus,
-        bizKey: runBizKey.trim() || undefined,
+        bizKey: debouncedRunBizKey.trim() || undefined,
         page: runPage,
-        size: 20,
+        size: runSize,
       }),
     enabled: activeTab === 'runs',
     placeholderData: keepPreviousData,
+    refetchInterval: activeTab === 'runs' && autoRefreshRuns ? 5000 : false,
+  });
+
+  const cancelRunByBizKeyMutation = useMutation({
+    mutationFn: ({ workflowKey, bizKey }: { workflowKey: string; bizKey: string }) =>
+      adminApi.cancelWorkflowRunByBizKey({ workflowKey, bizKey }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['workflow-runs'] });
+      setCancelBizOpen(false);
+      setCancelBizWfKey('');
+      setCancelBizKeyVal('');
+      notify(
+        'success',
+        res.result === 'NOT_FOUND'
+          ? '未找到该 bizKey 对应的活跃工作流运行'
+          : `已下发中止指令（${res.result ?? 'OK'}）`,
+      );
+    },
+    onError: (err) => {
+      notify('error', err instanceof AdminApiError ? err.message : '按 bizKey 中止工作流失败');
+    },
   });
 
   const toggleMutation = useMutation({
@@ -206,11 +269,29 @@ export function WorkflowsPage() {
 
   const defItems = workflowsQuery.data?.items ?? [];
   const defTotal = workflowsQuery.data?.total ?? 0;
-  const defTotalPages = Math.max(1, Math.ceil(defTotal / 20));
 
   const runItems = runsQuery.data?.items ?? [];
   const runTotal = runsQuery.data?.total ?? 0;
-  const runTotalPages = Math.max(1, Math.ceil(runTotal / 20));
+
+  const openRunDrawer = (runId: string) => {
+    setSelectedRunId(runId);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'runs');
+    next.set('runId', runId);
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleCopyRunId = async (event: React.MouseEvent, id: string) => {
+    event.stopPropagation();
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedRunId(id);
+      window.setTimeout(() => setCopiedRunId((prev) => (prev === id ? null : prev)), 1400);
+    } catch {
+      // 忽略剪贴板受限环境
+    }
+  };
 
   const handleCloseRunDrawer = () => {
     setSelectedRunId(null);
@@ -289,6 +370,7 @@ export function WorkflowsPage() {
               variant="primary"
               onClick={() => {
                 setEditingWorkflow(null);
+                setEditorReadOnly(false);
                 setEditorOpen(true);
               }}
             >
@@ -385,13 +467,17 @@ export function WorkflowsPage() {
           )}
 
           {workflowsQuery.isError && (
-            <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
-              加载工作流定义失败：{workflowsQuery.error instanceof Error ? workflowsQuery.error.message : '未知错误'}
-            </div>
+            <QueryErrorBanner
+              title="加载工作流定义失败"
+              error={workflowsQuery.error}
+              retrying={workflowsQuery.isFetching}
+              onRetry={() => void workflowsQuery.refetch()}
+            />
           )}
 
           {/* 工作流定义列表 */}
-          <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+          <div className="console-card console-reveal-in flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+            <TableFetchingBar active={workflowsQuery.isFetching && !workflowsQuery.isLoading} />
             <div
               tabIndex={0}
               role="region"
@@ -411,15 +497,54 @@ export function WorkflowsPage() {
                 </thead>
                 <tbody>
                   {workflowsQuery.isLoading ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                        正在加载工作流定义...
-                      </td>
-                    </tr>
+                    <TableSkeletonRows columns={6} rows={5} label="正在加载工作流定义..." />
                   ) : defItems.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                        暂无工作流定义，点击右上角「新建工作流」打开 DAG 可视化编排画布
+                      <td colSpan={6} className="px-4 py-2">
+                        <TableEmptyState
+                          icon={<Workflow className="size-5 opacity-75" aria-hidden="true" />}
+                          title={defKeyword || defTriggerType || defEnabled ? '未找到匹配的工作流定义' : '暂无工作流定义'}
+                          description={
+                            defKeyword || defTriggerType || defEnabled
+                              ? '可尝试调整关键词、触发类型或状态筛选条件。'
+                              : '点击「新建工作流」打开 DAG 可视化编排画布，编排条件分支与延迟节点。'
+                          }
+                          actions={
+                            <>
+                              {(defKeyword || defTriggerType || defEnabled) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setDefKeyword('');
+                                    setDefTriggerType('');
+                                    setDefEnabled('');
+                                    setDefPage(1);
+                                  }}
+                                >
+                                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                                  清空筛选
+                                </Button>
+                              )}
+                              {canWrite && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="primary"
+                                  onClick={() => {
+                                    setEditingWorkflow(null);
+                                    setEditorReadOnly(false);
+                                    setEditorOpen(true);
+                                  }}
+                                >
+                                  <Plus className="size-3.5" aria-hidden="true" />
+                                  创建首个工作流
+                                </Button>
+                              )}
+                            </>
+                          }
+                        />
                       </td>
                     </tr>
                   ) : (
@@ -431,7 +556,12 @@ export function WorkflowsPage() {
                       return (
                         <tr
                           key={wf.id ?? wf.workflowKey}
-                          className="transition-colors hover:bg-[var(--surface-hover)]/45"
+                          onClick={() => {
+                            setEditingWorkflow(wf);
+                            setEditorReadOnly(!canWrite);
+                            setEditorOpen(true);
+                          }}
+                          className="cursor-pointer transition-colors hover:bg-[var(--surface-hover)]/45"
                         >
                           <td className="border-b border-[var(--border-subtle)] px-3 py-3.5 align-middle">
                             <div className="min-w-0 max-w-xs space-y-1">
@@ -470,13 +600,19 @@ export function WorkflowsPage() {
                               </p>
                             </div>
                           </td>
-                          <td className="border-b border-[var(--border-subtle)] px-2.5 py-3.5 align-middle whitespace-nowrap">
+                          <td
+                            className="border-b border-[var(--border-subtle)] px-2.5 py-3.5 align-middle whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <p className="font-mono-tabular text-xs text-[var(--text-primary)]">
                               {formatEpochMs(wf.nextFireAt)}
                             </p>
                             {countdown && <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{countdown}</p>}
                           </td>
-                          <td className="border-b border-[var(--border-subtle)] px-2.5 py-3.5 align-middle whitespace-nowrap">
+                          <td
+                            className="border-b border-[var(--border-subtle)] px-2.5 py-3.5 align-middle whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             {canWrite ? (
                               <div className="inline-flex items-center gap-2">
                                 <Switch
@@ -502,7 +638,10 @@ export function WorkflowsPage() {
                               <Badge tone={isEnabled ? 'ok' : 'neutral'}>{isEnabled ? '启用' : '停用'}</Badge>
                             )}
                           </td>
-                          <td className="border-b border-[var(--border-subtle)] px-3 py-3.5 text-right align-middle whitespace-nowrap">
+                          <td
+                            className="border-b border-[var(--border-subtle)] px-3 py-3.5 text-right align-middle whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div className="inline-flex items-center gap-0.5">
                               {canTrigger && (
                                 <Button
@@ -533,48 +672,65 @@ export function WorkflowsPage() {
                                 <GitBranch className="size-3.5" aria-hidden="true" />
                                 运行
                               </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="px-2"
-                                aria-label={`查看工作流 ${wf.workflowKey} 变更历史`}
-                                onClick={() => setRevisionsTarget(wf)}
-                              >
-                                <History className="size-3.5" aria-hidden="true" />
-                                历史
-                              </Button>
-                              {canWrite && (
-                                <>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    className="px-2"
-                                    aria-label={`编排编辑 ${wf.workflowKey}`}
-                                    onClick={() => {
-                                      setEditingWorkflow(wf);
-                                      setEditorOpen(true);
-                                    }}
-                                  >
-                                    <Pencil className="size-3.5" aria-hidden="true" />
-                                    编排
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    className="px-2 hover:bg-rose-500/10"
-                                    aria-label={`删除工作流 ${wf.workflowKey}`}
-                                    onClick={() => {
-                                      setDeleteError(null);
-                                      setDeleteTarget(wf);
-                                    }}
-                                  >
-                                    <Trash2 className="size-3.5 text-[var(--status-danger)]" aria-hidden="true" />
-                                  </Button>
-                                </>
+                              {canWrite ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="px-2"
+                                  aria-label={`编排编辑 ${wf.workflowKey}`}
+                                  onClick={() => {
+                                    setEditingWorkflow(wf);
+                                    setEditorReadOnly(false);
+                                    setEditorOpen(true);
+                                  }}
+                                >
+                                  <Pencil className="size-3.5" aria-hidden="true" />
+                                  编排
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="px-2"
+                                  aria-label={`查看工作流 ${wf.workflowKey} 拓扑`}
+                                  onClick={() => {
+                                    setEditingWorkflow(wf);
+                                    setEditorReadOnly(true);
+                                    setEditorOpen(true);
+                                  }}
+                                >
+                                  <Eye className="size-3.5" aria-hidden="true" />
+                                  拓扑
+                                </Button>
                               )}
+                              <RowActionMenu
+                                ariaLabel={`更多操作 ${wf.workflowKey}`}
+                                items={[
+                                  {
+                                    key: 'revisions',
+                                    label: '配置修订与回滚',
+                                    icon: <History className="size-3.5" aria-hidden="true" />,
+                                    onSelect: () => setRevisionsTarget(wf),
+                                  },
+                                  ...(canWrite
+                                    ? [
+                                        {
+                                          key: 'delete',
+                                          label: '删除工作流',
+                                          icon: <Trash2 className="size-3.5" aria-hidden="true" />,
+                                          danger: true,
+                                          dividerBefore: true,
+                                          onSelect: () => {
+                                            setDeleteError(null);
+                                            setDeleteTarget(wf);
+                                          },
+                                        },
+                                      ]
+                                    : []),
+                                ]}
+                              />
                             </div>
                           </td>
                         </tr>
@@ -587,38 +743,21 @@ export function WorkflowsPage() {
           </div>
 
           {/* 定义分页底栏 */}
-          <div className="flex shrink-0 items-center justify-between text-xs text-[var(--text-muted)]">
-            <span className="font-mono-tabular">
-              共 <strong className="font-semibold text-[var(--text-primary)]">{defTotal}</strong> 条 · 第 {defPage} / {defTotalPages} 页
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={defPage <= 1}
-                onClick={() => setDefPage((p) => Math.max(1, p - 1))}
-              >
-                <ChevronLeft className="size-3.5" aria-hidden="true" />
-                上一页
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={defPage >= defTotalPages}
-                onClick={() => setDefPage((p) => Math.min(defTotalPages, p + 1))}
-              >
-                下一页
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
+          <PaginationBar
+            page={defPage}
+            size={defSize}
+            total={defTotal}
+            onPageChange={setDefPage}
+            onSizeChange={(nextSize) => {
+              setDefSize(nextSize);
+              setDefPage(1);
+            }}
+          />
         </>
       ) : (
         <>
           {/* 运行记录筛选条 */}
-          <div className="console-card flex shrink-0 flex-wrap items-center gap-2 rounded-2xl px-4 py-2.5">
+          <div className="console-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5">
             <search className="flex flex-wrap items-center gap-2">
               <input
                 id="wf-run-filter-key"
@@ -630,7 +769,7 @@ export function WorkflowsPage() {
                   setRunPage(1);
                 }}
                 placeholder="工作流键 (workflowKey)"
-                className="console-field-input h-8 w-64 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 font-mono-tabular text-xs text-[var(--text-primary)]"
+                className="console-field-input h-8 w-56 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 font-mono-tabular text-xs text-[var(--text-primary)]"
               />
               <input
                 id="wf-run-filter-bizkey"
@@ -671,6 +810,11 @@ export function WorkflowsPage() {
                     setRunBizKey('');
                     setRunStatus('');
                     setRunPage(1);
+                    if (searchParams.has('workflowKey')) {
+                      const next = new URLSearchParams(searchParams);
+                      next.delete('workflowKey');
+                      setSearchParams(next, { replace: true });
+                    }
                   }}
                 >
                   <RotateCcw className="size-3.5" aria-hidden="true" />
@@ -678,16 +822,46 @@ export function WorkflowsPage() {
                 </Button>
               )}
             </search>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={autoRefreshRuns}
+                  onChange={(e) => setAutoRefreshRuns(e.target.checked)}
+                  className="accent-[var(--brand)]"
+                />
+                5s 自动刷新
+              </label>
+              {canCancel && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setCancelBizWfKey(runWfKey.trim());
+                    setCancelBizKeyVal(runBizKey.trim());
+                    setCancelBizOpen(true);
+                  }}
+                >
+                  <Ban className="size-3.5" aria-hidden="true" />
+                  按 bizKey 中止
+                </Button>
+              )}
+            </div>
           </div>
 
           {runsQuery.isError && (
-            <div role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300">
-              加载工作流运行记录失败：{runsQuery.error instanceof Error ? runsQuery.error.message : '未知错误'}
-            </div>
+            <QueryErrorBanner
+              title="加载工作流运行记录失败"
+              error={runsQuery.error}
+              retrying={runsQuery.isFetching}
+              onRetry={() => void runsQuery.refetch()}
+            />
           )}
 
           {/* 运行记录表 */}
-          <div className="console-card flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+          <div className="console-card console-reveal-in flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl">
+            <TableFetchingBar active={runsQuery.isFetching && !runsQuery.isLoading} />
             <div
               tabIndex={0}
               role="region"
@@ -709,15 +883,46 @@ export function WorkflowsPage() {
                 </thead>
                 <tbody>
                   {runsQuery.isLoading ? (
-                    <tr>
-                      <td colSpan={8} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                        正在加载工作流运行记录...
-                      </td>
-                    </tr>
+                    <TableSkeletonRows columns={8} rows={5} label="正在加载工作流运行记录..." />
                   ) : runItems.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-14 text-center text-sm text-[var(--text-muted)]">
-                        暂无匹配的工作流运行记录
+                      <td colSpan={8} className="px-4 py-2">
+                        <TableEmptyState
+                          icon={<GitBranch className="size-5 opacity-75" aria-hidden="true" />}
+                          title="暂无匹配的工作流运行记录"
+                          description={
+                            runWfKey || runBizKey || runStatus
+                              ? '当前筛选条件下暂无运行记录，可点击重置查看全部记录。'
+                              : '可在「工作流定义」标签页手动触发工作流，实时追踪 DAG 节点执行态。'
+                          }
+                          actions={
+                            runWfKey || runBizKey || runStatus ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  setRunWfKey('');
+                                  setRunBizKey('');
+                                  setRunStatus('');
+                                  setRunPage(1);
+                                }}
+                              >
+                                <RotateCcw className="size-3.5" aria-hidden="true" />
+                                清空筛选
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => switchTab('definitions')}
+                              >
+                                前往工作流定义
+                              </Button>
+                            )
+                          }
+                        />
                       </td>
                     </tr>
                   ) : (
@@ -727,12 +932,28 @@ export function WorkflowsPage() {
                         <tr
                           key={r.id}
                           data-testid="workflow-run-row"
-                          onClick={() => r.id && setSelectedRunId(r.id)}
+                          onClick={() => r.id && openRunDrawer(r.id)}
                           className="cursor-pointer transition-colors hover:bg-[var(--surface-hover)]/50"
                         >
                           <td className="border-b border-[var(--border-subtle)] px-3 py-3 align-middle whitespace-nowrap font-mono-tabular font-medium text-[var(--text-primary)]">
-                            <span title={r.id}>{formatShortId(r.id)}</span>
-                            {r.id && <span className="visually-hidden">{r.id}</span>}
+                            <div className="inline-flex items-center gap-1">
+                              <span title={r.id}>{formatShortId(r.id)}</span>
+                              {r.id && <span className="visually-hidden">{r.id}</span>}
+                              {r.id && (
+                                <button
+                                  type="button"
+                                  aria-label={`复制运行 ID ${r.id}`}
+                                  onClick={(e) => void handleCopyRunId(e, r.id!)}
+                                  className="rounded p-0.5 text-[var(--text-muted)] opacity-60 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] hover:opacity-100 cursor-pointer"
+                                >
+                                  {copiedRunId === r.id ? (
+                                    <Check className="size-3 text-emerald-500" aria-hidden="true" />
+                                  ) : (
+                                    <Copy className="size-3" aria-hidden="true" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="border-b border-[var(--border-subtle)] px-2.5 py-3 align-middle whitespace-nowrap">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -764,7 +985,7 @@ export function WorkflowsPage() {
                             {formatEpochMs(r.scheduledAt)}
                           </td>
                           <td className="border-b border-[var(--border-subtle)] px-2.5 py-3 align-middle whitespace-nowrap font-mono-tabular text-[var(--text-primary)]">
-                            {formatExecutionDuration(r.startedAt, r.finishedAt)}
+                            {formatExecutionDuration(r.startedAt, r.finishedAt, liveNowMs)}
                           </td>
                           <td
                             className="border-b border-[var(--border-subtle)] px-3 py-3 text-right align-middle whitespace-nowrap"
@@ -775,7 +996,7 @@ export function WorkflowsPage() {
                               size="sm"
                               variant="ghost"
                               aria-label={`追踪运行 ${r.id}`}
-                              onClick={() => r.id && setSelectedRunId(r.id)}
+                              onClick={() => r.id && openRunDrawer(r.id)}
                             >
                               <Eye className="size-3.5" aria-hidden="true" />
                               可视化追踪
@@ -791,33 +1012,16 @@ export function WorkflowsPage() {
           </div>
 
           {/* 运行分页底栏 */}
-          <div className="flex shrink-0 items-center justify-between text-xs text-[var(--text-muted)]">
-            <span className="font-mono-tabular">
-              共 <strong className="font-semibold text-[var(--text-primary)]">{runTotal}</strong> 条 · 第 {runPage} / {runTotalPages} 页
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={runPage <= 1}
-                onClick={() => setRunPage((p) => Math.max(1, p - 1))}
-              >
-                <ChevronLeft className="size-3.5" aria-hidden="true" />
-                上一页
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={runPage >= runTotalPages}
-                onClick={() => setRunPage((p) => Math.min(runTotalPages, p + 1))}
-              >
-                下一页
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
+          <PaginationBar
+            page={runPage}
+            size={runSize}
+            total={runTotal}
+            onPageChange={setRunPage}
+            onSizeChange={(nextSize) => {
+              setRunSize(nextSize);
+              setRunPage(1);
+            }}
+          />
         </>
       )}
 
@@ -826,6 +1030,7 @@ export function WorkflowsPage() {
         open={editorOpen}
         onOpenChange={setEditorOpen}
         editing={editingWorkflow}
+        readOnly={editorReadOnly}
         onSaved={(saved, isNew) => {
           void queryClient.invalidateQueries({ queryKey: ['workflows'] });
           notify('success', `${isNew ? '已创建' : '已更新'}工作流定义 ${saved.workflowKey}`);
@@ -855,7 +1060,9 @@ export function WorkflowsPage() {
           notify('success', `已触发工作流运行 ${formatShortId(run.id)}`);
           setActiveTab('runs');
           if (run.id) {
-            setSelectedRunId(run.id);
+            openRunDrawer(run.id);
+          } else {
+            switchTab('runs');
           }
         }}
       />
@@ -866,8 +1073,73 @@ export function WorkflowsPage() {
         onOpenChange={(open) => {
           if (!open) handleCloseRunDrawer();
         }}
-        onSelectRun={(nextId) => setSelectedRunId(nextId)}
+        onSelectRun={(nextId) => openRunDrawer(nextId)}
       />
+
+      {/* 按 bizKey 中止工作流弹窗 */}
+      <Dialog
+        open={cancelBizOpen}
+        onOpenChange={setCancelBizOpen}
+        title="按 bizKey 中止活跃工作流"
+        description="输入工作流键与业务幂等键，立即中止对应 PENDING / RUNNING 工作流运行"
+        maxWidthClass="max-w-md"
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!cancelBizWfKey.trim() || !cancelBizKeyVal.trim()) return;
+            cancelRunByBizKeyMutation.mutate({
+              workflowKey: cancelBizWfKey.trim(),
+              bizKey: cancelBizKeyVal.trim(),
+            });
+          }}
+        >
+          <div className="space-y-1">
+            <label htmlFor="wf-cancel-biz-wfkey" className="block text-xs font-medium text-[var(--text-secondary)]">
+              工作流键 (workflowKey) *
+            </label>
+            <input
+              id="wf-cancel-biz-wfkey"
+              type="text"
+              required
+              value={cancelBizWfKey}
+              onChange={(e) => setCancelBizWfKey(e.target.value)}
+              className="console-field-input h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 font-mono-tabular text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="wf-cancel-biz-key" className="block text-xs font-medium text-[var(--text-secondary)]">
+              业务幂等键 (bizKey) *
+            </label>
+            <input
+              id="wf-cancel-biz-key"
+              type="text"
+              required
+              value={cancelBizKeyVal}
+              onChange={(e) => setCancelBizKeyVal(e.target.value)}
+              className="console-field-input h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-3 font-mono-tabular text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" size="sm" onClick={() => setCancelBizOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              disabled={
+                cancelRunByBizKeyMutation.isPending ||
+                !cancelBizWfKey.trim() ||
+                !cancelBizKeyVal.trim()
+              }
+            >
+              {cancelRunByBizKeyMutation.isPending ? '中止中...' : '确认中止'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
 
       {/* 删除工作流确认弹窗 */}
       <Dialog

@@ -1,8 +1,10 @@
 package io.github.atengk.job.admin.web;
 
 import io.github.atengk.job.admin.dto.BootstrapResponse;
+import io.github.atengk.job.admin.dto.CleanupOfflineNodesResponse;
 import io.github.atengk.job.admin.dto.HandlerSummaryResponse;
 import io.github.atengk.job.admin.dto.OverviewMetricsResponse;
+import io.github.atengk.job.admin.dto.WorkerNodeDetailResponse;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.exception.AdminBadRequestException;
 import io.github.atengk.job.admin.exception.AdminNotFoundException;
@@ -16,7 +18,9 @@ import io.github.atengk.job.core.model.WorkerNodeStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -62,9 +66,10 @@ public final class AdminSystemController implements AdminApiControllerMarker {
     public OverviewMetricsResponse overviewMetrics(HttpServletRequest request,
                                                    @RequestParam(name = "from", required = false) String from,
                                                    @RequestParam(name = "to", required = false) String to,
-                                                   @RequestParam(name = "buckets", required = false) Integer buckets) {
+                                                   @RequestParam(name = "buckets", required = false) Integer buckets,
+                                                   @RequestParam(name = "workerGroup", required = false) String workerGroup) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
-        return service.overviewMetrics(ctx, parseTimestamp(from, "from"), parseTimestamp(to, "to"), buckets);
+        return service.overviewMetrics(ctx, parseTimestamp(from, "from"), parseTimestamp(to, "to"), buckets, workerGroup);
     }
 
     @GetMapping("/handlers")
@@ -81,6 +86,29 @@ public final class AdminSystemController implements AdminApiControllerMarker {
                                                 @RequestParam(name = "size", defaultValue = "20") int size) {
         AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
         return service.listNodes(ctx, workerGroup, status, page, size);
+    }
+
+    @GetMapping("/nodes/{nodeId}")
+    public WorkerNodeDetailResponse nodeDetail(HttpServletRequest request,
+                                               @PathVariable("nodeId") String nodeId) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.READ);
+        return service.getNodeDetail(ctx, nodeId);
+    }
+
+    @DeleteMapping("/nodes/offline")
+    public CleanupOfflineNodesResponse cleanupOfflineNodes(
+            HttpServletRequest request,
+            @RequestParam(name = "workerGroup", required = false) String workerGroup) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.DEFINITION_WRITE);
+        return service.cleanupOfflineNodes(ctx, workerGroup);
+    }
+
+    @DeleteMapping("/nodes/{nodeId}")
+    public ResponseEntity<Void> deleteOfflineNode(HttpServletRequest request,
+                                                  @PathVariable("nodeId") String nodeId) {
+        AdminRequestContext ctx = contextResolver.requirePermission(request, JobPermission.DEFINITION_WRITE);
+        service.deleteOfflineNode(ctx, nodeId);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping(value = "/openapi.json", produces = MediaType.APPLICATION_JSON_VALUE)

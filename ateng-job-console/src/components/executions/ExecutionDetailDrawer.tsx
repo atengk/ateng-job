@@ -1,11 +1,13 @@
 /**
- * JobExecution 右侧上下文详情抽屉：展示入参快照、Attempt 分段轨迹、错误堆栈、
- * 权限受控的协作取消/人工重跑操作以及原生 SSE 实时日志终端。
+ * JobExecution 右侧上下文详情抽屉：展示入参快照、Attempt 分段轨迹、错误堆栈（一键复制）、
+ * 关联实体一键跳转（定义 / 工作组 / 执行节点 / 工作流）、抽屉内父子钻取返回栈、
+ * 权限受控的协作取消/二次确认人工重跑/预填快照自定义重跑以及原生 SSE 实时日志终端。
  *
  * @author Ateng
  * @since 2026-12-28
  */
 import { useEffect, useId, useRef, useState } from 'react';
+import { useInRouterContext, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -33,8 +35,10 @@ import {
   formatDurationMs,
   formatEpochMs,
   formatExecutionDuration,
+  formatShortId,
   prettyPrintJson,
 } from '../../utils/format';
+import { useServerNowTick } from '../../utils/serverClock';
 import { HTTP_JOB_HANDLER_NAME } from '../../utils/httpJobParams';
 import {
   buildExecutionLogDocument,
@@ -46,6 +50,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
 import { Dialog } from '../ui/Dialog';
+import { DrawerSkeleton, QueryErrorBanner } from '../ui/TableStates';
 import { EXECUTION_STATUS_META } from './executionStatusMeta';
 import { ExecutionLogTerminal } from './ExecutionLogTerminal';
 import { BroadcastChildrenPanel } from './BroadcastChildrenPanel';
@@ -60,6 +65,69 @@ export interface ExecutionDetailDrawerProps {
   highlightSeq?: number | null;
   onOpenChange: (open: boolean) => void;
   onSelectExecution: (nextExecutionId: string, nextTab?: 'context' | 'logs') => void;
+}
+
+/**
+ * 兼容无 Router 包裹的单测渲染场景：处于 React Router 内时走 SPA navigate，否则降级至 hash 跳转。
+ */
+function SafeRouterTrigger({
+  to,
+  label,
+  mono,
+  onBeforeNavigate,
+}: {
+  to: string;
+  label: string;
+  mono?: boolean;
+  onBeforeNavigate?: () => void;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <RouterLinkButton to={to} label={label} mono={mono} onBeforeNavigate={onBeforeNavigate} />
+    );
+  }
+  return (
+    <a
+      href={`#${to}`}
+      onClick={() => onBeforeNavigate?.()}
+      className={cn(
+        'truncate text-left text-[var(--brand)] hover:underline cursor-pointer',
+        mono && 'font-mono-tabular',
+      )}
+    >
+      {label}
+    </a>
+  );
+}
+
+function RouterLinkButton({
+  to,
+  label,
+  mono,
+  onBeforeNavigate,
+}: {
+  to: string;
+  label: string;
+  mono?: boolean;
+  onBeforeNavigate?: () => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onBeforeNavigate?.();
+        navigate(to);
+      }}
+      className={cn(
+        'truncate text-left text-[var(--brand)] hover:underline cursor-pointer',
+        mono && 'font-mono-tabular',
+      )}
+    >
+      {label}
+    </button>
+  );
 }
 
 export function ExecutionDetailDrawer({
@@ -85,7 +153,9 @@ export function ExecutionDetailDrawer({
   const [activeHighlightAttempt, setActiveHighlightAttempt] = useState<number | null>(
     typeof initialAttempt === 'number' ? initialAttempt : null,
   );
+  const [historyStack, setHistoryStack] = useState<Array<{ id: string; tab: 'context' | 'logs' }>>([]);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [confirmingRerun, setConfirmingRerun] = useState(false);
   const [rerunFormOpen, setRerunFormOpen] = useState(false);
   const [rerunBizKey, setRerunBizKey] = useState('');
   const [rerunDelayMs, setRerunDelayMs] = useState('');
@@ -98,12 +168,16 @@ export function ExecutionDetailDrawer({
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (!executionId) {
+      setHistoryStack([]);
+    }
     executionIdRef.current = executionId;
     setActiveTab(initialTab);
     setLogAttemptFilter(initialAttempt);
     setActiveHighlightSeq(highlightSeq);
     setActiveHighlightAttempt(typeof initialAttempt === 'number' ? initialAttempt : null);
     setConfirmingCancel(false);
+    setConfirmingRerun(false);
     setRerunFormOpen(false);
     setRerunBizKey('');
     setRerunDelayMs('');
@@ -131,6 +205,24 @@ export function ExecutionDetailDrawer({
     },
   });
 
+  const exec: JobExecutionResponse | undefined = detailQuery.data;
+  const isActive = exec?.status === 'PENDING' || exec?.status === 'RUNNING';
+  const liveNowMs = useServerNowTick(isActive ? 1000 : 60_000);
+
+  const drillToExecution = (nextId: string, nextTab: 'context' | 'logs' = 'context') => {
+    if (executionId && nextId !== executionId) {
+      setHistoryStack((prev) => [...prev.slice(-9), { id: executionId, tab: activeTab }]);
+    }
+    onSelectExecution(nextId, nextTab);
+  };
+
+  const navigateBackStack = () => {
+    if (historyStack.length === 0) return;
+    const prevItem = historyStack[historyStack.length - 1];
+    setHistoryStack((prev) => prev.slice(0, -1));
+    onSelectExecution(prevItem.id, prevItem.tab);
+  };
+
   const cancelMutation = useMutation({
     mutationFn: (id: string) => adminApi.cancelExecution(id),
     onSuccess: (res, id) => {
@@ -157,7 +249,12 @@ export function ExecutionDetailDrawer({
   });
 
   const rerunMutation = useMutation({
-    mutationFn: ({ id, params, delayMs, bizKey }: {
+    mutationFn: ({
+      id,
+      params,
+      delayMs,
+      bizKey,
+    }: {
       id: string;
       params?: unknown;
       delayMs?: number;
@@ -168,11 +265,12 @@ export function ExecutionDetailDrawer({
       const newId = res.execution?.id ?? '';
       notify('success', `已派生新执行实例 ${newId}`);
       if (executionIdRef.current !== variables.id) return;
+      setConfirmingRerun(false);
       setRerunFormOpen(false);
       setRerunFieldErrors({});
       setActionError(null);
       if (newId) {
-        onSelectExecution(newId);
+        drillToExecution(newId, 'context');
       }
     },
     onError: (err, variables) => {
@@ -241,8 +339,6 @@ export function ExecutionDetailDrawer({
     });
   };
 
-  const exec: JobExecutionResponse | undefined = detailQuery.data;
-  const isActive = exec?.status === 'PENDING' || exec?.status === 'RUNNING';
   // 动态切片内部阶段（Map / 单分片 / Reduce）不允许直接单实例重跑，仅支持对 SHARD_PARENT 续跑或整批重跑
   const isShardStageChild =
     exec?.executionKind === 'SHARD_MAP' ||
@@ -254,6 +350,18 @@ export function ExecutionDetailDrawer({
   const statusMeta = exec?.status ? EXECUTION_STATUS_META[exec.status] : undefined;
   const totalAttempts = Math.max(1, exec?.attempt ?? 1);
 
+  const toggleCustomRerunForm = () => {
+    setConfirmingRerun(false);
+    setRerunFormOpen((prev) => {
+      const next = !prev;
+      if (next && !isHttpJobRerunParamsLocked && rerunParamsText.trim().length === 0) {
+        // 预填原执行入参快照，方便用户在原值上微调而无需手动从零敲 JSON
+        setRerunParamsText(prettyPrintJson(exec?.paramsSnapshot) || '');
+      }
+      return next;
+    });
+  };
+
   const handleExportLogs = async () => {
     const targetId = exec?.id;
     if (!targetId || !canReadLog || exportingLogs) {
@@ -262,10 +370,11 @@ export function ExecutionDetailDrawer({
     setExportingLogs(true);
     setActionError(null);
     try {
-      const { entries, resolvedAttempts } = await fetchAllExecutionLogs(targetId, totalAttempts, (id, params) =>
-        adminApi.listExecutionLogs(id, params),
+      const { entries, resolvedAttempts } = await fetchAllExecutionLogs(
+        targetId,
+        totalAttempts,
+        (id, params) => adminApi.listExecutionLogs(id, params),
       );
-      // 导出耗时期间若用户已切换或关闭抽屉，静默放弃以避免下载错位实例或污染新状态
       if (executionIdRef.current !== targetId) {
         return;
       }
@@ -301,16 +410,24 @@ export function ExecutionDetailDrawer({
       maxWidthClass="max-w-4xl"
       title={exec ? `执行详情：${exec.definitionKey}` : '执行详情'}
       description={executionId ? `执行实例 ID：${executionId}` : undefined}
+      headerActions={
+        historyStack.length > 0 ? (
+          <Button type="button" size="sm" variant="secondary" onClick={navigateBackStack}>
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            返回上一层 ({formatShortId(historyStack[historyStack.length - 1].id)})
+          </Button>
+        ) : undefined
+      }
     >
       {detailQuery.isLoading ? (
-        <p className="py-12 text-center text-sm text-[var(--text-secondary)]">正在加载执行上下文...</p>
+        <DrawerSkeleton label="正在加载执行上下文..." />
       ) : !exec ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300"
-        >
-          加载执行详情失败：{detailQuery.error instanceof Error ? detailQuery.error.message : '未找到记录'}
-        </div>
+        <QueryErrorBanner
+          title="加载执行详情失败"
+          error={detailQuery.error ?? new Error('未找到记录')}
+          retrying={detailQuery.isFetching}
+          onRetry={() => void detailQuery.refetch()}
+        />
       ) : (
         <div className="space-y-4">
           {detailQuery.isError && (
@@ -322,6 +439,7 @@ export function ExecutionDetailDrawer({
               {detailQuery.error instanceof Error ? detailQuery.error.message : '网络异常'}
             </div>
           )}
+
           {/* 顶部状态栏与权限受控操作 */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -379,7 +497,7 @@ export function ExecutionDetailDrawer({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => onSelectExecution(exec.parentExecutionId!, 'context')}
+                  onClick={() => drillToExecution(exec.parentExecutionId!, 'context')}
                   className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                 >
                   <ArrowLeft className="size-3.5" aria-hidden="true" />
@@ -395,7 +513,7 @@ export function ExecutionDetailDrawer({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() => onSelectExecution(exec.resumedFromExecutionId!, 'context')}
+                  onClick={() => drillToExecution(exec.resumedFromExecutionId!, 'context')}
                   className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                 >
                   <History className="size-3.5" aria-hidden="true" />
@@ -423,7 +541,10 @@ export function ExecutionDetailDrawer({
                   type="button"
                   size="sm"
                   variant="danger"
-                  onClick={() => setConfirmingCancel(true)}
+                  onClick={() => {
+                    setConfirmingRerun(false);
+                    setConfirmingCancel(true);
+                  }}
                   disabled={cancelMutation.isPending}
                 >
                   <StopCircle className="size-3.5" aria-hidden="true" />
@@ -453,8 +574,45 @@ export function ExecutionDetailDrawer({
                 </div>
               )}
 
-              {canRerunThisExec && (
+              {canRerunThisExec && !confirmingRerun && (
                 <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="primary"
+                    disabled={rerunMutation.isPending}
+                    onClick={() => {
+                      setActionError(null);
+                      setRerunFormOpen(false);
+                      setConfirmingRerun(true);
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
+                    人工重跑
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={toggleCustomRerunForm}
+                  >
+                    <Play className="size-3.5" aria-hidden="true" />
+                    自定义重跑
+                  </Button>
+                </>
+              )}
+              {canRerunThisExec && confirmingRerun && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[var(--text-secondary)]">按原入参派生重跑？</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setConfirmingRerun(false)}
+                    disabled={rerunMutation.isPending}
+                  >
+                    放弃
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
@@ -465,19 +623,9 @@ export function ExecutionDetailDrawer({
                       rerunMutation.mutate({ id: exec.id! });
                     }}
                   >
-                    <RotateCcw className="size-3.5" aria-hidden="true" />
-                    {rerunMutation.isPending ? '重跑中...' : '人工重跑'}
+                    {rerunMutation.isPending ? '重跑中...' : '确认重跑'}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setRerunFormOpen((prev) => !prev)}
-                  >
-                    <Play className="size-3.5" aria-hidden="true" />
-                    自定义重跑
-                  </Button>
-                </>
+                </div>
               )}
             </div>
           </div>
@@ -496,10 +644,10 @@ export function ExecutionDetailDrawer({
             <form
               onSubmit={handleSubmitRerun}
               noValidate
-              className="space-y-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-3.5"
+              className="console-reveal-in space-y-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-3.5"
             >
               <p className="text-xs font-semibold text-[var(--text-primary)]">
-                派生新不可变 JobExecution（留空参数将严格沿用原入参快照）
+                派生新不可变 JobExecution（已预填原执行入参快照，留空将原样沿用）
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
@@ -562,7 +710,7 @@ export function ExecutionDetailDrawer({
                 )}
                 <textarea
                   id="rerun-params"
-                  rows={4}
+                  rows={5}
                   readOnly={isHttpJobRerunParamsLocked}
                   spellCheck={false}
                   value={isHttpJobRerunParamsLocked ? prettyPrintJson(exec.paramsSnapshot) || '{}' : rerunParamsText}
@@ -671,9 +819,9 @@ export function ExecutionDetailDrawer({
               id={`${tabIdPrefix}-panel-context`}
               role="tabpanel"
               aria-labelledby={`${tabIdPrefix}-tab-context`}
-              className="space-y-4"
+              className="console-reveal-in space-y-4"
             >
-              {/* 关键元信息网格 */}
+              {/* 关键元信息网格（支持关联实体跨页直达） */}
               <dl className="grid grid-cols-1 gap-x-4 gap-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3.5 text-xs sm:grid-cols-2">
                 <MetaItem
                   label="执行 ID"
@@ -683,12 +831,37 @@ export function ExecutionDetailDrawer({
                   copied={copiedKey === 'id'}
                   onCopy={() => exec.id && void handleCopy('id', exec.id)}
                 />
-                <MetaItem label="定义键" value={exec.definitionKey ?? '—'} mono />
-                <MetaItem label="工作组 (WorkerGroup)" value={exec.workerGroup ?? 'default'} mono />
+                <MetaItem
+                  label="定义键"
+                  value={exec.definitionKey ?? '—'}
+                  mono
+                  linkTo={
+                    exec.definitionKey
+                      ? `/definitions?inspect=${encodeURIComponent(exec.definitionKey)}`
+                      : undefined
+                  }
+                  onBeforeNavigate={() => onOpenChange(false)}
+                />
+                <MetaItem
+                  label="工作组 (WorkerGroup)"
+                  value={exec.workerGroup ?? 'default'}
+                  mono
+                  linkTo={`/definitions?workerGroup=${encodeURIComponent(exec.workerGroup ?? 'default')}`}
+                  onBeforeNavigate={() => onOpenChange(false)}
+                />
                 <MetaItem label="处理器 (JobHandler)" value={exec.handlerName ?? '—'} mono />
                 <MetaItem label="触发来源" value={exec.triggerSource ?? '—'} />
                 <MetaItem label="触发人" value={exec.triggeredBy ?? 'system'} mono />
                 <MetaItem label="执行形态 (executionKind)" value={exec.executionKind ?? 'STANDARD'} mono />
+                {exec.executionKind === 'WORKFLOW_NODE' && exec.rootExecutionId && (
+                  <MetaItem
+                    label="所属工作流运行 (WorkflowRun)"
+                    value={`${exec.rootExecutionId}${exec.workflowNodeId ? ` · 节点 ${exec.workflowNodeId}` : ''}`}
+                    mono
+                    linkTo={`/workflows?tab=runs&runId=${encodeURIComponent(exec.rootExecutionId)}`}
+                    onBeforeNavigate={() => onOpenChange(false)}
+                  />
+                )}
                 {exec.shardIndex !== undefined && exec.shardIndex !== null && (
                   <MetaItem
                     label="分片位置 (shardIndex / shardTotal)"
@@ -707,15 +880,47 @@ export function ExecutionDetailDrawer({
                   />
                 )}
                 {exec.targetNodeId && (
-                  <MetaItem label="目标节点 (targetNodeId)" value={exec.targetNodeId} mono />
+                  <MetaItem
+                    label="目标节点 (targetNodeId)"
+                    value={exec.targetNodeId}
+                    mono
+                    linkTo={`/nodes?nodeId=${encodeURIComponent(exec.targetNodeId)}`}
+                    onBeforeNavigate={() => onOpenChange(false)}
+                  />
                 )}
                 <MetaItem label="业务幂等键 (bizKey)" value={exec.bizKey ?? '—'} mono />
-                <MetaItem label="租约节点 (leaseOwner)" value={exec.leaseOwner ?? '—'} mono />
+                <MetaItem
+                  label="执行节点 (leaseOwner)"
+                  value={exec.leaseOwner ?? '—'}
+                  mono
+                  linkTo={
+                    exec.leaseOwner
+                      ? `/nodes?nodeId=${encodeURIComponent(exec.leaseOwner)}`
+                      : undefined
+                  }
+                  onBeforeNavigate={() => onOpenChange(false)}
+                  copyable={Boolean(exec.leaseOwner)}
+                  copied={copiedKey === 'leaseOwner'}
+                  onCopy={exec.leaseOwner ? () => void handleCopy('leaseOwner', exec.leaseOwner!) : undefined}
+                />
                 <MetaItem label="计划触发" value={formatEpochMs(exec.scheduledAt)} mono />
                 <MetaItem label="开始时间" value={formatEpochMs(exec.startedAt)} mono />
                 <MetaItem label="结束时间" value={formatEpochMs(exec.finishedAt)} mono />
-                <MetaItem label="执行耗时" value={formatExecutionDuration(exec.startedAt, exec.finishedAt)} mono />
-                <MetaItem label="TraceParent" value={exec.traceParent ?? '—'} mono />
+                <MetaItem
+                  label="执行耗时"
+                  value={formatExecutionDuration(exec.startedAt, exec.finishedAt, liveNowMs)}
+                  mono
+                />
+                <MetaItem
+                  label="TraceParent"
+                  value={exec.traceParent ?? '—'}
+                  mono
+                  copyable={Boolean(exec.traceParent)}
+                  copied={copiedKey === 'traceParent'}
+                  onCopy={
+                    exec.traceParent ? () => void handleCopy('traceParent', exec.traceParent!) : undefined
+                  }
+                />
                 <MetaItem
                   label="故障转移 / 业务重试上限"
                   value={`${exec.failoverAttempts ?? 0} / ${exec.maxRetries ?? 0}`}
@@ -731,7 +936,7 @@ export function ExecutionDetailDrawer({
                   parentStatus={exec.status}
                   canTrigger={canTrigger}
                   canReadLog={canReadLog}
-                  onSelectChild={(childId, tab) => onSelectExecution(childId, tab)}
+                  onSelectChild={(childId, tab) => drillToExecution(childId, tab)}
                 />
               )}
 
@@ -743,8 +948,8 @@ export function ExecutionDetailDrawer({
                   parentStatus={exec.status}
                   canTrigger={canTrigger}
                   canReadLog={canReadLog}
-                  onSelectExecution={(targetId, tab) => onSelectExecution(targetId, tab)}
-                  onResumedParent={(newParentId) => onSelectExecution(newParentId, 'context')}
+                  onSelectExecution={(targetId, tab) => drillToExecution(targetId, tab)}
+                  onResumedParent={(newParentId) => drillToExecution(newParentId, 'context')}
                 />
               )}
 
@@ -766,7 +971,7 @@ export function ExecutionDetailDrawer({
                         type="button"
                         size="sm"
                         variant="ghost"
-                        onClick={() => onSelectExecution(exec.resumedFromExecutionId!, 'logs')}
+                        onClick={() => drillToExecution(exec.resumedFromExecutionId!, 'logs')}
                         className="border border-[var(--brand)]/35 bg-[var(--brand-soft)] text-[var(--brand)] hover:bg-[var(--brand)]/15 hover:text-[var(--brand)] hover:underline"
                       >
                         查看原分片日志
@@ -838,7 +1043,7 @@ export function ExecutionDetailDrawer({
                 </pre>
               </section>
 
-              {/* 结构化输出 JSON（分片 output_json / Reduce 汇总结果 / 工作流节点输出） */}
+              {/* 结构化输出 JSON */}
               {exec.outputJson && (
                 <section data-testid="execution-output-json" className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -876,10 +1081,36 @@ export function ExecutionDetailDrawer({
                 </section>
               )}
 
-              {/* 错误码、摘要与完整堆栈 */}
+              {/* 错误码、摘要与完整堆栈（支持一键复制堆栈） */}
               {(exec.errorCode || exec.errorMessage || exec.errorStack) && (
                 <section className="space-y-1.5">
-                  <h3 className="text-xs font-semibold text-rose-700 dark:text-rose-300">错误现场</h3>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-rose-700 dark:text-rose-300">错误现场</h3>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        void handleCopy(
+                          'errorStack',
+                          [
+                            exec.errorCode ? `[${exec.errorCode}]` : '',
+                            exec.errorMessage ?? '',
+                            exec.errorStack ?? '',
+                          ]
+                            .filter(Boolean)
+                            .join('\n'),
+                        )
+                      }
+                    >
+                      {copiedKey === 'errorStack' ? (
+                        <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
+                      ) : (
+                        <Copy className="size-3.5" aria-hidden="true" />
+                      )}
+                      {copiedKey === 'errorStack' ? '已复制' : '复制堆栈'}
+                    </Button>
+                  </div>
                   <div className="space-y-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs">
                     {exec.errorCode && (
                       <p className="font-mono-tabular font-semibold text-rose-700 dark:text-rose-300">
@@ -906,6 +1137,7 @@ export function ExecutionDetailDrawer({
             >
               <ExecutionLogTerminal
                 executionId={exec.id!}
+                definitionKey={exec.definitionKey}
                 latestAttempt={totalAttempts}
                 canReadLog={canReadLog}
                 initialAttemptFilter={logAttemptFilter}
@@ -927,6 +1159,8 @@ function MetaItem({
   copyable = false,
   copied = false,
   onCopy,
+  linkTo,
+  onBeforeNavigate,
 }: {
   label: string;
   value: string;
@@ -934,14 +1168,25 @@ function MetaItem({
   copyable?: boolean;
   copied?: boolean;
   onCopy?: () => void;
+  linkTo?: string;
+  onBeforeNavigate?: () => void;
 }) {
   return (
     <div className="min-w-0">
       <dt className="text-[11px] text-[var(--text-muted)]">{label}</dt>
-      <dd className="mt-0.5 flex items-center gap-1.5 min-w-0">
-        <span className={cn('truncate text-[var(--text-primary)]', mono && 'font-mono-tabular')}>
-          {value}
-        </span>
+      <dd className="mt-0.5 flex min-w-0 items-center gap-1.5">
+        {linkTo ? (
+          <SafeRouterTrigger
+            to={linkTo}
+            label={value}
+            mono={mono}
+            onBeforeNavigate={onBeforeNavigate}
+          />
+        ) : (
+          <span title={value} className={cn('truncate text-[var(--text-primary)]', mono && 'font-mono-tabular')}>
+            {value}
+          </span>
+        )}
         {copyable && onCopy && (
           <button
             type="button"
@@ -949,7 +1194,11 @@ function MetaItem({
             onClick={onCopy}
             className="shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
           >
-            {copied ? <Check className="size-3.5 text-emerald-600 dark:text-emerald-300" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+            {copied ? (
+              <Check className="size-3.5 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+            ) : (
+              <Copy className="size-3.5" aria-hidden="true" />
+            )}
           </button>
         )}
       </dd>

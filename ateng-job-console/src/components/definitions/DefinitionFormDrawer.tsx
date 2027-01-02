@@ -1,12 +1,13 @@
 /**
- * 新建与编辑 JobDefinition 右侧抽屉（含处理器选择、6 位 Cron 实时预览与乐观锁 version 透传）。
+ * 新建、编辑与克隆 JobDefinition 右侧抽屉（含处理器选择、6 位 Cron 快捷预设与实时预览、
+ * 高级韧性与告警策略折叠区、未保存离开守卫及 409 乐观锁冲突一键拉新）。
  *
  * @author Ateng
  * @since 2026-12-28
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, RefreshCw, Wand2 } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import type {
   CreateDefinitionRequest,
@@ -18,7 +19,7 @@ import type {
   TriggerType,
   UpdateDefinitionRequest,
 } from '../../api/types';
-import { parseTriggerConfig } from '../../utils/format';
+import { parseTriggerConfig, prettyPrintJson } from '../../utils/format';
 import {
   HTTP_JOB_HANDLER_NAME,
   parseHttpJobParamsJson,
@@ -33,6 +34,8 @@ export interface DefinitionFormDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editing: JobDefinitionResponse | null;
+  /** 可选克隆源定义：仅在 editing === null 时生效，按原定义预填并自动生成副本键名。 */
+  cloneFrom?: JobDefinitionResponse | null;
   onSaved: (saved: JobDefinitionResponse, isNew: boolean) => void;
 }
 
@@ -41,10 +44,19 @@ const INPUT_CLASS =
 
 const COMMON_ZONES = ['Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'America/New_York', 'Europe/London'];
 
+const CRON_PRESETS: ReadonlyArray<{ label: string; expr: string }> = [
+  { label: '每分钟', expr: '0 * * * * *' },
+  { label: '每 5 分钟', expr: '0 */5 * * * *' },
+  { label: '每小时整点', expr: '0 0 * * * *' },
+  { label: '每天 00:00', expr: '0 0 0 * * *' },
+  { label: '工作日 09:00', expr: '0 0 9 * * 1-5' },
+];
+
 export function DefinitionFormDrawer({
   open,
   onOpenChange,
   editing,
+  cloneFrom = null,
   onSaved,
 }: DefinitionFormDrawerProps) {
   const isNew = editing === null;
@@ -52,7 +64,7 @@ export function DefinitionFormDrawer({
   const handlersQuery = useQuery({
     queryKey: ['handlers'],
     queryFn: () => adminApi.listHandlers(),
-    enabled: open && isNew,
+    enabled: open,
   });
 
   const calendarsQuery = useQuery({
@@ -63,7 +75,10 @@ export function DefinitionFormDrawer({
 
   // 同名 calendarKey 按 TenantScope 租户优先于 global 归并，避免下拉框出现重复 value
   const resolvedCalendarOptions = useMemo(() => {
-    const map = new Map<string, { calendarKey: string; displayName: string; isGlobal: boolean; overridesGlobal: boolean }>();
+    const map = new Map<
+      string,
+      { calendarKey: string; displayName: string; isGlobal: boolean; overridesGlobal: boolean }
+    >();
     for (const cal of calendarsQuery.data?.items ?? []) {
       if (!cal.calendarKey) continue;
       const existing = map.get(cal.calendarKey);
@@ -109,70 +124,271 @@ export function DefinitionFormDrawer({
   const [maxConcurrency, setMaxConcurrency] = useState(0);
   const [maxRetries, setMaxRetries] = useState(0);
   const [timeoutMs, setTimeoutMs] = useState(0);
+  // 高级韧性与告警策略
+  const [misfireThresholdMs, setMisfireThresholdMs] = useState(0);
+  const [maxQueueSize, setMaxQueueSize] = useState(0);
+  const [retryBackoffMs, setRetryBackoffMs] = useState(0);
+  const [failoverMaxRetries, setFailoverMaxRetries] = useState(0);
+  const [alertFailureThreshold, setAlertFailureThreshold] = useState(0);
+  const [alertCooldownMs, setAlertCooldownMs] = useState(0);
+
   const [defaultParams, setDefaultParams] = useState('');
   const [reason, setReason] = useState('');
   const [enabled, setEnabled] = useState(true);
+  const [activeVersion, setActiveVersion] = useState<number | undefined>(undefined);
+  const [conflict409, setConflict409] = useState(false);
+  const [reloadingLatest, setReloadingLatest] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+
+  const initialSnapshotRef = useRef<string>('');
+
+  const buildSnapshot = (state: {
+    definitionKey: string;
+    displayName: string;
+    description: string;
+    workerGroup: string;
+    handlerName: string;
+    executionMode: ExecutionMode;
+    shardMaxConcurrency: number;
+    shardFailFast: boolean;
+    shardReduceOnPartialFailure: boolean;
+    triggerType: TriggerType;
+    cronExpr: string;
+    zoneId: string;
+    calendarKey: string;
+    intervalMs: number;
+    delayMs: number;
+    overlappingPolicy: OverlappingPolicy;
+    misfirePolicy: MisfirePolicy;
+    maxConcurrency: number;
+    maxRetries: number;
+    timeoutMs: number;
+    misfireThresholdMs: number;
+    maxQueueSize: number;
+    retryBackoffMs: number;
+    failoverMaxRetries: number;
+    alertFailureThreshold: number;
+    alertCooldownMs: number;
+    defaultParams: string;
+    reason: string;
+    enabled: boolean;
+  }) => JSON.stringify(state);
+
+  const applyDefinitionToForm = (source: JobDefinitionResponse | null, isClone: boolean) => {
+    setFormError(null);
+    setFieldErrors({});
+    setConflict409(false);
+
+    if (source) {
+      const cfg = parseTriggerConfig(source.triggerConfig);
+      const nextKey = isClone ? `${source.definitionKey ?? ''}-copy` : (source.definitionKey ?? '');
+      const nextDisplay = isClone
+        ? `${source.displayName?.trim() || source.definitionKey || ''} (副本)`
+        : (source.displayName ?? '');
+      const nextDesc = source.description ?? '';
+      const nextGroup = source.workerGroup ?? 'default';
+      const nextHandler = source.handlerName ?? '';
+      const nextMode: ExecutionMode = source.executionMode ?? 'CLUSTER';
+      const nextShardMax = source.shardMaxConcurrency ?? 0;
+      const nextShardFailFast = Boolean(source.shardFailFast);
+      const nextShardReduce = Boolean(source.shardReduceOnPartialFailure);
+      const nextTrigger: TriggerType = source.triggerType ?? 'MANUAL';
+      const nextCron = cfg.cron ?? '0 */10 * * * *';
+      const nextZone = cfg.zoneId ?? 'UTC';
+      const nextCal = source.calendarKey ?? '';
+      const nextInterval = cfg.intervalMs ?? 60_000;
+      const nextDelay = cfg.delayMs ?? 60_000;
+      const nextOverlap: OverlappingPolicy = source.overlappingPolicy ?? 'SKIP';
+      const nextMisfire: MisfirePolicy = source.misfirePolicy ?? 'IGNORE';
+      const nextMaxConc = source.maxConcurrency ?? 0;
+      const nextMaxRet = source.maxRetries ?? 0;
+      const nextTimeout = source.timeoutMs ?? 0;
+      const nextMisThres = source.misfireThresholdMs ?? 0;
+      const nextMaxQ = source.maxQueueSize ?? 0;
+      const nextBackoff = source.retryBackoffMs ?? 0;
+      const nextFailover = source.failoverMaxRetries ?? 0;
+      const nextAlertThres = source.alertFailureThreshold ?? 0;
+      const nextAlertCool = source.alertCooldownMs ?? 0;
+      const nextParams = source.defaultParams ?? '';
+      const nextReason = isClone ? `克隆自 ${source.definitionKey ?? ''}` : '';
+      const nextEnabled = isClone ? false : Boolean(source.enabled);
+
+      setDefinitionKey(nextKey);
+      setDisplayName(nextDisplay);
+      setDescription(nextDesc);
+      setWorkerGroup(nextGroup);
+      setHandlerName(nextHandler);
+      setExecutionMode(nextMode);
+      setShardMaxConcurrency(nextShardMax);
+      setShardFailFast(nextShardFailFast);
+      setShardReduceOnPartialFailure(nextShardReduce);
+      setTriggerType(nextTrigger);
+      setCronExpr(nextCron);
+      setZoneId(nextZone);
+      setCalendarKey(nextCal);
+      setIntervalMs(nextInterval);
+      setDelayMs(nextDelay);
+      setOverlappingPolicy(nextOverlap);
+      setMisfirePolicy(nextMisfire);
+      setMaxConcurrency(nextMaxConc);
+      setMaxRetries(nextMaxRet);
+      setTimeoutMs(nextTimeout);
+      setMisfireThresholdMs(nextMisThres);
+      setMaxQueueSize(nextMaxQ);
+      setRetryBackoffMs(nextBackoff);
+      setFailoverMaxRetries(nextFailover);
+      setAlertFailureThreshold(nextAlertThres);
+      setAlertCooldownMs(nextAlertCool);
+      setDefaultParams(nextParams);
+      setReason(nextReason);
+      setEnabled(nextEnabled);
+      setActiveVersion(isClone ? undefined : source.version);
+
+      initialSnapshotRef.current = buildSnapshot({
+        definitionKey: nextKey,
+        displayName: nextDisplay,
+        description: nextDesc,
+        workerGroup: nextGroup,
+        handlerName: nextHandler,
+        executionMode: nextMode,
+        shardMaxConcurrency: nextShardMax,
+        shardFailFast: nextShardFailFast,
+        shardReduceOnPartialFailure: nextShardReduce,
+        triggerType: nextTrigger,
+        cronExpr: nextCron,
+        zoneId: nextZone,
+        calendarKey: nextCal,
+        intervalMs: nextInterval,
+        delayMs: nextDelay,
+        overlappingPolicy: nextOverlap,
+        misfirePolicy: nextMisfire,
+        maxConcurrency: nextMaxConc,
+        maxRetries: nextMaxRet,
+        timeoutMs: nextTimeout,
+        misfireThresholdMs: nextMisThres,
+        maxQueueSize: nextMaxQ,
+        retryBackoffMs: nextBackoff,
+        failoverMaxRetries: nextFailover,
+        alertFailureThreshold: nextAlertThres,
+        alertCooldownMs: nextAlertCool,
+        defaultParams: nextParams,
+        reason: nextReason,
+        enabled: nextEnabled,
+      });
+    } else {
+      const defaults = {
+        definitionKey: '',
+        displayName: '',
+        description: '',
+        workerGroup: 'default',
+        handlerName: '',
+        executionMode: 'CLUSTER' as ExecutionMode,
+        shardMaxConcurrency: 0,
+        shardFailFast: false,
+        shardReduceOnPartialFailure: false,
+        triggerType: 'CRON' as TriggerType,
+        cronExpr: '0 */10 * * * *',
+        zoneId: 'Asia/Shanghai',
+        calendarKey: '',
+        intervalMs: 60_000,
+        delayMs: 60_000,
+        overlappingPolicy: 'SKIP' as OverlappingPolicy,
+        misfirePolicy: 'IGNORE' as MisfirePolicy,
+        maxConcurrency: 0,
+        maxRetries: 0,
+        timeoutMs: 0,
+        misfireThresholdMs: 0,
+        maxQueueSize: 0,
+        retryBackoffMs: 0,
+        failoverMaxRetries: 0,
+        alertFailureThreshold: 0,
+        alertCooldownMs: 0,
+        defaultParams: '',
+        reason: '',
+        enabled: true,
+      };
+      setDefinitionKey(defaults.definitionKey);
+      setDisplayName(defaults.displayName);
+      setDescription(defaults.description);
+      setWorkerGroup(defaults.workerGroup);
+      setHandlerName(defaults.handlerName);
+      setExecutionMode(defaults.executionMode);
+      setShardMaxConcurrency(defaults.shardMaxConcurrency);
+      setShardFailFast(defaults.shardFailFast);
+      setShardReduceOnPartialFailure(defaults.shardReduceOnPartialFailure);
+      setTriggerType(defaults.triggerType);
+      setCronExpr(defaults.cronExpr);
+      setZoneId(defaults.zoneId);
+      setCalendarKey(defaults.calendarKey);
+      setIntervalMs(defaults.intervalMs);
+      setDelayMs(defaults.delayMs);
+      setOverlappingPolicy(defaults.overlappingPolicy);
+      setMisfirePolicy(defaults.misfirePolicy);
+      setMaxConcurrency(defaults.maxConcurrency);
+      setMaxRetries(defaults.maxRetries);
+      setTimeoutMs(defaults.timeoutMs);
+      setMisfireThresholdMs(defaults.misfireThresholdMs);
+      setMaxQueueSize(defaults.maxQueueSize);
+      setRetryBackoffMs(defaults.retryBackoffMs);
+      setFailoverMaxRetries(defaults.failoverMaxRetries);
+      setAlertFailureThreshold(defaults.alertFailureThreshold);
+      setAlertCooldownMs(defaults.alertCooldownMs);
+      setDefaultParams(defaults.defaultParams);
+      setReason(defaults.reason);
+      setEnabled(defaults.enabled);
+      setActiveVersion(undefined);
+      initialSnapshotRef.current = buildSnapshot(defaults);
+    }
+  };
 
   useEffect(() => {
     if (!open) {
       return;
     }
-    setFormError(null);
-    setFieldErrors({});
     if (editing) {
-      const cfg = parseTriggerConfig(editing.triggerConfig);
-      setDefinitionKey(editing.definitionKey ?? '');
-      setDisplayName(editing.displayName ?? '');
-      setDescription(editing.description ?? '');
-      setWorkerGroup(editing.workerGroup ?? 'default');
-      setHandlerName(editing.handlerName ?? '');
-      setExecutionMode(editing.executionMode ?? 'CLUSTER');
-      setShardMaxConcurrency(editing.shardMaxConcurrency ?? 0);
-      setShardFailFast(Boolean(editing.shardFailFast));
-      setShardReduceOnPartialFailure(Boolean(editing.shardReduceOnPartialFailure));
-      setTriggerType(editing.triggerType ?? 'MANUAL');
-      setCronExpr(cfg.cron ?? '0 */10 * * * *');
-      setZoneId(cfg.zoneId ?? 'UTC');
-      setCalendarKey(editing.calendarKey ?? '');
-      setIntervalMs(cfg.intervalMs ?? 60_000);
-      setDelayMs(cfg.delayMs ?? 60_000);
-      setOverlappingPolicy(editing.overlappingPolicy ?? 'SKIP');
-      setMisfirePolicy(editing.misfirePolicy ?? 'IGNORE');
-      setMaxConcurrency(editing.maxConcurrency ?? 0);
-      setMaxRetries(editing.maxRetries ?? 0);
-      setTimeoutMs(editing.timeoutMs ?? 0);
-      setDefaultParams(editing.defaultParams ?? '');
-      setReason('');
-      setEnabled(Boolean(editing.enabled));
+      applyDefinitionToForm(editing, false);
+    } else if (cloneFrom) {
+      applyDefinitionToForm(cloneFrom, true);
     } else {
-      setDefinitionKey('');
-      setDisplayName('');
-      setDescription('');
-      setWorkerGroup('default');
-      setHandlerName('');
-      setExecutionMode('CLUSTER');
-      setShardMaxConcurrency(0);
-      setShardFailFast(false);
-      setShardReduceOnPartialFailure(false);
-      setTriggerType('CRON');
-      setCronExpr('0 */10 * * * *');
-      setZoneId('Asia/Shanghai');
-      setCalendarKey('');
-      setIntervalMs(60_000);
-      setDelayMs(60_000);
-      setOverlappingPolicy('SKIP');
-      setMisfirePolicy('IGNORE');
-      setMaxConcurrency(0);
-      setMaxRetries(0);
-      setTimeoutMs(0);
-      setDefaultParams('');
-      setReason('');
-      setEnabled(true);
+      applyDefinitionToForm(null, false);
     }
-  }, [open, editing]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editing, cloneFrom]);
+
+  const currentSnapshot = buildSnapshot({
+    definitionKey,
+    displayName,
+    description,
+    workerGroup,
+    handlerName,
+    executionMode,
+    shardMaxConcurrency,
+    shardFailFast,
+    shardReduceOnPartialFailure,
+    triggerType,
+    cronExpr,
+    zoneId,
+    calendarKey,
+    intervalMs,
+    delayMs,
+    overlappingPolicy,
+    misfirePolicy,
+    maxConcurrency,
+    maxRetries,
+    timeoutMs,
+    misfireThresholdMs,
+    maxQueueSize,
+    retryBackoffMs,
+    failoverMaxRetries,
+    alertFailureThreshold,
+    alertCooldownMs,
+    defaultParams,
+    reason,
+    enabled,
+  });
+  const isDirty = open && initialSnapshotRef.current !== '' && currentSnapshot !== initialSnapshotRef.current;
 
   const handleSelectHandler = (combinedKey: string) => {
     if (!combinedKey) {
@@ -186,9 +402,36 @@ export function DefinitionFormDrawer({
     }
     setHandlerName(found.handlerName ?? '');
     setWorkerGroup(found.workerGroup ?? 'default');
-    if (!definitionKey) setDefinitionKey(found.handlerName ?? '');
-    if (!displayName) setDisplayName(found.displayName ?? found.handlerName ?? '');
-    if (!description && found.description) setDescription(found.description);
+    if (isNew) {
+      if (!definitionKey) setDefinitionKey(found.handlerName ?? '');
+      if (!displayName) setDisplayName(found.displayName ?? found.handlerName ?? '');
+      if (!description && found.description) setDescription(found.description);
+    }
+  };
+
+  const handleReloadLatest = async () => {
+    if (!editing?.definitionKey) return;
+    setReloadingLatest(true);
+    try {
+      const latest = await adminApi.getDefinition(editing.definitionKey);
+      applyDefinitionToForm(latest, false);
+    } catch (err) {
+      setFormError(err instanceof AdminApiError ? err.message : '加载最新定义失败');
+    } finally {
+      setReloadingLatest(false);
+    }
+  };
+
+  const handleFormatDefaultParams = () => {
+    const trimmed = defaultParams.trim();
+    if (!trimmed) return;
+    try {
+      const formatted = prettyPrintJson(trimmed);
+      setDefaultParams(formatted);
+      clearFieldError('defaultParams');
+    } catch {
+      setFieldErrors((prev) => ({ ...prev, defaultParams: '当前文本不是合法 JSON，无法自动格式化' }));
+    }
   };
 
   const buildTriggerConfig = (): string | undefined => {
@@ -222,6 +465,7 @@ export function DefinitionFormDrawer({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setFormError(null);
+    setConflict409(false);
     const nextErrors: Record<string, string> = {};
 
     if (isNew && definitionKey.trim().length === 0) {
@@ -293,6 +537,17 @@ export function DefinitionFormDrawer({
             shardReduceOnPartialFailure,
           }
         : {};
+    const advancedFields = {
+      misfireThresholdMs: Number(misfireThresholdMs) > 0 ? Number(misfireThresholdMs) : undefined,
+      maxQueueSize: Number(maxQueueSize) > 0 ? Number(maxQueueSize) : undefined,
+      retryBackoffMs: Number(retryBackoffMs) > 0 ? Number(retryBackoffMs) : undefined,
+      failoverMaxRetries: Number(failoverMaxRetries) > 0 ? Number(failoverMaxRetries) : undefined,
+      alertFailureThreshold: Number(alertFailureThreshold) > 0 ? Number(alertFailureThreshold) : undefined,
+      alertCooldownMs: Number(alertCooldownMs) > 0 ? Number(alertCooldownMs) : undefined,
+    };
+    const showCalendar =
+      triggerType !== 'MANUAL' && triggerType !== 'ONE_SHOT';
+
     try {
       if (isNew) {
         const body: CreateDefinitionRequest = {
@@ -305,13 +560,14 @@ export function DefinitionFormDrawer({
           ...shardingFields,
           triggerType,
           triggerConfig: buildTriggerConfig(),
-          calendarKey: calendarKey.trim() || undefined,
+          calendarKey: showCalendar ? calendarKey.trim() || undefined : undefined,
           defaultParams: normalizedParamsToSave || undefined,
           overlappingPolicy,
           misfirePolicy,
           maxConcurrency: Number(maxConcurrency),
           maxRetries: Number(maxRetries),
           timeoutMs: Number(timeoutMs),
+          ...advancedFields,
           reason: reason.trim() || undefined,
           enabled,
         };
@@ -328,16 +584,17 @@ export function DefinitionFormDrawer({
           ...shardingFields,
           triggerType,
           triggerConfig: buildTriggerConfig(),
-          calendarKey: calendarKey.trim(),
+          calendarKey: showCalendar ? calendarKey.trim() : '',
           defaultParams: normalizedParamsToSave,
           overlappingPolicy,
           misfirePolicy,
           maxConcurrency: Number(maxConcurrency),
           maxRetries: Number(maxRetries),
           timeoutMs: Number(timeoutMs),
+          ...advancedFields,
           reason: reason.trim() || undefined,
           enabled,
-          version: editing.version,
+          version: activeVersion ?? editing.version,
         };
         const updated = await adminApi.updateDefinition(editing.definitionKey ?? '', body);
         onSaved(updated, false);
@@ -345,7 +602,8 @@ export function DefinitionFormDrawer({
       }
     } catch (err) {
       if (err instanceof AdminApiError && err.status === 409) {
-        setFormError(`发生版本冲突（${err.message}），请关闭抽屉刷新列表后重试。`);
+        setConflict409(true);
+        setFormError(`发生乐观锁版本冲突（${err.message}），可一键加载服务端最新配置后继续保存。`);
       } else if (err instanceof AdminApiError) {
         setFormError(err.message);
       } else {
@@ -356,16 +614,33 @@ export function DefinitionFormDrawer({
     }
   };
 
+  const showCalendarField =
+    (triggerType !== 'MANUAL' && triggerType !== 'ONE_SHOT') || calendarKey.trim().length > 0;
+  const hasAdvancedValues =
+    misfireThresholdMs > 0 ||
+    maxQueueSize > 0 ||
+    retryBackoffMs > 0 ||
+    failoverMaxRetries > 0 ||
+    alertFailureThreshold > 0 ||
+    alertCooldownMs > 0;
+
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       variant="drawer"
-      title={isNew ? '新建任务定义' : `编辑任务定义：${editing.definitionKey}`}
+      dirty={isDirty && !submitting}
+      title={
+        isNew
+          ? cloneFrom
+            ? `克隆任务定义：${cloneFrom.definitionKey}`
+            : '新建任务定义'
+          : `编辑任务定义：${editing.definitionKey}`
+      }
       description={
         isNew
           ? '绑定 JobHandler 并配置触发计划与并发治理策略'
-          : `当前乐观锁版本 v${editing.version ?? 0}，保存遵循 DB-Wins 运行态真源`
+          : `当前乐观锁版本 v${activeVersion ?? editing.version ?? 0}，保存遵循 DB-Wins 运行态真源`
       }
       footer={
         <>
@@ -382,25 +657,41 @@ export function DefinitionFormDrawer({
         {formError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+            className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
           >
-            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{formError}</span>
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>{formError}</span>
+            </div>
+            {conflict409 && !isNew && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={reloadingLatest}
+                onClick={() => void handleReloadLatest()}
+              >
+                <RefreshCw className={`size-3.5 ${reloadingLatest ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {reloadingLatest ? '拉取中...' : '一键加载最新配置'}
+              </Button>
+            )}
           </div>
         )}
 
-        {isNew && handlersQuery.data && handlersQuery.data.length > 0 && (
+        {handlersQuery.data && handlersQuery.data.length > 0 && (
           <div className="space-y-1">
             <label htmlFor="def-handler-pick" className="block text-xs font-medium text-[var(--text-secondary)]">
               快速选择已注册 JobHandler
             </label>
             <select
               id="def-handler-pick"
-              defaultValue=""
+              value=""
               onChange={(e) => handleSelectHandler(e.target.value)}
               className={INPUT_CLASS}
             >
-              <option value="">选择处理器自动填充...</option>
+              <option value="">
+                {isNew ? '选择处理器自动填充定义键、工作组与说明...' : '选择已注册处理器替换当前绑定...'}
+              </option>
               {handlersQuery.data.map((h) => {
                 const key = `${h.workerGroup}::${h.handlerName}`;
                 return (
@@ -551,7 +842,9 @@ export function DefinitionFormDrawer({
                 value={shardMaxConcurrency}
                 aria-invalid={fieldErrors.shardMaxConcurrency ? 'true' : 'false'}
                 aria-describedby={
-                  fieldErrors.shardMaxConcurrency ? 'def-shard-max-concurrency-err' : 'def-shard-max-concurrency-hint'
+                  fieldErrors.shardMaxConcurrency
+                    ? 'def-shard-max-concurrency-err'
+                    : 'def-shard-max-concurrency-hint'
                 }
                 onChange={(e) => {
                   setShardMaxConcurrency(Number(e.target.value));
@@ -662,7 +955,7 @@ export function DefinitionFormDrawer({
 
           {triggerType === 'CRON' && (
             <div className="space-y-2.5">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label htmlFor="def-cron" className="block text-xs font-medium text-[var(--text-secondary)]">
                   6 位 Cron 表达式（秒 分 时 日 月 周）
                 </label>
@@ -671,7 +964,7 @@ export function DefinitionFormDrawer({
                   type="text"
                   value={cronExpr}
                   aria-invalid={fieldErrors.cronExpr ? 'true' : 'false'}
-                  aria-describedby={fieldErrors.cronExpr ? 'def-cron-err' : undefined}
+                  aria-describedby={fieldErrors.cronExpr ? 'def-cron-err' : 'def-cron-hint'}
                   onChange={(e) => {
                     setCronExpr(e.target.value);
                     clearFieldError('cronExpr');
@@ -682,6 +975,24 @@ export function DefinitionFormDrawer({
                   className={`${INPUT_CLASS} font-mono-tabular`}
                   placeholder="0 */15 * * * *"
                 />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span id="def-cron-hint" className="text-[11px] text-[var(--text-muted)]">
+                    快捷预设：
+                  </span>
+                  {CRON_PRESETS.map((preset) => (
+                    <button
+                      key={preset.expr}
+                      type="button"
+                      onClick={() => {
+                        setCronExpr(preset.expr);
+                        clearFieldError('cronExpr');
+                      }}
+                      className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--brand)]/50 hover:text-[var(--brand)] cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
                 {fieldErrors.cronExpr && (
                   <p id="def-cron-err" className="text-xs text-[var(--status-danger)]">{fieldErrors.cronExpr}</p>
                 )}
@@ -695,29 +1006,31 @@ export function DefinitionFormDrawer({
             </div>
           )}
 
-          <div className="space-y-1">
-            <label htmlFor="def-calendar-key" className="block text-xs font-medium text-[var(--text-secondary)]">
-              绑定排除日历 (calendarKey，可选)
-            </label>
-            <select
-              id="def-calendar-key"
-              value={calendarKey}
-              onChange={(e) => setCalendarKey(e.target.value)}
-              className={`${INPUT_CLASS} font-mono-tabular`}
-            >
-              <option value="">（不绑定排除日历）</option>
-              {calendarKey &&
-                !resolvedCalendarOptions.some((c) => c.calendarKey === calendarKey) && (
-                  <option value={calendarKey}>{calendarKey}（已绑定）</option>
-                )}
-              {resolvedCalendarOptions.map((cal) => (
-                <option key={cal.calendarKey} value={cal.calendarKey}>
-                  {cal.calendarKey} — {cal.displayName}
-                  {cal.isGlobal ? ' [global]' : cal.overridesGlobal ? ' [租户覆写]' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+          {showCalendarField && (
+            <div className="space-y-1">
+              <label htmlFor="def-calendar-key" className="block text-xs font-medium text-[var(--text-secondary)]">
+                绑定排除日历 (calendarKey，可选)
+              </label>
+              <select
+                id="def-calendar-key"
+                value={calendarKey}
+                onChange={(e) => setCalendarKey(e.target.value)}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              >
+                <option value="">（不绑定排除日历）</option>
+                {calendarKey &&
+                  !resolvedCalendarOptions.some((c) => c.calendarKey === calendarKey) && (
+                    <option value={calendarKey}>{calendarKey}（已绑定）</option>
+                  )}
+                {resolvedCalendarOptions.map((cal) => (
+                  <option key={cal.calendarKey} value={cal.calendarKey}>
+                    {cal.calendarKey} — {cal.displayName}
+                    {cal.isGlobal ? ' [global]' : cal.overridesGlobal ? ' [租户覆写]' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {triggerType === 'FIXED_RATE' && (
             <div className="space-y-1">
@@ -887,6 +1200,102 @@ export function DefinitionFormDrawer({
           </div>
         </fieldset>
 
+        {/* 高级韧性与告警策略（默认折叠，已配置非零值时自动展开） */}
+        <details
+          open={hasAdvancedValues}
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2.5"
+        >
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--text-secondary)]">
+            高级韧性与告警策略（0 表示沿用引擎默认值）
+          </summary>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label htmlFor="def-retry-backoff" className="block text-xs text-[var(--text-secondary)]">
+                重试退避基础间隔 (retryBackoffMs)
+              </label>
+              <input
+                id="def-retry-backoff"
+                type="number"
+                min={0}
+                step={1}
+                value={retryBackoffMs}
+                onChange={(e) => setRetryBackoffMs(Number(e.target.value))}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="def-failover-retries" className="block text-xs text-[var(--text-secondary)]">
+                宕机故障转移上限 (failoverMaxRetries)
+              </label>
+              <input
+                id="def-failover-retries"
+                type="number"
+                min={0}
+                step={1}
+                value={failoverMaxRetries}
+                onChange={(e) => setFailoverMaxRetries(Number(e.target.value))}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="def-misfire-threshold" className="block text-xs text-[var(--text-secondary)]">
+                漏跑判定阈值 (misfireThresholdMs)
+              </label>
+              <input
+                id="def-misfire-threshold"
+                type="number"
+                min={0}
+                step={1}
+                value={misfireThresholdMs}
+                onChange={(e) => setMisfireThresholdMs(Number(e.target.value))}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="def-max-queue" className="block text-xs text-[var(--text-secondary)]">
+                QUEUE 策略排队上限 (maxQueueSize)
+              </label>
+              <input
+                id="def-max-queue"
+                type="number"
+                min={0}
+                step={1}
+                value={maxQueueSize}
+                onChange={(e) => setMaxQueueSize(Number(e.target.value))}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="def-alert-threshold" className="block text-xs text-[var(--text-secondary)]">
+                连续失败告警阈值 (alertFailureThreshold)
+              </label>
+              <input
+                id="def-alert-threshold"
+                type="number"
+                min={0}
+                step={1}
+                value={alertFailureThreshold}
+                onChange={(e) => setAlertFailureThreshold(Number(e.target.value))}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="def-alert-cooldown" className="block text-xs text-[var(--text-secondary)]">
+                告警静默冷却 (alertCooldownMs)
+              </label>
+              <input
+                id="def-alert-cooldown"
+                type="number"
+                min={0}
+                step={1}
+                value={alertCooldownMs}
+                onChange={(e) => setAlertCooldownMs(Number(e.target.value))}
+                className={`${INPUT_CLASS} font-mono-tabular`}
+              />
+            </div>
+          </div>
+        </details>
+
         {handlerName.trim() === HTTP_JOB_HANDLER_NAME ? (
           <HttpJobParamsEditor
             value={defaultParams}
@@ -898,9 +1307,21 @@ export function DefinitionFormDrawer({
           />
         ) : (
           <div className="space-y-1">
-            <label htmlFor="def-default-params" className="block text-xs font-medium text-[var(--text-secondary)]">
-              默认入参 JSON（可选）
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="def-default-params" className="block text-xs font-medium text-[var(--text-secondary)]">
+                默认入参 JSON（可选）
+              </label>
+              {defaultParams.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleFormatDefaultParams}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand)] hover:bg-[var(--brand-soft)] cursor-pointer"
+                >
+                  <Wand2 className="size-3" aria-hidden="true" />
+                  格式化 JSON
+                </button>
+              )}
+            </div>
             <textarea
               id="def-default-params"
               rows={4}

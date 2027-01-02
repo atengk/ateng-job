@@ -8,10 +8,9 @@
  * @since 2027-01-01
  */
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Eye,
   KeyRound,
@@ -31,9 +30,16 @@ import {
   type CreateAccessTokenResponse,
 } from '../api/types';
 import { useConsole } from '../context/ConsoleContext';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { formatEpochMs } from '../utils/format';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { PaginationBar } from '../components/ui/PaginationBar';
+import {
+  QueryErrorBanner,
+  TableFetchingBar,
+  TableSkeletonRows,
+} from '../components/ui/TableStates';
 import { cn } from '../components/ui/cn';
 import { AccessTokenFormDrawer } from '../components/tokens/AccessTokenFormDrawer';
 import { TokenPlaintextRevealDialog } from '../components/tokens/TokenPlaintextRevealDialog';
@@ -65,23 +71,48 @@ function renderStatusBadge(status: AccessTokenStatus) {
 export function AccessTokensPage() {
   const { notify, refetchBootstrap } = useConsole();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [statusFilter, setStatusFilter] = useState<AccessTokenStatus | ''>('');
-  const [keyword, setKeyword] = useState('');
-  const [page, setPage] = useState(1);
-  const size = 20;
+  const [statusFilter, setStatusFilter] = useState<AccessTokenStatus | ''>(() => {
+    const raw = searchParams.get('status');
+    return raw === 'ACTIVE' || raw === 'EXPIRED' || raw === 'REVOKED' ? raw : '';
+  });
+  const [keyword, setKeyword] = useState(() => searchParams.get('keyword') ?? '');
+  const debouncedKeyword = useDebouncedValue(keyword, 250);
+  const [page, setPage] = useState(() => {
+    const n = Number(searchParams.get('page'));
+    return Number.isInteger(n) && n > 0 ? n : 1;
+  });
+  const [size, setSize] = useState(() => {
+    const n = Number(searchParams.get('size'));
+    return Number.isInteger(n) && n > 0 ? n : 20;
+  });
+
+  // 同步筛选与分页至 URL，刷新或分享链接可保持视图状态
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (statusFilter) next.set('status', statusFilter);
+    if (debouncedKeyword.trim()) next.set('keyword', debouncedKeyword.trim());
+    if (page > 1) next.set('page', String(page));
+    if (size !== 20) next.set('size', String(size));
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusFilter, debouncedKeyword, page, size]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerReadOnly, setDrawerReadOnly] = useState(false);
   const [editing, setEditing] = useState<AccessTokenItemResponse | null>(null);
   const [revealed, setRevealed] = useState<CreateAccessTokenResponse | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AccessTokenItemResponse | null>(null);
 
   const listQuery = useQuery({
-    queryKey: ['access-tokens', statusFilter, keyword.trim(), page, size],
+    queryKey: ['access-tokens', statusFilter, debouncedKeyword.trim(), page, size],
     queryFn: () =>
       adminApi.listAccessTokens({
         status: statusFilter,
-        keyword: keyword.trim() || undefined,
+        keyword: debouncedKeyword.trim() || undefined,
         page,
         size,
       }),
@@ -152,6 +183,7 @@ export function AccessTokensPage() {
             size="sm"
             onClick={() => {
               setEditing(null);
+              setDrawerReadOnly(false);
               setDrawerOpen(true);
             }}
           >
@@ -226,6 +258,7 @@ export function AccessTokensPage() {
 
       {/* 3. 托管访问令牌响应式明细表 */}
       <section className="console-card overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+        <TableFetchingBar active={listQuery.isFetching && !listQuery.isLoading} />
         <div
           tabIndex={0}
           role="region"
@@ -246,15 +279,16 @@ export function AccessTokensPage() {
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {listQuery.isLoading ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-xs text-[var(--text-muted)]">
-                    正在加载托管访问令牌...
-                  </td>
-                </tr>
+                <TableSkeletonRows columns={7} rows={5} label="正在加载托管访问令牌..." />
               ) : listQuery.isError ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-xs text-[var(--status-danger)]">
-                    加载访问令牌列表失败：{listQuery.error instanceof Error ? listQuery.error.message : '未知错误'}
+                  <td colSpan={7} className="p-4">
+                    <QueryErrorBanner
+                      title="加载访问令牌列表失败"
+                      error={listQuery.error}
+                      retrying={listQuery.isFetching}
+                      onRetry={() => void listQuery.refetch()}
+                    />
                   </td>
                 </tr>
               ) : items.length === 0 ? (
@@ -320,7 +354,10 @@ export function AccessTokensPage() {
 
                       <td className="px-2.5 py-3 align-top">
                         <div className="max-w-[15rem] space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-1" title={item.permissions.join(', ')}>
+                          <div
+                            className="flex flex-wrap items-center gap-1"
+                            title={orderedPermissions.map((p) => `${getPermissionShortLabel(p)} (${p})`).join('、')}
+                          >
                             {readOnly && (
                               <Badge tone="warn">
                                 <Eye className="size-3" aria-hidden="true" />
@@ -389,20 +426,37 @@ export function AccessTokensPage() {
 
                       <td className="px-2.5 py-3 pr-4 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            disabled={isRevoked}
-                            title={isRevoked ? '已吊销令牌不可编辑' : '编辑名称、权限、工作组或过期时间'}
-                            onClick={() => {
-                              setEditing(item);
-                              setDrawerOpen(true);
-                            }}
-                          >
-                            <Pencil className="size-3" aria-hidden="true" />
-                            编辑
-                          </Button>
+                          {isRevoked ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              title="查看已吊销令牌的只读审计配置"
+                              onClick={() => {
+                                setEditing(item);
+                                setDrawerReadOnly(true);
+                                setDrawerOpen(true);
+                              }}
+                            >
+                              <Eye className="size-3" aria-hidden="true" />
+                              详情
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              title="编辑名称、权限、工作组或过期时间"
+                              onClick={() => {
+                                setEditing(item);
+                                setDrawerReadOnly(false);
+                                setDrawerOpen(true);
+                              }}
+                            >
+                              <Pencil className="size-3" aria-hidden="true" />
+                              编辑
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             variant="danger"
@@ -430,37 +484,18 @@ export function AccessTokensPage() {
           </table>
         </div>
 
-        {/* 分页条 */}
-        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
-          <span>
-            共 <strong className="font-mono-tabular text-[var(--text-primary)]">{total}</strong> 条托管令牌
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              <ChevronLeft className="size-3.5" aria-hidden="true" />
-              上一页
-            </Button>
-            <span className="font-mono-tabular text-[var(--text-secondary)]">
-              {page} / {totalPages}
-            </span>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              下一页
-              <ChevronRight className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
+        {/* 统一分页条 */}
+        <PaginationBar
+          embedded
+          page={page}
+          size={size}
+          total={total}
+          onPageChange={setPage}
+          onSizeChange={(nextSize) => {
+            setSize(nextSize);
+            setPage(1);
+          }}
+        />
       </section>
 
       {/* 新建 / 编辑抽屉 */}
@@ -468,6 +503,7 @@ export function AccessTokensPage() {
         open={drawerOpen}
         editing={editing}
         isSelfToken={editingIsSelf}
+        readOnly={drawerReadOnly}
         onOpenChange={setDrawerOpen}
         onCreated={(created) => {
           setRevealed(created);

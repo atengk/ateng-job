@@ -4,6 +4,7 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.http.HttpJobConfig;
 import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.model.NodeIdentitySupport;
 import io.github.atengk.job.core.security.DnsResolver;
 import io.github.atengk.job.core.security.SsrfGuard;
 import io.github.atengk.job.core.security.SsrfPolicy;
@@ -236,15 +237,26 @@ public class AtengJobWorkerAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "ateng.job.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
-    public JobEngineConfig atengJobWorkerEngineConfig(AtengJobWorkerProperties properties) {
+    public JobEngineConfig atengJobWorkerEngineConfig(AtengJobWorkerProperties properties,
+                                                      Environment environment,
+                                                      ApplicationContext applicationContext) {
         validateNodeAndGroup(properties);
         AtengJobWorkerProperties.Worker worker = properties.getWorker();
         AtengJobWorkerProperties.Log logProps = properties.getLog();
         AtengJobWorkerProperties.Sharding sharding = properties.getSharding();
         Duration longPollWait = validateLongPollWait(properties.getRemote().getLongPollWait());
+        boolean webApp = isWebApplicationContext(applicationContext);
+        Integer fixedWebPort = NodeIdentitySupport.resolveFixedWebPort(environment.getProperty("server.port"), webApp);
+        String resolvedNodeId = NodeIdentitySupport.resolveDefaultNodeId(
+                properties.getNodeId(), properties.getWorkerGroup(), null, fixedWebPort);
+        String appName = environment.getProperty("spring.application.name");
+        String appVersion = environment.getProperty("info.app.version");
+        boolean virtualThreadsActive = properties.isVirtualThreads() && Runtime.version().feature() >= 21;
+        String runtimeMetadata = NodeIdentitySupport.buildRuntimeMetadataJson(
+                appName, appVersion, null, fixedWebPort, virtualThreadsActive);
 
         JobEngineConfig.Builder builder = JobEngineConfig.builder()
-                .nodeId(properties.getNodeId())
+                .nodeId(resolvedNodeId)
                 .workerGroup(properties.getWorkerGroup())
                 .schedulerEnabled(false)
                 .workerEnabled(true)
@@ -257,6 +269,8 @@ public class AtengJobWorkerAutoConfiguration {
                 .pollMinBackoff(worker.getPollMinBackoff())
                 .pollMaxBackoff(worker.getPollMaxBackoff())
                 .shutdownTimeout(worker.getShutdownTimeout())
+                .removeNodeOnGracefulShutdown(worker.isRemoveNodeOnGracefulShutdown())
+                .runtimeMetadata(runtimeMetadata)
                 .maxOutputBytes(worker.getMaxOutputBytes())
                 .shardingMaxShards(sharding.getMaxShards())
                 .shardingMaxShardPayloadBytes(sharding.getMaxShardPayloadBytes())
@@ -273,6 +287,27 @@ public class AtengJobWorkerAutoConfiguration {
             builder.fatalExceptions(worker.getFatalExceptions());
         }
         return builder.build();
+    }
+
+    private static boolean isWebApplicationContext(ApplicationContext applicationContext) {
+        if (applicationContext == null) {
+            return false;
+        }
+        if (applicationContext instanceof org.springframework.boot.web.context.WebServerApplicationContext) {
+            return true;
+        }
+        ClassLoader cl = applicationContext.getClassLoader();
+        if (org.springframework.util.ClassUtils.isPresent(
+                "org.springframework.web.context.WebApplicationContext", cl)) {
+            try {
+                Class<?> webCtx = org.springframework.util.ClassUtils.forName(
+                        "org.springframework.web.context.WebApplicationContext", cl);
+                return webCtx.isInstance(applicationContext);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     @Bean

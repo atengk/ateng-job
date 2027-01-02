@@ -774,6 +774,10 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
         if (query.topLevelOnly()) {
             where.append(" AND parent_execution_id IS NULL");
         }
+        if (query.leaseOwner() != null && !query.leaseOwner().isBlank()) {
+            where.append(" AND lease_owner = ?");
+            params.add(query.leaseOwner());
+        }
 
         String countSql = "SELECT COUNT(*) FROM ateng_job_execution" + where;
         String selectSql = dialect.applyPage(
@@ -1053,6 +1057,66 @@ public final class JdbcJobExecutionStore implements JobExecutionStore {
             return result;
         } catch (SQLException e) {
             throw new AtengJobException("按父执行 ID 查询子执行列表失败: " + parentExecutionId, e);
+        } finally {
+            connectionProvider.releaseConnection(conn);
+        }
+    }
+
+    @Override
+    public List<JobExecution> findActiveByLeaseOwner(String tenantId,
+                                                     Set<String> allowedWorkerGroups,
+                                                     String leaseOwner,
+                                                     int limit) {
+        if (leaseOwner == null || leaseOwner.isBlank() || limit <= 0) {
+            return List.of();
+        }
+        int safeLimit = Math.min(limit, 200);
+        Set<String> allowed = allowedWorkerGroups == null ? Set.of() : allowedWorkerGroups;
+        StringBuilder activeSql = new StringBuilder("SELECT id FROM ateng_job_execution_active WHERE lease_owner = ?");
+        List<Object> activeParams = new ArrayList<>();
+        activeParams.add(leaseOwner);
+        if (tenantId != null && !tenantId.isBlank()) {
+            activeSql.append(" AND tenant_id = ?");
+            activeParams.add(tenantId);
+        }
+        if (!allowed.isEmpty()) {
+            JdbcSupport.appendInClause(activeSql, "worker_group", allowed, activeParams);
+        }
+        activeSql.append(" ORDER BY scheduled_at DESC, id DESC");
+        String pagedActiveSql = dialect.applyPage(activeSql.toString());
+
+        Connection conn = null;
+        try {
+            conn = connectionProvider.getConnection();
+            List<String> activeIds = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(pagedActiveSql)) {
+                int nextIdx = JdbcSupport.bindParams(ps, activeParams);
+                JdbcSupport.bindPageParams(ps, nextIdx, dialect, safeLimit, 0L);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        activeIds.add(rs.getString(1));
+                    }
+                }
+            }
+            if (activeIds.isEmpty()) {
+                return List.of();
+            }
+            StringBuilder coldSql = new StringBuilder("SELECT " + COLD_COLUMNS + " FROM ateng_job_execution WHERE 1 = 1");
+            List<Object> coldParams = new ArrayList<>(activeIds.size());
+            JdbcSupport.appendInClause(coldSql, "id", activeIds, coldParams);
+            coldSql.append(" ORDER BY created_at DESC, id DESC");
+            List<JobExecution> result = new ArrayList<>(activeIds.size());
+            try (PreparedStatement ps = conn.prepareStatement(coldSql.toString())) {
+                JdbcSupport.bindParams(ps, coldParams);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        result.add(mapColdExecution(rs));
+                    }
+                }
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new AtengJobException("按节点查询活跃在途执行失败: " + leaseOwner, e);
         } finally {
             connectionProvider.releaseConnection(conn);
         }

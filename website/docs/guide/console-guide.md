@@ -15,11 +15,11 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 ## 1. 核心视图全景
 
-### 1.1 运行大盘（`/#/overview`）
+### 1.1 运行大盘（`/#/` 默认首页 / `/#/overview`）
 
-聚合展示当前 `TenantScope` 下所选时间窗（`近 15m` / `近 1h` / `近 24h` / `近 7d` 或自定义精确到秒区间，上限 31 天）的关键指标：
-- **KPI 概览卡片**：总执行次数、有效执行成功率（`SUCCEEDED / (SUCCEEDED + FAILED)`，自动排除主动防重叠跳过 `DISCARDED` 与人工中止 `CANCELLED` 以真实反映作业稳定性）、活跃执行数（`PENDING` + `RUNNING`）、失败/超时计数与在线 `WorkerNode` 容量汇总（纯控制面非执行节点按 `0 / 0` 精确剔除，避免虚高槽位）；
-- **双轴趋势图**：按需懒加载 **Apache ECharts 6** 渲染时序桶吞吐量柱状图与有效成功率折线图（0 有效终态空桶自动断线留空不画虚假 100%，时间窗快捷预设按当前区间自动高亮），自动适配浅色/深色主题与窄宽嵌入容器尺寸。
+聚合展示当前 `TenantScope` 与顶栏全局 `WorkerGroup` 视角下所选时间窗（`近 15m` / `近 1h` / `近 24h` / `近 7d` 或自定义精确到秒区间，上限 31 天，支持 30 秒自动刷新并自动推进相对滑动时间窗）的关键指标：
+- **可下钻 KPI 概览卡片与待处理异常焦点**：总执行次数、有效执行成功率（`SUCCEEDED / (SUCCEEDED + FAILED)`，0 样本明确显示 `—` 避免误导）、活跃执行数（`PENDING` + `RUNNING`）、失败/超时计数与在线 `WorkerNode` 容量汇总均支持一键点击下钻至对应已预填筛选视图；同屏提供**「待处理异常焦点」**面板，聚焦近期失败执行（支持原地打开日志/详情抽屉）与连续失败或缺少在线节点的异常任务定义；
+- **可下钻双轴趋势图**：按需懒加载 **Apache ECharts 6** 渲染时序桶吞吐量柱状图与有效成功率折线图（0 有效终态空桶自动断线留空不画虚假 100%，点击任意时间桶柱/折线直接下钻该时段执行明细），自动适配浅色/深色主题与窄宽嵌入容器尺寸。
 
 <DocShot
   src="/images/screenshots/overview-light.png"
@@ -34,8 +34,9 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 - **多选批量启停**：支持跨行勾选与全选/半选，顶部浮出批量操作栏一键「批量启用」或「批量停用」（对接 `POST /definitions/batch-enable` / `batch-disable`），并清晰呈现逐项成功数与失败原因明细；
 - **新建与乐观锁编辑抽屉**：支持切换 **`CLUSTER` / `BROADCAST` / `SHARDING` 执行模式**（选择 `SHARDING` 动态切片时可配置 `shardMaxConcurrency` 单父作业并行分片上限、`shardFailFast` 失败快速止损与 `shardReduceOnPartialFailure` 部分失败仍执行汇总）、绑定 **排除日历（`calendarKey`）** 并联动 **6 位 Cron + IANA 时区未来 5 次实时预演**（自动跳过排除窗口），携带 `version` 乐观锁与可选变更原因提交，防止多人同时编辑互相覆盖；
 - **零代码 `HttpJob`（`ateng.http`）专属配置表单**：当处理器选择 `ateng.http` 时，自动切换为结构化 HTTP 请求与确定性 JSONPath 断言表单（支持与原始 JSON 一键无损双向切换），并常驻提醒使用 `${ENV_VAR}` 环境变量占位符替代明文密钥；
-- **变更历史与一键追加式回滚**：每条任务定义均提供「历史」入口，按时间轴展示 `DefinitionRevision` 记录（`CREATE`/`UPDATE`/`ENABLE`/`DISABLE`/`ROLLBACK`）与中文字段级 Diff 高亮（完整覆盖 `shardMaxConcurrency` / `shardFailFast` / `shardReduceOnPartialFailure` 等动态切片参数），具备 `ateng-job:definition:write` 权限的操作员可填写原因一键追加式回滚至任意历史版本；
-- **DTO JSON Schema 动态表单触发与实时追踪**：点击「手动触发」自动拉取 `GET /definitions/{key}/schema`，按后端 `victools` 推导的 Draft 2020-12 Schema 渲染可视化表单（支持与原始 JSON 双向切换；遇到 `$ref` 深度 > 5、循环引用或 `anyOf`/`oneOf`/`allOf` 自动降级锁定为 JSON 模式并给出原因提示）；提交触发后弹窗内实时轮询新 `executionId` 状态，并支持**一键直达该次执行的实时 SSE 日志抽屉**（深链 `/#/executions?executionId=<id>&tab=logs`）。
+- **原地三 Tab 任务详情抽屉与任务↔执行闭环**：点击任意任务行即可展开「配置概览 / 最近执行 / 配置修订」三合一抽屉，同屏查阅运行态势（`runningCount`、连续失败数、上次触发时刻）、最近执行历史与 Append-Only 修订时间轴；在「最近执行」页签中点击单条记录可直接原地弹出执行详情与实时 SSE 日志抽屉，无需跳转菜单再手动搜索任务名；
+- **变更修订与一键追加式回滚**：明确区隔「执行历史」与「配置修订（`DefinitionRevision`）」入口，支持中文字段级 Diff 高亮与携带乐观锁一键追加式回滚；
+- **首帧零闪跳触发弹窗与内置 `HttpJob` 表单**：点击「手动触发」直接复用列表已有 DTO Schema 与默认参数首帧秒开（无二次渲染闪跳），内置 `ateng.http` 自动复用专用结构化 HTTP/断言表单，普通 DTO 表单对含缺失/联合类型的单个字段自动降级为单字段 JSON 输入框而非整表单回退；触发成功后支持弹窗内实时状态追踪、原地查看执行详情/日志、取消或再次触发。
 
 <DocShot
   src="/images/screenshots/definitions-light.png"
@@ -88,14 +89,14 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 ### 1.4 执行历史与实时 SSE 日志终端（`/#/executions`）
 
-- **精确到秒 `DateTimeRangePicker` 与执行形态筛选**：支持快捷时间窗（近 `15m` / `1h` / `24h` / `7d`）与自定义精确到秒起止时间，结合定义键、工作组、**执行形态（`executionKind`）**、**「仅看主/父执行」默认防噪音开关**、6 态状态、`triggerSource`、`bizKey` 与 `traceParent` 精准检索；
+- **精确到秒 `DateTimeRangePicker`、URL 双向同步与按节点筛选**：所有筛选条件与分页支持双向 URL 同步（刷新或分享链接精准复现视图），支持快捷时间窗与精确到秒起止时间，结合定义键、工作组、执行节点（`leaseOwner`）、**执行形态（`executionKind`）**、**「仅看主/父执行」默认防噪音开关**、6 态状态、`triggerSource`、`bizKey`（含按 `bizKey` 快捷取消）与 `traceParent` 精准检索，并支持 5 秒自动刷新与在途耗时实时跳动；
 - **广播父子聚合进度与单节点定向重跑**：列表内对 `BROADCAST_PARENT` 实时展示节点完成进度条与成功/失败聚合徽标；详情抽屉内嵌各目标节点（`targetNodeId`）子执行明细，支持一键跳转单节点实时 SSE 日志流、对失败或终态子节点发起单节点定向重跑，并在目标节点已下线时给出清晰 `409 TARGET_NODE_OFFLINE` 冲突反馈；
 - **`DynamicSharding` 分段堆叠进度条、快照复用与行内 `output_json` 预览**：列表与详情抽屉均对 `SHARD_PARENT` 展示可访问的分段堆叠着色进度条（绿/红/琥珀/蓝/灰）；抽屉内嵌 0-based 索引（`索引 0 / 共 8 片`）分页分片表，清晰区隔紫色**「复用快照」**（零重算，点击日志直达原分片）与琥珀色**「补跑」**分片，支持行内展开/收起格式化 `output_json` 预览，并提供品牌胶囊样式的「返回父切片实例」「溯源原父实例」与一键**「续跑失败分片」**（完整开发指南见 [动态切片批处理](./dynamic-sharding.md)）；
 - **执行详情抽屉与不可变重跑**：查看入参快照、结构化输出 `outputJson`（一键复制）、结果摘要、完整错误码/错误堆栈与尝试次数；点击「人工重跑」可覆写入参 JSON、指定新 `bizKey` 与延迟时间 `delayMs`，派生全新不可变 `executionId`；对 `PENDING`/`RUNNING` 实例支持二次确认协作取消；
 - **50,000 行原生 SSE 实时日志终端**：
   - 使用原生 `fetch() + ReadableStream + TextDecoderStream` 携带 `Authorization`、`X-Tenant-Id` 与 `Last-Event-ID` 断点续传；
   - 结合前端环形缓冲（`50,000` 行上限）、`requestAnimationFrame` 微批合帧与 `@tanstack/react-virtual` 动态行高虚拟滚动，持续接收数万行日志不掉帧；
-  - 内置默认开启的**「自动换行」**开关（长 JSON / URL 完整呈现，关闭时可横向滚动不截断）、高对比度 Attempt/行号、日志级别与关键词过滤、终态自动隐藏「暂停跟随」、跳至顶部/底部与手动重拉；
+  - 内置默认开启的**「自动换行」**开关、高对比度 Attempt/行号、日志级别筛选、**保留上下文高亮跳转（`上一个 / 下一个` 命中计数）与「仅看命中行」双模检索**、全屏日志模式、单行复制、终态自动隐藏「暂停跟随」、跳至顶部/底部与手动重拉；
 - **一键导出纯文本 `.log` 文件**：点击「导出日志（.log）」自动分页拉取全部 `1..latestAttempt`（并检测导出期间是否新增重试 Attempt），生成带时间戳、尝试号与日志级别的 UTF-8 LF 纯文本日志文件供离线归档或发给研发排障。
 
 <DocShot
@@ -206,11 +207,12 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
   caption="图 16：全局日志检索页——按批次关键字一次性跨越 settlement / risk / etl 多个工作组命中并 <mark> 高亮，支持默认自动换行防裁切与一键回溯 SSE 上下文（亮/暗双主题）"
 />
 
-### 1.7 集群节点观测（`/#/nodes`）
+### 1.7 集群节点观测与离线治理（`/#/nodes`）
 
-- 展示 4 张健康摘要卡（在线节点、离线节点、在线活跃 / 总槽位、集群整体负载率）与工作组/状态/**接入模式（`DIRECT_JDBC` / `HTTP_PULL`）**筛选；
-- 支持一键开启/关闭 **10 秒自动刷新**；
-- 列表直观展示每个 `WorkerNode` 的节点 ID、所属 `WorkerGroup`、接入模式标签（`DIRECT_JDBC · 嵌入式直连` 与 `HTTP_PULL · 跨库长轮询`）、三正交角色徽标（`SCHEDULER`/`WORKER`/`CONSOLE`）、并发槽位占用进度条（纯控制面非执行节点明确标为「非执行节点 (0 / 0)」且不计入集群工作槽位）、最近心跳时间与本节点已注册的 `JobHandler` 清单。
+- **默认聚焦在线与全局摘要卡**：列表默认选中「在线（`ONLINE`）」快速筛选胶囊并可一键切至「全部 / 离线」，顶部 4 张摘要卡始终反映所选工作组维度的全集群真实统计（点击卡片即可快速切换在线/离线视角）；
+- **服务端统一时钟校准**：借助 `GET /api/v1/bootstrap` 与 `GET /api/v1/nodes` 返回的 `serverTimeMs` 自动校准浏览器时钟偏移，确保心跳距今、启动时长与在途耗时准确无误；
+- **节点详情抽屉与排障下钻**：点击任意 `WorkerNode` 行即可展开详情抽屉，查看下线原因（明确区分 `GRACEFUL_SHUTDOWN` 优雅停机与 `HEARTBEAT_TIMEOUT` 心跳超时）、只读进程运行环境元数据（`appName`/`appVersion`/`sdkVersion`/`pid`/`port`/`javaVersion`/`osName`/`virtualThreadsActive`）、可搜索的已注册 `JobHandler` 清单、当前在途执行与近期历史执行（原地预览日志或一键跳往执行历史按 `leaseOwner` 筛选）；
+- **受控离线节点清理**：具备 `ateng-job:definition:write` 权限（且受 `allowedWorkerGroups` 约束）的操作员可在节点详情或列表页手工删除单个离线节点或一键「清理全部离线节点」，在线节点受服务端 `409 Conflict` 硬保护不可删除。
 
 <DocShot
   src="/images/screenshots/nodes-cluster.png"
@@ -244,6 +246,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
   - 独立打开控制台时，点击左下角折叠按钮可在**完整展开（`expanded`）**与**图标窄栏（`collapsed`）**之间平滑切换（锁死图标垂直中轴线避免视觉跳动）；
   - 嵌入企业宿主门户时，宿主可通过 `@atengk/job-embed` 传入 `sidebar: 'hidden'` 或动态调用 `bridge.setSidebar('hidden')` 完全隐藏控制台自带侧栏，由宿主门户统一左侧导航驱动路由，彻底避免“双侧栏”冗余；
 - **三态外观主题（`system` / `light` / `dark`）**：独立态支持跟随系统、亮色、暗色三态循环切换，并通过浏览器的多标签页 `storage` 同步（仅存主题偏好，绝不存任何凭据）；嵌入态则由宿主通过 `theme` / `primaryColor` / `density` 显式托管；
+- **全局 `WorkerGroup` 视角、`Cmd/Ctrl+K` 命令面板与可点击权限详情**：顶栏新增全局工作组切换器（自动联动运行大盘、任务定义、执行历史、工作流、集群节点与日志检索），支持 `Cmd/Ctrl+K` 全局快捷跳转任意页面或直搜任务定义；点击顶栏身份胶囊可展开完整中文权限明细弹窗（含已授权与缺失权限及允许工作组范围），切换到非默认租户时自动展示醒目租户提示条；
 - **按 6 项权限原子实时裁剪与全模式顶栏范围徽标**：前端从 `GET /api/v1/bootstrap` 获取当前主体的权限集合、`allowedWorkerGroups` 与 `TenantScope` 列表——无 `definition:write` 隐藏新建/编辑/启停/批量操作按钮并展示只读锁提示条，无 `execution:trigger` 隐藏触发与重跑，无 `log:read` 隐藏日志页签，单租户模式下自动隐藏租户切换下拉框；在**嵌入式与独立态全部鉴权模式**下，若主体仅含只读权限（`read` / `log:read`），顶栏身份胶囊自动点亮琥珀色**「只读」**徽标；若绑定了工作组数据域白名单，同步展示 **`组: <group>`** 范围徽标（多组自动紧凑折叠并支持悬浮查看全量）。
 
 <DocShot

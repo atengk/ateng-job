@@ -296,6 +296,23 @@ public interface JobExecutionStore {
     }
 
     /**
+     * 从活跃热表按执行节点（{@code lease_owner}）快速查询该节点当前持有租约正在执行的在途实例列表
+     * （按 {@code created_at DESC, id DESC} 降序），供集群节点详情视图实时展示。
+     *
+     * @param tenantId            目标租户隔离域标识
+     * @param allowedWorkerGroups 可选主体工作组白名单（空集合表示不限）
+     * @param leaseOwner          目标节点唯一标识
+     * @param limit               最大返回条数（建议 1..200）
+     * @return 该节点当前在途执行实例列表
+     */
+    default List<JobExecution> findActiveByLeaseOwner(String tenantId,
+                                                      Set<String> allowedWorkerGroups,
+                                                      String leaseOwner,
+                                                      int limit) {
+        return List.of();
+    }
+
+    /**
      * 扫描并裁决过期 {@code ExecutionLease}：已取消直转 {@code CANCELLED}、
      * 仍有宕机自愈额度回拨 {@code PENDING} 并递增 {@code attempt} 与 {@code failover_attempts}、
      * 额度耗尽进入终态 {@code FAILED (LEASE_EXPIRED)}。

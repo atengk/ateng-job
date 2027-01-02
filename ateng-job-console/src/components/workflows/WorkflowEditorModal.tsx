@@ -16,10 +16,11 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Clock,
   Cog,
   GitBranch,
+  Maximize2,
+  Minimize2,
   Plus,
   ShieldCheck,
 } from 'lucide-react';
@@ -55,6 +56,7 @@ export interface WorkflowEditorModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editing: WorkflowDefinitionResponse | null;
+  readOnly?: boolean;
   onSaved: (saved: WorkflowDefinitionResponse, isNew: boolean) => void;
 }
 
@@ -76,6 +78,7 @@ export function WorkflowEditorModal({
   open,
   onOpenChange,
   editing,
+  readOnly = false,
   onSaved,
 }: WorkflowEditorModalProps) {
   const { bootstrap } = useConsole();
@@ -95,6 +98,24 @@ export function WorkflowEditorModal({
     queryFn: () => adminApi.listCalendars({ includeGlobal: true, page: 1, size: 100 }),
     enabled: open,
   });
+
+  // 同名 calendarKey 按租户优先于 global 归并，避免下拉框出现重复选项
+  const resolvedCalendarOptions = useMemo(() => {
+    const map = new Map<string, { calendarKey: string; displayName: string; isGlobal: boolean }>();
+    for (const cal of calendarsQuery.data?.items ?? []) {
+      if (!cal.calendarKey) continue;
+      const isGlobal = cal.tenantId === 'global';
+      const existing = map.get(cal.calendarKey);
+      if (!existing || (existing.isGlobal && !isGlobal)) {
+        map.set(cal.calendarKey, {
+          calendarKey: cal.calendarKey,
+          displayName: cal.displayName ?? cal.calendarKey,
+          isGlobal,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.calendarKey.localeCompare(b.calendarKey));
+  }, [calendarsQuery.data]);
 
   // ===== 表单与 DAG 状态 =====
   const [workflowKey, setWorkflowKey] = useState('');
@@ -123,6 +144,8 @@ export function WorkflowEditorModal({
   const [validateInfo, setValidateInfo] = useState<string | null>(null);
   const [validating, setValidating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [canvasExpanded, setCanvasExpanded] = useState(false);
+  const initialSnapshotRef = useRef<string>('');
   const sessionSeqRef = useRef(0);
 
   useEffect(() => {
@@ -158,6 +181,23 @@ export function WorkflowEditorModal({
       setEdges(initialEdges);
       setSelectedNodeId(initialNodes[0]?.id ?? null);
       setScheduleExpanded(false);
+      setCanvasExpanded(false);
+      initialSnapshotRef.current = JSON.stringify({
+        workflowKey: editing.workflowKey ?? '',
+        displayName: editing.displayName ?? '',
+        description: editing.description ?? '',
+        triggerType: editing.triggerType === 'CRON' ? 'CRON' : 'MANUAL',
+        cronExpr: cfg.cron ?? '0 */15 * * * *',
+        zoneId: cfg.zoneId ?? 'Asia/Shanghai',
+        calendarKey: editing.calendarKey ?? '',
+        failurePolicy: editing.failurePolicy ?? 'FAIL_FAST',
+        overlappingPolicy: editing.overlappingPolicy ?? 'SKIP',
+        misfirePolicy: editing.misfirePolicy ?? 'IGNORE',
+        defaultInput: editing.defaultInput ?? '',
+        enabled: Boolean(editing.enabled),
+        nodes: initialNodes,
+        edges: initialEdges,
+      });
     } else {
       setWorkflowKey('');
       setDisplayName('');
@@ -175,8 +215,62 @@ export function WorkflowEditorModal({
       setEdges([]);
       setSelectedNodeId(null);
       setScheduleExpanded(false);
+      setCanvasExpanded(false);
+      initialSnapshotRef.current = JSON.stringify({
+        workflowKey: '',
+        displayName: '',
+        description: '',
+        triggerType: 'MANUAL',
+        cronExpr: '0 */15 * * * *',
+        zoneId: 'Asia/Shanghai',
+        calendarKey: '',
+        failurePolicy: 'FAIL_FAST',
+        overlappingPolicy: 'SKIP',
+        misfirePolicy: 'IGNORE',
+        defaultInput: '',
+        enabled: true,
+        nodes: [],
+        edges: [],
+      });
     }
   }, [open, editing]);
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        workflowKey,
+        displayName,
+        description,
+        triggerType,
+        cronExpr,
+        zoneId,
+        calendarKey,
+        failurePolicy,
+        overlappingPolicy,
+        misfirePolicy,
+        defaultInput,
+        enabled,
+        nodes,
+        edges,
+      }),
+    [
+      workflowKey,
+      displayName,
+      description,
+      triggerType,
+      cronExpr,
+      zoneId,
+      calendarKey,
+      failurePolicy,
+      overlappingPolicy,
+      misfirePolicy,
+      defaultInput,
+      enabled,
+      nodes,
+      edges,
+    ],
+  );
+  const isDirty = open && !readOnly && initialSnapshotRef.current !== '' && currentSnapshot !== initialSnapshotRef.current;
 
   const topology = useMemo(() => checkWorkflowTopology(nodes, edges), [nodes, edges]);
   const selectedNode = useMemo(
@@ -542,32 +636,69 @@ export function WorkflowEditorModal({
       open={open}
       onOpenChange={onOpenChange}
       variant="drawer"
-      maxWidthClass="max-w-[min(96vw,1380px)]"
-      title={isNew ? '新建工作流 DAG 编排' : `工作流编排画布：${editing.workflowKey}`}
+      resizable
+      dirty={isDirty && !submitting}
+      maxWidthClass={canvasExpanded ? 'max-w-[98vw]' : 'max-w-[min(96vw,1380px)]'}
+      title={
+        readOnly && editing
+          ? `查看工作流拓扑（只读）：${editing.workflowKey}`
+          : isNew
+            ? '新建工作流 DAG 编排'
+            : `工作流编排画布：${editing.workflowKey}`
+      }
       description={
-        isNew
-          ? '支持 TASK / CONDITION / DELAY 三类节点编排、Kahn 防环预检与纯前端分层拓扑自动排版'
-          : `当前乐观锁版本 v${editing.version ?? 0} · 保存自动生成 Append-Only 修订记录`
+        readOnly && editing
+          ? `只读拓扑预览 · 当前乐观锁版本 v${editing.version ?? 0}（缺少 definition:write 权限不可修改）`
+          : isNew
+            ? '支持 TASK / CONDITION / DELAY 三类节点编排、Kahn 防环预检与纯前端分层拓扑自动排版'
+            : `当前乐观锁版本 v${editing.version ?? 0} · 保存自动生成 Append-Only 修订记录`
+      }
+      headerActions={
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => setCanvasExpanded((prev) => !prev)}
+          title={canvasExpanded ? '还原画布尺寸' : '放大画布区域'}
+        >
+          {canvasExpanded ? (
+            <>
+              <Minimize2 className="size-3.5" aria-hidden="true" />
+              还原画布
+            </>
+          ) : (
+            <>
+              <Maximize2 className="size-3.5" aria-hidden="true" />
+              放大画布
+            </>
+          )}
+        </Button>
       }
       footer={
-        <>
-          <Button type="button" variant="ghost" onClick={() => void handleServerValidate()} disabled={validating || submitting}>
-            <ShieldCheck className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
-            {validating ? '预检中...' : '服务端预检'}
+        readOnly ? (
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            关闭
           </Button>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            data-testid="workflow-save-btn"
-            onClick={() => void handleSave()}
-            disabled={submitting}
-          >
-            {submitting ? '保存中...' : isNew ? '创建工作流' : '保存编排变更'}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button type="button" variant="ghost" onClick={() => void handleServerValidate()} disabled={validating || submitting}>
+              <ShieldCheck className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
+              {validating ? '预检中...' : '服务端预检'}
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              data-testid="workflow-save-btn"
+              onClick={() => void handleSave()}
+              disabled={submitting}
+            >
+              {submitting ? '保存中...' : isNew ? '创建工作流' : '保存编排变更'}
+            </Button>
+          </>
+        )
       }
     >
       <div className="space-y-3.5">
@@ -660,19 +791,26 @@ export function WorkflowEditorModal({
               type="button"
               size="sm"
               variant="ghost"
+              aria-expanded={scheduleExpanded}
               onClick={() => setScheduleExpanded((prev) => !prev)}
             >
-              {scheduleExpanded ? (
-                <ChevronUp className="size-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="size-3.5" aria-hidden="true" />
-              )}
+              <ChevronDown
+                className={`size-3.5 transition-transform duration-200 ${scheduleExpanded ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
               {scheduleExpanded ? '收起调度与全局入参' : '展开调度与全局入参'}
             </Button>
           </div>
 
-          {scheduleExpanded && (
-            <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            aria-hidden={!scheduleExpanded || undefined}
+            {...(!scheduleExpanded ? { inert: true } : {})}
+            className={`grid transition-[grid-template-rows,opacity] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-opacity ${
+              scheduleExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+            }`}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-1">
                 <label htmlFor="wf-trigger-type" className="block text-[11px] text-[var(--text-secondary)]">
                   触发类型
@@ -694,14 +832,16 @@ export function WorkflowEditorModal({
                 </label>
                 <select
                   id="wf-calendar-key"
+                  disabled={readOnly}
                   value={calendarKey}
                   onChange={(e) => setCalendarKey(e.target.value)}
                   className={`${INPUT_CLASS} font-mono-tabular`}
                 >
                   <option value="">（不绑定排除日历）</option>
-                  {(calendarsQuery.data?.items ?? []).map((cal) => (
-                    <option key={`${cal.tenantId}-${cal.calendarKey}`} value={cal.calendarKey}>
-                      {cal.calendarKey} — {cal.displayName ?? cal.calendarKey}
+                  {resolvedCalendarOptions.map((cal) => (
+                    <option key={cal.calendarKey} value={cal.calendarKey}>
+                      {cal.calendarKey} — {cal.displayName}
+                      {cal.isGlobal ? ' [global]' : ''}
                     </option>
                   ))}
                 </select>
@@ -798,53 +938,56 @@ export function WorkflowEditorModal({
                   className="console-field-input w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] p-2 font-mono-tabular text-xs text-[var(--text-primary)]"
                 />
               </div>
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* 节点组件面板 + 本地实时防环/拓扑提示 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-[var(--text-muted)]">拖拽或点击添加节点：</span>
-            {(
-              [
-                { type: 'TASK', label: '任务 TASK', icon: Cog, testId: 'palette-add-task' },
-                { type: 'CONDITION', label: '条件 CONDITION', icon: GitBranch, testId: 'palette-add-condition' },
-                { type: 'DELAY', label: '延迟 DELAY', icon: Clock, testId: 'palette-add-delay' },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.type}
-                  type="button"
-                  draggable
-                  data-testid={item.testId}
-                  onDragStart={(ev) => {
-                    ev.dataTransfer.setData('application/ateng-workflow-node-type', item.type);
-                    ev.dataTransfer.effectAllowed = 'move';
-                  }}
-                  onClick={() => addNodeAt(item.type)}
-                  className="inline-flex h-7 cursor-grab items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--brand)] hover:text-[var(--brand)] active:cursor-grabbing"
-                >
-                  <Plus className="size-3" aria-hidden="true" />
-                  <Icon className="size-3.5" aria-hidden="true" />
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
+        {!readOnly && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[var(--text-muted)]">拖拽或点击添加节点：</span>
+              {(
+                [
+                  { type: 'TASK', label: '任务 TASK', icon: Cog, testId: 'palette-add-task' },
+                  { type: 'CONDITION', label: '条件 CONDITION', icon: GitBranch, testId: 'palette-add-condition' },
+                  { type: 'DELAY', label: '延迟 DELAY', icon: Clock, testId: 'palette-add-delay' },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    draggable
+                    data-testid={item.testId}
+                    onDragStart={(ev) => {
+                      ev.dataTransfer.setData('application/ateng-workflow-node-type', item.type);
+                      ev.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onClick={() => addNodeAt(item.type)}
+                    className="inline-flex h-7 cursor-grab items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--brand)] hover:text-[var(--brand)] active:cursor-grabbing"
+                  >
+                    <Plus className="size-3" aria-hidden="true" />
+                    <Icon className="size-3.5" aria-hidden="true" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge tone={topology.valid ? 'ok' : topology.hasCycle ? 'danger' : 'warn'}>
-              {topology.valid
-                ? `拓扑合法 · ${nodes.length} 节点 / ${edges.length} 边`
-                : topology.hasCycle
-                  ? '检测到环路！'
-                  : `待完善（${topology.errors.length} 项）`}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone={topology.valid ? 'ok' : topology.hasCycle ? 'danger' : 'warn'}>
+                {topology.valid
+                  ? `拓扑合法 · ${nodes.length} 节点 / ${edges.length} 边`
+                  : topology.hasCycle
+                    ? '检测到环路！'
+                    : `待完善（${topology.errors.length} 项）`}
+              </Badge>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 即时拓扑告警 / 预检反馈 / 提交错误 */}
         {!topology.valid && nodes.length > 0 && (
@@ -886,7 +1029,7 @@ export function WorkflowEditorModal({
 
         {/* 主画布 + 右侧节点属性检查器分栏 */}
         <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_370px]">
-          <div className="min-h-0 h-[400px] lg:h-[460px]">
+          <div className={canvasExpanded ? 'min-h-0 h-[calc(100dvh-230px)]' : 'min-h-0 h-[400px] lg:h-[460px]'}>
             <Suspense
               fallback={
                 <div className="flex h-full items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-xs text-[var(--text-muted)]">
@@ -895,23 +1038,29 @@ export function WorkflowEditorModal({
               }
             >
               <LazyWorkflowDagCanvas
-                mode="edit"
+                mode={readOnly ? 'run' : 'edit'}
                 nodes={nodes}
                 edges={edges}
                 selectedNodeId={selectedNodeId}
                 cycleNodeIds={topology.cycleNodeIds}
                 onSelectNode={setSelectedNodeId}
-                onNodesPositionChange={handleNodesPositionChange}
-                onRemoveNodes={handleDeleteNodes}
-                onConnectEdge={handleConnectEdge}
-                onRemoveEdges={handleRemoveEdges}
-                onDropNewNode={addNodeAt}
-                onAutoLayout={handleAutoLayout}
+                onNodesPositionChange={readOnly ? undefined : handleNodesPositionChange}
+                onRemoveNodes={readOnly ? undefined : handleDeleteNodes}
+                onConnectEdge={readOnly ? undefined : handleConnectEdge}
+                onRemoveEdges={readOnly ? undefined : handleRemoveEdges}
+                onDropNewNode={readOnly ? undefined : addNodeAt}
+                onAutoLayout={readOnly ? undefined : handleAutoLayout}
               />
             </Suspense>
           </div>
 
-          <div className="min-h-0 max-h-[460px] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+          <div
+            className={
+              canvasExpanded
+                ? 'min-h-0 max-h-[calc(100dvh-230px)] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]'
+                : 'min-h-0 max-h-[460px] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)]'
+            }
+          >
             <WorkflowNodeInspector
               key={selectedNode?.id ?? 'none'}
               node={selectedNode}
@@ -919,6 +1068,7 @@ export function WorkflowEditorModal({
               allEdges={edges}
               definitions={definitionsQuery.data?.items ?? []}
               celEnabled={celEnabled}
+              readOnly={readOnly}
               onUpdateNode={handleUpdateNode}
               onRenameNodeId={handleRenameNodeId}
               onDeleteNode={handleDeleteNode}

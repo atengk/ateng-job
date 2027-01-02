@@ -7,7 +7,7 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Code2, FormInput, Plus, Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '../ui/cn';
@@ -16,6 +16,7 @@ import {
   buildInitialValue,
   parseSchemaDocument,
   validateValueAgainstSchema,
+  type AnySchemaNode,
   type ArraySchemaNode,
   type ObjectSchemaNode,
   type ResolvedSchemaNode,
@@ -444,6 +445,23 @@ function FieldNode({
     );
   }
 
+  if (schema.kind === 'any') {
+    return (
+      <AnyFieldInput
+        controlId={controlId}
+        hintId={hintId}
+        errorId={errorId}
+        labelText={labelText}
+        schema={schema}
+        value={value}
+        required={required}
+        error={error}
+        describedBy={describedBy}
+        onChange={onChange}
+      />
+    );
+  }
+
   if (schema.kind === 'boolean') {
     return (
       <div className="space-y-1">
@@ -715,5 +733,135 @@ function ArrayField({
         </div>
       )}
     </fieldset>
+  );
+}
+
+function formatAnyValueForInput(value: unknown): string {
+  if (value === undefined) return '';
+  if (value === null) return 'null';
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function parseAnyInputValue(raw: string, schema: AnySchemaNode): unknown {
+  if (raw === '') {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === 'null' && schema.nullable) {
+    return null;
+  }
+  const allowType = (t: string) =>
+    !schema.allowedTypes || schema.allowedTypes.length === 0 || schema.allowedTypes.includes(t);
+
+  if (trimmed === 'true' && allowType('boolean')) return true;
+  if (trimmed === 'false' && allowType('boolean')) return false;
+
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (Number.isFinite(num)) {
+      if (Number.isInteger(num) && (allowType('integer') || allowType('number'))) {
+        return num;
+      }
+      if (allowType('number')) {
+        return num;
+      }
+    }
+  }
+
+  if (
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'))
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed) && allowType('array')) return parsed;
+      if (isRecord(parsed) && allowType('object')) return parsed;
+    } catch {
+      // 未输入完成的 JSON 暂按字符串保留，避免输入过程闪烁报错
+    }
+  }
+
+  return raw;
+}
+
+function AnyFieldInput({
+  controlId,
+  hintId,
+  errorId,
+  labelText,
+  schema,
+  value,
+  required,
+  error,
+  describedBy,
+  onChange,
+}: {
+  controlId: string;
+  hintId: string;
+  errorId: string;
+  labelText: string;
+  schema: AnySchemaNode;
+  value: unknown;
+  required: boolean;
+  error?: string;
+  describedBy: string;
+  onChange: (next: unknown) => void;
+}) {
+  const [text, setText] = useState<string>(() => formatAnyValueForInput(value));
+  const lastEmittedRef = useRef<unknown>(value);
+
+  useEffect(() => {
+    if (!Object.is(value, lastEmittedRef.current)) {
+      lastEmittedRef.current = value;
+      setText(formatAnyValueForInput(value));
+    }
+  }, [value]);
+
+  const typeHint =
+    schema.allowedTypes && schema.allowedTypes.length > 0
+      ? `支持 ${schema.allowedTypes.join(' / ')}`
+      : '支持文本、数字、布尔或 JSON 值';
+
+  return (
+    <div className="space-y-1">
+      <label htmlFor={controlId} className="block text-xs font-medium text-[var(--text-primary)]">
+        {labelText}
+        {required && <span className="ml-0.5 text-[var(--status-danger)]">*</span>}
+      </label>
+      {schema.description && (
+        <p id={hintId} className="text-[11px] text-[var(--text-secondary)]">
+          {schema.description}
+        </p>
+      )}
+      <input
+        id={controlId}
+        type="text"
+        value={text}
+        placeholder={typeHint}
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        aria-invalid={error ? 'true' : 'false'}
+        aria-describedby={describedBy || undefined}
+        onChange={(e) => {
+          const nextRaw = e.target.value;
+          setText(nextRaw);
+          const parsed = parseAnyInputValue(nextRaw, schema);
+          lastEmittedRef.current = parsed;
+          onChange(parsed);
+        }}
+        className={cn(INPUT_CLASS, 'font-mono-tabular')}
+      />
+      {error && (
+        <p id={errorId} role="alert" className="text-xs text-[var(--status-danger)]">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

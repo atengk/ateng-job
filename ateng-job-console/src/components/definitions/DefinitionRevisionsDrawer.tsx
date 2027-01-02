@@ -39,6 +39,12 @@ export interface DefinitionRevisionsDrawerProps {
   onRolledBack: (updatedDefinition: JobDefinitionResponse, fromRevisionNo: number) => void;
 }
 
+export interface DefinitionRevisionsContentProps {
+  target: JobDefinitionResponse | null;
+  active: boolean;
+  onRolledBack: (updatedDefinition: JobDefinitionResponse, fromRevisionNo: number) => void;
+}
+
 const ACTION_OPTIONS: DefinitionRevisionAction[] = [
   'CREATE',
   'UPDATE',
@@ -52,11 +58,40 @@ export function DefinitionRevisionsDrawer({
   onOpenChange,
   onRolledBack,
 }: DefinitionRevisionsDrawerProps) {
+  const open = target !== null;
+  const definitionKey = target?.definitionKey ?? '';
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      variant="drawer"
+      maxWidthClass="max-w-3xl"
+      title={`配置修订历史：${definitionKey}`}
+      description={
+        target
+          ? `当前乐观锁版本 v${target.version ?? 0} · 仅追加审计，回滚将生成全新修订号`
+          : undefined
+      }
+    >
+      <DefinitionRevisionsContent target={target} active={open} onRolledBack={onRolledBack} />
+    </Dialog>
+  );
+}
+
+/**
+ * 可复用的 DefinitionRevision 修订时间轴内容体：供独立修订抽屉与任务详情抽屉「配置修订」标签页共享。
+ */
+export function DefinitionRevisionsContent({
+  target,
+  active,
+  onRolledBack,
+}: DefinitionRevisionsContentProps) {
   const { hasPermission } = useConsole();
   const queryClient = useQueryClient();
   const canWrite = hasPermission(JOB_PERMISSIONS.DEFINITION_WRITE);
 
-  const open = target !== null;
+  const open = active && target !== null;
   const definitionKey = target?.definitionKey ?? '';
 
   const [actionFilter, setActionFilter] = useState<DefinitionRevisionAction | ''>('');
@@ -170,20 +205,8 @@ export function DefinitionRevisionsDrawer({
     (page === 1 && actionFilter === '' && items.length > 0 ? items[0].revisionNo : undefined);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      variant="drawer"
-      maxWidthClass="max-w-3xl"
-      title={`变更历史：${definitionKey}`}
-      description={
-        currentDefinition
-          ? `当前乐观锁版本 v${currentDefinition.version ?? 0} · 仅追加审计，回滚将生成全新修订号`
-          : undefined
-      }
-    >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2.5">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <label htmlFor="rev-action-filter" className="text-xs text-[var(--text-secondary)]">
               变更动作
@@ -325,8 +348,7 @@ export function DefinitionRevisionsDrawer({
             </div>
           </div>
         )}
-      </div>
-    </Dialog>
+    </div>
   );
 }
 
@@ -419,7 +441,7 @@ function RevisionTimelineCard({
 
       {/* 回滚二次确认内联表单 */}
       {confirmingRollback && (
-        <div className="space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+        <div className="console-reveal-in space-y-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
           <p className="font-semibold text-amber-800 dark:text-amber-200">
             确认追加式回滚至版本 #{rev.revisionNo}？将生成全新修订号并覆盖当前定义配置。
           </p>
@@ -502,7 +524,7 @@ function RevisionTimelineCard({
       )}
 
       {expandedSnapshot && (
-        <div className="space-y-1">
+        <div className="console-reveal-in space-y-1">
           <p className="text-[11px] font-medium text-[var(--text-secondary)]">
             版本 #{rev.revisionNo} 完整受管配置快照
           </p>

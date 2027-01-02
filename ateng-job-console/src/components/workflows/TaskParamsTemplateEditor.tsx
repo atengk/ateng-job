@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Code2, FormInput, Sparkles } from 'lucide-react';
+import { Check, Code2, FormInput, Sparkles } from 'lucide-react';
 import { adminApi } from '../../api/client';
 import { buildInitialValue, parseSchemaDocument } from '../schema-form/schemaEngine';
 import { cn } from '../ui/cn';
@@ -70,7 +70,20 @@ export function TaskParamsTemplateEditor({
   const [mode, setMode] = useState<'form' | 'json'>('json');
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [fieldDrafts, setFieldDrafts] = useState<Record<string, string>>({});
+  const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const manualModeForDefRef = useRef<string | undefined>(undefined);
+
+  const handleUseHintToken = async (token: string) => {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(token);
+      } catch {
+        // 忽略剪贴板受限环境
+      }
+    }
+    setCopiedToken(token);
+    window.setTimeout(() => setCopiedToken((prev) => (prev === token ? null : prev)), 1300);
+  };
 
   useEffect(() => {
     const parsed = parseObjectOrEmpty(value);
@@ -189,12 +202,17 @@ export function TaskParamsTemplateEditor({
         </p>
         <div className="flex flex-wrap gap-1">
           {templateHints.map((token) => (
-            <code
+            <button
               key={token}
-              className="rounded bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]"
+              type="button"
+              disabled={disabled}
+              onClick={() => void handleUseHintToken(token)}
+              title="点击复制变量占位符"
+              className="inline-flex items-center gap-1 rounded border border-transparent bg-[var(--surface-panel)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)] transition-colors hover:border-sky-500/40 hover:text-[var(--brand)] cursor-pointer disabled:cursor-default"
             >
-              {token}
-            </code>
+              {copiedToken === token && <Check className="size-2.5 text-emerald-500" aria-hidden="true" />}
+              <span>{token}</span>
+            </button>
           ))}
         </div>
       </div>

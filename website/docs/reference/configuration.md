@@ -96,7 +96,7 @@ ateng:
       interval: 1h
       execution-retention: 30d
       log-retention: 7d
-      offline-node-retention: 24h
+      offline-node-retention: 1h
       definition-revision-max-count: 100
       workflow-run-retention: 30d
       workflow-revision-max-count: 100
@@ -301,7 +301,7 @@ ateng:
 | :--- | :--- | :--- |
 | `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭自动装配（直接短路并跳过 `ateng.job.mode` 校验） |
 | `ateng.job.mode` | `auto` | 自动装配运行模式（环境变量 `ATENG_JOB_MODE`，大小写不敏感，留空等价于 `auto`）：`auto`（有 `DataSource` 时装配嵌入式，无 `DataSource` 时嵌入式 7 类零残留退让由远程 Worker 接管）、`embedded`（显式锁定嵌入式，强制远程 Worker 退让；缺嵌入式 Starter 或缺 `DataSource` 启动快速失败）、`remote`（显式锁定远程执行器，即使容器存在 `DataSource` 与 WebMVC 也强制嵌入式 7 类及全部 10 个官方扩展插件整体退让；缺 Worker Starter 或独立 `ateng-job-server` 误配时启动快速失败）。非法取值启动期立即快速失败 |
-| `ateng.job.node-id` | 随机生成 | 当前节点唯一标识，生产建议显式注入 Pod 名或主机名 |
+| `ateng.job.node-id` | 自动防撞派生（见说明） | 当前节点唯一标识；显式配置始终优先（K8s 建议注入 Pod 名）。未配置时，Spring Web 固定端口自动派生 `<workerGroup>@<host>:<port>`（重启稳定不产生僵尸离线节点），非 Web 或 `server.port=0` 随机端口回落 `<workerGroup>@<host>-<8位短随机>` |
 | `ateng.job.worker-group` | `default` | 节点默认归属 `WorkerGroup`；`@AtengJob` 未显式指定 `workerGroup` 时自动继承该值 |
 | `ateng.job.virtual-threads` | `false`（读取 `-Dateng.job.virtual-threads`） | JDK 21+ 环境下启用虚拟线程执行器 |
 | `ateng.job.storage.dialect` | `auto` | 数据库方言：`auto`（自动识别，未知库快速失败）、8 套内置名（`postgresql`/`mysql`/`mariadb`/`dm8`/`kingbase`/`oracle`/`h2`/`sqlite`）、`ansi` 或外部 `SqlDialectProvider` SPI 方言名 |
@@ -330,6 +330,7 @@ ateng:
 | `ateng.job.worker.poll-min-backoff` | `200ms` | 空闲退避轮询最小间隔 |
 | `ateng.job.worker.poll-max-backoff` | `2s` | 空闲退避轮询最大间隔 |
 | `ateng.job.worker.shutdown-timeout` | `10s` | 优雅停机等待在途任务排空超时 |
+| `ateng.job.worker.remove-node-on-graceful-shutdown` | `false` | 优雅停机时是否直接物理移除当前 `WorkerNode` 记录；默认 `false` 保留短期离线观测（标记 `GRACEFUL_SHUTDOWN`）以便排障，高频滚动发布场景可按需置 `true` |
 | `ateng.job.worker.max-output-bytes` | `65536`（64 KiB） | 单次执行结构化输出 `output_json` 的 UTF-8 字节硬上限；超限或非法 JSON 拒绝写入并收口为 `FAILED` |
 | `ateng.job.worker.fatal-exceptions` | `[]` | 命中列表的异常类直接短路进入终态 `FAILED`，跳过重试 |
 | `ateng.job.sharding.max-shards` | `10000` | 单次 `DynamicSharding` `SHARD_MAP` 阶段允许拆出的最大分片总数硬上限；超限拒绝落盘任何分片并以 `SHARD_LIMIT_EXCEEDED` 不可重试失败 |
@@ -388,7 +389,7 @@ ateng:
 | `ateng.job.retention.interval` | `1h` | 清理调度周期 |
 | `ateng.job.retention.execution-retention` | `30d` | 终态执行记录保留时长 |
 | `ateng.job.retention.log-retention` | `7d` | 终态执行日志保留时长（跳过活跃任务旧日志） |
-| `ateng.job.retention.offline-node-retention` | `24h` | `OFFLINE` 节点记录保留时长 |
+| `ateng.job.retention.offline-node-retention` | `1h` | `OFFLINE` 节点记录保留时长（引擎启动后 1 分钟即触发首次清扫，此后按 `interval` 周期执行） |
 | `ateng.job.retention.definition-revision-max-count` | `100` | 单个 `JobDefinition` 保留的最新 `DefinitionRevision` 审计修订条数上限 |
 | `ateng.job.retention.workflow-run-retention` | `30d` | 终态 `WorkflowRun` 及关联 `WorkflowNodeRun` 保留时长（跳过 `PENDING`/`RUNNING` 活跃运行实例） |
 | `ateng.job.retention.workflow-revision-max-count` | `100` | 单个 `WorkflowDefinition` 保留的最新 `WorkflowRevision` 审计修订条数上限 |
@@ -520,7 +521,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `SPRING_DATASOURCE_URL` | `spring.datasource.url` | `jdbc:h2:mem:ateng_job_server;DB_CLOSE_DELAY=-1` | JDBC 连接串（生产须换外置 RDBMS） |
 | `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | `sa` | 数据库用户名 |
 | `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | `""` | 数据库密码 |
-| `ATENG_JOB_NODE_ID` | `ateng.job.node-id` | 随机生成 | 节点唯一标识（K8s 默认注入 Pod 名） |
+| `ATENG_JOB_NODE_ID` | `ateng.job.node-id` | 自动防撞派生 | 节点唯一标识（K8s 建议注入 Pod 名；未配置时 Web 固定端口自动派生 `<workerGroup>@<host>:<port>`） |
 | `ATENG_JOB_WORKER_GROUP` | `ateng.job.worker-group` | `default` | 节点默认工作组 |
 | `ATENG_JOB_VIRTUAL_THREADS` | `ateng.job.virtual-threads` | `false` | JDK 21+ 启用虚拟线程执行器 |
 | `ATENG_JOB_STORAGE_DIALECT` | `ateng.job.storage.dialect` | `auto` | 数据库方言（`auto` / 8 套内置名 / `ansi` / 自定义 SPI 名） |
@@ -543,6 +544,8 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | `ATENG_JOB_WORKER_ENABLED` | `ateng.job.worker.enabled` | `false` | 独立服务端本地执行开关（默认关闭） |
 | `ATENG_JOB_WORKER_MAX_CONCURRENCY` | `ateng.job.worker.max-concurrency` | `8` | 启用本地执行时的并发槽位上限 |
 | `ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT` | `ateng.job.worker.shutdown-timeout` | `20s` | 停机等待在途任务排空超时 |
+| `ATENG_JOB_WORKER_REMOVE_NODE_ON_GRACEFUL_SHUTDOWN` | `ateng.job.worker.remove-node-on-graceful-shutdown` | `false` | 优雅停机时是否直接物理移除 `WorkerNode` 记录 |
+| `ATENG_JOB_RETENTION_OFFLINE_NODE` | `ateng.job.retention.offline-node-retention` | `1h` | `OFFLINE` 节点记录保留时长 |
 | `ATENG_JOB_WORKER_MAX_OUTPUT_BYTES` | `ateng.job.worker.max-output-bytes` | `65536` | 本地执行与存储层默认单次结构化输出 `output_json` UTF-8 字节上限 |
 | `ATENG_JOB_SHARDING_MAX_SHARDS` | `ateng.job.sharding.max-shards` | `10000` | `DynamicSharding` 单次 `SHARD_MAP` 最大允许分片数硬上限 |
 | `ATENG_JOB_SHARDING_MAX_SHARD_PAYLOAD_BYTES` | `ateng.job.sharding.max-shard-payload-bytes` | `16384` | `DynamicSharding` 单个分片入参 JSON 最大 UTF-8 字节上限 |
@@ -1189,7 +1192,7 @@ public class OrderScheduleFacade {
 | :--- | :--- | :--- |
 | `ateng.job.enabled` | `true` | 总开关；设为 `false` 彻底关闭远程 Worker 与 `HttpJobClient` 自动装配（直接短路并跳过 `ateng.job.mode` 校验） |
 | `ateng.job.mode` | `auto` | 自动装配运行模式（环境变量 `ATENG_JOB_MODE`，`auto` / `embedded` / `remote`）。双 Starter 同类路径脚手架中设为 `remote` 可在持有宿主 `DataSource` 与 WebMVC 时强制退让嵌入式 Starter 与官方服务端插件；单引 Worker Starter 误设为 `embedded` 时启动期快速失败 |
-| `ateng.job.node-id` / `worker-group` / `virtual-threads` | 随机 / `default` / `false` | 节点标识、默认归属 `WorkerGroup`（`@AtengJob` 留空自动继承）与 JDK 21+ 虚拟线程开关 |
+| `ateng.job.node-id` / `worker-group` / `virtual-threads` | 自动防撞派生 / `default` / `false` | 节点标识（Web 固定端口默认 `<workerGroup>@<host>:<port>`，非 Web/随机端口回落短随机后缀）、默认归属 `WorkerGroup`（`@AtengJob` 留空自动继承）与 JDK 21+ 虚拟线程开关 |
 | `ateng.job.remote.server-urls` | `[]`（必填） | `ateng-job-server` 地址列表（支持 YAML 列表或逗号分隔环境变量 `ATENG_JOB_REMOTE_SERVER_URLS`，仅允许 `http`/`https`，严禁内嵌凭据、查询串或控制字符） |
 | `ateng.job.remote.long-poll-wait` | `20s` | `/internal/worker/claim` 非阻塞长轮询挂起上限（`0s..30s`，超限启动快速失败） |
 | `ateng.job.remote.connect-timeout` / `request-timeout` | `5s` / `10s` | HTTP 建连超时与单次非长轮询请求超时 |

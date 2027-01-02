@@ -31,11 +31,22 @@ echarts.use([
 export interface OverviewTrendChartProps {
   trend: ExecutionMetricBucket[];
   theme: 'dark' | 'light';
+  /** 点击时间桶柱体或明细表行时触发，用于下钻该时段执行历史。 */
+  onSelectBucket?: (bucket: ExecutionMetricBucket) => void;
 }
 
-export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartProps) {
+export default function OverviewTrendChart({
+  trend,
+  theme,
+  onSelectBucket,
+}: OverviewTrendChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const trendRef = useRef<ExecutionMetricBucket[]>(trend);
+  const onSelectBucketRef = useRef<OverviewTrendChartProps['onSelectBucket']>(onSelectBucket);
+
+  trendRef.current = trend;
+  onSelectBucketRef.current = onSelectBucket;
 
   const seriesData = useMemo(() => {
     const labels: string[] = [];
@@ -71,6 +82,20 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
     const instance = echarts.init(el, undefined, { renderer: 'canvas' });
     chartRef.current = instance;
 
+    // 绑定图表时间桶点击下钻（兼容精简测试桩可能未实现 on/off 的场景）
+    const handleChartClick = (params: { dataIndex?: number }) => {
+      if (typeof params.dataIndex !== 'number') {
+        return;
+      }
+      const bucket = trendRef.current[params.dataIndex];
+      if (bucket) {
+        onSelectBucketRef.current?.(bucket);
+      }
+    };
+    if (typeof instance.on === 'function') {
+      instance.on('click', handleChartClick);
+    }
+
     let resizeRaf = 0;
     const ro = new ResizeObserver(() => {
       if (resizeRaf) {
@@ -86,6 +111,9 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
     return () => {
       if (resizeRaf) {
         window.cancelAnimationFrame(resizeRaf);
+      }
+      if (typeof instance.off === 'function') {
+        instance.off('click', handleChartClick);
       }
       ro.disconnect();
       instance.dispose();
@@ -240,6 +268,7 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
             左轴为各终态执行次数堆叠，右轴为有效执行成功率（成功 / (成功 + 失败)，不含取消与丢弃）
+            {onSelectBucket ? ' · 点击柱体或明细行可下钻该时段执行记录' : ''}
           </p>
         </div>
         <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)]">
@@ -274,8 +303,31 @@ export default function OverviewTrendChart({ trend, theme }: OverviewTrendChartP
             </thead>
             <tbody>
               {trend.map((b, idx) => (
-                <tr key={`${b.bucketStartMs}-${idx}`} className="hover:bg-[var(--surface-hover)]/40">
-                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{formatEpochMs(b.bucketStartMs)}</td>
+                <tr
+                  key={`${b.bucketStartMs}-${idx}`}
+                  onClick={onSelectBucket ? () => onSelectBucket(b) : undefined}
+                  className={
+                    onSelectBucket
+                      ? 'cursor-pointer transition-colors hover:bg-[var(--surface-hover)]/50'
+                      : 'hover:bg-[var(--surface-hover)]/40'
+                  }
+                >
+                  <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">
+                    {onSelectBucket ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectBucket(b);
+                        }}
+                        className="text-left text-[var(--brand)] underline-offset-2 hover:underline cursor-pointer"
+                      >
+                        {formatEpochMs(b.bucketStartMs)}
+                      </button>
+                    ) : (
+                      formatEpochMs(b.bucketStartMs)
+                    )}
+                  </td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5">{b.total ?? 0}</td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-emerald-600 dark:text-emerald-400">{b.succeeded ?? 0}</td>
                   <td className="border-b border-[var(--border-subtle)] px-2 py-1.5 text-rose-600 dark:text-rose-400">{b.failed ?? 0}</td>
