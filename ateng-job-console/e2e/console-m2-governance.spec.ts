@@ -299,7 +299,7 @@ test.describe('控制台 M2 治理视图（排除日历、HttpJob、版本回滚
     await expect(parentRow.getByTestId('broadcast-progress')).toContainText('已完成 2 / 2 节点');
     await expect(parentRow.locator('progress')).toBeVisible();
 
-    await parentRow.click();
+    await parentRow.getByRole('button', { name: /详情/ }).click();
     const execDrawer = page.getByRole('dialog');
     await expect(execDrawer).toBeVisible();
     const childrenPanel = execDrawer.getByTestId('broadcast-children-panel');

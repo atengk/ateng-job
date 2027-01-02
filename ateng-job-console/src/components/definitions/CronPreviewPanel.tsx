@@ -116,7 +116,9 @@ export function CronPreviewPanel({
                 <span className="text-[var(--text-muted)]">#{idx + 1}</span>
                 <div className="flex flex-wrap items-center gap-2">
                   <span title={item.iso}>
-                    {item.epochMs ? formatEpochWithWeekday(item.epochMs) : item.iso}
+                    {item.epochMs
+                      ? formatEpochWithWeekday(item.epochMs, preview.zoneId || zoneId || 'UTC')
+                      : item.iso}
                   </span>
                   {countdown && (
                     <span className="rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">

@@ -300,7 +300,7 @@ abstract class AbstractMultiDatabaseChaosIT {
                     """);
         }
 
-        // 平滑升级 V002 -> V003 并重复调用确认幂等
+        // 平滑升级 V002 -> V003 -> V004 并重复调用确认幂等
         migrator.migrate();
         migrator.migrate();
 
@@ -315,7 +315,7 @@ abstract class AbstractMultiDatabaseChaosIT {
             }
         }
 
-        // 核验版本账本双版本校验和完全一致
+        // 核验版本账本 V001..V004 校验和完全一致
         Map<String, String> recordedVersions = new LinkedHashMap<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(
@@ -329,7 +329,8 @@ abstract class AbstractMultiDatabaseChaosIT {
         assertThat(recordedVersions).containsExactly(
                 Map.entry("V001", JdbcSchemaMigrator.computeChecksum(dialect, "V001")),
                 Map.entry("V002", JdbcSchemaMigrator.computeChecksum(dialect, "V002")),
-                Map.entry("V003", JdbcSchemaMigrator.computeChecksum(dialect, "V003"))
+                Map.entry("V003", JdbcSchemaMigrator.computeChecksum(dialect, "V003")),
+                Map.entry("V004", JdbcSchemaMigrator.computeChecksum(dialect, "V004"))
         );
 
         JdbcJobDefinitionStore defStore = new JdbcJobDefinitionStore(provider, dialect, jsonCodec);

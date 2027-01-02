@@ -55,7 +55,7 @@ test.describe('控制台排障、50,000 行 SSE 虚拟日志与可观测视图�
 
     const targetRow = page.locator('tbody tr', { hasText: cancelExec.id });
     await expect(targetRow).toBeVisible();
-    await targetRow.click();
+    await targetRow.getByRole('button', { name: `查看执行 ${cancelExec.id} 详情` }).click();
 
     const drawer = page.getByRole('dialog');
     await expect(drawer).toBeVisible();
@@ -97,7 +97,7 @@ test.describe('控制台排障、50,000 行 SSE 虚拟日志与可观测视图�
 
     const burstRow = page.locator('tbody tr', { hasText: burstExec.id });
     await expect(burstRow).toBeVisible();
-    await burstRow.click();
+    await burstRow.getByRole('button', { name: `查看执行 ${burstExec.id} 详情` }).click();
 
     const burstDrawer = page.getByRole('dialog');
     await expect(burstDrawer).toBeVisible();
@@ -149,7 +149,10 @@ test.describe('控制台排障、50,000 行 SSE 虚拟日志与可观测视图�
     await page.reload();
     await page.locator('#exec-filter-def').fill('burst-log-50k-job');
     await page.getByRole('button', { name: '检索' }).click();
-    await page.locator('tbody tr', { hasText: burstExec.id }).click();
+    await page
+      .locator('tbody tr', { hasText: burstExec.id })
+      .getByRole('button', { name: `查看执行 ${burstExec.id} 详情` })
+      .click();
     const readonlyDrawer = page.getByRole('dialog');
     await expect(readonlyDrawer).toBeVisible();
     await expect(readonlyDrawer.getByRole('button', { name: '人工重跑' })).toHaveCount(0);
