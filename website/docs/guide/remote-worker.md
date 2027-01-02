@@ -31,7 +31,7 @@
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -48,7 +48,7 @@
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:1.0.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:1.1.0"))
     implementation("io.github.atengk:ateng-job-worker-spring-boot-starter")
 }
 ```

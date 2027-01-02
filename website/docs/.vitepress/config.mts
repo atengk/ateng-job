@@ -144,6 +144,7 @@ export default withMermaid(
             text: '平滑升级与 15 分钟迁移',
             items: [
               { text: '迁移总览与灰度清单', link: '/migration/' },
+              { text: '从 1.0.0 升级至 1.1.0 (V004)', link: '/migration/v1.0-to-v1.1' },
               { text: '从 0.3.x 升级至 1.0.0', link: '/migration/v0.3-to-v1.0' },
               { text: '从 M2 (V002) 升级至 M3 (V003)', link: '/migration/v002-to-v003' },
               { text: '从 M1 (V001) 升级至 M2 (V002)', link: '/migration/v001-to-v002' },

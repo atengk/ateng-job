@@ -60,7 +60,7 @@ AtengJob 遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`MAJOR.MINOR.
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -68,7 +68,7 @@ AtengJob 遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`MAJOR.MINOR.
 </dependencyManagement>
 ```
 
-预期验证效果：项目内引入的所有 `io.github.atengk:ateng-job-*` 核心模块与可选插件版本自动对齐，零版本漂移；应用启动后访问 `GET /ateng-job/api/v1/bootstrap` 响应体中 `"version"` 字段返回当前实际运行版本号（如 `"1.0.0"`）。
+预期验证效果：项目内引入的所有 `io.github.atengk:ateng-job-*` 核心模块与可选插件版本自动对齐，零版本漂移；应用启动后访问 `GET /ateng-job/api/v1/bootstrap` 响应体中 `"version"` 字段返回当前实际运行版本号（如 `"1.1.0"`）。
 
 ---
 
@@ -78,8 +78,8 @@ AtengJob 遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`MAJOR.MINOR.
 
 | 镜像 Tag 示例 | 语义与更新范围 | 适用场景 |
 | :--- | :--- | :--- |
-| `:1.0.0` | 精确锁定单个发布版本（不可变） | **生产 Kubernetes / Compose 默认强烈推荐**，确保滚动发布与回滚完全确定 |
-| `:1.0` | 指向 `1.0.x` 最新补丁版本 | 希望自动获取当前次版本缺陷与安全热修复的预发/测试环境 |
+| `:1.1.0` | 精确锁定单个发布版本（不可变） | **生产 Kubernetes / Compose 默认强烈推荐**，确保滚动发布与回滚完全确定 |
+| `:1.1` | 指向 `1.1.x` 最新补丁版本 | 希望自动获取当前次版本缺陷与安全热修复的预发/测试环境 |
 | `:1` | 指向 `1.x` 最新兼容正式版本 | 希望自动跟随全部 `1.x` 向后兼容功能更新的评估环境 |
 | `:latest` | 指向最新正式稳定版（绝不被 `-rc.x` 预发版覆写） | 本地快速尝鲜与演示环境 |
 
@@ -100,5 +100,6 @@ AtengJob 遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`MAJOR.MINOR.
 
 ## 下一步
 
+- 正在从 `1.0.0` 升级至 `1.1.0`（`V004`）？→ [从 `1.0.0` 平滑升级至 `1.1.0` 指南](../migration/v1.0-to-v1.1.md)
 - 正在从 `0.3.x` 升级至 `1.0.0`？→ [从 `0.3.x` 升级至 `1.0.0` 指南](../migration/v0.3-to-v1.0.md)
 - 查看全部 5 大官方分发制品坐标与校验命令 → [下载、安装与官方制品仓库](./packages-and-releases.md)

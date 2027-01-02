@@ -59,7 +59,7 @@ ATENG_JOB_SERVER_AUTH_MODE="ACCESS_TOKEN" \
 ATENG_JOB_SERVER_STATIC_TOKEN="YOUR_DEMO_DOC_ROOT_TOKEN_MIN_32_CHARS" \
 ATENG_JOB_SERVER_MULTI_TENANT_ENABLED="true" \
 ATENG_JOB_SERVER_MULTI_TENANT_AVAILABLE_TENANTS="default,tenant-alpha" \
-java -jar ateng-job-server/target/ateng-job-server-1.1.0-SNAPSHOT.jar \
+java -jar ateng-job-server/target/ateng-job-server-1.1.0.jar \
   --ateng.job.retention.enabled=false \
   --ateng.job.worker.heartbeat-interval=30m
 

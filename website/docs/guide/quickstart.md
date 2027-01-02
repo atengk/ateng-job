@@ -2,11 +2,11 @@
 
 > **场景痛点**：团队希望在不部署独立调度中心、Redis 或 ZooKeeper 的前提下，仅凭一个关系数据库和 Spring Boot 3.5 Starter，就在 5 分钟内跑通定时任务、同事务延迟任务与现代可视化控制台。
 
-> **版本坐标说明**：当前推荐正式稳定线为 **`1.0.0` GA**（完整覆盖 M1 嵌入式核心闭环、M2 跨库分布/云原生插件/四大治理能力、M3 动态切片/轻量工作流 DAG/ES 与 ClickHouse 全文日志检索/`cel-java` 沙箱及生产安全加固，同步发布至 Maven Central `io.github.atengk:*`、npm `@atengk/job-embed`、GitHub Release、GHCR 与阿里云 ACR）；如需从仓库主干源码构建体验可使用开发快照版本。完整分场景生产配置模板请直接查阅 [全量配置参考与场景模板](../reference/configuration.md)，兼容性与支持周期见 [版本兼容性与支持策略](../reference/compatibility-and-support.md)。
+> **版本坐标说明**：当前推荐正式稳定线为 **`1.1.0`**（完整覆盖 M1 嵌入式核心闭环、M2 跨库分布/云原生插件/四大治理能力、M3 动态切片/轻量工作流 DAG/ES 与 ClickHouse 全文日志检索/`cel-java` 沙箱、生产安全加固与 `V004` 节点生命周期观测，同步发布至 Maven Central `io.github.atengk:*`、npm `@atengk/job-embed`、GitHub Release、GHCR 与阿里云 ACR）；如需从仓库主干源码构建体验可使用开发快照版本。完整分场景生产配置模板请直接查阅 [全量配置参考与场景模板](../reference/configuration.md)，兼容性与支持周期见 [版本兼容性与支持策略](../reference/compatibility-and-support.md)。
 
 ## 🌐 0 秒在线演示（免安装即刻体验） {#live-demo}
 
-如果想先直观看一眼生产态控制台界面，无需本地搭建环境，直接访问官方云端演示站（运行 `ateng-job-server v1.0.0`，后端采用 PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）：
+如果想先直观看一眼生产态控制台界面，无需本地搭建环境，直接访问官方云端演示站（运行 `ateng-job-server v1.1.0`，后端采用 PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）：
 
 - **演示站地址**：[`http://103.236.89.156:38180/ateng-job/`](http://103.236.89.156:38180/ateng-job/)
 - **纯只读体验令牌**（点击代码块右上角一键复制，粘贴至登录页即可进入）：
@@ -36,7 +36,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 # 联编内置 React 19 控制台静态 SPA 后启动
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-embedded-quickstart -am package -DskipTests
-java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.1.0-SNAPSHOT.jar
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.1.0.jar
 
 # 前后端热更新联调（修改控制台前端时推荐）
 bash scripts/dev-stack.sh
@@ -63,7 +63,7 @@ bash scripts/dev-stack.sh
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -80,14 +80,14 @@ bash scripts/dev-stack.sh
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:1.0.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:1.1.0"))
     implementation("io.github.atengk:ateng-job-spring-boot-starter")
 }
 ```
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:1.0.0')
+    implementation platform('io.github.atengk:ateng-job-bom:1.1.0')
     implementation 'io.github.atengk:ateng-job-spring-boot-starter'
 }
 ```

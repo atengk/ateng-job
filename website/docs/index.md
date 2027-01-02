@@ -57,12 +57,12 @@ features:
 
 ## 🌐 在线演示环境（零安装即刻体验） {#live-demo}
 
-<p class="home-section-lead">官方云端已部署 <code>ateng-job-server v1.0.0</code>（PostgreSQL + S3 实时日志 + <code>ACCESS_TOKEN</code> 分级托管鉴权模式），后台定时巡检与 3 节点工作流 DAG 持续运行。复制下方纯只读体验令牌即可零安装观摩真实控制台与最小权限隔离效果。</p>
+<p class="home-section-lead">官方云端已部署 <code>ateng-job-server v1.1.0</code>（PostgreSQL + S3 实时日志 + <code>ACCESS_TOKEN</code> 分级托管鉴权模式），后台定时巡检与 3 节点工作流 DAG 持续运行。复制下方纯只读体验令牌即可零安装观摩真实控制台与最小权限隔离效果。</p>
 
 <div class="home-demo-card">
   <div class="home-demo-head">
     <div class="home-m3-card-title-group">
-      <span class="home-m3-badge">v1.0.0 在线运行中</span>
+      <span class="home-m3-badge">v1.1.0 在线运行中</span>
       <h3>公网只读体验控制台（限定 <code>demo</code> 工作组）</h3>
     </div>
     <a class="home-demo-cta" href="http://103.236.89.156:38180/ateng-job/" target="_blank" rel="noopener noreferrer">打开在线控制台 ↗</a>
@@ -99,7 +99,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 ## M3 核心可视化能力一览
 
-<p class="home-section-lead">在保持单关系库零中间件起步体验的前提下，v1.0.0 GA 原生具备跨工作组轻量工作流 DAG 画布、三阶段动态切片零重算续跑与跨执行全文日志检索（所有截图均基于真实 PostgreSQL 16 + ClickHouse 集群采集，支持亮/暗双主题与点击放大）。</p>
+<p class="home-section-lead">在保持单关系库零中间件起步体验的前提下，v1.1.0 原生具备跨工作组轻量工作流 DAG 画布、三阶段动态切片零重算续跑与跨执行全文日志检索（所有截图均基于真实 PostgreSQL 16 + ClickHouse 集群采集，支持亮/暗双主题与点击放大）。</p>
 
 <div class="home-m3-grid">
   <article class="home-m3-card home-m3-card--featured">

@@ -58,7 +58,7 @@ AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型�
 
 ## 🌐 在线演示环境（零安装即刻体验）
 
-无需克隆代码或准备数据库，直接打开官方云端 `ateng-job-server`（`v1.0.0`，PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）即可体验真实运行中的控制台：
+无需克隆代码或准备数据库，直接打开官方云端 `ateng-job-server`（`v1.1.0`，PostgreSQL + S3 实时日志 + `ACCESS_TOKEN` 分级托管鉴权模式）即可体验真实运行中的控制台：
 
 - **演示控制台地址**：[`http://103.236.89.156:38180/ateng-job/`](http://103.236.89.156:38180/ateng-job/)
 - **纯只读体验令牌**（打开页面后粘贴到登录框即可解锁）：
@@ -85,7 +85,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 ```bash
 # 打包内置 React 19 控制台静态资源并启动（默认 Maven 构建零 Node 依赖）
 ./mvnw -B -Pbuild-ui -pl ateng-job-ui,samples/sample-embedded-quickstart -am package -DskipTests
-java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.1.0-SNAPSHOT.jar
+java -jar samples/sample-embedded-quickstart/target/sample-embedded-quickstart-1.1.0.jar
 ```
 
 启动后浏览器访问 `http://localhost:8080/ateng-job/`，或执行：
@@ -115,7 +115,7 @@ pnpm --dir website run dev                               # 本地预览 VitePres
 
 ## 📦 官方制品与安装坐标
 
-AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前正式生产稳定线为 **`1.0.0`** GA，遵循严格 SemVer `1.x` 向后兼容契约，预发通道见 Releases / `next` 标签）：
+AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对齐；当前正式生产稳定线为 **`1.1.0`**，遵循严格 SemVer `1.x` 向后兼容契约，预发通道见 Releases / `next` 标签）：
 
 | 制品类型 | 坐标 / 拉取命令 | 官方仓库 |
 | :--- | :--- | :--- |
@@ -159,7 +159,7 @@ AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对�
 | [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **7 套场景完整配置模板**、全部 `ateng.job.*` / 服务端环境变量与 10 大插件配置全表 |
 | [**公开性能基准报告**](https://atengk.github.io/ateng-job/reference/benchmarks.html) | 纯 RDBMS 基线、Redis 唤醒降载、跨库长轮询横向扩展与 JDBC/Loki/S3 高频日志实测对比 |
 | [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、跨库集群与 M3 编排集群实战 |
-| [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **`0.3.x → 1.0.0`、`V001 → V002 → V003 → V004` 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
+| [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **`1.0.0 → 1.1.0`（`V004`）、`0.3.x → 1.0.0`、`V001 → V004` 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
 | [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 58 个通用控制面 REST/SSE 端点（48 条路径）自动同步文档 + 独立服务端 5 个 `ACCESS_TOKEN` 专属端点速查与原始 JSON 下载 |
 | [**RFC 9457 错误码与 FAQ**](https://atengk.github.io/ateng-job/reference/error-codes-and-faq.html) | 全量错误码速查（含独立态 `AccessToken`、跨库 HMAC、动态切片、工作流与日志检索）与生产高频排错解答 |
 

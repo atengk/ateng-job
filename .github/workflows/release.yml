@@ -244,6 +244,11 @@ jobs:
           NODES_BODY=$(curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/nodes)
           printf '%s' "$NODES_BODY" | grep -Fq '"nodeId":"release-smoke-worker"'
           printf '%s' "$NODES_BODY" | grep -Fq '"transportMode":"HTTP_PULL"'
+          # V004 节点详情观测与离线节点批量清理端点冒烟
+          NODE_DETAIL_BODY=$(curl -fsS -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/nodes/release-smoke-worker)
+          printf '%s' "$NODE_DETAIL_BODY" | grep -Fq '"nodeId":"release-smoke-worker"'
+          OFFLINE_CLEANUP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer ${SMOKE_TOKEN}" http://127.0.0.1:18080/ateng-job/api/v1/nodes/offline)
+          test "$OFFLINE_CLEANUP_CODE" = "200"
 
           kill -TERM "$SERVER_PID"
           WAIT_RC=0
