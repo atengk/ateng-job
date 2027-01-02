@@ -373,7 +373,9 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
                 heartbeat.rolesMask(),
                 heartbeat.registeredHandlers(),
                 heartbeat.maxConcurrency(),
-                heartbeat.activeCount()
+                heartbeat.activeCount(),
+                heartbeat.startedAt() > 0L ? heartbeat.startedAt() : null,
+                heartbeat.runtimeMetadata()
         );
         try {
             httpClient.postJson(
@@ -393,11 +395,16 @@ public final class HttpPullTransport implements ExecutionTransport, AutoCloseabl
 
     @Override
     public void deregisterNode(String nodeId, long offlineAtMs) {
+        deregisterNode(nodeId, offlineAtMs, false);
+    }
+
+    @Override
+    public void deregisterNode(String nodeId, long offlineAtMs, boolean removeRecord) {
         if (nodeId == null || nodeId.isBlank()) {
             return;
         }
         String workerGroup = normalizeGroup(lastNodeWorkerGroup);
-        NodeDeregisterPayload payload = new NodeDeregisterPayload(nodeId, workerGroup);
+        NodeDeregisterPayload payload = new NodeDeregisterPayload(nodeId, workerGroup, removeRecord);
         try {
             httpClient.postJson(
                     WorkerProtocolPaths.NODE_DEREGISTER,

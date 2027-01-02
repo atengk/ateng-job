@@ -16,6 +16,8 @@ import java.util.List;
  * @param registeredHandlers 本节点可执行的处理器名称列表
  * @param maxConcurrency     节点级并发上限
  * @param activeCount        当前在途执行数
+ * @param startedAt          可选节点进程启动 UTC 毫秒时间戳（旧版 Worker 可为空）
+ * @param runtimeMetadata    可选进程运行环境观测元数据 JSON（旧版 Worker 可为空）
  * @author Ateng
  * @since 2026-12-29
  */
@@ -27,9 +29,28 @@ public record NodeHeartbeatPayload(
         int rolesMask,
         List<String> registeredHandlers,
         int maxConcurrency,
-        int activeCount
+        int activeCount,
+        Long startedAt,
+        String runtimeMetadata
 ) {
     public NodeHeartbeatPayload {
         registeredHandlers = registeredHandlers == null ? List.of() : List.copyOf(registeredHandlers);
+    }
+
+    /**
+     * 向后兼容 8 参构造器（缺省 {@code startedAt = null}、{@code runtimeMetadata = null}）。
+     */
+    public NodeHeartbeatPayload(
+            String nodeId,
+            String workerGroup,
+            String hostName,
+            String ipAddress,
+            int rolesMask,
+            List<String> registeredHandlers,
+            int maxConcurrency,
+            int activeCount
+    ) {
+        this(nodeId, workerGroup, hostName, ipAddress, rolesMask, registeredHandlers,
+                maxConcurrency, activeCount, null, null);
     }
 }

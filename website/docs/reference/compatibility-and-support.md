@@ -21,7 +21,7 @@ AtengJob 遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`MAJOR.MINOR.
 | **控制面与跨库协议** | `/ateng-job/api/v1/*` REST/SSE 契约（OpenAPI 3.1.0）、RFC 9457 错误码语义、`/internal/worker/*` 跨库长轮询与 HMAC 签名协议 | 仅增量追加可选字段与端点，不移除或重命名既有字段 |
 | **配置键与环境变量** | `ateng.job.*`、`ATENG_JOB_*` 环境变量及 Helm `values.yaml` 既有配置路径 | 不删除或变更既有配置键语义 |
 | **前端嵌入 SDK（`@atengk/job-embed`）** | ESM/CJS/IIFE 公开导出（`mount` 等）与 `postMessage` 握手消息契约 | 宿主门户免登嵌入零破坏升级 |
-| **数据库 Schema 账本** | `V001`–`V003` 核心 12 表与独立服务端可选 `SERVER_AUTH_V001` 单表 | `1.x` 内仅允许向前纯增量平滑迁移，绝不删除或收缩既有列与唯一约束 |
+| **数据库 Schema 账本** | `V001`–`V004` 核心 12 表与独立服务端可选 `SERVER_AUTH_V001` 单表 | `1.x` 内仅允许向前纯增量平滑迁移，绝不删除或收缩既有列与唯一约束 |
 
 ### 2. 内部实现面（可演进，不承诺源码/二进制兼容）
 

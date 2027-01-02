@@ -46,7 +46,9 @@ public final class JdbcSchemaMigrator {
     static final String V002_DESCRIPTION = "扩展 M2 广播、排除日历、变更审计与远程节点接入表结构";
     static final String V003_VERSION = "V003";
     static final String V003_DESCRIPTION = "扩展 M3 动态切片、受控结构化输出与工作流编排表结构";
-    static final String LATEST_VERSION = V003_VERSION;
+    static final String V004_VERSION = "V004";
+    static final String V004_DESCRIPTION = "扩展 WorkerNode 离线归因、运行环境观测元数据与按节点检索索引";
+    static final String LATEST_VERSION = V004_VERSION;
 
     private static final Logger log = LoggerFactory.getLogger(JdbcSchemaMigrator.class);
     private static final HexFormat HEX = HexFormat.of();
@@ -56,7 +58,8 @@ public final class JdbcSchemaMigrator {
     private static final List<MigrationMeta> MIGRATIONS = List.of(
             new MigrationMeta(V001_VERSION, V001_DESCRIPTION),
             new MigrationMeta(V002_VERSION, V002_DESCRIPTION),
-            new MigrationMeta(V003_VERSION, V003_DESCRIPTION)
+            new MigrationMeta(V003_VERSION, V003_DESCRIPTION),
+            new MigrationMeta(V004_VERSION, V004_DESCRIPTION)
     );
 
     private final ConnectionProvider connectionProvider;

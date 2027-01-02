@@ -25,7 +25,8 @@ import {
   restoreStandaloneToken,
 } from '../api/authSession';
 import type { BootstrapResponse, JobPermissionCode } from '../api/types';
-import { ToastViewport, type ToastMessage } from '../components/ui/Toast';
+import { ToastViewport, type ToastAction, type ToastMessage } from '../components/ui/Toast';
+import { syncServerTime } from '../utils/serverClock';
 import {
   EMBED_HANDSHAKE_TIMEOUT_MS,
   applyDensityToDocument,
@@ -55,6 +56,7 @@ export type ThemePreference = 'dark' | 'light' | 'system';
 export type EmbedHandshakeState = 'standalone' | 'awaiting_init' | 'ready' | 'timeout';
 
 const THEME_STORAGE_KEY = 'ateng-job-theme';
+const SIDEBAR_STORAGE_KEY = 'ateng-job-sidebar';
 
 function readEmbedConfig(): { embedMode: boolean; embedAuthMode: EmbedAuthMode } {
   const params = new URLSearchParams(window.location.search);
@@ -85,9 +87,23 @@ function readServerTenantHeader(): string {
   return sanitizeTenantHeaderName(meta?.getAttribute('content')) ?? DEFAULT_TENANT_HEADER_NAME;
 }
 
-function readInitialSidebarMode(): EmbedSidebarMode {
+function readInitialSidebarMode(embedMode: boolean): EmbedSidebarMode {
   const params = new URLSearchParams(window.location.search);
-  return sanitizeSidebarMode(params.get('sidebar')) ?? 'expanded';
+  const urlSidebar = sanitizeSidebarMode(params.get('sidebar'));
+  if (urlSidebar) {
+    return urlSidebar;
+  }
+  if (!embedMode) {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (saved === 'expanded' || saved === 'collapsed') {
+        return saved;
+      }
+    } catch {
+      // 忽略受限存储环境
+    }
+  }
+  return 'expanded';
 }
 
 function readInitialThemePreference(embedMode: boolean): ThemePreference {
@@ -132,7 +148,12 @@ function applyThemeToDocument(pref: ThemePreference): void {
 
 function extractCurrentRoutePath(): string {
   const rawHash = window.location.hash.replace(/^#/, '');
-  return sanitizeRoutePath(rawHash) ?? '/definitions';
+  return sanitizeRoutePath(rawHash) ?? '/overview';
+}
+
+export interface NotifyOptions {
+  action?: ToastAction;
+  durationMs?: number;
 }
 
 export interface ConsoleContextValue {
@@ -142,13 +163,18 @@ export interface ConsoleContextValue {
   refetchBootstrap: () => void;
   hasPermission: (permission: JobPermissionCode) => boolean;
   switchTenant: (tenantId: string) => void;
+  tenantChangeSeq: number;
+  globalWorkerGroup: string;
+  setGlobalWorkerGroup: (workerGroup: string) => void;
+  availableWorkerGroups: string[];
+  enableWorkerGroupDiscovery: () => void;
   themePreference: ThemePreference;
   effectiveTheme: 'dark' | 'light';
   systemTheme: 'dark' | 'light';
   setThemePreference: (pref: ThemePreference) => void;
   sidebarMode: EmbedSidebarMode;
   setSidebarMode: (mode: EmbedSidebarMode) => void;
-  notify: (tone: ToastMessage['tone'], text: string) => void;
+  notify: (tone: ToastMessage['tone'], text: string, options?: NotifyOptions) => void;
   embedMode: boolean;
   embedAuthMode: EmbedAuthMode;
   handshakeState: EmbedHandshakeState;
@@ -184,7 +210,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   const [effectiveTheme, setEffectiveTheme] = useState<'dark' | 'light'>(() =>
     resolveEffectiveTheme(readInitialThemePreference(embedMode)),
   );
-  const [sidebarMode, setSidebarMode] = useState<EmbedSidebarMode>(readInitialSidebarMode);
+  const [sidebarMode, setSidebarModeState] = useState<EmbedSidebarMode>(() =>
+    readInitialSidebarMode(embedMode),
+  );
+  const [globalWorkerGroup, setGlobalWorkerGroupState] = useState<string>('');
+  const [tenantChangeSeq, setTenantChangeSeq] = useState(0);
   const [handshakeState, setHandshakeState] = useState<EmbedHandshakeState>(() => {
     if (!embedMode) return 'standalone';
     // 同源 ?embed=1&auth=cookie 允许直接通过 Cookie 放行 /bootstrap
@@ -204,6 +234,9 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   standaloneTokenActiveRef.current = standaloneTokenActive;
 
   const toastSeq = useRef(0);
+  const toastTimersRef = useRef<Map<number, { timerId: number | null; remainingMs: number; startedAt: number }>>(
+    new Map(),
+  );
   const refreshSeq = useRef(0);
   const activeHostOriginRef = useRef<string | null>(null);
   const lastSentCapabilitiesKeyRef = useRef<string | null>(null);
@@ -291,12 +324,92 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     };
   }, [clearExpiryTimer, embedAuthMode, embedMode, resolveAllPendingRefreshes]);
 
-  const notify = useCallback((tone: ToastMessage['tone'], text: string) => {
-    const id = ++toastSeq.current;
-    setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 4500);
+  const clearToastTimer = useCallback((id: number) => {
+    const entry = toastTimersRef.current.get(id);
+    if (entry?.timerId !== null && entry?.timerId !== undefined) {
+      window.clearTimeout(entry.timerId);
+    }
+    toastTimersRef.current.delete(id);
+  }, []);
+
+  const scheduleToastDismiss = useCallback(
+    (id: number, delayMs: number) => {
+      const prev = toastTimersRef.current.get(id);
+      if (prev?.timerId !== null && prev?.timerId !== undefined) {
+        window.clearTimeout(prev.timerId);
+      }
+      const timerId = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((items) => items.filter((item) => item.id !== id));
+      }, delayMs);
+      toastTimersRef.current.set(id, {
+        timerId,
+        remainingMs: delayMs,
+        startedAt: Date.now(),
+      });
+    },
+    [],
+  );
+
+  const notify = useCallback(
+    (tone: ToastMessage['tone'], text: string, options?: NotifyOptions) => {
+      const id = ++toastSeq.current;
+      const durationMs =
+        options?.durationMs ?? (tone === 'error' ? 7_000 : options?.action ? 6_000 : 4_500);
+      setToasts((prev) => {
+        const next = [...prev.slice(-3), { id, tone, text, action: options?.action }];
+        return next;
+      });
+      scheduleToastDismiss(id, durationMs);
+    },
+    [scheduleToastDismiss],
+  );
+
+  const handleToastPauseChange = useCallback(
+    (id: number, paused: boolean) => {
+      const entry = toastTimersRef.current.get(id);
+      if (!entry) return;
+      if (paused) {
+        if (entry.timerId !== null) {
+          window.clearTimeout(entry.timerId);
+          const elapsed = Date.now() - entry.startedAt;
+          entry.timerId = null;
+          entry.remainingMs = Math.max(1_200, entry.remainingMs - elapsed);
+        }
+      } else if (entry.timerId === null) {
+        scheduleToastDismiss(id, entry.remainingMs);
+      }
+    },
+    [scheduleToastDismiss],
+  );
+
+  useEffect(() => {
+    return () => {
+      for (const entry of toastTimersRef.current.values()) {
+        if (entry.timerId !== null) {
+          window.clearTimeout(entry.timerId);
+        }
+      }
+      toastTimersRef.current.clear();
+    };
+  }, []);
+
+  const setSidebarMode = useCallback(
+    (mode: EmbedSidebarMode) => {
+      setSidebarModeState(mode);
+      if (!embedMode && (mode === 'expanded' || mode === 'collapsed')) {
+        try {
+          window.localStorage.setItem(SIDEBAR_STORAGE_KEY, mode);
+        } catch {
+          // 忽略受限存储环境
+        }
+      }
+    },
+    [embedMode],
+  );
+
+  const setGlobalWorkerGroup = useCallback((workerGroup: string) => {
+    setGlobalWorkerGroupState(workerGroup.trim());
   }, []);
 
   const applyEmbedAppearance = useCallback(
@@ -686,9 +799,13 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     [embedMode],
   );
 
-  const dismissToast = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+  const dismissToast = useCallback(
+    (id: number) => {
+      clearToastTimer(id);
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    },
+    [clearToastTimer],
+  );
 
   const permissionsSet = useMemo(
     () => new Set(bootstrapQuery.data?.principal?.permissions ?? []),
@@ -700,9 +817,73 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     [permissionsSet],
   );
 
+  // 同步后端权威时钟偏移（消除浏览器时钟漂移对相对时间的影响）
+  useEffect(() => {
+    if (bootstrapQuery.data?.serverTimeMs) {
+      syncServerTime(bootstrapQuery.data.serverTimeMs);
+    }
+  }, [bootstrapQuery.data?.serverTimeMs]);
+
+  // 聚合当前主体可见的全部 WorkerGroup 候选清单（按需在 ConsoleShell 渲染或显式触发时才拉取，避免裸 ConsoleProvider 挂载额外请求）
+  const [workerGroupsDiscoveryActive, setWorkerGroupsDiscoveryActive] = useState(false);
+  const canRead = permissionsSet.has('ateng-job:read');
+  const workerGroupsDiscoveryQuery = useQuery({
+    queryKey: ['console-worker-groups', bootstrapQuery.data?.tenantScope?.current ?? 'default'],
+    queryFn: async () => {
+      const [nodesRes, handlersRes] = await Promise.allSettled([
+        adminApi.listNodes({ page: 1, size: 100 }),
+        adminApi.listHandlers(),
+      ]);
+      const groups = new Set<string>();
+      if (nodesRes.status === 'fulfilled') {
+        for (const item of nodesRes.value.items ?? []) {
+          if (item.workerGroup) groups.add(item.workerGroup);
+        }
+      }
+      if (handlersRes.status === 'fulfilled') {
+        for (const item of handlersRes.value ?? []) {
+          if (item.workerGroup) groups.add(item.workerGroup);
+        }
+      }
+      return Array.from(groups).sort();
+    },
+    enabled:
+      workerGroupsDiscoveryActive &&
+      Boolean(bootstrapQuery.data) &&
+      canRead &&
+      (bootstrapQuery.data?.principal?.allowedWorkerGroups?.length ?? 0) === 0,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const enableWorkerGroupDiscovery = useCallback(() => {
+    setWorkerGroupsDiscoveryActive(true);
+  }, []);
+
+  const availableWorkerGroups = useMemo(() => {
+    const allowed = bootstrapQuery.data?.principal?.allowedWorkerGroups ?? [];
+    if (allowed.length > 0) {
+      return [...allowed].sort();
+    }
+    const merged = new Set<string>(workerGroupsDiscoveryQuery.data ?? []);
+    if (globalWorkerGroup) {
+      merged.add(globalWorkerGroup);
+    }
+    return Array.from(merged).sort();
+  }, [bootstrapQuery.data?.principal?.allowedWorkerGroups, globalWorkerGroup, workerGroupsDiscoveryQuery.data]);
+
+  // 若切换令牌导致原全局工作组超出主体数据域，自动回落为“全部工作组”
+  useEffect(() => {
+    const allowed = bootstrapQuery.data?.principal?.allowedWorkerGroups ?? [];
+    if (allowed.length > 0 && globalWorkerGroup && !allowed.includes(globalWorkerGroup)) {
+      setGlobalWorkerGroupState('');
+    }
+  }, [bootstrapQuery.data?.principal?.allowedWorkerGroups, globalWorkerGroup]);
+
   const switchTenant = useCallback(
     (tenantId: string) => {
       setTenantOverride(tenantId);
+      setTenantChangeSeq((seq) => seq + 1);
       void queryClient.invalidateQueries();
       notify('info', `已切换租户域至 ${tenantId}`);
     },
@@ -744,6 +925,11 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
     },
     hasPermission,
     switchTenant,
+    tenantChangeSeq,
+    globalWorkerGroup,
+    setGlobalWorkerGroup,
+    availableWorkerGroups,
+    enableWorkerGroupDiscovery,
     themePreference,
     effectiveTheme,
     systemTheme,
@@ -768,7 +954,7 @@ export function ConsoleProvider({ children }: { children: ReactNode }) {
   return (
     <ConsoleContext.Provider value={value}>
       {children}
-      <ToastViewport items={toasts} onDismiss={dismissToast} />
+      <ToastViewport items={toasts} onDismiss={dismissToast} onPauseChange={handleToastPauseChange} />
     </ConsoleContext.Provider>
   );
 }

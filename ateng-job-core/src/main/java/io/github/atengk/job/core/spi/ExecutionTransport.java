@@ -148,6 +148,21 @@ public interface ExecutionTransport {
     }
 
     /**
+     * 支持可选物理删除策略的优雅停机节点注销重载。
+     *
+     * <p>当 {@code removeRecord} 为 {@code true} 时直接物理删除该节点记录（仍受 {@code last_heartbeat_at <= offlineAtMs}
+     * Fencing 保护，防止误删已重连节点）；否则保持默认标记 {@code OFFLINE (GRACEFUL_SHUTDOWN)} 语义。
+     * 提供默认实现委托给 {@link #deregisterNode(String, long)}，保障自定义实现向后兼容。</p>
+     *
+     * @param nodeId       待注销节点唯一标识
+     * @param offlineAtMs  节点下线 UTC 毫秒时间戳
+     * @param removeRecord 是否在优雅停机时直接物理移除节点记录
+     */
+    default void deregisterNode(String nodeId, long offlineAtMs, boolean removeRecord) {
+        deregisterNode(nodeId, offlineAtMs);
+    }
+
+    /**
      * 动态切片 {@code SHARD_MAP} 阶段批量幂等下发子分片（按 {@code (parentExecutionId, shardIndex)} 去重）。
      *
      * <p>调用端应分批下发（默认每批 500 条），且必须在全部批次写入成功后再将 {@code SHARD_MAP} 结算为 {@code SUCCEEDED}。</p>

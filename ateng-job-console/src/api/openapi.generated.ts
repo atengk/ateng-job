@@ -510,11 +510,46 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 分页查询集群 WorkerNode 存活与容量 */
+        /** 分页查询集群 WorkerNode 存活、环境元数据与容量（ONLINE 置顶） */
         get: operations["listNodes"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 批量清理主体数据域内处于 OFFLINE 状态的历史 WorkerNode */
+        delete: operations["cleanupOfflineNodes"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{nodeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询单个 WorkerNode 详情、在途执行与近期执行历史 */
+        get: operations["nodeDetail"];
+        put?: never;
+        post?: never;
+        /** 手动删除单个处于 OFFLINE 状态的 WorkerNode（禁止删除 ONLINE 节点） */
+        delete: operations["deleteOfflineNode"];
         options?: never;
         head?: never;
         patch?: never;
@@ -835,6 +870,7 @@ export interface components {
                 scheduler?: boolean;
                 worker?: boolean;
             };
+            serverTimeMs?: number;
             tenantScope?: {
                 availableTenants?: string[];
                 current?: string;
@@ -901,6 +937,11 @@ export interface components {
             /** @enum {string} */
             result?: "NOT_FOUND" | "CANCELLED_IMMEDIATELY" | "CANCEL_REQUESTED";
             runId?: string;
+        };
+        CleanupOfflineNodesResponse: {
+            deletedCount?: number;
+            serverTimeMs?: number;
+            workerGroup?: string;
         };
         CreateCalendarRequest: {
             calendarKey?: string;
@@ -2077,6 +2118,114 @@ export interface components {
             topologicalOrder?: string[];
             valid?: boolean;
         };
+        WorkerNodeDetailResponse: {
+            activeExecutions?: {
+                active?: boolean;
+                attempt?: number;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                errorStack?: string;
+                /** @enum {string} */
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+                failoverAttempts?: number;
+                finishedAt?: number;
+                handlerName?: string;
+                id?: string;
+                leaseOwner?: string;
+                maxRetries?: number;
+                outputJson?: string;
+                paramsSnapshot?: string;
+                parentExecutionId?: string;
+                resultSummary?: string;
+                resumedFromExecutionId?: string;
+                reusedSnapshot?: boolean;
+                rootExecutionId?: string;
+                scheduledAt?: number;
+                shardIndex?: number;
+                shardTotal?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                targetNodeId?: string;
+                tenantId?: string;
+                traceParent?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                workerGroup?: string;
+                workflowNodeId?: string;
+            }[];
+            node?: {
+                activeCount?: number;
+                hostName?: string;
+                ipAddress?: string;
+                lastHeartbeatAt?: number;
+                maxConcurrency?: number;
+                nodeId?: string;
+                /** @enum {string} */
+                offlineReason?: "GRACEFUL_SHUTDOWN" | "HEARTBEAT_TIMEOUT";
+                registeredHandlers?: string[];
+                roles?: string[];
+                rolesMask?: number;
+                runtimeMetadata?: string;
+                serverTimeMs?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "ONLINE" | "OFFLINE";
+                /** @enum {string} */
+                transportMode?: "DIRECT_JDBC" | "HTTP_PULL";
+                workerGroup?: string;
+            };
+            recentExecutions?: {
+                active?: boolean;
+                attempt?: number;
+                bizKey?: string;
+                cancelRequested?: boolean;
+                createdAt?: number;
+                definitionId?: string;
+                definitionKey?: string;
+                errorCode?: string;
+                errorMessage?: string;
+                errorStack?: string;
+                /** @enum {string} */
+                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
+                failoverAttempts?: number;
+                finishedAt?: number;
+                handlerName?: string;
+                id?: string;
+                leaseOwner?: string;
+                maxRetries?: number;
+                outputJson?: string;
+                paramsSnapshot?: string;
+                parentExecutionId?: string;
+                resultSummary?: string;
+                resumedFromExecutionId?: string;
+                reusedSnapshot?: boolean;
+                rootExecutionId?: string;
+                scheduledAt?: number;
+                shardIndex?: number;
+                shardTotal?: number;
+                startedAt?: number;
+                /** @enum {string} */
+                status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "DISCARDED";
+                targetNodeId?: string;
+                tenantId?: string;
+                traceParent?: string;
+                /** @enum {string} */
+                triggerSource?: "SCHEDULED" | "MANUAL" | "ONE_SHOT" | "RERUN";
+                triggeredBy?: string;
+                updatedAt?: number;
+                workerGroup?: string;
+                workflowNodeId?: string;
+            }[];
+            serverTimeMs?: number;
+        };
         WorkerNodeResponse: {
             activeCount?: number;
             hostName?: string;
@@ -2084,9 +2233,13 @@ export interface components {
             lastHeartbeatAt?: number;
             maxConcurrency?: number;
             nodeId?: string;
+            /** @enum {string} */
+            offlineReason?: "GRACEFUL_SHUTDOWN" | "HEARTBEAT_TIMEOUT";
             registeredHandlers?: string[];
             roles?: string[];
             rolesMask?: number;
+            runtimeMetadata?: string;
+            serverTimeMs?: number;
             startedAt?: number;
             /** @enum {string} */
             status?: "ONLINE" | "OFFLINE";
@@ -3802,6 +3955,7 @@ export interface operations {
                 to?: string;
                 executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
                 topLevelOnly?: boolean;
+                leaseOwner?: string;
                 page?: number;
                 size?: number;
             };
@@ -4485,8 +4639,6 @@ export interface operations {
                 level?: "INFO" | "WARN" | "ERROR" | "SYSTEM";
                 from?: string;
                 to?: string;
-                executionKind?: "STANDARD" | "BROADCAST_PARENT" | "BROADCAST_CHILD" | "SHARD_PARENT" | "SHARD_MAP" | "SHARD_TASK" | "SHARD_REDUCE" | "WORKFLOW_NODE";
-                topLevelOnly?: boolean;
                 page?: number;
                 size?: number;
             };
@@ -4620,6 +4772,187 @@ export interface operations {
             };
         };
     };
+    cleanupOfflineNodes: {
+        parameters: {
+            query?: {
+                workerGroup?: string;
+            };
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupOfflineNodesResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    nodeDetail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerNodeDetailResponse"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteOfflineNode: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */
+                "X-Tenant-Id"?: string;
+            };
+            path: {
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RFC 9457 Problem Details */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description RFC 9457 Problem Details */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     openApi: {
         parameters: {
             query?: never;
@@ -4673,6 +5006,7 @@ export interface operations {
                 from?: string;
                 to?: string;
                 buckets?: number;
+                workerGroup?: string;
             };
             header?: {
                 /** @description 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） */

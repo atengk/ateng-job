@@ -138,7 +138,7 @@ class OptionalSchemaMigrationTest {
                 .contains("CREATE TABLE IF NOT EXISTS ateng_job_sample_ext");
 
         Path out = SchemaDdlExporter.exportToFile(new H2Dialect(), tempDir, List.of(SAMPLE_PROVIDER));
-        assertThat(out.getFileName().toString()).isEqualTo("ateng-job-h2-V003-with-server-auth.sql");
+        assertThat(out.getFileName().toString()).isEqualTo("ateng-job-h2-V004-with-server-auth.sql");
         assertThat(Files.readString(out)).contains("SERVER_AUTH_V001");
 
         // 单核心版本 + 附加扩展组合导出绝不静默丢弃附加 DDL

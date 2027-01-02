@@ -577,6 +577,17 @@ public final class WorkerTransportService {
                 payload.rolesMask(), io.github.atengk.job.core.model.NodeRole.WORKER);
         int reportedMaxConcurrency = hasWorkerRole ? Math.max(1, payload.maxConcurrency()) : 0;
         int reportedActiveCount = hasWorkerRole ? Math.max(0, payload.activeCount()) : 0;
+        // 严守 Server 单一时钟主权（ADR-0010）：新节点注册、从 OFFLINE 恢复上线或进程环境元数据（如 PID）变化时，
+        // 以服务端权威时钟刷新 started_at；稳定运行期传 0L 保留数据库既有 started_at
+        long effectiveStartedAt;
+        if (existingNode.isEmpty() || existingNode.get().status() == io.github.atengk.job.core.model.WorkerNodeStatus.OFFLINE) {
+            effectiveStartedAt = serverNowMs;
+        } else if (payload.runtimeMetadata() != null
+                && !payload.runtimeMetadata().equals(existingNode.get().runtimeMetadata())) {
+            effectiveStartedAt = serverNowMs;
+        } else {
+            effectiveStartedAt = 0L;
+        }
         WorkerNodeHeartbeat heartbeat = new WorkerNodeHeartbeat(
                 nodeId,
                 workerGroup,
@@ -586,15 +597,17 @@ public final class WorkerTransportService {
                 payload.registeredHandlers(),
                 reportedMaxConcurrency,
                 reportedActiveCount,
+                effectiveStartedAt,
                 serverNowMs,
-                serverNowMs,
-                WorkerTransportMode.HTTP_PULL
+                WorkerTransportMode.HTTP_PULL,
+                payload.runtimeMetadata()
         );
         localTransport.registerNodeHeartbeat(heartbeat);
     }
 
     /**
-     * 优雅停机时主动注销远程 {@code WorkerNode}（标记为 {@code OFFLINE} 并清零在途并发计数）。
+     * 优雅停机时主动注销远程 {@code WorkerNode}（默认标记为 {@code OFFLINE (GRACEFUL_SHUTDOWN)} 并清零在途并发计数，
+     * 或按 {@code removeRecord} 标志直接物理移除节点记录）。
      */
     public void deregisterNode(AuthenticatedWorker auth, NodeDeregisterPayload payload) {
         requirePayload(payload, "node/deregister");
@@ -607,7 +620,7 @@ public final class WorkerTransportService {
         if (existing.isPresent()) {
             auth.requireAllowedWorkerGroup(existing.get().workerGroup());
         }
-        localTransport.deregisterNode(nodeId, clock.millis());
+        localTransport.deregisterNode(nodeId, clock.millis(), Boolean.TRUE.equals(payload.removeRecord()));
     }
 
     /**

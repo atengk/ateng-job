@@ -380,6 +380,7 @@ public class AtengJobWorkerProperties {
         private Duration pollMinBackoff = Duration.ofMillis(200);
         private Duration pollMaxBackoff = Duration.ofSeconds(2);
         private Duration shutdownTimeout = Duration.ofSeconds(10);
+        private boolean removeNodeOnGracefulShutdown = false;
         private int maxOutputBytes = JobResult.DEFAULT_MAX_OUTPUT_BYTES;
         private List<Class<? extends Throwable>> fatalExceptions = new ArrayList<>();
 
@@ -453,6 +454,14 @@ public class AtengJobWorkerProperties {
 
         public void setShutdownTimeout(Duration shutdownTimeout) {
             this.shutdownTimeout = shutdownTimeout;
+        }
+
+        public boolean isRemoveNodeOnGracefulShutdown() {
+            return removeNodeOnGracefulShutdown;
+        }
+
+        public void setRemoveNodeOnGracefulShutdown(boolean removeNodeOnGracefulShutdown) {
+            this.removeNodeOnGracefulShutdown = removeNodeOnGracefulShutdown;
         }
 
         public int getMaxOutputBytes() {

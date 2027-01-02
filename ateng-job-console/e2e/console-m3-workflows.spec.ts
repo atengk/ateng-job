@@ -176,7 +176,7 @@ test.describe('控制台 M3 工作流编排（@xyflow/react 懒加载、自动�
     await expect(page.getByRole('heading', { name: '工作流编排' })).toBeVisible();
 
     // ===== 旅程 2：新建工作流、拖拽/添加 5 节点、条件分支、环路告警、自动排版、服务端预检与保存 =====
-    await page.getByRole('button', { name: '新建工作流' }).click();
+    await page.getByRole('button', { name: '新建工作流', exact: true }).click();
     const editor = page.getByRole('dialog');
     await expect(editor).toBeVisible();
 
@@ -288,8 +288,9 @@ test.describe('控制台 M3 工作流编排（@xyflow/react 懒加载、自动�
     await expect(wfRow).toContainText('E2E 订单履约工作流-v2');
     await expect(wfRow).toContainText('WAIT_ACTIVE');
 
-    // 打开变更历史抽屉校验 Diff 并一键回滚至 #1
-    await wfRow.getByRole('button', { name: '查看工作流 e2e-order-wf 变更历史' }).click();
+    // 打开配置修订与回滚抽屉（位于行尾更多操作菜单）校验 Diff 并一键回滚至 #1
+    await wfRow.getByRole('button', { name: '更多操作 e2e-order-wf' }).click();
+    await page.getByRole('menuitem', { name: '配置修订与回滚' }).click();
     const revDrawer = page.getByRole('dialog');
     await expect(revDrawer).toBeVisible();
     const rev2 = revDrawer.getByTestId('workflow-revision-item-2');

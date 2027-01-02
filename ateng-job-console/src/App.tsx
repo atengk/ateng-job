@@ -18,6 +18,8 @@ import { ExecutionsPage } from './pages/ExecutionsPage';
 import { LogSearchPage } from './pages/LogSearchPage';
 import { NodesPage } from './pages/NodesPage';
 import { AccessTokensPage } from './pages/AccessTokensPage';
+import { AlertCircle, RefreshCw } from 'lucide-react';
+import { BrandMark } from './components/ui/BrandMark';
 import { Button } from './components/ui/Button';
 
 const queryClient = new QueryClient({
@@ -116,16 +118,26 @@ function ConsoleRoutes() {
 
   if (embedMode && handshakeState === 'awaiting_init') {
     return (
-      <div className="flex h-dvh items-center justify-center bg-[var(--surface-canvas)] text-sm text-[var(--text-secondary)]">
-        正在等待宿主安全握手...
+      <div
+        role="status"
+        className="flex h-dvh flex-col items-center justify-center gap-3.5 bg-[var(--surface-canvas)] p-6 text-center"
+      >
+        <BrandMark className="size-10 drop-shadow-xs" />
+        <progress aria-label="正在等待宿主安全握手" className="console-spinner" />
+        <p className="text-sm font-medium text-[var(--text-secondary)]">正在等待宿主安全握手...</p>
       </div>
     );
   }
 
   if (loading) {
     return (
-      <div className="flex h-dvh items-center justify-center bg-[var(--surface-canvas)] text-sm text-[var(--text-secondary)]">
-        正在初始化控制台配置...
+      <div
+        role="status"
+        className="flex h-dvh flex-col items-center justify-center gap-3.5 bg-[var(--surface-canvas)] p-6 text-center"
+      >
+        <BrandMark className="size-10 drop-shadow-xs" />
+        <progress aria-label="正在初始化控制台配置" className="console-spinner" />
+        <p className="text-sm font-medium text-[var(--text-secondary)]">正在初始化控制台配置...</p>
       </div>
     );
   }
@@ -136,12 +148,27 @@ function ConsoleRoutes() {
 
   if (error) {
     return (
-      <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-[var(--surface-canvas)] p-6 text-center">
-        <p className="text-base font-semibold text-[var(--text-primary)]">无法连接控制面 /bootstrap 接口</p>
-        <p className="max-w-md text-xs text-[var(--status-danger)]">{error.message}</p>
-        <Button type="button" variant="primary" onClick={refetchBootstrap}>
-          重新连接
-        </Button>
+      <div className="flex h-dvh items-center justify-center bg-[var(--surface-canvas)] p-6">
+        <div
+          role="alert"
+          className="console-card flex w-full max-w-md flex-col items-center gap-3.5 rounded-2xl p-7 text-center"
+        >
+          <span className="flex size-11 items-center justify-center rounded-2xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
+            <AlertCircle className="size-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <p className="text-base font-semibold text-[var(--text-primary)]">
+              无法连接控制面 /bootstrap 接口
+            </p>
+            <p className="break-words text-xs leading-relaxed text-[var(--status-danger)]">
+              {error.message}
+            </p>
+          </div>
+          <Button type="button" variant="primary" onClick={refetchBootstrap}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            重新连接
+          </Button>
+        </div>
       </div>
     );
   }
@@ -149,7 +176,7 @@ function ConsoleRoutes() {
   return (
     <ConsoleShell>
       <Routes>
-        <Route path="/" element={<Navigate to="/definitions" replace />} />
+        <Route path="/" element={<Navigate to="/overview" replace />} />
         <Route path="/overview" element={<OverviewPage />} />
         <Route path="/definitions" element={<DefinitionsPage />} />
         <Route path="/workflows" element={<WorkflowsPage />} />
@@ -158,7 +185,7 @@ function ConsoleRoutes() {
         <Route path="/log-search" element={<LogSearchPage />} />
         <Route path="/nodes" element={<NodesPage />} />
         <Route path="/access-tokens" element={<AccessTokensRouteGuard />} />
-        <Route path="*" element={<Navigate to="/definitions" replace />} />
+        <Route path="*" element={<Navigate to="/overview" replace />} />
       </Routes>
     </ConsoleShell>
   );

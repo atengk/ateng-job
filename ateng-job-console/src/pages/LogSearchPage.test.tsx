@@ -33,6 +33,13 @@ function renderLogSearchApp(options: { logSearchCapability: boolean; permissions
     tenantScope: { current: 'default', multiTenantEnabled: false, globalSupported: false },
     capabilities: { logSearch: options.logSearchCapability, celExpression: false },
   });
+  vi.spyOn(adminApi, 'listNodes').mockResolvedValue({
+    page: 1,
+    size: 100,
+    total: 0,
+    items: [],
+  });
+  vi.spyOn(adminApi, 'listHandlers').mockResolvedValue([]);
 
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -113,6 +120,51 @@ describe('LogSearchPage 条件能力挂载、关键词高亮与执行上下文�
     expect(await screen.findByTestId('location-probe')).toHaveTextContent(
       '/executions?executionId=exec-shard-hit-99&tab=logs&attempt=2&seq=17',
     );
+  }, 15_000);
+
+  it('从 URL 查询参数恢复筛选条件，支持从执行详情回退后保留检索上下文', async () => {
+    const searchSpy = vi.spyOn(adminApi, 'searchLogs').mockResolvedValue({
+      page: 1,
+      size: 50,
+      total: 0,
+      items: [],
+    });
+    vi.spyOn(adminApi, 'fetchBootstrap').mockResolvedValue({
+      apiPrefix: '/ateng-job/api/v1',
+      principal: {
+        id: 'admin-1',
+        displayName: '管理员',
+        permissions: Object.values(JOB_PERMISSIONS),
+      },
+      roles: { console: true, scheduler: true, worker: true },
+      tenantScope: { current: 'default', multiTenantEnabled: false, globalSupported: false },
+      capabilities: { logSearch: true, celExpression: false },
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ConsoleProvider>
+          <MemoryRouter initialEntries={['/log-search?keyword=TIMEOUT&level=ERROR&definitionKey=order-sync']}>
+            <Routes>
+              <Route path="/log-search" element={<LogSearchPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          keyword: 'TIMEOUT',
+          level: 'ERROR',
+          definitionKey: 'order-sync',
+        }),
+      );
+    });
+    expect(screen.getByLabelText('关键词 (keyword)')).toHaveValue('TIMEOUT');
+    expect(screen.getByLabelText('日志级别 (level)')).toHaveValue('ERROR');
   });
 
   it('默认开启日志内容自动换行以防止长 JSON/URL 撑破表格，支持切换为单行横向滚动', async () => {

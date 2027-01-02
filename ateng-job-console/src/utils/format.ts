@@ -5,6 +5,7 @@
  * @since 2026-12-28
  */
 import type { JobDefinitionResponse, TriggerConfigPayload } from '../api/types';
+import { getServerNowMs } from './serverClock';
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -132,7 +133,7 @@ export function formatDurationMs(durationMs?: number | null): string {
 export function formatExecutionDuration(
   startedAt?: number | null,
   finishedAt?: number | null,
-  nowMs = Date.now(),
+  nowMs = getServerNowMs(),
 ): string {
   if (startedAt === undefined || startedAt === null || !Number.isFinite(startedAt)) {
     return '—';
@@ -144,7 +145,7 @@ export function formatExecutionDuration(
   return finishedAt ? formatDurationMs(elapsed) : `${formatDurationMs(elapsed)}（运行中）`;
 }
 
-export function formatRelativeAge(epochMs?: number | null, nowMs = Date.now()): string {
+export function formatRelativeAge(epochMs?: number | null, nowMs = getServerNowMs()): string {
   if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
     return '—';
   }
@@ -225,7 +226,7 @@ export function formatShortId(id?: string | null): string {
 /**
  * 将未来触发时间戳格式化为直观中文倒计时（如「12 秒后」「5 分钟后」）。
  */
-export function formatFutureCountdown(epochMs?: number | null, nowMs = Date.now()): string {
+export function formatFutureCountdown(epochMs?: number | null, nowMs = getServerNowMs()): string {
   if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
     return '';
   }
@@ -245,4 +246,58 @@ export function formatFutureCountdown(epochMs?: number | null, nowMs = Date.now(
     return `${diffHour} 小时后`;
   }
   return `${Math.round(diffHour / 24)} 天后`;
+}
+
+/**
+ * 按指定时区格式化时间戳并附带中文星期几（用于 Cron 未来触发预演直观核对工作日/节假日排除）。
+ */
+export function formatEpochWithWeekday(epochMs?: number | null, zoneId?: string): string {
+  if (epochMs === undefined || epochMs === null || !Number.isFinite(epochMs)) {
+    return '—';
+  }
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: zoneId && zoneId.trim().length > 0 ? zoneId.trim() : undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date(epochMs));
+  } catch {
+    return formatEpochMs(epochMs);
+  }
+}
+
+export interface NodeRuntimeMetadata {
+  appName?: string;
+  appVersion?: string;
+  sdkVersion?: string;
+  port?: number;
+  pid?: number;
+  javaVersion?: string;
+  osName?: string;
+  osArch?: string;
+  virtualThreadsActive?: boolean;
+}
+
+/**
+ * 解析 {@code WorkerNodeResponse.runtimeMetadata} JSON 字段，非法或为空时返回 null。
+ */
+export function parseNodeRuntimeMetadata(raw?: string | null): NodeRuntimeMetadata | null {
+  if (!raw || raw.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as NodeRuntimeMetadata;
+    }
+  } catch {
+    // 忽略非 JSON 历史内容
+  }
+  return null;
 }

@@ -120,6 +120,9 @@
             },
             "type" : "object"
           },
+          "serverTimeMs" : {
+            "type" : "integer"
+          },
           "tenantScope" : {
             "properties" : {
               "availableTenants" : {
@@ -337,6 +340,21 @@
             "type" : "string"
           },
           "runId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "CleanupOfflineNodesResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "deletedCount" : {
+            "type" : "integer"
+          },
+          "serverTimeMs" : {
+            "type" : "integer"
+          },
+          "workerGroup" : {
             "type" : "string"
           }
         },
@@ -4244,6 +4262,372 @@
         },
         "type" : "object"
       },
+      "WorkerNodeDetailResponse" : {
+        "$schema" : "https://json-schema.org/draft/2020-12/schema",
+        "properties" : {
+          "activeExecutions" : {
+            "items" : {
+              "properties" : {
+                "active" : {
+                  "type" : "boolean"
+                },
+                "attempt" : {
+                  "type" : "integer"
+                },
+                "bizKey" : {
+                  "type" : "string"
+                },
+                "cancelRequested" : {
+                  "type" : "boolean"
+                },
+                "createdAt" : {
+                  "type" : "integer"
+                },
+                "definitionId" : {
+                  "type" : "string"
+                },
+                "definitionKey" : {
+                  "type" : "string"
+                },
+                "errorCode" : {
+                  "type" : "string"
+                },
+                "errorMessage" : {
+                  "type" : "string"
+                },
+                "errorStack" : {
+                  "type" : "string"
+                },
+                "executionKind" : {
+                  "enum" : [
+                    "STANDARD",
+                    "BROADCAST_PARENT",
+                    "BROADCAST_CHILD",
+                    "SHARD_PARENT",
+                    "SHARD_MAP",
+                    "SHARD_TASK",
+                    "SHARD_REDUCE",
+                    "WORKFLOW_NODE"
+                  ],
+                  "type" : "string"
+                },
+                "failoverAttempts" : {
+                  "type" : "integer"
+                },
+                "finishedAt" : {
+                  "type" : "integer"
+                },
+                "handlerName" : {
+                  "type" : "string"
+                },
+                "id" : {
+                  "type" : "string"
+                },
+                "leaseOwner" : {
+                  "type" : "string"
+                },
+                "maxRetries" : {
+                  "type" : "integer"
+                },
+                "outputJson" : {
+                  "type" : "string"
+                },
+                "paramsSnapshot" : {
+                  "type" : "string"
+                },
+                "parentExecutionId" : {
+                  "type" : "string"
+                },
+                "resultSummary" : {
+                  "type" : "string"
+                },
+                "resumedFromExecutionId" : {
+                  "type" : "string"
+                },
+                "reusedSnapshot" : {
+                  "type" : "boolean"
+                },
+                "rootExecutionId" : {
+                  "type" : "string"
+                },
+                "scheduledAt" : {
+                  "type" : "integer"
+                },
+                "shardIndex" : {
+                  "type" : "integer"
+                },
+                "shardTotal" : {
+                  "type" : "integer"
+                },
+                "startedAt" : {
+                  "type" : "integer"
+                },
+                "status" : {
+                  "enum" : [
+                    "PENDING",
+                    "RUNNING",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "DISCARDED"
+                  ],
+                  "type" : "string"
+                },
+                "targetNodeId" : {
+                  "type" : "string"
+                },
+                "tenantId" : {
+                  "type" : "string"
+                },
+                "traceParent" : {
+                  "type" : "string"
+                },
+                "triggerSource" : {
+                  "enum" : [
+                    "SCHEDULED",
+                    "MANUAL",
+                    "ONE_SHOT",
+                    "RERUN"
+                  ],
+                  "type" : "string"
+                },
+                "triggeredBy" : {
+                  "type" : "string"
+                },
+                "updatedAt" : {
+                  "type" : "integer"
+                },
+                "workerGroup" : {
+                  "type" : "string"
+                },
+                "workflowNodeId" : {
+                  "type" : "string"
+                }
+              },
+              "type" : "object"
+            },
+            "type" : "array"
+          },
+          "node" : {
+            "properties" : {
+              "activeCount" : {
+                "type" : "integer"
+              },
+              "hostName" : {
+                "type" : "string"
+              },
+              "ipAddress" : {
+                "type" : "string"
+              },
+              "lastHeartbeatAt" : {
+                "type" : "integer"
+              },
+              "maxConcurrency" : {
+                "type" : "integer"
+              },
+              "nodeId" : {
+                "type" : "string"
+              },
+              "offlineReason" : {
+                "enum" : [
+                  "GRACEFUL_SHUTDOWN",
+                  "HEARTBEAT_TIMEOUT"
+                ],
+                "type" : "string"
+              },
+              "registeredHandlers" : {
+                "items" : {
+                  "type" : "string"
+                },
+                "type" : "array"
+              },
+              "roles" : {
+                "items" : {
+                  "type" : "string"
+                },
+                "type" : "array"
+              },
+              "rolesMask" : {
+                "type" : "integer"
+              },
+              "runtimeMetadata" : {
+                "type" : "string"
+              },
+              "serverTimeMs" : {
+                "type" : "integer"
+              },
+              "startedAt" : {
+                "type" : "integer"
+              },
+              "status" : {
+                "enum" : [
+                  "ONLINE",
+                  "OFFLINE"
+                ],
+                "type" : "string"
+              },
+              "transportMode" : {
+                "enum" : [
+                  "DIRECT_JDBC",
+                  "HTTP_PULL"
+                ],
+                "type" : "string"
+              },
+              "workerGroup" : {
+                "type" : "string"
+              }
+            },
+            "type" : "object"
+          },
+          "recentExecutions" : {
+            "items" : {
+              "properties" : {
+                "active" : {
+                  "type" : "boolean"
+                },
+                "attempt" : {
+                  "type" : "integer"
+                },
+                "bizKey" : {
+                  "type" : "string"
+                },
+                "cancelRequested" : {
+                  "type" : "boolean"
+                },
+                "createdAt" : {
+                  "type" : "integer"
+                },
+                "definitionId" : {
+                  "type" : "string"
+                },
+                "definitionKey" : {
+                  "type" : "string"
+                },
+                "errorCode" : {
+                  "type" : "string"
+                },
+                "errorMessage" : {
+                  "type" : "string"
+                },
+                "errorStack" : {
+                  "type" : "string"
+                },
+                "executionKind" : {
+                  "enum" : [
+                    "STANDARD",
+                    "BROADCAST_PARENT",
+                    "BROADCAST_CHILD",
+                    "SHARD_PARENT",
+                    "SHARD_MAP",
+                    "SHARD_TASK",
+                    "SHARD_REDUCE",
+                    "WORKFLOW_NODE"
+                  ],
+                  "type" : "string"
+                },
+                "failoverAttempts" : {
+                  "type" : "integer"
+                },
+                "finishedAt" : {
+                  "type" : "integer"
+                },
+                "handlerName" : {
+                  "type" : "string"
+                },
+                "id" : {
+                  "type" : "string"
+                },
+                "leaseOwner" : {
+                  "type" : "string"
+                },
+                "maxRetries" : {
+                  "type" : "integer"
+                },
+                "outputJson" : {
+                  "type" : "string"
+                },
+                "paramsSnapshot" : {
+                  "type" : "string"
+                },
+                "parentExecutionId" : {
+                  "type" : "string"
+                },
+                "resultSummary" : {
+                  "type" : "string"
+                },
+                "resumedFromExecutionId" : {
+                  "type" : "string"
+                },
+                "reusedSnapshot" : {
+                  "type" : "boolean"
+                },
+                "rootExecutionId" : {
+                  "type" : "string"
+                },
+                "scheduledAt" : {
+                  "type" : "integer"
+                },
+                "shardIndex" : {
+                  "type" : "integer"
+                },
+                "shardTotal" : {
+                  "type" : "integer"
+                },
+                "startedAt" : {
+                  "type" : "integer"
+                },
+                "status" : {
+                  "enum" : [
+                    "PENDING",
+                    "RUNNING",
+                    "SUCCEEDED",
+                    "FAILED",
+                    "CANCELLED",
+                    "DISCARDED"
+                  ],
+                  "type" : "string"
+                },
+                "targetNodeId" : {
+                  "type" : "string"
+                },
+                "tenantId" : {
+                  "type" : "string"
+                },
+                "traceParent" : {
+                  "type" : "string"
+                },
+                "triggerSource" : {
+                  "enum" : [
+                    "SCHEDULED",
+                    "MANUAL",
+                    "ONE_SHOT",
+                    "RERUN"
+                  ],
+                  "type" : "string"
+                },
+                "triggeredBy" : {
+                  "type" : "string"
+                },
+                "updatedAt" : {
+                  "type" : "integer"
+                },
+                "workerGroup" : {
+                  "type" : "string"
+                },
+                "workflowNodeId" : {
+                  "type" : "string"
+                }
+              },
+              "type" : "object"
+            },
+            "type" : "array"
+          },
+          "serverTimeMs" : {
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "WorkerNodeResponse" : {
         "$schema" : "https://json-schema.org/draft/2020-12/schema",
         "properties" : {
@@ -4265,6 +4649,13 @@
           "nodeId" : {
             "type" : "string"
           },
+          "offlineReason" : {
+            "enum" : [
+              "GRACEFUL_SHUTDOWN",
+              "HEARTBEAT_TIMEOUT"
+            ],
+            "type" : "string"
+          },
           "registeredHandlers" : {
             "items" : {
               "type" : "string"
@@ -4278,6 +4669,12 @@
             "type" : "array"
           },
           "rolesMask" : {
+            "type" : "integer"
+          },
+          "runtimeMetadata" : {
+            "type" : "string"
+          },
+          "serverTimeMs" : {
             "type" : "integer"
           },
           "startedAt" : {
@@ -7354,6 +7751,14 @@
           },
           {
             "in" : "query",
+            "name" : "leaseOwner",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "in" : "query",
             "name" : "page",
             "required" : false,
             "schema" : {
@@ -8374,32 +8779,6 @@
           },
           {
             "in" : "query",
-            "name" : "executionKind",
-            "required" : false,
-            "schema" : {
-              "enum" : [
-                "STANDARD",
-                "BROADCAST_PARENT",
-                "BROADCAST_CHILD",
-                "SHARD_PARENT",
-                "SHARD_MAP",
-                "SHARD_TASK",
-                "SHARD_REDUCE",
-                "WORKFLOW_NODE"
-              ],
-              "type" : "string"
-            }
-          },
-          {
-            "in" : "query",
-            "name" : "topLevelOnly",
-            "required" : false,
-            "schema" : {
-              "type" : "boolean"
-            }
-          },
-          {
-            "in" : "query",
             "name" : "page",
             "required" : false,
             "schema" : {
@@ -8612,7 +8991,232 @@
             "description" : "RFC 9457 Problem Details"
           }
         },
-        "summary" : "分页查询集群 WorkerNode 存活与容量",
+        "summary" : "分页查询集群 WorkerNode 存活、环境元数据与容量（ONLINE 置顶）",
+        "x-required-permission" : "ateng-job:read"
+      }
+    },
+    "/nodes/offline" : {
+      "delete" : {
+        "operationId" : "cleanupOfflineNodes",
+        "parameters" : [
+          {
+            "in" : "query",
+            "name" : "workerGroup",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CleanupOfflineNodesResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "批量清理主体数据域内处于 OFFLINE 状态的历史 WorkerNode",
+        "x-required-permission" : "ateng-job:definition:write"
+      }
+    },
+    "/nodes/{nodeId}" : {
+      "delete" : {
+        "operationId" : "deleteOfflineNode",
+        "parameters" : [
+          {
+            "in" : "path",
+            "name" : "nodeId",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "204" : {
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "409" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "手动删除单个处于 OFFLINE 状态的 WorkerNode（禁止删除 ONLINE 节点）",
+        "x-required-permission" : "ateng-job:definition:write"
+      },
+      "get" : {
+        "operationId" : "nodeDetail",
+        "parameters" : [
+          {
+            "in" : "path",
+            "name" : "nodeId",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "description" : "可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin）",
+            "in" : "header",
+            "name" : "X-Tenant-Id",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WorkerNodeDetailResponse"
+                }
+              }
+            },
+            "description" : "操作成功"
+          },
+          "400" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "401" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "403" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          },
+          "404" : {
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description" : "RFC 9457 Problem Details"
+          }
+        },
+        "summary" : "查询单个 WorkerNode 详情、在途执行与近期执行历史",
         "x-required-permission" : "ateng-job:read"
       }
     },
@@ -8691,6 +9295,14 @@
             "required" : false,
             "schema" : {
               "type" : "integer"
+            }
+          },
+          {
+            "in" : "query",
+            "name" : "workerGroup",
+            "required" : false,
+            "schema" : {
+              "type" : "string"
             }
           },
           {

@@ -53,12 +53,22 @@ export interface ArraySchemaNode extends BaseResolvedSchema {
   maxItems?: number;
 }
 
+/**
+ * 宽松任意值字段节点：用于承载缺失 type 声明或声明了多基础类型联合（如 ["string", "number", "boolean"]）
+ * 的单个字段（例如 HttpJob assertions[].expected），避免单个宽松字段导致整张表单降级为原始 JSON。
+ */
+export interface AnySchemaNode extends BaseResolvedSchema {
+  kind: 'any';
+  allowedTypes?: string[];
+}
+
 export type ResolvedSchemaNode =
   | ObjectSchemaNode
   | StringSchemaNode
   | NumberSchemaNode
   | BooleanSchemaNode
-  | ArraySchemaNode;
+  | ArraySchemaNode
+  | AnySchemaNode;
 
 export type SchemaParseResult =
   | { supported: true; root: ObjectSchemaNode }
@@ -93,14 +103,22 @@ function lookupJsonPointer(rootDoc: Record<string, unknown>, ref: string): unkno
   return current;
 }
 
-function normalizeType(rawType: unknown): { type: string; nullable: boolean } | null {
+const VALID_JSON_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'object', 'array']);
+
+function normalizeType(
+  rawType: unknown,
+): { type: string; nullable: boolean; allowedTypes?: string[] } | null {
   if (typeof rawType === 'string') {
     return { type: rawType, nullable: false };
   }
   if (Array.isArray(rawType)) {
+    const nullable = rawType.includes('null');
     const nonNull = rawType.filter((item): item is string => typeof item === 'string' && item !== 'null');
-    if (nonNull.length === 1 && rawType.includes('null') && rawType.length === 2) {
-      return { type: nonNull[0], nullable: true };
+    if (nonNull.length === 1 && rawType.length === (nullable ? 2 : 1)) {
+      return { type: nonNull[0], nullable };
+    }
+    if (nonNull.length > 1 && nonNull.every((t) => VALID_JSON_TYPES.has(t))) {
+      return { type: 'any', nullable, allowedTypes: nonNull };
     }
   }
   return null;
@@ -146,7 +164,13 @@ function resolveNode(
   }
 
   const normalized = normalizeType(node.type);
-  const inferredType = normalized ?? (isRecord(node.properties) ? { type: 'object', nullable: false } : null);
+  const inferredType =
+    normalized ??
+    (isRecord(node.properties)
+      ? { type: 'object', nullable: false }
+      : node.type === undefined && !('items' in node)
+        ? { type: 'any', nullable: true }
+        : null);
   if (!inferredType) {
     return { ok: false, reason: '存在缺失或不支持的联合 type 定义' };
   }
@@ -244,6 +268,16 @@ function resolveNode(
         },
       };
 
+    case 'any':
+      return {
+        ok: true,
+        value: {
+          kind: 'any',
+          ...base,
+          allowedTypes: inferredType.allowedTypes,
+        },
+      };
+
     case 'array': {
       if (inArrayItem) {
         return { ok: false, reason: '暂不支持多维嵌套数组' };
@@ -313,6 +347,8 @@ export function buildEmptyItemValue(schema: ResolvedSchemaNode): unknown {
       return schema.minimum ?? 0;
     case 'boolean':
       return false;
+    case 'any':
+      return '';
     case 'array':
       return [];
     case 'object': {
@@ -476,6 +512,24 @@ function validateNode(
     case 'boolean': {
       if (typeof value !== 'boolean') {
         errors[path] = '必须为布尔值';
+      }
+      return;
+    }
+
+    case 'any': {
+      if (schema.allowedTypes && schema.allowedTypes.length > 0) {
+        const matches = schema.allowedTypes.some((t) => {
+          if (t === 'string') return typeof value === 'string';
+          if (t === 'number') return typeof value === 'number' && Number.isFinite(value);
+          if (t === 'integer') return typeof value === 'number' && Number.isInteger(value);
+          if (t === 'boolean') return typeof value === 'boolean';
+          if (t === 'array') return Array.isArray(value);
+          if (t === 'object') return isRecord(value);
+          return false;
+        });
+        if (!matches) {
+          errors[path] = `值类型必须为以下之一: ${schema.allowedTypes.join(' / ')}`;
+        }
       }
       return;
     }

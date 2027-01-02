@@ -739,13 +739,13 @@ class GovernanceAndRetentionIntegrationTest {
         JdbcDataSource ds = createMigratedH2(clock);
         CopyOnWriteArrayList<ExecutionEvent> events = new CopyOnWriteArrayList<>();
 
-        // 1. 核对 Retention 生产默认值（1h、30d、7d、24h、500、100ms）
+        // 1. 核对 Retention 生产默认值（1h、30d、7d、1h、500、100ms，ADR-0016 将离线节点保留期收紧至 1h）
         JobEngineConfig defaults = JobEngineConfig.builder().build();
         assertThat(defaults.retentionEnabled()).isTrue();
         assertThat(defaults.retentionInterval()).isEqualTo(Duration.ofHours(1));
         assertThat(defaults.executionRetention()).isEqualTo(Duration.ofDays(30));
         assertThat(defaults.logRetention()).isEqualTo(Duration.ofDays(7));
-        assertThat(defaults.offlineNodeRetention()).isEqualTo(Duration.ofHours(24));
+        assertThat(defaults.offlineNodeRetention()).isEqualTo(Duration.ofHours(1));
         assertThat(defaults.retentionBatchSize()).isEqualTo(500);
         assertThat(defaults.retentionBatchPause()).isEqualTo(Duration.ofMillis(100));
 

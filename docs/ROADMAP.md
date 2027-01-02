@@ -157,6 +157,7 @@ flowchart LR
   - [ADR-0013：M3 企业级日志（ES / ClickHouse）、`cel-java` 表达式沙箱插件与前端 `@xyflow/react` 懒加载治理](./adr/0013-m3-es-clickhouse-cel-plugins-and-xyflow-governance.md)
   - [ADR-0014：独立服务端托管 `AccessToken`、专属迁移隔离与永不自建用户/RBAC 边界](./adr/0014-server-managed-access-tokens-and-zero-user-boundary.md)
   - [ADR-0015：`1.x` 语义化版本、白名单式兼容性契约与运行基线支持策略](./adr/0015-v1-semver-compatibility-and-support-policy.md)
+  - [ADR-0016：`WorkerNode` 默认标识防撞派生、离线生命周期治理、`V004` 观测迁移与控制台交互基线](./adr/0016-console-ux-worker-node-lifecycle-and-v004-observability.md)
 - **一手技术调研档案**：
   - [市面主流任务调度框架全景剖析](./research/scheduler-frameworks-landscape.md)
   - [嵌入式管理控制台前端技术栈与跨框架集成方案调研](./research/embedded-console-frontend.md)

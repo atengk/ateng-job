@@ -4,7 +4,7 @@
  * @author Ateng
  * @since 2027-01-01
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import {
@@ -13,6 +13,7 @@ import {
   type CreateAccessTokenResponse,
   type JobPermissionCode,
 } from '../../api/types';
+import { useConsole } from '../../context/ConsoleContext';
 import { Dialog } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { Switch } from '../ui/Switch';
@@ -27,6 +28,7 @@ export interface AccessTokenFormDrawerProps {
   open: boolean;
   editing: AccessTokenItemResponse | null;
   isSelfToken: boolean;
+  readOnly?: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (created: CreateAccessTokenResponse) => void;
   onUpdated: (updated: AccessTokenItemResponse) => void;
@@ -41,18 +43,16 @@ const EXPIRY_PRESETS: Array<{ label: string; deltaMs: number | null }> = [
 ];
 
 function parseWorkerGroupsInput(raw: string): { groups: string[]; hasEmptySegment: boolean } {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().replace(/^[,，\s]+|[,，\s]+$/g, '');
   if (trimmed.length === 0) {
     return { groups: [], hasEmptySegment: false };
   }
-  const segments = raw.split(/[,，\n]/);
+  const segments = trimmed.split(/[,，\n]/);
   const groups: string[] = [];
-  let hasEmptySegment = false;
   const seen = new Set<string>();
   for (const seg of segments) {
     const clean = seg.trim();
     if (clean.length === 0) {
-      hasEmptySegment = true;
       continue;
     }
     if (!seen.has(clean)) {
@@ -60,18 +60,21 @@ function parseWorkerGroupsInput(raw: string): { groups: string[]; hasEmptySegmen
       groups.push(clean);
     }
   }
-  return { groups, hasEmptySegment };
+  return { groups, hasEmptySegment: false };
 }
 
 export function AccessTokenFormDrawer({
   open,
   editing,
   isSelfToken,
+  readOnly = false,
   onOpenChange,
   onCreated,
   onUpdated,
 }: AccessTokenFormDrawerProps) {
+  const { availableWorkerGroups } = useConsole();
   const isEdit = editing !== null;
+  const initialSnapshotRef = useRef('');
 
   const [principalId, setPrincipalId] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -93,27 +96,65 @@ export function AccessTokenFormDrawer({
     setExpiresRawError(false);
     setSubmitting(false);
     if (editing) {
+      const perms = editing.permissions.filter((p): p is JobPermissionCode =>
+        ACCESS_TOKEN_PERMISSION_ITEMS.some((item) => item.code === p),
+      );
       setPrincipalId(editing.principalId);
       setDisplayName(editing.displayName);
-      setPermissions(
-        editing.permissions.filter((p): p is JobPermissionCode =>
-          ACCESS_TOKEN_PERMISSION_ITEMS.some((item) => item.code === p),
-        ),
-      );
+      setPermissions(perms);
       setWorkerGroupsText(editing.allowedWorkerGroups.join(', '));
       setCanManageTokens(editing.canManageTokens);
       setExpiresAt(editing.expiresAt ?? undefined);
       setDescription(editing.description ?? '');
+      initialSnapshotRef.current = JSON.stringify({
+        principalId: editing.principalId,
+        displayName: editing.displayName,
+        permissions: perms,
+        workerGroupsText: editing.allowedWorkerGroups.join(', '),
+        canManageTokens: editing.canManageTokens,
+        expiresAt: editing.expiresAt ?? undefined,
+        description: editing.description ?? '',
+      });
     } else {
+      const defaultPerms: JobPermissionCode[] = [JOB_PERMISSIONS.READ, JOB_PERMISSIONS.LOG_READ];
       setPrincipalId('');
       setDisplayName('');
-      setPermissions([JOB_PERMISSIONS.READ, JOB_PERMISSIONS.LOG_READ]);
+      setPermissions(defaultPerms);
       setWorkerGroupsText('');
       setCanManageTokens(false);
       setExpiresAt(undefined);
       setDescription('');
+      initialSnapshotRef.current = JSON.stringify({
+        principalId: '',
+        displayName: '',
+        permissions: defaultPerms,
+        workerGroupsText: '',
+        canManageTokens: false,
+        expiresAt: undefined,
+        description: '',
+      });
     }
   }, [editing, open]);
+
+  const currentSnapshot = JSON.stringify({
+    principalId,
+    displayName,
+    permissions,
+    workerGroupsText,
+    canManageTokens,
+    expiresAt,
+    description,
+  });
+  const isDirty = open && !readOnly && initialSnapshotRef.current !== '' && currentSnapshot !== initialSnapshotRef.current;
+
+  const toggleWorkerGroupChip = (group: string) => {
+    if (readOnly || (isSelfToken && canManageTokens)) return;
+    const current = parseWorkerGroupsInput(workerGroupsText).groups;
+    const next = current.includes(group)
+      ? current.filter((g) => g !== group)
+      : [...current, group];
+    setWorkerGroupsText(next.join(', '));
+  };
 
   const parsedGroups = useMemo(() => parseWorkerGroupsInput(workerGroupsText), [workerGroupsText]);
   const hasAllSixPermissions = permissions.length === ALL_JOB_PERMISSION_COUNT;
@@ -208,25 +249,39 @@ export function AccessTokenFormDrawer({
       open={open}
       onOpenChange={onOpenChange}
       variant="drawer"
+      dirty={isDirty && !submitting}
       maxWidthClass="max-w-xl"
-      title={isEdit ? '编辑访问令牌元数据' : '签发新访问令牌'}
+      title={
+        readOnly && editing
+          ? `查看访问令牌详情（已吊销）：${editing.principalId}`
+          : isEdit
+            ? '编辑访问令牌元数据'
+            : '签发新访问令牌'
+      }
       description={
         isEdit && editing
-          ? `公开前缀：${editing.tokenPrefix} · 在线调整不改变原密钥值`
+          ? `公开前缀：${editing.tokenPrefix} · ${readOnly ? '只读审计详情' : '在线调整不改变原密钥值'}`
           : '签发后仅展示一次 ajk_ 明文令牌，服务端数据库仅持久化 SHA-256 哈希'
       }
       footer={
-        <>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
-            取消
+        readOnly ? (
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            关闭
           </Button>
-          <Button type="submit" form={formId} variant="primary" disabled={submitting}>
-            {submitting ? '提交中...' : isEdit ? '保存更改' : '立即签发令牌'}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+              取消
+            </Button>
+            <Button type="submit" form={formId} variant="primary" disabled={submitting}>
+              {submitting ? '提交中...' : isEdit ? '保存更改' : '立即签发令牌'}
+            </Button>
+          </>
+        )
       }
     >
       <form id={formId} onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <fieldset disabled={readOnly} className="space-y-5">
         {errorMessage && (
           <div
             role="alert"
@@ -354,11 +409,33 @@ export function AccessTokenFormDrawer({
             id="token-worker-groups"
             type="text"
             value={workerGroupsText}
-            disabled={isSelfToken && canManageTokens}
+            disabled={readOnly || (isSelfToken && canManageTokens)}
             onChange={(e) => setWorkerGroupsText(e.target.value)}
             placeholder="留空表示不限制工作组；多个组以英文逗号分隔，例如 demo, orders"
             className="console-field-input h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 font-mono-tabular text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
           />
+          {!readOnly && availableWorkerGroups.length > 0 && !(isSelfToken && canManageTokens) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[11px] text-[var(--text-muted)]">已有工作组快选：</span>
+              {availableWorkerGroups.map((group) => {
+                const selected = parsedGroups.groups.includes(group);
+                return (
+                  <button
+                    key={group}
+                    type="button"
+                    onClick={() => toggleWorkerGroupChip(group)}
+                    className={`rounded-md border px-2 py-0.5 font-mono-tabular text-[11px] transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-[var(--brand)] bg-[var(--brand-soft)] font-semibold text-[var(--brand)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-secondary)] hover:border-[var(--brand)]/50 hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {group}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <p className="text-[11px] text-[var(--text-muted)]">
             填写后，该令牌在任务定义、执行历史、工作流与 SSE 日志流中仅可访问指定工作组内的资源。
           </p>
@@ -461,6 +538,7 @@ export function AccessTokenFormDrawer({
             className="console-field-input w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
         </div>
+        </fieldset>
       </form>
     </Dialog>
   );

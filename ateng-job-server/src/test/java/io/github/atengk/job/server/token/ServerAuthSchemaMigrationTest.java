@@ -74,10 +74,11 @@ class ServerAuthSchemaMigrationTest {
         SchemaDdlExporter.main(new String[]{
                 "--dialect", "oracle", "--include-server-auth", "--out", tempDir.toString()
         });
-        Path oracleCombined = tempDir.resolve("ateng-job-oracle-V003-with-server-auth.sql");
+        Path oracleCombined = tempDir.resolve("ateng-job-oracle-V004-with-server-auth.sql");
         assertThat(oracleCombined).exists();
         assertThat(Files.readString(oracleCombined))
                 .contains("迁移版本: V003")
+                .contains("迁移版本: V004")
                 .contains("迁移版本: SERVER_AUTH_V001")
                 .contains("EXECUTE IMMEDIATE 'CREATE TABLE ateng_job_access_token");
 

@@ -27,7 +27,7 @@
 | `ateng-job:read` | 只读查看任务与工作流定义、执行/运行历史、修订审计、处理器、节点与大盘指标 |
 | `ateng-job:tenant:admin` | 跨租户切换与管理平台级 global 定义域 |
 
-## 全量端点速查（共 55 个）
+## 全量端点速查（共 58 个）
 
 | 方法 | 路径 | 所需权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -66,7 +66,10 @@
 | `GET` | [`/executions/{id}/shards`](#get-listexecutionshards) | `ateng-job:read` | 分页筛选查询动态切片父执行实例的实时进度、聚合统计与子分片明细 |
 | `GET` | [`/handlers`](#get-listhandlers) | `ateng-job:read` | 列出本地与在线节点注册的 JobHandler |
 | `GET` | [`/logs/search`](#get-searchlogs) | `ateng-job:log:read` | 跨 JobExecution 全局全文日志检索（需装配 ES/ClickHouse SearchableJobLogStore，强收口租户与 allowedWorkerGroups） |
-| `GET` | [`/nodes`](#get-listnodes) | `ateng-job:read` | 分页查询集群 WorkerNode 存活与容量 |
+| `GET` | [`/nodes`](#get-listnodes) | `ateng-job:read` | 分页查询集群 WorkerNode 存活、环境元数据与容量（ONLINE 置顶） |
+| `DELETE` | [`/nodes/offline`](#delete-cleanupofflinenodes) | `ateng-job:definition:write` | 批量清理主体数据域内处于 OFFLINE 状态的历史 WorkerNode |
+| `GET` | [`/nodes/{nodeId}`](#get-nodedetail) | `ateng-job:read` | 查询单个 WorkerNode 详情、在途执行与近期执行历史 |
+| `DELETE` | [`/nodes/{nodeId}`](#delete-deleteofflinenode) | `ateng-job:definition:write` | 手动删除单个处于 OFFLINE 状态的 WorkerNode（禁止删除 ONLINE 节点） |
 | `GET` | [`/openapi.json`](#get-openapi) | `ateng-job:read` | 导出 OpenAPI 3.1.0 文档 |
 | `GET` | [`/overview/metrics`](#get-overviewmetrics) | `ateng-job:read` | 查询大盘聚合 KPI 与时序桶趋势 |
 | `GET` | [`/workflow-runs`](#get-listworkflowruns) | `ateng-job:read` | 分页倒序查询 WorkflowRun 历史（按 allowedWorkerGroups 全包含过滤） |
@@ -153,6 +156,7 @@ curl -X GET \
 | `from` | `query` | 否 | string | - |
 | `to` | `query` | 否 | string | - |
 | `buckets` | `query` | 否 | integer | - |
+| `workerGroup` | `query` | 否 | string | - |
 | `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
 
 **响应状态**
@@ -882,6 +886,7 @@ curl -X DELETE \
 | `to` | `query` | 否 | string | - |
 | `executionKind` | `query` | 否 | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | - |
 | `topLevelOnly` | `query` | 否 | boolean | - |
+| `leaseOwner` | `query` | 否 | string | - |
 | `page` | `query` | 否 | integer | - |
 | `size` | `query` | 否 | integer | - |
 | `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
@@ -1195,8 +1200,6 @@ curl -X GET \
 | `level` | `query` | 否 | string（`INFO` / `WARN` / `ERROR` / `SYSTEM`） | - |
 | `from` | `query` | 否 | string | - |
 | `to` | `query` | 否 | string | - |
-| `executionKind` | `query` | 否 | string（`STANDARD` / `BROADCAST_PARENT` / `BROADCAST_CHILD` / `SHARD_PARENT` / `SHARD_MAP` / `SHARD_TASK` / `SHARD_REDUCE` / `WORKFLOW_NODE`） | - |
-| `topLevelOnly` | `query` | 否 | boolean | - |
 | `page` | `query` | 否 | integer | - |
 | `size` | `query` | 否 | integer | - |
 | `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
@@ -1771,7 +1774,7 @@ curl -X POST \
 
 ### `GET /nodes` {#get-listnodes}
 
-**分页查询集群 WorkerNode 存活与容量** · 所需权限：`ateng-job:read` · Operation ID：`listNodes`
+**分页查询集群 WorkerNode 存活、环境元数据与容量（ONLINE 置顶）** · 所需权限：`ateng-job:read` · Operation ID：`listNodes`
 
 **请求参数**
 
@@ -1797,6 +1800,90 @@ curl -X GET \
   -H "Authorization: Bearer YOUR_API_TOKEN" \
   -H "X-Tenant-Id: default" \
   "http://localhost:8080/ateng-job/api/v1/nodes"
+```
+
+### `DELETE /nodes/offline` {#delete-cleanupofflinenodes}
+
+**批量清理主体数据域内处于 OFFLINE 状态的历史 WorkerNode** · 所需权限：`ateng-job:definition:write` · Operation ID：`cleanupOfflineNodes`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `workerGroup` | `query` | 否 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [CleanupOfflineNodesResponse](#schema-cleanupofflinenodesresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/nodes/offline"
+```
+
+### `GET /nodes/{nodeId}` {#get-nodedetail}
+
+**查询单个 WorkerNode 详情、在途执行与近期执行历史** · 所需权限：`ateng-job:read` · Operation ID：`nodeDetail`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `nodeId` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `200` | 操作成功 | `application/json` → [WorkerNodeDetailResponse](#schema-workernodedetailresponse) |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X GET \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/nodes/{nodeId}"
+```
+
+### `DELETE /nodes/{nodeId}` {#delete-deleteofflinenode}
+
+**手动删除单个处于 OFFLINE 状态的 WorkerNode（禁止删除 ONLINE 节点）** · 所需权限：`ateng-job:definition:write` · Operation ID：`deleteOfflineNode`
+
+**请求参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| :--- | :--- | :---: | :--- | :--- |
+| `nodeId` | `path` | 是 | string | - |
+| `X-Tenant-Id` | `header` | 否 | string | 可选租户覆盖请求头（跨租户切换或操作 global 域须具备 ateng-job:tenant:admin） |
+
+**响应状态**
+
+| 状态码 | 说明 | Content-Type / Schema |
+| :---: | :--- | :--- |
+| `204` | 操作成功 | - |
+| `400` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `401` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `403` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `404` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+| `409` | RFC 9457 Problem Details | `application/problem+json` → [ProblemDetail](#schema-problemdetail) |
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "X-Tenant-Id: default" \
+  "http://localhost:8080/ateng-job/api/v1/nodes/{nodeId}"
 ```
 
 ## 契约导出
@@ -1855,6 +1942,7 @@ curl -X GET \
 | `embedMode` | boolean | 否 | - |
 | `principal` | object | 否 | - |
 | `roles` | object | 否 | - |
+| `serverTimeMs` | integer | 否 | - |
 | `tenantScope` | object | 否 | - |
 | `version` | string | 否 | - |
 
@@ -1916,6 +2004,14 @@ curl -X GET \
 | `operator` | string | 否 | - |
 | `result` | string（`NOT_FOUND` / `CANCELLED_IMMEDIATELY` / `CANCEL_REQUESTED`） | 否 | - |
 | `runId` | string | 否 | - |
+
+### CleanupOfflineNodesResponse {#schema-cleanupofflinenodesresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `deletedCount` | integer | 否 | - |
+| `serverTimeMs` | integer | 否 | - |
+| `workerGroup` | string | 否 | - |
 
 ### CreateCalendarRequest {#schema-createcalendarrequest}
 
@@ -2507,6 +2603,15 @@ curl -X GET \
 | `topologicalOrder` | array&lt;string&gt; | 否 | - |
 | `valid` | boolean | 否 | - |
 
+### WorkerNodeDetailResponse {#schema-workernodedetailresponse}
+
+| 字段 | 类型 | 必填 | 说明 |
+| :--- | :--- | :---: | :--- |
+| `activeExecutions` | array&lt;object&gt; | 否 | - |
+| `node` | object | 否 | - |
+| `recentExecutions` | array&lt;object&gt; | 否 | - |
+| `serverTimeMs` | integer | 否 | - |
+
 ### WorkerNodeResponse {#schema-workernoderesponse}
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -2517,9 +2622,12 @@ curl -X GET \
 | `lastHeartbeatAt` | integer | 否 | - |
 | `maxConcurrency` | integer | 否 | - |
 | `nodeId` | string | 否 | - |
+| `offlineReason` | string（`GRACEFUL_SHUTDOWN` / `HEARTBEAT_TIMEOUT`） | 否 | - |
 | `registeredHandlers` | array&lt;string&gt; | 否 | - |
 | `roles` | array&lt;string&gt; | 否 | - |
 | `rolesMask` | integer | 否 | - |
+| `runtimeMetadata` | string | 否 | - |
+| `serverTimeMs` | integer | 否 | - |
 | `startedAt` | integer | 否 | - |
 | `status` | string（`ONLINE` / `OFFLINE`） | 否 | - |
 | `transportMode` | string（`DIRECT_JDBC` / `HTTP_PULL`） | 否 | - |

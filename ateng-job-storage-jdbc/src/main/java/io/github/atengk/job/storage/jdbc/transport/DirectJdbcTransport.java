@@ -191,7 +191,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             UPDATE ateng_job_worker_node
             SET worker_group = ?, host_name = ?, ip_address = ?, roles_mask = ?,
                 registered_handlers = ?, max_concurrency = ?, active_count = ?,
-                status = 'ONLINE', last_heartbeat_at = ?, transport_mode = ?
+                started_at = CASE WHEN ? > 0 THEN ? WHEN status = 'OFFLINE' THEN ? ELSE started_at END,
+                status = 'ONLINE', offline_reason = NULL,
+                last_heartbeat_at = ?, transport_mode = ?, runtime_metadata = ?
             WHERE node_id = ?
             """;
 
@@ -199,13 +201,18 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             INSERT INTO ateng_job_worker_node (
                 node_id, worker_group, host_name, ip_address, roles_mask,
                 registered_handlers, max_concurrency, active_count, status, started_at, last_heartbeat_at,
-                transport_mode
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?)
+                transport_mode, offline_reason, runtime_metadata
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, NULL, ?)
             """;
 
     private static final String DEREGISTER_NODE_SQL = """
             UPDATE ateng_job_worker_node
-            SET status = 'OFFLINE', active_count = 0, last_heartbeat_at = ?
+            SET status = 'OFFLINE', offline_reason = 'GRACEFUL_SHUTDOWN', active_count = 0, last_heartbeat_at = ?
+            WHERE node_id = ? AND last_heartbeat_at <= ?
+            """;
+
+    private static final String DELETE_NODE_ON_DEREGISTER_SQL = """
+            DELETE FROM ateng_job_worker_node
             WHERE node_id = ? AND last_heartbeat_at <= ?
             """;
 
@@ -1360,6 +1367,9 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             try {
                 if (updateNode(conn, heartbeat, handlersJson) == 0) {
                     try (PreparedStatement insertPs = conn.prepareStatement(INSERT_NODE_SQL)) {
+                        long effectiveStartedAt = heartbeat.startedAt() > 0
+                                ? heartbeat.startedAt()
+                                : heartbeat.lastHeartbeatAt();
                         insertPs.setString(1, heartbeat.nodeId());
                         insertPs.setString(2, heartbeat.workerGroup());
                         JdbcSupport.setNullableString(insertPs, 3, heartbeat.hostName());
@@ -1368,9 +1378,10 @@ public final class DirectJdbcTransport implements ExecutionTransport {
                         JdbcSupport.setNullableClob(insertPs, 6, handlersJson, dialect.clobSqlType());
                         insertPs.setInt(7, heartbeat.maxConcurrency());
                         insertPs.setInt(8, heartbeat.activeCount());
-                        insertPs.setLong(9, heartbeat.startedAt());
+                        insertPs.setLong(9, effectiveStartedAt);
                         insertPs.setLong(10, heartbeat.lastHeartbeatAt());
                         insertPs.setString(11, heartbeat.transportMode().name());
+                        JdbcSupport.setNullableClob(insertPs, 12, heartbeat.runtimeMetadata(), dialect.clobSqlType());
                         insertPs.executeUpdate();
                     } catch (SQLException e) {
                         if (!dialect.isUniqueConstraintViolation(e)) {
@@ -1396,6 +1407,11 @@ public final class DirectJdbcTransport implements ExecutionTransport {
 
     @Override
     public void deregisterNode(String nodeId, long offlineAtMs) {
+        deregisterNode(nodeId, offlineAtMs, false);
+    }
+
+    @Override
+    public void deregisterNode(String nodeId, long offlineAtMs, boolean removeRecord) {
         if (nodeId == null || nodeId.isBlank()) {
             return;
         }
@@ -1404,11 +1420,21 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             conn = connectionProvider.getConnection();
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
-            try (PreparedStatement ps = conn.prepareStatement(DEREGISTER_NODE_SQL)) {
-                ps.setLong(1, offlineAtMs);
-                ps.setString(2, nodeId);
-                ps.setLong(3, offlineAtMs);
-                ps.executeUpdate();
+            try {
+                if (removeRecord) {
+                    try (PreparedStatement ps = conn.prepareStatement(DELETE_NODE_ON_DEREGISTER_SQL)) {
+                        ps.setString(1, nodeId);
+                        ps.setLong(2, offlineAtMs);
+                        ps.executeUpdate();
+                    }
+                } else {
+                    try (PreparedStatement ps = conn.prepareStatement(DEREGISTER_NODE_SQL)) {
+                        ps.setLong(1, offlineAtMs);
+                        ps.setString(2, nodeId);
+                        ps.setLong(3, offlineAtMs);
+                        ps.executeUpdate();
+                    }
+                }
                 conn.commit();
             } catch (SQLException e) {
                 JdbcSupport.rollbackQuietly(conn);
@@ -1525,9 +1551,13 @@ public final class DirectJdbcTransport implements ExecutionTransport {
             JdbcSupport.setNullableClob(ps, 5, handlersJson, dialect.clobSqlType());
             ps.setInt(6, heartbeat.maxConcurrency());
             ps.setInt(7, heartbeat.activeCount());
-            ps.setLong(8, heartbeat.lastHeartbeatAt());
-            ps.setString(9, heartbeat.transportMode().name());
-            ps.setString(10, heartbeat.nodeId());
+            ps.setLong(8, heartbeat.startedAt());
+            ps.setLong(9, heartbeat.startedAt());
+            ps.setLong(10, heartbeat.lastHeartbeatAt());
+            ps.setLong(11, heartbeat.lastHeartbeatAt());
+            ps.setString(12, heartbeat.transportMode().name());
+            JdbcSupport.setNullableClob(ps, 13, heartbeat.runtimeMetadata(), dialect.clobSqlType());
+            ps.setString(14, heartbeat.nodeId());
             return ps.executeUpdate();
         }
     }

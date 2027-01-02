@@ -320,7 +320,7 @@ ateng:
       interval: 1h
       execution-retention: 30d
       log-retention: 7d
-      offline-node-retention: 24h
+      offline-node-retention: 1h
       definition-revision-max-count: 100
       workflow-run-retention: 30d
       workflow-revision-max-count: 100
@@ -329,6 +329,6 @@ ateng:
 ```
 
 **清理顺序与安全保护原理（`JdbcRetentionStore`）**：
-1. 依次清理六类历史数据：**过期终态 `JobExecution`（`execution-retention`） → 非活跃执行日志（`log-retention`） → 过期 `OFFLINE` 节点（`offline-node-retention`） → 超额 `DefinitionRevision` 审计修订（保留最新 `definition-revision-max-count` 条，默认 `100`） → 过期终态 `WorkflowRun` 及级联 `WorkflowNodeRun`（`workflow-run-retention`，默认 `30d`） → 超额 `WorkflowRevision` 审计修订（保留最新 `workflow-revision-max-count` 条，默认 `100`）**；
+1. 引擎启动后 **1 分钟** 即触发首次低冲击清扫（消除冷启动盲区），随后按 `interval` 周期依次清理六类历史数据：**过期终态 `JobExecution`（`execution-retention`） → 非活跃执行日志（`log-retention`） → 过期 `OFFLINE` 节点（`offline-node-retention`，默认 `1h`） → 超额 `DefinitionRevision` 审计修订（保留最新 `definition-revision-max-count` 条，默认 `100`） → 过期终态 `WorkflowRun` 及级联 `WorkflowNodeRun`（`workflow-run-retention`，默认 `30d`） → 超额 `WorkflowRevision` 审计修订（保留最新 `workflow-revision-max-count` 条，默认 `100`）**；
 2. 采用**先查主键（`FETCH FIRST ? ROWS ONLY`）再同事务按主键小批删除**策略（并规避 Oracle 1000-IN 上限、MySQL/MariaDB 同表子查询 1093 限制与大范围长锁）；
 3. 删除日志与执行行时**二次附加 `NOT EXISTS (SELECT 1 FROM ateng_job_execution_active ...)` 谓词**，裁剪修订行时二次附加 `revision_no < cutoff` 谓词，严格跳过活跃态任务与最新保留窗口内版本；每批最多删除 `500` 条并主动休眠 `100ms`，防止 WAL / Binlog 写放大与主从延迟尖峰。

@@ -4,10 +4,12 @@
  * @author Ateng
  * @since 2026-12-28
  */
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
+import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import {
   Activity,
+  AlertTriangle,
   CalendarClock,
   CalendarOff,
   Eye,
@@ -15,14 +17,17 @@ import {
   KeyRound,
   Layers3,
   LogOut,
+  Menu,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   Server,
   ShieldCheck,
   Sun,
   Workflow,
+  X,
 } from 'lucide-react';
 import { isReadOnlyPermissions } from '../api/types';
 import { useConsole, type ThemePreference } from '../context/ConsoleContext';
@@ -30,6 +35,9 @@ import { cn } from '../components/ui/cn';
 import { Badge } from '../components/ui/Badge';
 import { BrandMark } from '../components/ui/BrandMark';
 import { Button } from '../components/ui/Button';
+import { Dialog } from '../components/ui/Dialog';
+import { CommandPaletteDialog } from '../components/layout/CommandPaletteDialog';
+import { getPermissionMeta, sortPermissionsForDisplay } from '../components/tokens/permissionMeta';
 
 const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   '/overview': {
@@ -75,6 +83,10 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     sidebarMode,
     setSidebarMode,
     switchTenant,
+    globalWorkerGroup,
+    setGlobalWorkerGroup,
+    availableWorkerGroups,
+    enableWorkerGroupDiscovery,
     embedMode,
     standaloneTokenActive,
     logoutStandaloneToken,
@@ -82,11 +94,47 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const isSidebarHidden = sidebarMode === 'hidden';
   const isSidebarCollapsed = sidebarMode === 'collapsed';
   const location = useLocation();
-  const meta = PAGE_META[location.pathname] ?? PAGE_META['/definitions'];
+  const meta = PAGE_META[location.pathname] ?? PAGE_META['/overview'];
   const tenantScope = bootstrap?.tenantScope;
   const roles = bootstrap?.roles;
   const logSearchEnabled = Boolean(bootstrap?.capabilities?.logSearch);
   const accessTokensEnabled = !embedMode && Boolean(bootstrap?.capabilities?.accessTokens);
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const isApplePlatform = useMemo(
+    () =>
+      typeof navigator !== 'undefined' &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || ''),
+    [],
+  );
+  const shortcutLabel = isApplePlatform ? '⌘K' : 'Ctrl K';
+
+  // 仅当完整控制台壳体挂载后才按需拉取全局工作组清单
+  useEffect(() => {
+    enableWorkerGroupDiscovery();
+  }, [enableWorkerGroupDiscovery]);
+
+  // 路由切换时自动关闭移动端侧栏抽屉
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  // 全局 Cmd/Ctrl + K 呼出快速跳转面板
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const currentTenant = tenantScope?.current ?? 'default';
+  const isNonDefaultTenant = Boolean(tenantScope?.multiTenantEnabled && currentTenant !== 'default');
 
   const principalPermissions = bootstrap?.principal?.permissions ?? [];
   const principalAllowedGroups = bootstrap?.principal?.allowedWorkerGroups ?? [];
@@ -163,7 +211,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
         aria-hidden={isSidebarHidden || undefined}
         {...(isSidebarHidden ? { inert: true } : {})}
         className={cn(
-          'flex shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--surface-sidebar)] transition-[width,opacity,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+          'hidden md:flex shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--surface-sidebar)] transition-[width,opacity,border-color] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
           sidebarWidthClass,
         )}
       >
@@ -321,14 +369,56 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           className="flex h-[var(--console-header-height)] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/90 px-4 backdrop-blur-md sm:gap-4 sm:px-6"
         >
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            {!isSidebarHidden && (
+              <button
+                type="button"
+                aria-label="打开导航菜单"
+                onClick={() => setMobileMenuOpen(true)}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] md:hidden cursor-pointer"
+              >
+                <Menu className="size-4" aria-hidden="true" />
+              </button>
+            )}
             <div className="min-w-0">
               <h1 className="truncate whitespace-nowrap text-[15px] leading-tight font-semibold tracking-tight text-[var(--text-primary)]">
                 {meta.title}
               </h1>
-              <p className="mt-0.5 hidden truncate text-[11px] leading-tight text-[var(--text-muted)] lg:block">
+              <p className="mt-0.5 hidden truncate text-[11px] leading-tight text-[var(--text-muted)] xl:block">
                 {meta.subtitle}
               </p>
             </div>
+
+            {availableWorkerGroups.length > 0 && (
+              <div className="ml-1 hidden shrink-0 items-center gap-1.5 border-l border-[var(--border-subtle)] pl-2.5 sm:flex sm:ml-2 sm:pl-3">
+                <label
+                  htmlFor="global-worker-group-switcher"
+                  className="hidden shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)] lg:inline"
+                >
+                  工作组
+                </label>
+                <select
+                  id="global-worker-group-switcher"
+                  aria-label="全局工作组视角"
+                  value={globalWorkerGroup}
+                  onChange={(e) => setGlobalWorkerGroup(e.target.value)}
+                  className={cn(
+                    'console-field-input h-8 min-w-28 rounded-lg border px-2 text-xs font-mono-tabular',
+                    globalWorkerGroup
+                      ? 'border-[var(--brand)] bg-[var(--brand-soft)] font-semibold text-[var(--brand)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-[var(--text-primary)]',
+                  )}
+                >
+                  <option value="">
+                    {principalAllowedGroups.length > 0 ? '全部已授权工作组' : '全部工作组'}
+                  </option>
+                  {availableWorkerGroups.map((group) => (
+                    <option key={group} value={group}>
+                      {group}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {tenantScope?.multiTenantEnabled && (
               <div className="ml-1 flex shrink-0 items-center gap-1.5 border-l border-[var(--border-subtle)] pl-2.5 sm:ml-2 sm:pl-3">
@@ -364,6 +454,21 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {/* 全局快速跳转触发按钮（Cmd/Ctrl + K） */}
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label={`全局快速搜索与跳转（${shortcutLabel}）`}
+              title={`搜索任务、工作流、节点或粘贴执行 ID（${shortcutLabel}）`}
+              className="inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+            >
+              <Search className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">快速跳转...</span>
+              <kbd className="hidden rounded border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-1 py-0.5 font-mono-tabular text-[10px] text-[var(--text-muted)] sm:inline">
+                {shortcutLabel}
+              </kbd>
+            </button>
+
             {/* 三态外观主题分段控制器（嵌入态默认服从宿主，独立态可随时自由切换） */}
             {!embedMode && (
               <div
@@ -421,9 +526,14 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
                   {principalAllowedGroups.length > 1 ? ` +${principalAllowedGroups.length - 1}` : ''}
                 </span>
               )}
-              <span className="hidden shrink-0 whitespace-nowrap rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)] md:inline">
+              <button
+                type="button"
+                onClick={() => setPermissionsOpen(true)}
+                title="点击查看当前会话实际拥有的中文权限明细"
+                className="hidden shrink-0 whitespace-nowrap rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-mono-tabular text-[var(--text-muted)] transition-colors hover:bg-[var(--brand-soft)] hover:text-[var(--brand)] cursor-pointer md:inline"
+              >
                 {principalPermissions.length} 权限
-              </span>
+              </button>
             </div>
 
             {!embedMode && standaloneTokenActive && (
@@ -441,13 +551,208 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
+        {isNonDefaultTenant && (
+          <div
+            role="status"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/35 bg-amber-500/12 px-4 py-1.5 text-xs text-amber-800 dark:text-amber-200 sm:px-6"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              当前处于非默认租户域：
+              <code className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono-tabular font-semibold">
+                {currentTenant}
+              </code>
+              ，所有调度配置与运维操作仅作用于该隔离域。
+            </span>
+            {tenantScope?.globalSupported && (
+              <button
+                type="button"
+                onClick={() => switchTenant('default')}
+                className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80 cursor-pointer"
+              >
+                切回 default
+              </button>
+            )}
+          </div>
+        )}
+
         <main
           data-console-main
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
         >
-          {children}
+          <div
+            key={location.pathname}
+            className="console-page-enter flex min-h-0 min-w-0 flex-1 flex-col"
+          >
+            {children}
+          </div>
         </main>
       </div>
+
+      {/* 窄屏移动端侧滑导航抽屉（基于 Base UI Dialog 双向左边缘滑入滑出 + 焦点管理 + Esc 轻触关闭） */}
+      {!isSidebarHidden && (
+        <BaseDialog.Root open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+          <BaseDialog.Portal>
+            <BaseDialog.Backdrop className="console-dialog-backdrop fixed inset-0 z-40 bg-slate-950/50 md:hidden" />
+            <BaseDialog.Popup
+              aria-label="控制台主导航"
+              className="console-dialog-surface console-drawer-left-surface fixed inset-y-0 left-0 z-50 flex w-64 max-w-[82vw] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface-sidebar)] focus:outline-none md:hidden"
+            >
+              <div className="flex h-[var(--console-header-height)] items-center justify-between border-b border-[var(--border-subtle)] px-4">
+                <div className="flex items-center gap-2">
+                  <BrandMark className="size-7 shrink-0" />
+                  <BaseDialog.Title className="text-sm font-bold text-[var(--text-primary)]">
+                    AtengJob
+                  </BaseDialog.Title>
+                </div>
+                <BaseDialog.Close
+                  aria-label="关闭导航菜单"
+                  className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </BaseDialog.Close>
+              </div>
+              <nav aria-label="移动端主导航" className="flex-1 space-y-4 overflow-y-auto px-2.5 py-4">
+                {navGroups.map((group) => (
+                  <div key={group.label} className="space-y-1">
+                    <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+                      {group.label}
+                    </p>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          className={({ isActive }) =>
+                            cn(
+                              'flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors',
+                              isActive
+                                ? 'bg-[var(--brand-soft)] font-semibold text-[var(--brand)]'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]',
+                            )
+                          }
+                        >
+                          <Icon className="size-4 shrink-0" aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                ))}
+              </nav>
+
+              {/* 窄屏补齐顶栏省略的全局工作组切换与权限明细入口 */}
+              <div className="shrink-0 space-y-2.5 border-t border-[var(--border-subtle)] p-3">
+                {availableWorkerGroups.length > 0 && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mobile-worker-group-switcher"
+                      className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                    >
+                      全局工作组视角
+                    </label>
+                    <select
+                      id="mobile-worker-group-switcher"
+                      value={globalWorkerGroup}
+                      onChange={(e) => setGlobalWorkerGroup(e.target.value)}
+                      className="console-field-input h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-2 text-xs font-mono-tabular text-[var(--text-primary)]"
+                    >
+                      <option value="">
+                        {principalAllowedGroups.length > 0 ? '全部已授权工作组' : '全部工作组'}
+                      </option>
+                      {availableWorkerGroups.map((group) => (
+                        <option key={group} value={group}>
+                          {group}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setPermissionsOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-2.5 py-2 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <ShieldCheck className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
+                    会话权限与数据域
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                    {principalPermissions.length} 项
+                  </span>
+                </button>
+              </div>
+            </BaseDialog.Popup>
+          </BaseDialog.Portal>
+        </BaseDialog.Root>
+      )}
+
+      {/* 当前会话权限与工作组数据域透明化弹窗 */}
+      <Dialog
+        open={permissionsOpen}
+        onOpenChange={setPermissionsOpen}
+        title="当前会话权限与数据域明细"
+        description={`操作主体：${bootstrap?.principal?.displayName ?? bootstrap?.principal?.id ?? '匿名'} · 鉴权模式 ${bootstrap?.authMode ?? 'unknown'}`}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="space-y-2">
+            <p className="font-semibold text-[var(--text-primary)]">
+              已授予控制面权限（{principalPermissions.length} 项）
+            </p>
+            {principalPermissions.length === 0 ? (
+              <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 text-[var(--text-muted)]">
+                当前会话未持有任何控制面权限。
+              </p>
+            ) : (
+              <ul className="space-y-1.5">
+                {sortPermissionsForDisplay(principalPermissions).map((code) => {
+                  const info = getPermissionMeta(code);
+                  return (
+                    <li
+                      key={code}
+                      className="flex items-start justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[var(--text-primary)]">{info?.label ?? code}</p>
+                        {info?.desc && (
+                          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{info.desc}</p>
+                        )}
+                      </div>
+                      <code className="shrink-0 rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--text-secondary)]">
+                        {code}
+                      </code>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="font-semibold text-[var(--text-primary)]">工作组数据域（WorkerGroup Scope）</p>
+            {principalAllowedGroups.length === 0 ? (
+              <p className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] px-3 py-2 text-[var(--text-secondary)]">
+                不限工作组（可访问当前租户下的全部工作组）
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2.5">
+                {principalAllowedGroups.map((g) => (
+                  <Badge key={g} tone="info" className="font-mono-tabular">
+                    {g}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </Dialog>
+
+      <CommandPaletteDialog open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
   );
 }

@@ -70,7 +70,10 @@ ateng:
       enabled: ${ATENG_JOB_WORKER_ENABLED:false}
       max-concurrency: ${ATENG_JOB_WORKER_MAX_CONCURRENCY:8}
       shutdown-timeout: ${ATENG_JOB_WORKER_SHUTDOWN_TIMEOUT:20s}
+      remove-node-on-graceful-shutdown: ${ATENG_JOB_WORKER_REMOVE_NODE_ON_GRACEFUL_SHUTDOWN:false}
       max-output-bytes: ${ATENG_JOB_WORKER_MAX_OUTPUT_BYTES:65536}
+    retention:
+      offline-node-retention: ${ATENG_JOB_RETENTION_OFFLINE_NODE:1h}
     sharding:
       # DynamicSharding 三阶段 Pull 引擎全局规模与分页护栏
       max-shards: ${ATENG_JOB_SHARDING_MAX_SHARDS:10000}

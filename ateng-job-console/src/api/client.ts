@@ -12,6 +12,7 @@ import {
   sanitizeAuthHeaderPrefix,
   sanitizeTenantHeaderName,
 } from '../embed/protocol';
+import { syncServerTime } from '../utils/serverClock';
 import type {
   AccessTokenItemResponse,
   AccessTokenListResponse,
@@ -22,6 +23,7 @@ import type {
   CancelByBizKeyRequest,
   CancelByBizKeyResponse,
   CancelExecutionResponse,
+  CleanupOfflineNodesResponse,
   CancelWorkflowRunByBizKeyRequest,
   CancelWorkflowRunByBizKeyResponse,
   CancelWorkflowRunResponse,
@@ -72,6 +74,7 @@ import type {
   UpdateWorkflowRequest,
   ValidateWorkflowDagRequest,
   ValidateWorkflowDagResponse,
+  WorkerNodeDetailResponse,
   WorkerNodeResponse,
   WorkerNodeStatus,
   WorkflowDefinitionResponse,
@@ -421,7 +424,19 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   if (response.status === 204) {
     return undefined as T;
   }
-  return (await response.json()) as T;
+  const data = (await response.json()) as T;
+  if (data && typeof data === 'object') {
+    const record = data as Record<string, unknown>;
+    if (typeof record.serverTimeMs === 'number') {
+      syncServerTime(record.serverTimeMs);
+    } else if (Array.isArray(record.items) && record.items.length > 0) {
+      const first = record.items[0] as Record<string, unknown> | undefined;
+      if (first && typeof first.serverTimeMs === 'number') {
+        syncServerTime(first.serverTimeMs);
+      }
+    }
+  }
+  return data;
 }
 
 function toQueryString(
@@ -455,6 +470,7 @@ export interface ExecutionListParams {
   triggerSource?: TriggerSource | '';
   executionKind?: ExecutionKind | '';
   topLevelOnly?: boolean;
+  leaseOwner?: string;
   bizKey?: string;
   traceParent?: string;
   from?: number;
@@ -490,6 +506,7 @@ export interface OverviewMetricsParams {
   from?: number;
   to?: number;
   buckets?: number;
+  workerGroup?: string;
 }
 
 export interface NodeListParams {
@@ -727,6 +744,7 @@ export const adminApi = {
         from: normalized.from,
         to: normalized.to,
         buckets: normalized.buckets ?? 12,
+        workerGroup: normalized.workerGroup,
       })}`,
     );
   },
@@ -747,6 +765,7 @@ export const adminApi = {
         triggerSource: params.triggerSource === '' ? undefined : params.triggerSource,
         executionKind: params.executionKind === '' ? undefined : params.executionKind,
         topLevelOnly: params.topLevelOnly ? true : undefined,
+        leaseOwner: params.leaseOwner,
         bizKey: params.bizKey,
         traceParent: params.traceParent,
         from: params.from,
@@ -852,6 +871,22 @@ export const adminApi = {
         size: params.size ?? 50,
       })}`,
     );
+  },
+
+  getNodeDetail(nodeId: string): Promise<WorkerNodeDetailResponse> {
+    return requestJson(`/nodes/${encodeURIComponent(nodeId)}`);
+  },
+
+  deleteOfflineNode(nodeId: string): Promise<void> {
+    return requestJson(`/nodes/${encodeURIComponent(nodeId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  cleanupOfflineNodes(workerGroup?: string): Promise<CleanupOfflineNodesResponse> {
+    return requestJson(`/nodes/offline${toQueryString({ workerGroup })}`, {
+      method: 'DELETE',
+    });
   },
 
   // ===== M3 工作流（WorkflowDefinition / WorkflowRevision / WorkflowRun） =====

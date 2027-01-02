@@ -85,15 +85,28 @@ export function WorkflowNodeInspector({
   const [editingIdFor, setEditingIdFor] = useState<string | null>(null);
   const [idError, setIdError] = useState<string | null>(null);
   const [connectTarget, setConnectTarget] = useState('');
+  const [defKeyword, setDefKeyword] = useState('');
 
   const nodeId = node?.id ?? '';
 
-  // 切换画布选中节点时立即复位重命名与连线草稿，防止错误或下拉值跨节点残留
+  // 切换画布选中节点时立即复位重命名、连线与定义筛选草稿，防止跨节点残留
   useEffect(() => {
     setEditingIdFor(null);
     setIdError(null);
     setConnectTarget('');
+    setDefKeyword('');
   }, [nodeId]);
+
+  const filteredDefinitions = useMemo(() => {
+    const kw = defKeyword.trim().toLowerCase();
+    if (!kw) return definitions;
+    return definitions.filter(
+      (d) =>
+        (d.definitionKey ?? '').toLowerCase().includes(kw) ||
+        (d.displayName ?? '').toLowerCase().includes(kw) ||
+        (d.workerGroup ?? '').toLowerCase().includes(kw),
+    );
+  }, [definitions, defKeyword]);
 
   const otherNodes = useMemo(
     () => allNodes.filter((n): n is WorkflowDagNodePayload & { id: string } => Boolean(n.id && n.id !== nodeId)),
@@ -280,10 +293,20 @@ export function WorkflowNodeInspector({
             TASK 任务节点配置
           </legend>
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label htmlFor="wf-task-def-key" className="block text-[11px] font-medium text-[var(--text-secondary)]">
               绑定同租户 JobDefinition <span className="text-[var(--status-danger)]">*</span>
             </label>
+            {!readOnly && definitions.length > 6 && (
+              <input
+                type="search"
+                aria-label="筛选可绑定的任务定义"
+                value={defKeyword}
+                onChange={(e) => setDefKeyword(e.target.value)}
+                placeholder="输入定义键 / 名称 / 工作组快速过滤..."
+                className={cn(INPUT_CLASS, 'h-7 text-[11px]')}
+              />
+            )}
             <select
               id="wf-task-def-key"
               disabled={readOnly}
@@ -298,10 +321,10 @@ export function WorkflowNodeInspector({
             >
               <option value="">请选择 JobDefinition...</option>
               {node.definitionKey &&
-                !definitions.some((d) => d.definitionKey === node.definitionKey) && (
+                !filteredDefinitions.some((d) => d.definitionKey === node.definitionKey) && (
                   <option value={node.definitionKey}>{node.definitionKey}（当前引用）</option>
                 )}
-              {definitions.map((d) => (
+              {filteredDefinitions.map((d) => (
                 <option key={d.definitionKey} value={d.definitionKey}>
                   {d.definitionKey} — {d.displayName ?? d.definitionKey} [{d.workerGroup ?? 'default'}]
                 </option>

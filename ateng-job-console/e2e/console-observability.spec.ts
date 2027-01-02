@@ -67,10 +67,11 @@ test.describe('控制台排障、50,000 行 SSE 虚拟日志与可观测视图�
     await drawer.getByRole('button', { name: '确认取消' }).click();
     await expect(drawer).toContainText('CANCELLED 已取消', { timeout: 15_000 });
 
-    // 5. 人工重跑派生全新不可变 JobExecution（triggerSource=RERUN）
+    // 5. 人工重跑（带二次确认）派生全新不可变 JobExecution（triggerSource=RERUN）
+    await drawer.getByRole('button', { name: '人工重跑' }).click();
     const [rerunResp] = await Promise.all([
       page.waitForResponse((res) => res.url().includes(`/executions/${cancelExec.id}/rerun`)),
-      drawer.getByRole('button', { name: '人工重跑' }).click(),
+      drawer.getByRole('button', { name: '确认重跑' }).click(),
     ]);
     expect(rerunResp.status()).toBe(201);
     const rerunData = (await rerunResp.json()) as { execution: { id: string } };
@@ -160,12 +161,17 @@ test.describe('控制台排障、50,000 行 SSE 虚拟日志与可观测视图�
 
     await page.unroute('**/api/v1/**');
 
-    // 7. 验证 WorkerNode 集群健康页
+    // 7. 验证 WorkerNode 集群健康页与节点详情抽屉（完整已注册 Handler 列表）
     await page.getByRole('link', { name: '集群节点' }).click();
     await expect(page).toHaveURL(new RegExp(`${BASE}/#/nodes$`));
-    await expect(page.locator('tbody tr').first()).toBeVisible();
-    await expect(page.locator('tbody')).toContainText('ONLINE');
-    await expect(page.locator('tbody')).toContainText('burst-log-50k-job');
+    const onlineNodeRow = page.locator('tbody tr', { hasText: 'ONLINE' }).first();
+    await expect(onlineNodeRow).toBeVisible();
+    await onlineNodeRow.click();
+    const nodeDrawer = page.getByRole('dialog');
+    await expect(nodeDrawer).toBeVisible();
+    await expect(nodeDrawer).toContainText('burst-log-50k-job');
+    await nodeDrawer.getByRole('button', { name: '关闭弹窗' }).click();
+    await expect(nodeDrawer).toBeHidden();
 
     // 8. 验证运行大盘页按需加载 Apache ECharts 6 趋势图并渲染 canvas
     await page.getByRole('link', { name: '运行大盘' }).click();

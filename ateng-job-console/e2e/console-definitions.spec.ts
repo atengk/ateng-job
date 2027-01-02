@@ -21,10 +21,13 @@ test.describe('控制台单 Jar SPA 与定义/动态表单闭环', () => {
       pageErrors.push(err.message);
     });
 
-    // 1. 访问无尾斜杠地址自动重定向至带尾斜杠并正确加载 React 19 SPA
+    // 1. 访问无尾斜杠地址自动重定向至带尾斜杠并默认落地「运行大盘」视图，再切换至「任务定义」
     await page.goto(BASE);
+    await expect(page).toHaveURL(new RegExp(`${BASE}/#/overview$`));
+    await expect(page.getByRole('heading', { name: '运行大盘', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: '任务定义' }).click();
     await expect(page).toHaveURL(new RegExp(`${BASE}/#/definitions$`));
-    await expect(page.getByRole('heading', { name: '任务定义' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '任务定义', exact: true })).toBeVisible();
 
     // 2. 单租户模式隐藏租户切换器
     await expect(page.locator('#tenant-switcher')).toHaveCount(0);

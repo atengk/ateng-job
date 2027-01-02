@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, CalendarOff, Clock } from 'lucide-react';
 import { adminApi, AdminApiError } from '../../api/client';
 import type { CronPreviewResponse } from '../../api/types';
+import { formatEpochWithWeekday, formatFutureCountdown } from '../../utils/format';
 import { Badge } from '../ui/Badge';
 
 export interface CronPreviewPanelProps {
@@ -105,15 +106,27 @@ export function CronPreviewPanel({
 
       {!error && preview?.nextTimes && preview.nextTimes.length > 0 && (
         <ol className="space-y-1 font-mono-tabular text-xs text-[var(--text-primary)]">
-          {preview.nextTimes.map((item, idx) => (
-            <li
-              key={`${item.epochMs}-${idx}`}
-              className="flex items-center justify-between rounded bg-[var(--surface-panel)] px-2.5 py-1"
-            >
-              <span className="text-[var(--text-muted)]">#{idx + 1}</span>
-              <span>{item.iso}</span>
-            </li>
-          ))}
+          {preview.nextTimes.map((item, idx) => {
+            const countdown = formatFutureCountdown(item.epochMs);
+            return (
+              <li
+                key={`${item.epochMs}-${idx}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded bg-[var(--surface-panel)] px-2.5 py-1"
+              >
+                <span className="text-[var(--text-muted)]">#{idx + 1}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span title={item.iso}>
+                    {item.epochMs ? formatEpochWithWeekday(item.epochMs) : item.iso}
+                  </span>
+                  {countdown && (
+                    <span className="rounded bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                      {countdown}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
 

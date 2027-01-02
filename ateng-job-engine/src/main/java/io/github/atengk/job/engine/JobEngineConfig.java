@@ -1,6 +1,7 @@
 package io.github.atengk.job.engine;
 
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.core.model.NodeIdentitySupport;
 import io.github.atengk.job.core.model.ShardingDefaults;
 import io.github.atengk.job.core.model.WorkerGroup;
 import io.github.atengk.job.core.model.WorkflowDefaults;
@@ -11,7 +12,6 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * {@link JobEngine} 运行参数配置对象，含正交节点角色开关、租约续期、巡检、超时宽限、离线阈值与致命异常清单。
@@ -40,7 +40,7 @@ import java.util.UUID;
  * @param retentionInterval      Retention 清理周期，默认 {@code 1h}，必须为正数
  * @param executionRetention     终态 {@code JobExecution} 保留时长，默认 {@code 30d}，必须为正数
  * @param logRetention           非活跃执行日志保留时长，默认 {@code 7d}，必须为正数
- * @param offlineNodeRetention   离线 {@code WorkerNode} 保留时长，默认 {@code 24h}，必须为正数
+ * @param offlineNodeRetention   离线 {@code WorkerNode} 保留时长，默认 {@code 1h}，必须为正数
  * @param retentionBatchSize     Retention 单批删除上限，默认 {@code 500}，必须 > 0
  * @param retentionBatchPause    Retention 批间休眠间隔，默认 {@code 100ms}，不能为负
  * @param logBatchSize           结构化日志攒批大小阈值，默认 {@code 100}，必须 > 0
@@ -58,6 +58,8 @@ import java.util.UUID;
  * @param workflowRunRetention             终态 {@code WorkflowRun} 及关联 {@code WorkflowNodeRun} 保留时长，默认 {@code 30d}，必须为正数
  * @param workflowRevisionRetentionCount   单个工作流保留的最新 {@code WorkflowRevision} 修订条数上限，默认 {@code 100}，必须 > 0
  * @param failFastOnStartupRegister        纯远程 Worker 启动期上报 {@code JobHandler} 元数据失败时是否立即阻断启动（默认 {@code false}，容错放行并后台按组补偿建档）
+ * @param removeNodeOnGracefulShutdown     优雅停机时是否直接物理移除 {@code WorkerNode} 记录（默认 {@code false}，保留短期离线观测窗）
+ * @param runtimeMetadata                  可选节点运行环境观测元数据 JSON（为空时由引擎自动填充基础 JDK/OS/PID 信息）
  * @author Ateng
  * @since 2026-12-27
  */
@@ -103,8 +105,20 @@ public record JobEngineConfig(
         int workflowMaxNodes,
         Duration workflowRunRetention,
         int workflowRevisionRetentionCount,
-        boolean failFastOnStartupRegister
+        boolean failFastOnStartupRegister,
+        boolean removeNodeOnGracefulShutdown,
+        String runtimeMetadata
 ) {
+
+    /**
+     * 离线 {@code WorkerNode} 默认保留时长（1 小时）。
+     */
+    public static final Duration DEFAULT_OFFLINE_NODE_RETENTION = Duration.ofHours(1);
+
+    /**
+     * 优雅停机是否直接物理删除节点记录默认策略（默认 {@code false}，保留 1h 离线观测窗）。
+     */
+    public static final boolean DEFAULT_REMOVE_NODE_ON_GRACEFUL_SHUTDOWN = false;
 
     /**
      * 纯远程 Worker 启动期上报处理器失败默认策略：容错放行并由后台心跳联动补偿建档（{@code false}）。
@@ -155,6 +169,66 @@ public record JobEngineConfig(
      * {@code SHARD_REDUCE} 默认游标分页单页条数（200）。
      */
     public static final int DEFAULT_SHARDING_REDUCE_PAGE_SIZE = ShardingDefaults.DEFAULT_REDUCE_PAGE_SIZE;
+
+    /**
+     * 兼容 42 参构造器（缺省 {@code removeNodeOnGracefulShutdown = false}、{@code runtimeMetadata = null}）。
+     */
+    public JobEngineConfig(String nodeId,
+                           String workerGroup,
+                           boolean schedulerEnabled,
+                           boolean workerEnabled,
+                           boolean consoleEnabled,
+                           Duration schedulerScanInterval,
+                           int schedulerBatchSize,
+                           int maxConcurrency,
+                           int claimBatchSize,
+                           Duration leaseDuration,
+                           Duration heartbeatInterval,
+                           Duration leaseSweepInterval,
+                           int leaseSweepBatchSize,
+                           Duration timeoutGracePeriod,
+                           Duration workerOfflineThreshold,
+                           Duration pollMinBackoff,
+                           Duration pollMaxBackoff,
+                           Duration shutdownTimeout,
+                           boolean virtualThreads,
+                           Set<Class<? extends Throwable>> fatalExceptions,
+                           boolean retentionEnabled,
+                           Duration retentionInterval,
+                           Duration executionRetention,
+                           Duration logRetention,
+                           Duration offlineNodeRetention,
+                           int retentionBatchSize,
+                           Duration retentionBatchPause,
+                           int logBatchSize,
+                           Duration logFlushInterval,
+                           int logMaxLinesPerExecution,
+                           boolean mirrorLogToSlf4j,
+                           Duration claimLongPollWait,
+                           int definitionRevisionRetentionCount,
+                           int maxOutputBytes,
+                           int shardingMaxShards,
+                           int shardingMaxShardPayloadBytes,
+                           int shardingDispatchBatchSize,
+                           int shardingReducePageSize,
+                           int workflowMaxNodes,
+                           Duration workflowRunRetention,
+                           int workflowRevisionRetentionCount,
+                           boolean failFastOnStartupRegister) {
+        this(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
+                schedulerScanInterval, schedulerBatchSize, maxConcurrency, claimBatchSize,
+                leaseDuration, heartbeatInterval, leaseSweepInterval, leaseSweepBatchSize,
+                timeoutGracePeriod, workerOfflineThreshold, pollMinBackoff, pollMaxBackoff,
+                shutdownTimeout, virtualThreads, fatalExceptions, retentionEnabled,
+                retentionInterval, executionRetention, logRetention, offlineNodeRetention,
+                retentionBatchSize, retentionBatchPause, logBatchSize, logFlushInterval,
+                logMaxLinesPerExecution, mirrorLogToSlf4j, claimLongPollWait,
+                definitionRevisionRetentionCount, maxOutputBytes,
+                shardingMaxShards, shardingMaxShardPayloadBytes,
+                shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes,
+                workflowRunRetention, workflowRevisionRetentionCount, failFastOnStartupRegister,
+                DEFAULT_REMOVE_NODE_ON_GRACEFUL_SHUTDOWN, null);
+    }
 
     /**
      * 兼容 41 参构造器（缺省 {@code failFastOnStartupRegister = false}）。
@@ -514,13 +588,15 @@ public record JobEngineConfig(
     }
 
     public JobEngineConfig {
-        if (nodeId == null || nodeId.isBlank()) {
-            nodeId = "node-" + UUID.randomUUID();
-        }
         if (workerGroup == null || workerGroup.isBlank()) {
             workerGroup = WorkerGroup.DEFAULT_NAME;
         } else {
             workerGroup = workerGroup.trim();
+        }
+        if (nodeId == null || nodeId.isBlank()) {
+            nodeId = NodeIdentitySupport.resolveDefaultNodeId(null, workerGroup, null, null);
+        } else {
+            nodeId = nodeId.trim();
         }
         requirePositive(schedulerScanInterval, "schedulerScanInterval");
         if (schedulerBatchSize <= 0) {
@@ -612,7 +688,7 @@ public record JobEngineConfig(
     }
 
     public static final class Builder {
-        private String nodeId = "node-" + UUID.randomUUID();
+        private String nodeId;
         private String workerGroup = WorkerGroup.DEFAULT_NAME;
         private boolean schedulerEnabled = true;
         private boolean workerEnabled = true;
@@ -636,7 +712,7 @@ public record JobEngineConfig(
         private Duration retentionInterval = Duration.ofHours(1);
         private Duration executionRetention = Duration.ofDays(30);
         private Duration logRetention = Duration.ofDays(7);
-        private Duration offlineNodeRetention = Duration.ofHours(24);
+        private Duration offlineNodeRetention = DEFAULT_OFFLINE_NODE_RETENTION;
         private int retentionBatchSize = 500;
         private Duration retentionBatchPause = Duration.ofMillis(100);
         private int logBatchSize = 100;
@@ -654,6 +730,8 @@ public record JobEngineConfig(
         private Duration workflowRunRetention = DEFAULT_WORKFLOW_RUN_RETENTION;
         private int workflowRevisionRetentionCount = DEFAULT_WORKFLOW_REVISION_RETENTION_COUNT;
         private boolean failFastOnStartupRegister = DEFAULT_FAIL_FAST_ON_STARTUP_REGISTER;
+        private boolean removeNodeOnGracefulShutdown = DEFAULT_REMOVE_NODE_ON_GRACEFUL_SHUTDOWN;
+        private String runtimeMetadata;
 
         public Builder nodeId(String nodeId) {
             this.nodeId = nodeId;
@@ -876,6 +954,22 @@ public record JobEngineConfig(
             return this;
         }
 
+        /**
+         * 配置优雅停机时是否直接物理移除 {@code WorkerNode} 记录（默认 {@code false}）。
+         */
+        public Builder removeNodeOnGracefulShutdown(boolean removeNodeOnGracefulShutdown) {
+            this.removeNodeOnGracefulShutdown = removeNodeOnGracefulShutdown;
+            return this;
+        }
+
+        /**
+         * 配置节点运行环境只读观测元数据 JSON（为空时由引擎自动填充基础环境信息）。
+         */
+        public Builder runtimeMetadata(String runtimeMetadata) {
+            this.runtimeMetadata = runtimeMetadata;
+            return this;
+        }
+
         public JobEngineConfig build() {
             int batch = claimBatchSize > 0 ? claimBatchSize : maxConcurrency;
             return new JobEngineConfig(nodeId, workerGroup, schedulerEnabled, workerEnabled, consoleEnabled,
@@ -889,7 +983,8 @@ public record JobEngineConfig(
                     definitionRevisionRetentionCount, maxOutputBytes,
                     shardingMaxShards, shardingMaxShardPayloadBytes,
                     shardingDispatchBatchSize, shardingReducePageSize, workflowMaxNodes,
-                    workflowRunRetention, workflowRevisionRetentionCount, failFastOnStartupRegister);
+                    workflowRunRetention, workflowRevisionRetentionCount, failFastOnStartupRegister,
+                    removeNodeOnGracefulShutdown, runtimeMetadata);
         }
     }
 }

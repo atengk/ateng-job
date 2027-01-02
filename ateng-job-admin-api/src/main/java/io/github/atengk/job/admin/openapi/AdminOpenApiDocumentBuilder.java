@@ -13,6 +13,7 @@ import io.github.atengk.job.admin.dto.CalendarExportResponse;
 import io.github.atengk.job.admin.dto.CancelByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelExecutionResponse;
+import io.github.atengk.job.admin.dto.CleanupOfflineNodesResponse;
 import io.github.atengk.job.admin.dto.CancelWorkflowRunByBizKeyRequest;
 import io.github.atengk.job.admin.dto.CancelWorkflowRunByBizKeyResponse;
 import io.github.atengk.job.admin.dto.CancelWorkflowRunResponse;
@@ -56,6 +57,7 @@ import io.github.atengk.job.admin.dto.UpdateDefinitionRequest;
 import io.github.atengk.job.admin.dto.UpdateWorkflowRequest;
 import io.github.atengk.job.admin.dto.ValidateWorkflowDagRequest;
 import io.github.atengk.job.admin.dto.ValidateWorkflowDagResponse;
+import io.github.atengk.job.admin.dto.WorkerNodeDetailResponse;
 import io.github.atengk.job.admin.dto.WorkerNodeResponse;
 import io.github.atengk.job.admin.dto.WorkflowDefinitionResponse;
 import io.github.atengk.job.admin.dto.WorkflowNodeRunResponse;
@@ -165,7 +167,8 @@ public final class AdminOpenApiDocumentBuilder {
                         ref("OverviewMetricsResponse"), "200",
                         withTenantHeader(List.of(queryParam("from", "string", false),
                                 queryParam("to", "string", false),
-                                queryParam("buckets", "integer", false))),
+                                queryParam("buckets", "integer", false),
+                                queryParam("workerGroup", "string", false))),
                         List.of("400", "401", "403"))
         ));
         paths.put("/handlers", Map.of(
@@ -175,7 +178,7 @@ public final class AdminOpenApiDocumentBuilder {
                         List.of("401", "403"))
         ));
         paths.put("/nodes", Map.of(
-                "get", op("listNodes", "分页查询集群 WorkerNode 存活与容量", JobPermission.READ.code(), null, false,
+                "get", op("listNodes", "分页查询集群 WorkerNode 存活、环境元数据与容量（ONLINE 置顶）", JobPermission.READ.code(), null, false,
                         pageOf("WorkerNodeResponse"), "200",
                         withTenantHeader(List.of(queryParam("workerGroup", "string", false),
                                 queryParam("status", "string", false),
@@ -183,6 +186,23 @@ public final class AdminOpenApiDocumentBuilder {
                                 queryParam("size", "integer", false))),
                         List.of("400", "401", "403"))
         ));
+        paths.put("/nodes/offline", Map.of(
+                "delete", op("cleanupOfflineNodes", "批量清理主体数据域内处于 OFFLINE 状态的历史 WorkerNode",
+                        JobPermission.DEFINITION_WRITE.code(), null, false,
+                        ref("CleanupOfflineNodesResponse"), "200",
+                        withTenantHeader(List.of(queryParam("workerGroup", "string", false))),
+                        List.of("400", "401", "403"))
+        ));
+        Map<String, Object> nodeItemOps = new LinkedHashMap<>();
+        nodeItemOps.put("get", op("nodeDetail", "查询单个 WorkerNode 详情、在途执行与近期执行历史", JobPermission.READ.code(), null, false,
+                ref("WorkerNodeDetailResponse"), "200",
+                withTenantHeader(List.of(pathParam("nodeId"))),
+                List.of("400", "401", "403", "404")));
+        nodeItemOps.put("delete", op("deleteOfflineNode", "手动删除单个处于 OFFLINE 状态的 WorkerNode（禁止删除 ONLINE 节点）",
+                JobPermission.DEFINITION_WRITE.code(), null, false, null, "204",
+                withTenantHeader(List.of(pathParam("nodeId"))),
+                List.of("400", "401", "403", "404", "409")));
+        paths.put("/nodes/{nodeId}", nodeItemOps);
         paths.put("/openapi.json", Map.of(
                 "get", op("openApi", "导出 OpenAPI 3.1.0 文档", JobPermission.READ.code(), null, false,
                         Map.of("type", "object"), "200", List.of(),
@@ -354,6 +374,7 @@ public final class AdminOpenApiDocumentBuilder {
                                 queryEnumParam("executionKind", false,
                                         Arrays.stream(ExecutionKind.values()).map(Enum::name).toList()),
                                 queryParam("topLevelOnly", "boolean", false),
+                                queryParam("leaseOwner", "string", false),
                                 queryParam("page", "integer", false),
                                 queryParam("size", "integer", false))),
                         List.of("400", "401", "403"))
@@ -439,9 +460,6 @@ public final class AdminOpenApiDocumentBuilder {
                                         Arrays.stream(LogLevel.values()).map(Enum::name).toList()),
                                 queryParam("from", "string", false),
                                 queryParam("to", "string", false),
-                                queryEnumParam("executionKind", false,
-                                        Arrays.stream(ExecutionKind.values()).map(Enum::name).toList()),
-                                queryParam("topLevelOnly", "boolean", false),
                                 queryParam("page", "integer", false),
                                 queryParam("size", "integer", false))),
                         List.of("400", "401", "403", "501", "503"))
@@ -614,6 +632,8 @@ public final class AdminOpenApiDocumentBuilder {
         schemas.put("ImportCalendarsRequest", schemaOf(ImportCalendarsRequest.class));
         schemas.put("ImportCalendarsResponse", schemaOf(ImportCalendarsResponse.class));
         schemas.put("WorkerNodeResponse", schemaOf(WorkerNodeResponse.class));
+        schemas.put("WorkerNodeDetailResponse", schemaOf(WorkerNodeDetailResponse.class));
+        schemas.put("CleanupOfflineNodesResponse", schemaOf(CleanupOfflineNodesResponse.class));
         schemas.put("CreateWorkflowRequest", schemaOf(CreateWorkflowRequest.class));
         schemas.put("UpdateWorkflowRequest", schemaOf(UpdateWorkflowRequest.class));
         schemas.put("ToggleWorkflowRequest", schemaOf(ToggleWorkflowRequest.class));
