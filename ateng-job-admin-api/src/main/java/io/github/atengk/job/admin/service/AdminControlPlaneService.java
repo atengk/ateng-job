@@ -165,7 +165,7 @@ public final class AdminControlPlaneService {
         this.jobEngine = Objects.requireNonNull(jobEngine, "jobEngine 不能为空");
         this.contextResolver = Objects.requireNonNull(contextResolver, "contextResolver 不能为空");
         this.configuredBasePath = AdminPathHelper.normalizeBasePath(configuredBasePath);
-        this.platformVersion = (platformVersion == null || platformVersion.isBlank()) ? "1.1.0" : platformVersion;
+        this.platformVersion = (platformVersion == null || platformVersion.isBlank()) ? "1.2.0-SNAPSHOT" : platformVersion;
         this.clock = jobEngine.clock();
         this.definitionStore = jobEngine.definitionStore();
         this.executionStore = jobEngine.executionStore();

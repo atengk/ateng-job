@@ -162,7 +162,7 @@ class AdminControlPlaneMetricsTest {
 
         AdminContextResolver resolver = new AdminContextResolver(
                 new AllowAllAtengJobAuthProvider(), null, defStore);
-        return new AdminControlPlaneService(engine, resolver, "/ateng-job", "1.1.0");
+        return new AdminControlPlaneService(engine, resolver, "/ateng-job", "1.2.0-SNAPSHOT");
     }
 
     private static AdminRequestContext readContext() {
