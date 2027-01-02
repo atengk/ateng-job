@@ -58,7 +58,7 @@ class BenchmarkSuiteContractTest {
                 "--output", "out/custom-report.md",
                 "--pg-url", "jdbc:postgresql://127.0.0.1:25432/ateng_job_bench",
                 "--redis-uri", "redis://127.0.0.1:26379/0",
-                "--server-jar", "../ateng-job-server/target/ateng-job-server-1.1.0.jar"
+                "--server-jar", "../ateng-job-server/target/ateng-job-server-1.2.0-SNAPSHOT.jar"
         });
         assertThat(custom.suite()).isEqualTo(BenchmarkCliOptions.Suite.REDIS);
         assertThat(custom.quickMode()).isTrue();
