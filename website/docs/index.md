@@ -50,7 +50,7 @@ features:
   src="/images/screenshots/overview-light.png"
   dark-src="/images/screenshots/overview-dark.png"
   alt="AtengJob 调度控制台运行大盘（亮/暗双主题）"
-  caption="单 Jar 内置 React 19 管理台（v1.0.0）——覆盖 7+1 视图（含条件日志检索与独立态访问令牌管理），实时掌控窗口有效成功率、热表水位、ECharts 6 趋势、广播与动态切片进度、工作流编排画布及集群节点（点击放大预览）"
+  caption="单 Jar 内置 React 19 管理台（v1.1 / V004）——覆盖 7+1 视图（含条件日志检索与独立态访问令牌管理）、全局工作组切换与 Ctrl+K 命令面板，实时掌控窗口有效成功率、热表水位、ECharts 6 趋势、广播与动态切片进度、工作流编排画布及节点生命周期（点击放大预览）"
 />
 
 <div class="home-section">
@@ -90,7 +90,7 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 <DocShot
   src="/images/charts/ateng-job-evolution-card.png"
   alt="AtengJob 嵌入式起步到云原生分布式编排中心演进路线卡片"
-  caption="M1（v0.1.0）→ M2（v0.2.0）→ M3（v0.3.0）→ v1.0.0 GA 生产收官：12 张核心表（纯嵌入式零新增；独立态可选 SERVER_AUTH_V001 令牌单表）、10 大官方可选插件、0 内核重构"
+  caption="M1（v0.1.0）→ M2（v0.2.0）→ M3（v0.3.0）→ v1.0 GA / v1.1（V004）：12 张核心表（纯嵌入式零新增；独立态可选 SERVER_AUTH_V001 令牌单表）、10 大官方可选插件、0 内核重构"
 />
 
 </div>

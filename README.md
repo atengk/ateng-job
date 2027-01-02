@@ -51,7 +51,7 @@ AtengJob 致力于填补 Java 生态中“无 UI 轻量嵌入库”与“重型�
 - **零重中间件极简起步（M1 已交付）**：仅需单个关系数据库（内置 8 套方言：PostgreSQL / MySQL 8+ / MariaDB 走 `FOR UPDATE SKIP LOCKED` 快路径，达梦 DM8 / 人大金仓 / Oracle 走 ANSI CAS 降级，H2 / SQLite 供开发单测；并支持 `ansi` 兜底与 `SqlDialectProvider` SPI 扩展第 9+ 种库）即可组成 Active-Active 多活集群；
 - **纯 Java 17/JDBC 零污染内核**：核心三模块仅依赖 JDK 17 标准库 + `slf4j-api`，全链路 `ReentrantLock` + `Semaphore` 背压，原生兼容 JDK 21 / JDK 25 虚拟线程；
 - **动态管控、同事务延迟与高阶治理（M1 + M2）**：`JobClient` 原生提供代码侧动态增删改启停定时任务、排除日历与审计回滚能力，`TransactionalEnqueue` 让业务写库与 `ONE_SHOT` 延迟任务原子同提交/同回滚，单列可空 `active_biz_key_hash` 跨库唯一约束免疫历史表膨胀；
-- **现代控制台双模交付**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时服务**单 Jar 内置静态 SPA**（含按需懒加载 `@xyflow/react` 工作流画布、条件「日志检索」与独立态「访问令牌」管理，支持独立部署免 401 噪音内存令牌解锁、四态轻鉴权与顶栏只读/工作组徽标）与**免登通信 `iframe` 桥接 SDK**，全平台永不自建用户/RBAC 表（嵌入式严格 12 张核心表零新增、6 项权限原子直接委派宿主；独立态 `ACCESS_TOKEN` 按需附加 1 张无用户 `ateng_job_access_token`）；
+- **现代控制台双模交付**：基于 React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` 构建，一套产物同时服务**单 Jar 内置静态 SPA**（含按需懒加载 `@xyflow/react` 工作流画布、条件「日志检索」与独立态「访问令牌」管理，支持独立部署免 401 噪音内存令牌解锁、五态轻鉴权、全局工作组切换、`Cmd/Ctrl+K` 命令面板与顶栏只读/工作组徽标）与**免登通信 `iframe` 桥接 SDK**，全平台永不自建用户/RBAC 表（嵌入式严格 12 张核心表零新增、6 项权限原子直接委派宿主；独立态 `ACCESS_TOKEN` / 复合模式按需附加 1 张无用户 `ateng_job_access_token`）；
 - **跨库分布式、动态切片与工作流编排（M2 + M3 全量交付）**：围绕四大一等插件接缝，M2 零内核重构交付跨库 HTTP 长轮询中心、`ateng-job-worker-spring-boot-starter`、`Lettuce` Redis 无状态唤醒、零 SDK `Loki 3.0+` / `S3` 日志、4 类旁路事件插件与广播/日历/审计回滚/零代码 `HttpJob`；M3 零破坏交付 `DynamicSharding` 三阶段动态切片与失败分片续跑、轻量 JSON `WorkflowDag` 编排与断点续跑、纯 JDK `Elasticsearch/OpenSearch` 与 `ClickHouse` 跨执行全文日志检索及 `cel-java` 沙箱条件引擎。
 
 ---
@@ -159,8 +159,8 @@ AtengJob 对外提供 5 类官方分发制品（所有渠道版本号统一对�
 | [**全量配置参考与场景模板**](https://atengk.github.io/ateng-job/reference/configuration.html) | **7 套场景完整配置模板**、全部 `ateng.job.*` / 服务端环境变量与 10 大插件配置全表 |
 | [**公开性能基准报告**](https://atengk.github.io/ateng-job/reference/benchmarks.html) | 纯 RDBMS 基线、Redis 唤醒降载、跨库长轮询横向扩展与 JDBC/Loki/S3 高频日志实测对比 |
 | [**生产部署分类手册**](https://atengk.github.io/ateng-job/deploy/) | 拓扑选型、Fat Jar 与鉴权安全、Docker Compose、Kubernetes（Helm/YAML）、跨库集群与 M3 编排集群实战 |
-| [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **`0.3.x → 1.0.0`、`V001 → V002 → V003` 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
-| [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 55 个通用控制面 REST/SSE 端点（46 条路径）自动同步文档 + 独立服务端 5 个 `ACCESS_TOKEN` 专属端点速查与原始 JSON 下载 |
+| [**平滑升级与 15 分钟迁移指南**](https://atengk.github.io/ateng-job/migration/) | **`0.3.x → 1.0.0`、`V001 → V002 → V003 → V004` 零停机升级**，以及从 XXL-JOB / Quartz / `@Scheduled` 平滑迁入 |
+| [**OpenAPI 3.1.0 参考**](https://atengk.github.io/ateng-job/api/) | 58 个通用控制面 REST/SSE 端点（48 条路径）自动同步文档 + 独立服务端 5 个 `ACCESS_TOKEN` 专属端点速查与原始 JSON 下载 |
 | [**RFC 9457 错误码与 FAQ**](https://atengk.github.io/ateng-job/reference/error-codes-and-faq.html) | 全量错误码速查（含独立态 `AccessToken`、跨库 HMAC、动态切片、工作流与日志检索）与生产高频排错解答 |
 
 ---

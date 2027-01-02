@@ -8,7 +8,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AtengJob 演进全景与架构亮点（v0.3.0）</title>
+    <title>AtengJob 演进全景与架构亮点（v1.0 GA · v1.1）</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
@@ -159,9 +159,9 @@
   <body>
     <header class="top">
       <div>
-        <span class="eyebrow">Apache-2.0 全开源单版 · 无付费 Pro 阉割 · M1 / M2 / M3 全量交付</span>
+        <span class="eyebrow">Apache-2.0 全开源单版 · 无付费 Pro 阉割 · 1.x SemVer 兼容保障</span>
         <h1 class="title">AtengJob：嵌入式极简起步，零重构升维云原生分布式编排中心</h1>
-        <p class="sub">纯 JDK 17 + slf4j-api 零污染内核 · 兼容 JDK 21/25 虚拟线程 · 8 套内置方言 + ansi/SPI · 12 表平滑演进</p>
+        <p class="sub">纯 JDK 17 + slf4j-api 零污染内核 · 兼容 JDK 21/25 虚拟线程 · 8 套内置方言 + ansi/SPI · 12 核心表（V001→V004）</p>
       </div>
       <div class="kpi-strip">
         <div class="kpi">
@@ -220,23 +220,23 @@
 
       <article class="stage m3">
         <header class="stage-head">
-          <span class="stage-tag">M3 · 高阶编排与计算跃迁</span>
-          <span class="stage-status">● v0.3.0 已交付</span>
+          <span class="stage-tag">M3 / v1.x · 高阶编排与可观测演进</span>
+          <span class="stage-status">● v1.0 GA / v1.1 持续演进</span>
         </header>
-        <h2 class="stage-title">动态切片、DAG 与全局检索</h2>
+        <h2 class="stage-title">动态切片、DAG 与生产级观测</h2>
         <ul class="list">
           <li><strong>DynamicSharding 三阶段 Pull</strong>：<code>MAP → N × TASK → 流式 REDUCE</code>，单父配额限流与不可变「续跑失败分片」零重算</li>
           <li><strong>WorkflowDag 轻量工作流</strong>：<code>TASK/CONDITION/DELAY</code>、零反射 <code>RULE_TREE</code> + <code>CEL</code> 沙箱、<code>ALL_ACTIVE_SUCCESS</code> 菱形汇聚与断点续跑</li>
           <li><strong>企业级全文检索日志</strong>：纯 JDK 零 SDK <code>ES / OpenSearch</code> 与 <code>ClickHouse</code> 跨执行检索，动态挂载控制台「日志检索」</li>
-          <li><strong>懒加载画布与分级托管令牌</strong>：<code>@xyflow/react</code> 首屏零增长；独立态新增 <code>ACCESS_TOKEN</code>（<code>SERVER_AUTH_V001</code>）免重启签发与 0 秒吊销</li>
+          <li><strong>五态鉴权、模式切换与 V004 观测</strong>：<code>@xyflow/react</code> 首屏零增长；独立态五态鉴权（含托管令牌与复合模式）、双 Starter <code>ateng.job.mode</code>、端口防撞 <code>node-id</code> 与 <code>V004</code> 节点生命周期观测</li>
         </ul>
-        <footer class="stage-foot">12 张核心表（V003；嵌入式零新增）· 独立态可选令牌单表 · 零 Worker 间 RPC</footer>
+        <footer class="stage-foot">12 张核心表（V004；嵌入式零新增）· 独立态可选令牌单表 · 零 Worker 间 RPC</footer>
       </article>
     </section>
 
     <footer class="bottom-bar">
       <span><strong>不可妥协底线</strong>：RDBMS 永远是任务/切片/工作流唯一事实源 · Redis/MQ 宕机零丢任务 · 拒绝在线动态脚本 (GLUE) 与自建用户/RBAC 表</span>
-      <span class="pill">ateng-job v0.3.0</span>
+      <span class="pill">ateng-job v1.0 GA · v1.1</span>
     </footer>
   </body>
 </html>

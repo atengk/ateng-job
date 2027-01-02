@@ -15,7 +15,7 @@ flowchart LR
     Etl2["worker-etl-2 (etl · :18302)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
     Risk["worker-risk (risk · :18303)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
     Settle["worker-settlement (settlement · :18304)<br/>零 DB 微服务"] -->|"HTTP 长轮询 + HMAC"| Server
-    Server --> PG[("PostgreSQL 16<br/>V001 → V002 → V003")]
+    Server --> PG[("PostgreSQL 16<br/>V001 → V002 → V003 → V004")]
     Server <-->|"Pub/Sub 毫秒唤醒"| Redis[("Redis 7")]
     Server -->|"默认列存日志与检索"| CH[("ClickHouse 26.8<br/>(:18123)")]
     Server -.->|"叠加 docker-compose.es.yml 切换"| ES[("Elasticsearch 8.17<br/>(:19200)")]

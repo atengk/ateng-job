@@ -14,7 +14,7 @@
 
 | 请求头 | 用途 | 说明 |
 | :--- | :--- | :--- |
-| `Authorization: Bearer YOUR_API_TOKEN` | 身份认证 | 嵌入式委派宿主鉴权 SPI；独立 `ateng-job-server` 支持 `NONE` / `STATIC_TOKEN` / `ACCESS_TOKEN` / `TRUSTED_HEADER` |
+| `Authorization: Bearer YOUR_API_TOKEN` | 身份认证 | 嵌入式委派宿主鉴权 SPI；独立 `ateng-job-server` 支持 `NONE` / `STATIC_TOKEN` / `ACCESS_TOKEN` / `TRUSTED_HEADER` / `TRUSTED_HEADER_OR_ACCESS_TOKEN` |
 | `X-Tenant-Id: tenant-a` | 多租户作用域 | 未注册 `TenantScopeResolver` 时默认 `default`；持 `ateng-job:tenant:admin` 可切换并管理 `global` |
 | `X-Forwarded-Prefix: /gw` | 反向代理前缀 | `/bootstrap` 据此动态计算 `apiPrefix` 与 `basePath`，避免硬编码路径 |
 
@@ -2788,4 +2788,4 @@ curl -X POST \
   "http://localhost:8080/ateng-job/api/v1/access-tokens"
 ```
 
-完整四态轻鉴权部署步骤与 `SERVER_AUTH_V001` 导出命令见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)，10 项专属 RFC 9457 错误码见 [错误码与 FAQ](../reference/error-codes-and-faq.md)。
+完整五态轻鉴权部署步骤与 `SERVER_AUTH_V001` 导出命令见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)，10 项专属 RFC 9457 错误码见 [错误码与 FAQ](../reference/error-codes-and-faq.md)。

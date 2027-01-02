@@ -17,7 +17,7 @@
 | **9. 缓存广播、节假日跳过、审计回滚与零代码 HTTP** | 全形态开箱内置（`V002`） | `BROADCAST` 父子广播、`ExclusionCalendar` 4 类规则、`DefinitionRevision` Diff 回滚、`HttpJob` 防 SSRF 与 10 类 JSONPath 断言 | [广播、日历、审计与 `HttpJob`](./m2-governance-features.md) |
 | **10. 把调度台免登无缝嵌入现有企业后台门户** | 嵌入式或独立控制面 + `@atengk/job-embed` | 8 消息安全握手、内存态 Token 静默续期、`sidebar: 'hidden'` 隐藏双侧栏、`setToken(..., tenantId)` 原子切租户 | [宿主权限与多租户](./host-integration.md) · [免登 `iframe` 与 SDK](./embed-sdk.md) |
 | **11. 纯 Java 批处理 CLI / 非 Spring 框架（Vert.x / Javalin 等）** | 仅引 `ateng-job-engine` + `ateng-job-storage-jdbc`（或 `ateng-job-transport-http`） | `JobEngine.builder()`、`ThreadBoundConnectionProvider`、`DatabaseSyncedClock`、虚拟线程 | [纯 Java 零 Spring 嵌入](./pure-java.md) |
-| **12. 国产信创数据库 + DBA 零 DDL 审批生产规范** | 嵌入式或 `ateng-job-server` + `-Dloader.path=./drivers` | 达梦 DM8 / 人大金仓 / Oracle / `ansi` / `SqlDialectProvider` SPI、`export-ddl.sh`、`verify-xinchuang.sh`（六阶段 `V003`） | [多库方言、扩展与 DBA 运维](./databases-and-dba.md) |
+| **12. 国产信创数据库 + DBA 零 DDL 审批生产规范** | 嵌入式或 `ateng-job-server` + `-Dloader.path=./drivers` | 达梦 DM8 / 人大金仓 / Oracle / `ansi` / `SqlDialectProvider` SPI、`export-ddl.sh`、`verify-xinchuang.sh`（六阶段 `V001..V004`） | [多库方言、扩展与 DBA 运维](./databases-and-dba.md) |
 | **13. 日终百万级账单/对账动态切片与失败片续跑** | 嵌入式多副本或跨库零 DB 集群（`V003` 开箱可用） | `ShardingJobHandler` 三阶段 Pull、`shardMaxConcurrency` 公平配额、流式 `ShardReduceContext`、一键「续跑失败分片」 | [动态切片批处理](./dynamic-sharding.md) · [M3 编排集群实战](../deploy/m3-orchestration.md) |
 | **14. 跨微服务多步条件编排与零重算断点续跑** | 嵌入式或独立中心 + 零 DB 微服务（按需开 `CEL`） | `WorkflowDag`（`TASK`/`CONDITION`/`DELAY`）、零反射 `RULE_TREE` + `CEL` 沙箱、`ALL_ACTIVE_SUCCESS` 菱形汇聚与断点续跑 | [轻量工作流 DAG](./workflow-dag.md) · [M3 编排集群实战](../deploy/m3-orchestration.md) |
 
@@ -77,6 +77,6 @@
 **推荐落地方案**：
 1. 关闭 `ateng.job.schema.auto-migrate: false`，使用 `bash scripts/export-ddl.sh --dialect <方言名> --out ./ddl` 导出带 64 位 SHA-256 校验账本的幂等 SQL 交 DBA 审批执行；
 2. 内置 8 库之外的协议兼容库通过 `ateng.job.storage.dialect` 显式映射（`mysql`/`postgresql`/`oracle`/`ansi`），差异较大的专有库继承 `AbstractAnsiSqlDialect` 并实现 `SqlDialectProvider` SPI 打包放入外置 `./drivers` 目录；
-3. 上线前使用 `bash scripts/verify-xinchuang.sh` 六阶段剧本验证 `V001 → V002 → V003` 平滑升级与幂等重入、双空 `bizKey`、并发 CAS 抢占、`SAVEPOINT` 局部回滚及 12 表直建一致性。
+3. 上线前使用 `bash scripts/verify-xinchuang.sh` 六阶段剧本验证 `V001 → V002 → V003 → V004` 平滑升级与幂等重入、双空 `bizKey`、并发 CAS 抢占、`SAVEPOINT` 局部回滚及 12 表直建一致性。
 
 详见：[多库方言、扩展与 DBA 运维](./databases-and-dba.md)。

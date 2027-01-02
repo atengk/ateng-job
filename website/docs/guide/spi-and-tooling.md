@@ -95,8 +95,8 @@ bash samples/sample-m3-orchestration/smoke-orchestration.sh
 | 脚本 | 核心用途 | 常用参数 / 演练入口 |
 | :--- | :--- | :--- |
 | **`scripts/dev-stack.sh`** | 并行拉起示例后端与 Vite React 19 控制台热更新，支持自定义端口与非根 `context-path` | `--backend-port` / `--frontend-port` / `--context-path` / `--dry-run` |
-| **`scripts/export-ddl.sh`** | 导出全部或指定方言的幂等全量（`V001..V003` 共 12 表）或增量（`--version V002\|V003`）建表 SQL 与校验和账本供 DBA 审批 | `--list` / `--dialect <name>` / `--version all\|V001\|V002\|V003` / `--stdout` / `--out ./ddl --rebuild` |
-| **`scripts/verify-xinchuang.sh`** | 达梦 DM8 / 人大金仓 / Oracle 六阶段兼容性验证剧本（`V001 → V002 → V003` 平滑升级与热表回填、双空 `bizKey`、并发 CAS、`SAVEPOINT`、V002/V003 约束与全量直建 12 表一致性） | `--target all\|dm8\|kingbase\|oracle` / `--dry-run` / `--driver-jar` |
+| **`scripts/export-ddl.sh`** | 导出全部或指定方言的幂等全量（`V001..V004` 共 12 表）或增量（`--version V002\|V003\|V004`）建表 SQL 与校验和账本供 DBA 审批 | `--list` / `--dialect <name>` / `--version all\|V001\|V002\|V003\|V004` / `--stdout` / `--out ./ddl --rebuild` |
+| **`scripts/verify-xinchuang.sh`** | 达梦 DM8 / 人大金仓 / Oracle 六阶段兼容性验证剧本（`V001 → V002 → V003 → V004` 平滑升级与热表回填、双空 `bizKey`、并发 CAS、`SAVEPOINT`、V002/V003/V004 约束与全量直建 12 表一致性） | `--target all\|dm8\|kingbase\|oracle` / `--dry-run` / `--driver-jar` |
 | **`benchmarks/run-benchmarks.sh`** | 一键拉起 5 容器基础设施运行 4 组公开性能基准（纯 RDBMS、Redis 唤醒、跨库长轮询、JDBC/Loki/S3 日志） | `--suite all` / `--quick` / `--virtual-threads` / `--dry-run` |
 | **`samples/sample-embedded-cluster/run-cluster.sh`** | 免 Docker Compose，直连任意外部 PG/MySQL/达梦实例拉起 3 个嵌入式 JVM 副本演练集群抢占 | `--dry-run` |
 | **`scripts/verify-release-manifest.sh`** | 校验 21 个 Maven Central 发布制品（18 业务 JAR + 3 POM）、BOM 1:1 对齐与分级 Enforcer 白名单一致性 | 无需参数，直接执行校验 |
@@ -110,10 +110,10 @@ bash samples/sample-m3-orchestration/smoke-orchestration.sh
 bash scripts/dev-stack.sh --backend-port 8080 --frontend-port 5173 --context-path /biz-app --base-path /ops-job
 bash scripts/dev-stack.sh --dry-run
 
-# 导出 DBA 审批 DDL（列表 / 单库输出 / 存量 V003 增量 / 全库重建）
+# 导出 DBA 审批 DDL（列表 / 单库输出 / 存量 V004 增量 / 全库重建）
 bash scripts/export-ddl.sh --list
 bash scripts/export-ddl.sh --dialect postgresql --stdout
-bash scripts/export-ddl.sh --dialect all --version V003 --out ./ddl
+bash scripts/export-ddl.sh --dialect all --version V004 --out ./ddl
 bash scripts/export-ddl.sh --dialect all --out ./ddl --rebuild
 
 # 信创 / Oracle 六阶段兼容性剧本（干跑与直连达梦实测）
@@ -134,21 +134,22 @@ bash scripts/release.sh v1.0.0 --dry-run
 
 ### 预期脚本演练输出示例
 
-执行 `bash scripts/verify-xinchuang.sh --target dm8 --dry-run` 时，无需先拉取达梦镜像即可验证 V001/V002/V003 DDL 导出、校验和一致性与六阶段剧本：
+执行 `bash scripts/verify-xinchuang.sh --target dm8 --dry-run` 时，无需先拉取达梦镜像即可验证 `V001..V004` DDL 导出、校验和一致性与六阶段剧本：
 
 ```text
-[INFO] 导出 dm8 V001 基线、V002/V003 增量与全量 V003 幂等 DDL -> /tmp/ateng-job-xinchuang.XXXXXX
+[INFO] 导出 dm8 V001 基线、V002/V003/V004 增量与全量 V004 幂等 DDL -> /tmp/ateng-job-xinchuang.XXXXXX
 ==================================================================
 [DRY-RUN] 目标方言: dm8（镜像占位: dm8:latest）
-  V001 基线 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V001.sql (183 行)
-  V002 增量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V002-incremental.sql (68 行)
-  V003 增量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V003-incremental.sql (212 行)
-  V003 全量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V003.sql (451 行，12 表与三版本 SHA-256 一致)
-  验证步骤 1: 执行 V001 -> 两次 V002 -> 两次 V003 增量升级，校验默认列、热表回填与版本账本(V001/V002/V003, success=1)
+  V001 基线 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V001.sql
+  V002 增量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V002-incremental.sql
+  V003 增量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V003-incremental.sql
+  V004 增量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V004-incremental.sql
+  V004 全量 DDL: /tmp/ateng-job-xinchuang.XXXXXX/ateng-job-dm8-V004.sql（12 表与四版本 SHA-256 一致）
+  验证步骤 1: 执行 V001 -> V002 -> V003 -> V004 幂等增量升级，校验默认列、热表回填与版本账本(V001..V004, success=1)
   验证步骤 2: 插入两行 active_biz_key_hash=NULL 共存 + 重复非空 hash 拦截
   验证步骤 3: 执行标准 ANSI version=0 乐观锁 CAS 抢占（1 -> 0）
   验证步骤 4: 外层业务事务内 SAVEPOINT 局部回滚冲突并完整提交宿主业务行
-  验证步骤 5: 验证 V002 两表与 V003 四表（含分片去重键与工作流定义/修订/运行/节点运行）唯一约束及索引
-  验证步骤 6: 验证全量 V003 直建 DDL 幂等重放与增量升级 12 表/关键列/版本账本校验和一致性
+  验证步骤 5: 验证 V002 两表、V003 四表与 V004 节点观测列/lease_owner 索引约束
+  验证步骤 6: 验证全量 V004 直建 DDL 幂等重放与增量升级 12 表/关键列/版本账本校验和一致性
 [SUCCESS] 信创/Oracle 验证剧本执行完成（target=dm8, dryRun=true）。
 ```

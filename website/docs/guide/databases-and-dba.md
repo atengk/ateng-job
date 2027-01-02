@@ -200,23 +200,23 @@ ateng:
 # 查看当前所有可用方言（含内置 8 套、ansi 与已挂载 SPI）
 bash scripts/export-ddl.sh --list
 
-# 导出全部可用方言全量 DDL（含 V001 + V002 + V003，输出 ateng-job-<dialect>-V003.sql；修改源码后可追加 --rebuild）
+# 导出全部可用方言全量 DDL（含 V001..V004，输出 ateng-job-<dialect>-V004.sql；修改源码后可追加 --rebuild）
 bash scripts/export-ddl.sh --dialect all --out ./ddl
 
-# 存量数据库平滑升级：按需导出 V002 或 V003 增量脚本（输出 ateng-job-<dialect>-V003-incremental.sql）
-bash scripts/export-ddl.sh --dialect all --version V003 --out ./ddl
+# 存量数据库平滑升级：按需导出 V002 / V003 / V004 增量脚本（输出 ateng-job-<dialect>-V004-incremental.sql）
+bash scripts/export-ddl.sh --dialect all --version V004 --out ./ddl
 
 # 按需导出单套方言（如 postgresql / dm8 / oracle / ansi）至标准输出交 DBA 审批
 bash scripts/export-ddl.sh --dialect postgresql --stdout
-bash scripts/export-ddl.sh --dialect postgresql --version V003 --stdout
+bash scripts/export-ddl.sh --dialect postgresql --version V004 --stdout
 bash scripts/export-ddl.sh --dialect ansi --out ./ddl
 
-# 若独立部署 ateng-job-server 并启用 ACCESS_TOKEN 托管令牌模式，可附加导出专属 SERVER_AUTH_V001 建表脚本（纯嵌入式宿主无需导出）
+# 若独立部署 ateng-job-server 并启用 ACCESS_TOKEN / 复合模式，可附加导出专属 SERVER_AUTH_V001 建表脚本（纯嵌入式宿主无需导出）
 bash scripts/export-ddl.sh --dialect all --include-server-auth --out ./ddl
 bash scripts/export-ddl.sh --dialect postgresql --version SERVER_AUTH_V001 --stdout
 ```
 
-预期产物包含 12 张核心 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`、`calendar`、`definition_revision`、`workflow`、`workflow_revision`、`workflow_run`、`workflow_node_run`）、全部索引以及与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句（`V001`、`V002` 与 `V003`）；追加 `--include-server-auth` 或 `--version SERVER_AUTH_V001` 时额外包含独立服务端专属 `ateng_job_access_token` 单表 DDL。
+预期产物包含 12 张核心 `ateng_job_*` 表（`schema_version`、`definition`、`execution`、`execution_active`、`execution_log`、`worker_node`、`calendar`、`definition_revision`、`workflow`、`workflow_revision`、`workflow_run`、`workflow_node_run`）、全部索引（含 `V004` 节点观测列与 `lease_owner` 索引）以及与内核 `JdbcSchemaMigrator` 完全一致的 `ateng_job_schema_version` 64 位 SHA-256 入账语句（`V001`、`V002`、`V003` 与 `V004`）；追加 `--include-server-auth` 或 `--version SERVER_AUTH_V001` 时额外包含独立服务端专属 `ateng_job_access_token` 单表 DDL。
 
 ### 步骤 B：创建独立 Schema 并授予应用账号最小 DML 权限（零 DDL）
 
@@ -227,9 +227,9 @@ bash scripts/export-ddl.sh --dialect postgresql --version SERVER_AUTH_V001 --std
 CREATE SCHEMA IF NOT EXISTS ateng_job;
 CREATE ROLE ateng_job_app LOGIN PASSWORD 'YOUR_DB_PASSWORD';
 
--- 2. 在 ateng_job Schema 中执行导出的全量 ateng-job-postgresql-V003.sql（存量库按需执行 V002/V003 增量脚本）
+-- 2. 在 ateng_job Schema 中执行导出的全量 ateng-job-postgresql-V004.sql（存量库按需执行 V002/V003/V004 增量脚本）
 SET search_path TO ateng_job;
--- \i ./ddl/ateng-job-postgresql-V003.sql
+-- \i ./ddl/ateng-job-postgresql-V004.sql
 
 -- 3. 仅授予 Schema USAGE 与 12 张核心表的最小 DML 权限（零 CREATE / ALTER / DROP 权限）
 --    若为独立部署 ateng-job-server 并启用 ACCESS_TOKEN 模式，请同步执行 SERVER_AUTH_V001 建表脚本
@@ -258,7 +258,7 @@ TO ateng_job_app;
 ```sql
 CREATE DATABASE IF NOT EXISTS ateng_job DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'ateng_job_app'@'%' IDENTIFIED BY 'YOUR_DB_PASSWORD';
--- 先由 DBA 导入 ./ddl/ateng-job-mysql-V003.sql（存量库导入 V002/V003 增量脚本），再仅授最小 DML 权限（零 DDL）
+-- 先由 DBA 导入 ./ddl/ateng-job-mysql-V004.sql（存量库导入 V002/V003/V004 增量脚本），再仅授最小 DML 权限（零 DDL）
 GRANT SELECT, INSERT, UPDATE, DELETE ON ateng_job.* TO 'ateng_job_app'@'%';
 FLUSH PRIVILEGES;
 ```
@@ -267,7 +267,7 @@ FLUSH PRIVILEGES;
 
 ## 5. 达梦 DM8 / 人大金仓 / Oracle 本地验证剧本
 
-仓库提供无真实凭据、支持参数与环境变量覆写的六阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖 `V001 → V002 → V003` 两次幂等增量升级与热表回填、双空 `bizKey` 共存 + 重复非空拦截、双连接并发 CAS 抢占、`SAVEPOINT` 冲突不中止外层事务、`V002` 两表 + `V003` 四表与分片去重唯一约束校验，以及全量直建 `V003` 与增量升级的 12 表结构一致性核验）：
+仓库提供无真实凭据、支持参数与环境变量覆写的六阶段验证剧本 `scripts/verify-xinchuang.sh`（覆盖 `V001 → V002 → V003 → V004` 多次幂等增量升级与热表回填、双空 `bizKey` 共存 + 重复非空拦截、双连接并发 CAS 抢占、`SAVEPOINT` 冲突不中止外层事务、`V002`/`V003`/`V004` 全部新表与观测列/索引校验，以及全量直建 `V004` 与增量升级的 12 表结构一致性核验）：
 
 ```bash
 # 1. 预览全部目标执行步骤并导出三套 DDL（零数据库与 Docker 依赖）

@@ -2,7 +2,7 @@
 
 > **场景痛点**：团队在协作与排查问题时，常因混用 `JobInfo`、`JobLog`、`Executor` 等历史别名产生语义歧义，或在未理解热冷分表与 DB-Wins 规则前误判“重启为什么没覆盖在线改过的 Cron”。
 
-本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **19 个核心领域术语**，并解释 AtengJob 的分层架构、12 张核心表热冷分离持久化（`V001 → V002 → V003`，纯嵌入式零新增；独立服务端启用 `ACCESS_TOKEN` 时按需附加专属单表 `SERVER_AUTH_V001`）与不可变执行状态机。
+本页严格对齐仓库单一真源 [`CONTEXT.md`](https://github.com/atengk/ateng-job/blob/main/CONTEXT.md) 的 **19 个核心领域术语**，并解释 AtengJob 的分层架构、12 张核心表热冷分离持久化（`V001 → V002 → V003 → V004`，纯嵌入式零新增；独立服务端启用 `ACCESS_TOKEN` 或复合模式时按需附加专属单表 `SERVER_AUTH_V001`）与不可变执行状态机。
 
 ## 整体三层架构与四大插件接缝
 
@@ -68,7 +68,7 @@ AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://githu
 <DocDiagram
   src="/images/diagrams/hot-cold-storage.svg"
   alt="AtengJob 热冷物理分表与高并发抢占架构图"
-  caption="图 2：热冷分离与多版本演进表设计——调度抢占与心跳恒定扫描活跃集，V002 治理表与 V003 四张工作流表及外置 Loki / S3 / ES / ClickHouse 日志互不干扰"
+  caption="图 2：热冷分离与多版本演进表设计（V004）——调度抢占与心跳恒定扫描活跃集，V002 治理表、V003 四张工作流表、V004 节点观测列与 lease_owner 索引及外置 Loki / S3 / ES / ClickHouse 日志互不干扰"
 />
 
 关键底层不变量（详见 [ADR-0008](https://github.com/atengk/ateng-job/blob/main/docs/adr/0008-storage-schema-clock-and-auth-invariants.md) 与 [ADR-0012](https://github.com/atengk/ateng-job/blob/main/docs/adr/0012-m3-dynamic-sharding-workflow-dag-and-v003-storage-contracts.md)）：
@@ -95,4 +95,5 @@ AtengJob 明确拒绝引入 `Namespace` 概念（详见 [ADR-0009](https://githu
 | **M1（已交付 `0.1.0`）** | 嵌入式核心闭环、React 19 控制台、免登 `iframe`、`ateng-job-server` 多形态发行物与 8 库方言 | 首发基线（6 张表 `V001`） |
 | **M2（已交付 `0.2.0`）** | `HttpPullTransport` 跨库微服务 Worker、`Lettuce` Redis 无状态唤醒、`Loki 3.0+` / `S3` 日志插件、旁路 MQ/Webhook 事件、`BROADCAST` 父子广播、`ExclusionCalendar`、`DefinitionRevision` 审计回滚与零代码 `HttpJob` | **零内核重构、零表推倒、零业务 `JobHandler` 改造**（8 张表 `V002`） |
 | **M3（`0.3.0`）** | 数据库集中状态机驱动 `DynamicSharding` 动态切片与失败分片续跑、`WorkflowDag` 轻量 JSON 编排与断点续跑（`@xyflow/react` 按需懒加载）、纯 JDK ES/OpenSearch 与 ClickHouse 跨执行全文日志检索、`cel-java` 沙箱表达式插件，以及独立 `ateng-job-server` 无用户托管 `AccessToken`（`ACCESS_TOKEN` 模式） | **零破坏纯增量 `V003`（12 张核心表；独立态按需可选 `SERVER_AUTH_V001` 单表），全量复用 M1 预留列与四大接缝** |
-| **GA（当前 `1.0.0`）** | 冻结 M1–M3 全能力与生产加固基线（`HttpJob` 环境变量白名单与纵深注入防护、双 Starter `ateng.job.mode` 原生切换、独立服务端五态复合鉴权 `TRUSTED_HEADER_OR_ACCESS_TOKEN`、Spring Boot 3.3–3.5.x 全兼容），确立 `1.x` 白名单语义化版本兼容契约 | **零 DDL 变更（保持 `V003` + 可选 `SERVER_AUTH_V001`），详见 [版本兼容性与支持策略](../reference/compatibility-and-support.md)** |
+| **GA（`1.0.0`）** | 冻结 M1–M3 全能力与生产加固基线（`HttpJob` 环境变量白名单与纵深注入防护、双 Starter `ateng.job.mode` 原生切换、独立服务端五态复合鉴权 `TRUSTED_HEADER_OR_ACCESS_TOKEN`、Spring Boot 3.3–3.5.x 全兼容），确立 `1.x` 白名单语义化版本兼容契约 | **零 DDL 变更（保持 `V003` + 可选 `SERVER_AUTH_V001`），详见 [版本兼容性与支持策略](../reference/compatibility-and-support.md)** |
+| **持续演进（`1.1` / `V004`）** | 默认 `node-id` 端口防撞派生、离线 `WorkerNode` 原因区分（`GRACEFUL_SHUTDOWN` / `HEARTBEAT_TIMEOUT`）与进程元数据观测、离线节点 1h 默认清扫与控制台一键清理、全局 `WorkerGroup` 视角与 `Cmd/Ctrl+K` 命令面板、任务原地三 Tab 详情抽屉（详见 [ADR-0016](https://github.com/atengk/ateng-job/blob/main/docs/adr/0016-console-ux-worker-node-lifecycle-and-v004-observability.md)） | **纯增量 `V004`（保持 12 张核心表不变，仅追加节点观测列与 `lease_owner` 索引），向后兼容滚动升级** |

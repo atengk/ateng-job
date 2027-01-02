@@ -17,7 +17,7 @@ AtengJob 依托 **RDBMS 唯一事实源**、**三正交角色开关**（`schedul
 | 你的运行场景 | 推荐形态 | 角色开关组合 | 核心优势与边界 | 直达部署手册 |
 | :--- | :--- | :--- | :--- | :--- |
 | **业务微服务内嵌，零独立运维组件** | 嵌入式 P2P 多副本集群 | `scheduler=true`, `worker=true`, `console=true`（或仅网关节点开启） | 零额外进程、复用宿主事务（`TransactionalEnqueue`）与宿主 RBAC，多副本自动高可用与 Failover | [嵌入式多副本集群与 Failover →](./embedded-cluster.md) |
-| **物理机 / 虚拟机独立部署控制面** | `ateng-job-server` Fat Jar | 默认 `scheduler=true`, `worker=false`, `console=true` | 单可执行 JAR + SHA-256 校验，`-Dloader.path=./drivers,./plugins` 外挂驱动与插件，四态轻鉴权（含 `ACCESS_TOKEN`） | [Fat Jar 与鉴权安全 →](./fat-jar-and-auth.md) |
+| **物理机 / 虚拟机独立部署控制面** | `ateng-job-server` Fat Jar | 默认 `scheduler=true`, `worker=false`, `console=true` | 单可执行 JAR + SHA-256 校验，`-Dloader.path=./drivers,./plugins` 外挂驱动与插件，五态轻鉴权（含 `ACCESS_TOKEN` 与复合模式） | [Fat Jar 与鉴权安全 →](./fat-jar-and-auth.md) |
 | **测试环境或中小规模容器化集群** | Docker / Compose（单机或 Nginx 双副本） | 同上，前置 Nginx 关闭缓冲护航 SSE | 官方 GHCR + 阿里云 ACR 双架构镜像（`amd64`/`arm64`），一条命令拉起双活控制台与 SSE 代理 | [Docker 与 Compose 集群 →](./docker-compose.md) |
 | **企业级云原生集群与高可用编排** | Kubernetes（Helm Chart / 原生 YAML） | 多副本 `Deployment` + `PDB` + 探针 | 非 root `10001`、只读根文件系统、Liveness/Readiness 探针、`ServiceMonitor`、全量 M2/M3 10 个内置插件按需配置与优雅排空 | [Kubernetes（Helm 与 YAML） →](./kubernetes.md) |
 | **跨库零 DB 微服务分布式集群** | 2 副本 `ateng-job-server` + 零 DB Worker | 中心开 `/internal/worker/*` + Redis/Loki/S3 | 一条命令拉起双活中心 + Nginx + PG + Redis + Loki + MinIO + 多组零 DB 微服务，含切流与广播演练 | [跨库云原生分布式集群实战 →](./distributed-cluster.md) |
@@ -123,8 +123,8 @@ ateng:
 
 无论选择哪种形态，上线前均建议核验以下 5 项基础设施基线：
 
-1. **数据库权限收敛**：生产关闭 `ateng.job.schema.auto-migrate: false`，使用 `scripts/export-ddl.sh` 导出目标方言全量或 `V002`/`V003` 增量 SQL（独立服务端启用 `ACCESS_TOKEN` 时追加 `--include-server-auth` 导出专属 `SERVER_AUTH_V001` 单表）交由 DBA 审批建表/升级，应用账号仅保留最小 DML 权限（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）；
+1. **数据库权限收敛**：生产关闭 `ateng.job.schema.auto-migrate: false`，使用 `scripts/export-ddl.sh` 导出目标方言全量或 `V002`/`V003`/`V004` 增量 SQL（独立服务端启用 `ACCESS_TOKEN` 或复合模式时追加 `--include-server-auth` 导出专属 `SERVER_AUTH_V001` 单表）交由 DBA 审批建表/升级，应用账号仅保留最小 DML 权限（详见 [多库方言、扩展与 DBA 运维](../guide/databases-and-dba.md)）；
 2. **显式节点标识与工作组**：为每个副本注入稳定 `ateng.job.node-id` 与明确的 `ateng.job.worker-group`，防止不同业务服务混用默认组；
-3. **鉴权与代理安全**：严禁在生产环境保持 `ATENG_JOB_SERVER_AUTH_MODE=NONE`；独立部署按场景选用 `TRUSTED_HEADER`（企业 SSO 网关 + 共享密钥）、`ACCESS_TOKEN`（无网关分级签发与多副本 0 秒吊销）或纯无表高熵 `STATIC_TOKEN`，嵌入式部署严格配置宿主鉴权与 `frame-ancestors` 白名单；
+3. **鉴权与代理安全**：严禁在生产环境保持 `ATENG_JOB_SERVER_AUTH_MODE=NONE`；独立部署按场景选用 `TRUSTED_HEADER`（企业 SSO 网关 + 共享密钥）、`ACCESS_TOKEN`（无网关分级签发与多副本 0 秒吊销）、`TRUSTED_HEADER_OR_ACCESS_TOKEN`（网关嵌入与直连令牌复合模式）或纯无表高熵 `STATIC_TOKEN`，嵌入式部署严格配置宿主鉴权与 `frame-ancestors` 白名单；
 4. **SSE 长连接代理调优**：经过 Nginx / Ingress / Envoy 时务必关闭响应缓冲（`proxy_buffering off`）并放宽读超时，避免实时日志卡顿或断链；
 5. **优雅停机对齐**：确保 `ateng.job.worker.shutdown-timeout` 小于 Spring `timeout-per-shutdown-phase` 与 Kubernetes `terminationGracePeriodSeconds`，让在途任务优雅收口。

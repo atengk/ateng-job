@@ -97,7 +97,7 @@ try (DatabaseSyncedClock clock = DatabaseSyncedClock
         .build()) {
     clock.start();
 
-    // 3. 幂等建出 12 张 ateng_job_* 表（V001 + V002 + V003；生产可传 SchemaMigrationConfig.disabled() 关闭自动建表）
+    // 3. 幂等建出 12 张 ateng_job_* 表（V001..V004；生产可传 SchemaMigrationConfig.disabled() 关闭自动建表）
     new JdbcSchemaMigrator(provider, dialect, clock).migrate();
 
     JobJsonCodec jsonCodec = new DefaultJobJsonCodec();
@@ -173,7 +173,7 @@ String executionId = provider.executeInTransaction(() -> {
 ### 可装配组件一览
 
 `JobEngine.builder()` 开放 24 个解耦装配项：
-- **基础配置与时钟**：`clock`、`config`（`JobEngineConfig`，完整参数见 [全量配置参考](../reference/configuration.md#_7-纯-java-jobengineconfig-参数对照-33-项)）、`registerHandler`（可重复调用）；
+- **基础配置与时钟**：`clock`、`config`（`JobEngineConfig`，完整参数见 [全量配置参考](../reference/configuration.md#_7-纯-java-jobengineconfig-参数对照-38-项)）、`registerHandler`（可重复调用）；
 - **存储仓库（9 项）**：`definitionStore`、`executionStore`、`workerNodeStore`、`retentionStore`、`calendarStore`（排除日历）、`definitionRevisionStore`（定义审计）、`workflowDefinitionStore` / `workflowRevisionStore` / `workflowRunStore`（M3 工作流存储）；
 - **条件求值 SPI**：`workflowConditionEvaluator` / `workflowConditionEvaluators`（内置零反射 `RULE_TREE`，按需追加 `cel-java` 沙箱）；
 - **四大插件接缝**：`executionTransport`、`wakeupNotifier`、`logStore`、`eventSink`；
@@ -199,7 +199,7 @@ java -Dateng.job.virtual-threads=true -jar your-app.jar
 
 ## 6. 预期输出与落库形态
 
-- `ateng_job_schema_version` 依次写入 `V001`、`V002` 与 `V003` 迁移记录及 64 位 SHA-256 校验和，`success = 1`；
+- `ateng_job_schema_version` 依次写入 `V001`、`V002`、`V003` 与 `V004` 迁移记录及 64 位 SHA-256 校验和，`success = 1`；
 - `execution.status()` 收敛为 `SUCCEEDED`，`resultSummary` 为 `"greeted:ateng-jobx3"`，`attempt = 1`；
 - `client.isExecutionActive(executionId)` 返回 `false`（热表记录已在终态提交同事务内删除）；
 - `client.queryLogs(executionId, 1, 0, 100)` 可读到 `[INFO] 开始问候 ateng-job，次数=3`。

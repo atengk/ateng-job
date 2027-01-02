@@ -39,7 +39,7 @@ AtengJob 遵循三层物理依赖隔离，所有业务 JAR 均纳入 `ateng-job-
 | **`ateng-job-bom`** | `pom` | 统一锁定全部核心库与独立插件 JAR 版本（零版本漂移） | **所有 Maven / Gradle 工程强烈推荐首先导入** |
 | **`ateng-job-spring-boot-starter`** | `jar` | Spring Boot 3.5 同库嵌入式自动装配入口，传递聚合 `core`/`storage-jdbc`/`engine`/`admin-api`/`ui` | **同库嵌入式 Spring Boot 业务服务只需引入此模块** |
 | **`ateng-job-engine`** | `jar` | 纯 Java 17 调度与执行引擎（仅 JDK 17 + `slf4j-api`） | 非 Spring / 纯 Java 17 嵌入式工程 |
-| **`ateng-job-storage-jdbc`** | `jar` | 零 ORM 纯 JDBC 存储、12 表幂等迁移器（`V001`+`V002`+`V003`）、8 套内置方言与 `SqlDialectProvider` SPI | 纯 Java 工程搭配 `engine` 使用；或开发自定义方言 SPI 插件时声明为 `provided`/`compileOnly` |
+| **`ateng-job-storage-jdbc`** | `jar` | 零 ORM 纯 JDBC 存储、12 表幂等迁移器（`V001..V004`）、8 套内置方言与 `SqlDialectProvider` SPI | 纯 Java 工程搭配 `engine` 使用；或开发自定义方言 SPI 插件时声明为 `provided`/`compileOnly` |
 | **`ateng-job-core`** | `jar` | 领域模型、6 位 Cron、UUIDv7、`HttpJob`、排除日历与四大核心 SPI | 仅编写公共 API 契约或自定义 SPI 插件时引入 |
 | **`ateng-job-admin-api`** | `jar` | WebMVC 控制面 REST/SSE 控制器、RFC 9457 异常映射、`AtengJobAuthProvider` / `TenantScopeResolver` SPI | 仅需自定义装配控制面而脱离默认 Starter 时引入 |
 | **`ateng-job-ui`** | `jar` | 单 Jar 静态控制台壳（`META-INF/resources/ateng-job/` 内嵌 SPA 与 `embed-sdk.js`） | 已由 Starter 自动引入；纯接口服务如需剔除前端可在 Starter 中 `<exclusion>` |
@@ -270,7 +270,7 @@ Write-Host "ateng-job-server-$Version.jar: OK ($actual)"
 ateng-job-server-1.0.0.jar: OK
 ```
 
-详细启动命令、相对路径 `-Dloader.path=./drivers,./plugins` 外挂驱动/插件与四态轻鉴权（含 `ACCESS_TOKEN` 托管令牌与 `SERVER_AUTH_V001`）见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
+详细启动命令、相对路径 `-Dloader.path=./drivers,./plugins` 外挂驱动/插件与五态轻鉴权（含 `ACCESS_TOKEN` 托管令牌、复合模式与 `SERVER_AUTH_V001`）见 [Fat Jar 与鉴权安全](../deploy/fat-jar-and-auth.md)。
 
 ---
 

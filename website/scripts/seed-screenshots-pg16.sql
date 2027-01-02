@@ -1,6 +1,6 @@
--- AtengJob M3 (v0.3.0) 文档截图专用 PostgreSQL 16 生产级仿真数据初始化脚本
+-- AtengJob v1.1 (V004 + SERVER_AUTH_V001) 文档截图专用 PostgreSQL 16 生产级仿真数据初始化脚本
 -- 说明：
---   1. 前置要求：已通过 ateng-job-server 或 V001+V002+V003 DDL 完成 12 张表初始化；
+--   1. 前置要求：已通过 ateng-job-server 或 V001+V002+V003+V004 DDL 完成 12 张核心表（及可选 SERVER_AUTH_V001 令牌表）初始化；
 --   2. 所有时间戳均以执行时刻 NOW() 为基准动态生成，确保近 24h 12 桶趋势、心跳与下次触发时刻始终鲜活；
 --   3. 全部节点名、IP、租户、订单号、批次号与密钥占位符均为虚拟仿真数据，不含任何真实环境信息；
 --   4. 若同时启动 ClickHouse 或 Elasticsearch 采集全局日志检索截图，可将 ateng_job_execution_log 联表同步至外置检索后端。
@@ -80,8 +80,8 @@ DECLARE
   v_order_schema TEXT := '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["orderId","reason"],"properties":{"orderId":{"type":"string","title":"业务订单号","description":"需关闭的待支付订单编号"},"reason":{"type":"string","title":"关单原因","enum":["TIMEOUT_UNPAID","USER_CANCELLED","RISK_REJECTED"],"default":"TIMEOUT_UNPAID"},"notifyCustomer":{"type":"boolean","title":"发送客户通知","default":true},"batchSize":{"type":"integer","title":"补偿批大小","minimum":1,"maximum":500,"default":50}}}';
   v_shard_schema TEXT := '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["batchId"],"properties":{"batchId":{"type":"string","description":"全局清分对账批次号","default":"BATCH-20261231"},"shardCount":{"type":"integer","description":"动态拆片总数（1~10000）","minimum":1,"maximum":10000,"default":8},"recordsPerShard":{"type":"integer","description":"单片模拟处理条数","minimum":10,"maximum":50000,"default":100}}}';
   v_extract_schema TEXT := '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["batchId","totalAmount"],"properties":{"batchId":{"type":"string","description":"结算批次标识"},"totalAmount":{"type":"number","description":"批次总金额（元）"},"currency":{"type":"string","description":"结算币种","default":"CNY"},"vip":{"type":"boolean","description":"是否重点 VIP 商户批次","default":true}}}';
-  v_http_erp_params TEXT := '{"url":"https://erp-api.svc.cluster.local/v2/reports/daily","method":"POST","headers":{"Authorization":"Bearer ${ERP_REPORT_API_TOKEN}","X-Api-Key":"${ERP_SIGN_KEY}","X-Source":"ateng-job-scheduler"},"queryParams":{"region":"cn-east","format":"summary"},"body":"{\n  \"bizDate\": \"T-1\",\n  \"includeSettlement\": true,\n  \"currency\": \"CNY\"\n}","contentType":"application/json; charset=UTF-8","connectTimeoutMs":5000,"readTimeoutMs":20000,"followRedirects":true,"maxRedirects":3,"expectedStatusMin":200,"expectedStatusMax":299,"assertions":[{"path":"$.code","operator":"==","expected":0},{"path":"$.status","operator":"==","expected":"ok"},{"path":"$.items.length()","operator":">=","expected":1},{"path":"$.traceId","operator":"notNull"}],"logResponseBody":true}';
-  v_http_hb_params TEXT := '{"url":"https://gateway.svc.cluster.local/actuator/health","method":"GET","headers":{"X-Probe-Token":"${GATEWAY_PROBE_TOKEN}"},"connectTimeoutMs":3000,"readTimeoutMs":5000,"followRedirects":false,"expectedStatusMin":200,"expectedStatusMax":200,"assertions":[{"path":"$.status","operator":"==","expected":"UP"}],"logResponseBody":true}';
+  v_http_erp_params TEXT := '{"url":"https://erp-api.svc.cluster.local/v2/reports/daily","method":"POST","headers":{"Authorization":"Bearer ${ATENG_JOB_HTTP_SECRET_ERP_TOKEN}","X-Api-Key":"${ATENG_JOB_HTTP_SECRET_ERP_SIGN_KEY}","X-Source":"ateng-job-scheduler"},"queryParams":{"region":"cn-east","format":"summary"},"body":"{\n  \"bizDate\": \"T-1\",\n  \"includeSettlement\": true,\n  \"currency\": \"CNY\"\n}","contentType":"application/json; charset=UTF-8","connectTimeoutMs":5000,"readTimeoutMs":20000,"followRedirects":true,"maxRedirects":3,"expectedStatusMin":200,"expectedStatusMax":299,"assertions":[{"path":"$.code","operator":"==","expected":0},{"path":"$.status","operator":"==","expected":"ok"},{"path":"$.items.length()","operator":">=","expected":1},{"path":"$.traceId","operator":"notNull"}],"logResponseBody":true}';
+  v_http_hb_params TEXT := '{"url":"https://gateway.svc.cluster.local/actuator/health","method":"GET","headers":{"X-Probe-Token":"${ATENG_JOB_HTTP_SECRET_GW_TOKEN}"},"connectTimeoutMs":3000,"readTimeoutMs":5000,"followRedirects":false,"expectedStatusMin":200,"expectedStatusMax":200,"assertions":[{"path":"$.status","operator":"==","expected":"UP"}],"logResponseBody":true}';
 
   -- 跨 3 微服务 9 节点菱形条件工作流 DAG JSON
   v_wf_dag_json TEXT := '{"nodes":[{"id":"extract","name":"ETL 批次数据抽取","type":"TASK","definitionKey":"batch-extract","paramsTemplate":"{\"batchId\":\"${workflow.input.batchId}\",\"totalAmount\":\"${workflow.input.totalAmount}\",\"currency\":\"${workflow.input.currency}\",\"vip\":\"${workflow.input.vip}\"}"},{"id":"route_channel","name":"金额门槛路由 (RULE_TREE)","type":"CONDITION","matchMode":"FIRST_MATCH","branches":[{"name":"large-amount","expressionType":"RULE_TREE","expression":"{\"all\":[{\"path\":\"$.nodes.extract.output.totalAmount\",\"op\":\">=\",\"value\":100000}]}","targetNodeId":"risk_eval"}],"defaultTargetNodeId":"small_auto_settle"},{"id":"small_auto_settle","name":"小额自动清结算","type":"TASK","definitionKey":"small-auto-settle","paramsTemplate":"{\"batchId\":\"${nodes.extract.output.batchId}\",\"totalAmount\":\"${nodes.extract.output.totalAmount}\",\"channel\":\"SMALL_AUTO\"}"},{"id":"risk_eval","name":"风控实时评分","type":"TASK","definitionKey":"risk-score-eval","paramsTemplate":"{\"batchId\":\"${nodes.extract.output.batchId}\",\"totalAmount\":\"${nodes.extract.output.totalAmount}\",\"vip\":\"${workflow.input.vip}\"}"},{"id":"route_risk","name":"风控合规路由 (CEL)","type":"CONDITION","matchMode":"FIRST_MATCH","branches":[{"name":"high-risk-cel","expressionType":"CEL","expression":"nodes.risk_eval.output.riskScore >= 70 && nodes.extract.output.items.exists(x, x.score >= 90)","targetNodeId":"compliance_review"}],"defaultTargetNodeId":"fast_settle"},{"id":"fast_settle","name":"低风险极速结算","type":"TASK","definitionKey":"fast-settle","paramsTemplate":"{\"batchId\":\"${nodes.extract.output.batchId}\",\"totalAmount\":\"${nodes.extract.output.totalAmount}\",\"channel\":\"FAST_TRACK\"}"},{"id":"compliance_review","name":"深度合规复核","type":"TASK","definitionKey":"risk-compliance-review","paramsTemplate":"{\"batchId\":\"${nodes.extract.output.batchId}\",\"riskScore\":\"${nodes.risk_eval.output.riskScore}\",\"level\":\"${nodes.risk_eval.output.level}\"}"},{"id":"settle_payout","name":"合规大额资金拨付","type":"TASK","definitionKey":"settlement-payout","paramsTemplate":"{\"batchId\":\"${nodes.extract.output.batchId}\",\"totalAmount\":\"${nodes.extract.output.totalAmount}\",\"channel\":\"COMPLIANCE_PAYOUT\",\"riskScore\":\"${nodes.risk_eval.output.riskScore}\",\"complianceTicket\":\"${nodes.compliance_review.output.complianceTicket}\"}"},{"id":"final_report","name":"菱形汇聚终态报告","type":"TASK","joinPolicy":"ALL_ACTIVE_SUCCESS","definitionKey":"settlement-final-report","paramsTemplate":"{\"batchId\":\"${nodes.extract.output.batchId}\",\"totalAmount\":\"${nodes.extract.output.totalAmount}\",\"payoutRef\":\"${nodes.settle_payout.output.payoutRef}\",\"fastTrackRef\":\"${nodes.fast_settle.output.fastTrackRef}\",\"smallRef\":\"${nodes.small_auto_settle.output.smallRef}\"}"}],"edges":[{"from":"extract","to":"route_channel"},{"from":"route_channel","to":"risk_eval"},{"from":"route_channel","to":"small_auto_settle"},{"from":"risk_eval","to":"route_risk"},{"from":"route_risk","to":"compliance_review"},{"from":"route_risk","to":"fast_settle"},{"from":"compliance_review","to":"settle_payout"},{"from":"small_auto_settle","to":"final_report"},{"from":"fast_settle","to":"final_report"},{"from":"settle_payout","to":"final_report"}]}';
@@ -108,41 +108,60 @@ DECLARE
   v_alpha_counts  INT[] := ARRAY[28, 24, 22, 20, 34, 48, 56, 46, 44, 48, 38, 32];
 BEGIN
   -- =========================================================================
-  -- 1. 集群节点（10 台：1 纯控制面 0/0 + 3 DIRECT_JDBC + 6 HTTP_PULL，含 1 OFFLINE）
+  -- 1. 集群节点（12 台：10 ONLINE + 2 OFFLINE；完整 V004 offline_reason 与 runtime_metadata）
   -- =========================================================================
   INSERT INTO ateng_job_worker_node
     (node_id, worker_group, host_name, ip_address, roles_mask, registered_handlers,
-     max_concurrency, active_count, status, started_at, last_heartbeat_at, transport_mode)
+     max_concurrency, active_count, status, started_at, last_heartbeat_at, transport_mode,
+     offline_reason, runtime_metadata)
   VALUES
     ('server-m3-hub-1', 'default', 'ateng-job-server-7c6d4f-hub01', '10.244.1.9', 5,
-     '[]', 0, 0, 'ONLINE', v_now - 4 * v_day, v_now - 5000, 'DIRECT_JDBC'),
+     '[]', 0, 0, 'ONLINE', v_now - 4 * v_day, v_now - 5000, 'DIRECT_JDBC',
+     NULL, '{"appName":"ateng-job-server","appVersion":"1.1.0","sdkVersion":"1.1.0","port":8080,"pid":1,"bootId":"hub1a01c","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('http-egress-hub-1', 'http-egress', 'ateng-job-egress-6b9d8f-k8p2w', '10.244.1.10', 7,
      '["ateng.http","report-bi-etl-hourly","notify-webhook-retry","archive-cold-audit-log"]',
-     16, 3, 'ONLINE', v_now - 3 * v_day, v_now - 11000, 'DIRECT_JDBC'),
+     16, 3, 'ONLINE', v_now - 3 * v_day, v_now - 11000, 'DIRECT_JDBC',
+     NULL, '{"appName":"ateng-job-egress","appVersion":"1.1.0","sdkVersion":"1.1.0","port":8080,"pid":1,"bootId":"egr2b19d","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('order-svc-pod-1', 'orders', 'order-svc-7d9f6c-x2k9p', '10.244.1.18', 7,
      '["order-timeout-close","inventory-stock-reconcile","member-coupon-expire","orders-cache-broadcast","orders-sync"]',
-     32, 10, 'ONLINE', v_now - 2 * v_day, v_now - 9000, 'DIRECT_JDBC'),
+     32, 10, 'ONLINE', v_now - 2 * v_day, v_now - 9000, 'DIRECT_JDBC',
+     NULL, '{"appName":"order-service","appVersion":"2.4.1","sdkVersion":"1.1.0","port":18081,"pid":1,"bootId":"ord3c42e","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('worker-etl-1', 'etl', 'worker-etl-5a8d2c-a1b4k', '10.244.3.11', 2,
      '["daily-ledger-reconcile","batch-extract"]',
-     8, 3, 'ONLINE', v_now - 3 * v_day, v_now - 4000, 'HTTP_PULL'),
+     8, 3, 'ONLINE', v_now - 3 * v_day, v_now - 4000, 'HTTP_PULL',
+     NULL, '{"appName":"etl-reconcile-worker","appVersion":"1.8.0","sdkVersion":"1.1.0","port":18301,"pid":1,"bootId":"etl4d78f","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('worker-etl-2', 'etl', 'worker-etl-5a8d2c-c7m9p', '10.244.3.12', 2,
      '["daily-ledger-reconcile","batch-extract"]',
-     8, 2, 'ONLINE', v_now - 3 * v_day, v_now - 5000, 'HTTP_PULL'),
+     8, 2, 'ONLINE', v_now - 3 * v_day, v_now - 5000, 'HTTP_PULL',
+     NULL, '{"appName":"etl-reconcile-worker","appVersion":"1.8.0","sdkVersion":"1.1.0","port":18302,"pid":1,"bootId":"etl5e91a","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('worker-risk-1', 'risk', 'worker-risk-4f9e1b-r2v8n', '10.244.3.21', 2,
      '["risk-score-eval","risk-compliance-review"]',
-     8, 2, 'ONLINE', v_now - 2 * v_day, v_now - 6000, 'HTTP_PULL'),
+     8, 2, 'ONLINE', v_now - 2 * v_day, v_now - 6000, 'HTTP_PULL',
+     NULL, '{"appName":"risk-engine-worker","appVersion":"3.1.2","sdkVersion":"1.1.0","port":18303,"pid":1,"bootId":"rsk6f02b","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":false}'),
     ('worker-settlement-1', 'settlement', 'worker-settlement-9d2a6f-s5t3w', '10.244.3.31', 2,
      '["small-auto-settle","fast-settle","settlement-payout","settlement-final-report"]',
-     8, 2, 'ONLINE', v_now - 2 * v_day, v_now - 6000, 'HTTP_PULL'),
+     8, 2, 'ONLINE', v_now - 2 * v_day, v_now - 6000, 'HTTP_PULL',
+     NULL, '{"appName":"settlement-worker","appVersion":"2.9.0","sdkVersion":"1.1.0","port":18304,"pid":1,"bootId":"stl7a15c","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('worker-orders-remote-1', 'orders', 'worker-orders-5c8b7a-m4q2v', '10.244.4.21', 2,
      '["order-timeout-close","inventory-stock-reconcile","orders-cache-broadcast","orders-sync"]',
-     16, 6, 'ONLINE', v_now - 2 * v_day, v_now - 6000, 'HTTP_PULL'),
+     16, 6, 'ONLINE', v_now - 2 * v_day, v_now - 6000, 'HTTP_PULL',
+     NULL, '{"appName":"orders-remote-worker","appVersion":"2.4.1","sdkVersion":"1.1.0","port":18201,"pid":1,"bootId":"orr8b33d","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('worker-billing-remote-1', 'billing', 'worker-billing-6a4e2d-p9w3x', '10.244.5.12', 2,
      '["billing-daily-settlement","invoice-tax-sync","risk-trade-audit","billing-rate-broadcast","settlement-recheck-manual","billing-reconcile"]',
-     16, 7, 'ONLINE', v_now - 4 * v_day, v_now - 8000, 'HTTP_PULL'),
+     16, 7, 'ONLINE', v_now - 4 * v_day, v_now - 8000, 'HTTP_PULL',
+     NULL, '{"appName":"billing-remote-worker","appVersion":"2.1.0","sdkVersion":"1.1.0","port":18202,"pid":1,"bootId":"bil9c44e","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":false}'),
+    ('worker-demo-1', 'demo', 'worker-demo-8a2c1e-d4f6g', '10.244.6.10', 2,
+     '["demo-health-check","demo-order-summary"]',
+     4, 0, 'ONLINE', v_now - 5 * v_day, v_now - 7000, 'HTTP_PULL',
+     NULL, '{"appName":"demo-sandbox-worker","appVersion":"1.1.0","sdkVersion":"1.1.0","port":18401,"pid":1,"bootId":"dmo0d55f","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
     ('order-svc-pod-3', 'orders', 'order-svc-7d9f6c-z8w1n', '10.244.1.20', 3,
      '["order-timeout-close","orders-cache-broadcast"]',
-     16, 0, 'OFFLINE', v_now - 3 * v_day, v_now - 18 * v_min, 'DIRECT_JDBC');
+     16, 0, 'OFFLINE', v_now - 3 * v_day, v_now - 18 * v_min, 'DIRECT_JDBC',
+     'GRACEFUL_SHUTDOWN', '{"appName":"order-service","appVersion":"2.4.0","sdkVersion":"1.1.0","port":18083,"pid":1,"bootId":"ord0e66a","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}'),
+    ('worker-etl-3', 'etl', 'worker-etl-5a8d2c-k9z2q', '10.244.3.13', 2,
+     '["daily-ledger-reconcile","batch-extract"]',
+     8, 0, 'OFFLINE', v_now - 2 * v_day, v_now - 27 * v_min, 'HTTP_PULL',
+     'HEARTBEAT_TIMEOUT', '{"appName":"etl-reconcile-worker","appVersion":"1.8.0","sdkVersion":"1.1.0","port":18305,"pid":1,"bootId":"etl1f77b","javaVersion":"21.0.13","osName":"Linux","osArch":"amd64","virtualThreadsActive":true}');
 
   -- =========================================================================
   -- 2. 业务排除日历（4 条：2 条 global 公共只读 + 2 条租户私有，覆盖全部 4 类规则）
@@ -346,6 +365,20 @@ BEGIN
      'MANUAL', '{}', '{"channel":"SMALL_AUTO"}', NULL,
      'CONCURRENT', 'IGNORE', 60000, 4, 0, 0, 1, 5000, 1, 60000, 1,
      NULL, v_now - 5 * v_hour, 0, 2, 300000, NULL, 0, NULL, 'CODE', 'settlement-svc', 1, v_now - 10 * v_day, v_now - 2 * v_day,
+     'CLUSTER', 0, 0, 0),
+
+    ('019b7a00-0024-7000-8000-000000000024', 'default', 'demo-health-check', 'demo', 'demo-health-check',
+     '在线演示服务巡检', 'demo 只读体验工作组下的周期巡检任务，用于演示工作组隔离与只读锁保护',
+     'CRON', '{"cron":"0 */5 * * * *","zoneId":"Asia/Shanghai"}', '{"region":"demo"}', NULL,
+     'SKIP', 'IGNORE', 60000, 1, 0, 0, 1, 5000, 1, 30000, 1,
+     v_now + 3 * v_min, v_now - 2 * v_min, 0, 2, 300000, NULL, 0, NULL, 'CODE', 'demo-svc', 1, v_now - 5 * v_day, v_now - 1 * v_day,
+     'CLUSTER', 0, 0, 0),
+
+    ('019b7a00-0025-7000-8000-000000000025', 'default', 'demo-order-summary', 'demo', 'demo-order-summary',
+     '在线演示订单汇总', 'demo 工作组只读展示示例，配合 demo-viewer 受限令牌验证跨组隔离',
+     'CRON', '{"cron":"0 0 * * * *","zoneId":"Asia/Shanghai"}', '{"window":"1h"}', NULL,
+     'SKIP', 'FIRE_ONCE', 60000, 1, 0, 0, 1, 5000, 1, 60000, 1,
+     v_now + 28 * v_min, v_now - 32 * v_min, 0, 2, 300000, NULL, 0, 'cn-statutory-holidays-2026', 'CODE', 'demo-svc', 2, v_now - 5 * v_day, v_now - 4 * v_hour,
      'CLUSTER', 0, 0, 0);
 
   -- tenant-alpha 租户仿真定义（供 sample-host-integration 企业门户免登嵌入截图展示饱满大盘）
@@ -1267,6 +1300,46 @@ BEGIN
      NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, v_now - 2 * v_min, v_now - 2 * v_min),
     ('019b7w33-0001-7000-8000-000000000004', wf_run_delay_act, 'default', 'publish_summary', 'TASK', 'PENDING', 'settlement-final-report', NULL,
      NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, v_now - 2 * v_min, v_now - 2 * v_min);
+
+  -- =========================================================================
+  -- 9. 独立服务端托管访问令牌仿真数据（仅在已执行 SERVER_AUTH_V001 时按需灌入）
+  -- =========================================================================
+  IF to_regclass('public.ateng_job_access_token') IS NOT NULL THEN
+    TRUNCATE TABLE ateng_job_access_token;
+    INSERT INTO ateng_job_access_token
+      (id, principal_id, display_name, token_prefix, token_hash,
+       permissions_json, allowed_worker_groups_json, can_manage_tokens,
+       description, expires_at, revoked_at, revoked_by, last_used_at,
+       created_by, created_at, updated_by, updated_at)
+    VALUES
+      ('019b7t00-0001-7000-8000-000000000001', 'ops-platform-bot', '平台全权运维管理员',
+       'ajk_OpsAdm01', encode(sha256('ajk_OpsAdm01_DEMO_ADMIN_TOKEN_PLACEHOLDER'::bytea), 'hex'),
+       '["ateng-job:read","ateng-job:definition:write","ateng-job:execution:trigger","ateng-job:execution:cancel","ateng-job:log:read","ateng-job:tenant:admin"]',
+       '[]', 1, 'SRE 平台全局运维与令牌签发专用凭据（全工作组、永不过期）',
+       NULL, NULL, NULL, v_now - 3 * v_min,
+       'server-admin', v_now - 14 * v_day, 'server-admin', v_now - 2 * v_day),
+
+      ('019b7t00-0002-7000-8000-000000000002', 'oncall-orders-sre', '订单与账务值班触发令牌',
+       'ajk_Oncall02', encode(sha256('ajk_Oncall02_DEMO_ONCALL_TOKEN_PLACEHOLDER'::bytea), 'hex'),
+       '["ateng-job:read","ateng-job:log:read","ateng-job:execution:trigger","ateng-job:execution:cancel"]',
+       '["orders","billing"]', 0, '值班排障专用：仅限 orders / billing 工作组触发、重跑与取消，禁止修改定义',
+       v_now + 30 * v_day, NULL, NULL, v_now - 19 * v_min,
+       'server-admin', v_now - 7 * v_day, 'ops-platform-bot', v_now - 1 * v_day),
+
+      ('019b7t00-0003-7000-8000-000000000003', 'demo-viewer', '公网只读体验访客',
+       'ajk_DemoVw03', encode(sha256('ajk_DemoVw03_DEMO_READONLY_VIEWER_PLACEHOLDER'::bytea), 'hex'),
+       '["ateng-job:read","ateng-job:log:read"]',
+       '["demo"]', 0, '仅授予只读与日志查看权限，严格限定 demo 工作组且隐藏访问令牌菜单',
+       NULL, NULL, NULL, v_now - 1 * v_min,
+       'server-admin', v_now - 5 * v_day, 'server-admin', v_now - 5 * v_day),
+
+      ('019b7t00-0004-7000-8000-000000000004', 'legacy-ci-runner', '历史 CI 构建触发令牌（已轮换）',
+       'ajk_LegCi004', encode(sha256('ajk_LegCi004_DEMO_REVOKED_TOKEN_PLACEHOLDER'::bytea), 'hex'),
+       '["ateng-job:read","ateng-job:execution:trigger"]',
+       '["etl"]', 0, '旧版 CI 流水线迁移后已执行 0 秒吊销，保留只读审计轨迹',
+       v_now + 60 * v_day, v_now - 3 * v_day, 'server-admin', v_now - 4 * v_day,
+       'server-admin', v_now - 25 * v_day, 'server-admin', v_now - 3 * v_day);
+  END IF;
 END $$;
 
 COMMIT;

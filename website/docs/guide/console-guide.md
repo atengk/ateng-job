@@ -65,8 +65,8 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 <DocShot
   src="/images/screenshots/definition-revisions-diff.png"
-  alt="任务定义变更历史、字段 Diff 与一键回滚抽屉"
-  caption="图 6：任务定义「变更历史」抽屉——展示 Append-Only 修订时间轴、红/绿字段级 Diff 高亮与一键追加式回滚"
+  alt="任务定义三 Tab 详情抽屉中的配置修订、字段 Diff 与一键回滚"
+  caption="图 6：任务定义三 Tab 详情抽屉「配置修订」页签——展示 Append-Only 修订时间轴、红/绿字段级 Diff 高亮与一键追加式回滚"
 />
 
 ### 1.3 排除日历（`/#/calendars`）
@@ -216,8 +216,14 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 
 <DocShot
   src="/images/screenshots/nodes-cluster.png"
-  alt="集群节点监控视图"
-  caption="图 17：集群节点页——同屏观测纯控制面非执行节点（0 / 0）、DIRECT_JDBC 嵌入式直连与 HTTP_PULL 跨库长轮询节点、ONLINE/OFFLINE 心跳与槽位负载"
+  alt="集群节点监控与离线治理视图"
+  caption="图 17：集群节点页——顶部全局摘要卡与在线/全部/离线切换胶囊，同屏观测纯控制面节点、DIRECT_JDBC / HTTP_PULL 节点、优雅停机/心跳超时区分与一键「清理全部离线节点」"
+/>
+
+<DocShot
+  src="/images/screenshots/node-detail-drawer.png"
+  alt="集群节点 V004 详情抽屉与进程运行环境元数据"
+  caption="图 18：节点详情抽屉（V004）——展示进程运行环境元数据（appName / sdkVersion / port / pid / Java / 虚拟线程）、可检索已注册 JobHandler 清单与近期关联执行下钻"
 />
 
 ### 1.8 条件「访问令牌」管理（`/#/access-tokens`，仅独立服务端 `ACCESS_TOKEN` 非嵌入态）
@@ -231,13 +237,13 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
   src="/images/screenshots/access-tokens-light.png"
   dark-src="/images/screenshots/access-tokens-dark.png"
   alt="独立服务端托管访问令牌管理视图（亮/暗双主题）"
-  caption="图 18：独立服务端 ACCESS_TOKEN 访问令牌管理页——顶部引导根令牌保护卡、多态筛选与涵盖全权管理员/值班触发/只读受限组/已吊销留痕的完整明细表（亮/暗双主题）"
+  caption="图 19：独立服务端 ACCESS_TOKEN 访问令牌管理页——顶部引导根令牌保护卡、多态筛选与涵盖全权管理员/值班触发/只读受限组/已吊销留痕的完整明细表（亮/暗双主题）"
 />
 
 <DocShot
   src="/images/screenshots/access-token-reveal-dialog.png"
   alt="签发访问令牌后的一次性明文展示与复制弹窗"
-  caption="图 19：签发访问令牌成功弹窗——仅展示这一次 ajk_ 明文令牌与 Authorization Header 示例（数据库仅落盘 SHA-256 哈希）"
+  caption="图 20：签发访问令牌成功弹窗——仅展示这一次 ajk_ 明文令牌与 Authorization Header 示例（数据库仅落盘 SHA-256 哈希）"
 />
 
 ## 2. 侧栏三态、外观主题、权限裁剪与顶栏只读/工作组徽标
@@ -252,12 +258,12 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 <DocShot
   src="/images/screenshots/readonly-scoped-topbar.png"
   alt="只读且限定 demo 工作组凭据的控制台顶栏徽标与权限裁剪画面"
-  caption="图 20：受限只读凭据视图——顶栏清晰标识「只读」与「组: demo」徽标，侧栏自动隐藏「访问令牌」，任务定义页仅呈现授权工作组并锁定全部写入口"
+  caption="图 21：受限只读凭据视图——顶栏清晰标识「只读」与「组: demo」徽标，侧栏自动隐藏「访问令牌」，任务定义页仅呈现授权工作组并锁定全部写入口"
 />
 
-## 3. 独立部署访问令牌解锁页（`STATIC_TOKEN` / `ACCESS_TOKEN`）
+## 3. 独立部署访问令牌解锁页（`STATIC_TOKEN` / `ACCESS_TOKEN` / 复合模式）
 
-当以独立服务端 `ateng-job-server` 启动并配置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN` 或 `ACCESS_TOKEN` 时，直接在浏览器打开控制台（非 `?embed=1` 模式）：
+当以独立服务端 `ateng-job-server` 启动并配置 `ATENG_JOB_SERVER_AUTH_MODE=STATIC_TOKEN`、`ACCESS_TOKEN` 或 `TRUSTED_HEADER_OR_ACCESS_TOKEN`（直连访问通道）时，直接在浏览器打开控制台（非 `?embed=1` 模式）：
 
 1. 未携带令牌访问控制台时，服务端自动在页面 `<meta name="ateng-job-auth-mode" content="server-static-token" />` 或 `server-access-token` 声明认证模式，前端直接渲染专用**「访问令牌解锁」**页，实现 **0 次 `/api/v1/bootstrap` 401 探测红错**；
 2. 支持直接粘贴引导根令牌或受限托管 `ajk_` 令牌（兼容带 `Bearer ` 前缀文本），提供明文显隐开关，校验失败提示具体错误信息；
@@ -267,5 +273,5 @@ ajk_p5XJdJlA-1QzFuzJNPH-rpN3zSWmmSNgLuG11JGlDfk
 <DocShot
   src="/images/screenshots/standalone-token-unlock.png"
   alt="独立部署 STATIC_TOKEN / ACCESS_TOKEN 访问令牌解锁页"
-  caption="图 21：独立服务端 STATIC_TOKEN / ACCESS_TOKEN 模式下的访问令牌解锁页——零 401 预探测直达，支持引导根令牌与托管 ajk_ 令牌，默认仅存内存闭包"
+  caption="图 22：独立服务端 STATIC_TOKEN / ACCESS_TOKEN / 复合模式直连通道下的访问令牌解锁页——零 401 预探测直达，支持引导根令牌与托管 ajk_ 令牌，默认仅存内存闭包"
 />

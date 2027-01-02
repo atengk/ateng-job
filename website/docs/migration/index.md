@@ -13,7 +13,7 @@
 | **单次执行实例** | `xxl_job_log` | 无内置历史（仅内存事件） | 无内置历史 | **`JobExecution`**（6 态不可变 + 广播/动态切片 + `WorkflowRun` 断点续跑） |
 | **在线节点注册** | `xxl_job_registry` | `QRTZ_SCHEDULER_STATE` | 无 | **`WorkerNode`**（`DIRECT_JDBC` / 跨库 `HTTP_PULL`） |
 | **逻辑隔离分组** | `xxl_job_group` | `jobGroup` | 无 | **`WorkerGroup`** + **`TenantScope`**（环境隔离走物理库/Schema） |
-| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **12 张（`V003`）**（8 套内置方言 + `ansi` / SPI 扩展） |
+| **数据库表数量** | 8 张（仅官方 MySQL） | 11 张 `QRTZ_*` | 0（加锁表 1 张） | **12 张（`V001..V004`）**（8 套内置方言 + `ansi` / SPI 扩展） |
 | **并发防重叠** | 阻塞策略 | `@DisallowConcurrentExecution` | 仅单 JVM / 锁表 | **`OverlappingPolicy`**（默认 `SKIP`，支持 4 态 + `ExclusionCalendar`） |
 | **执行日志** | 执行器本地磁盘文件 | 仅应用日志 | 仅应用日志 | **`JobLogStore`**（DB + 50k 裁剪 / Loki / S3 / ES / ClickHouse 全文检索 + SSE） |
 | **独立进程依赖** | 必需独立 Admin + 账号表 | 无 | 无 | **可选**（支持同库嵌入与零 DB 跨库分布式中心双模） |

@@ -609,7 +609,7 @@ public class DailyBillShardingHandler extends SimpleShardingJobHandler<DailyBill
 | **调度与巡检（5 项）** | `schedulerScanInterval`（`500ms`）、`schedulerBatchSize`（`100`）、`leaseSweepInterval`（`15s`）、`leaseSweepBatchSize`（`100`）、`workerOfflineThreshold`（`45s`） |
 | **执行器、长轮询与自愈（12 项）** | `maxConcurrency`（`max(2, CPU*2)`）、`claimBatchSize`（默认等于 `maxConcurrency`）、`leaseDuration`（`60s`）、`heartbeatInterval`（`15s`）、`timeoutGracePeriod`（`5s`）、`pollMinBackoff`（`200ms`）、`pollMaxBackoff`（`2s`）、`claimLongPollWait`（`Duration.ZERO`，跨库长轮询单次挂起上限）、`shutdownTimeout`（`10s`）、`maxOutputBytes`（`65536`，结构化输出 `output_json` UTF-8 字节上限）、`virtualThreads`（读 `-Dateng.job.virtual-threads`）、`fatalExceptions`（`Set.of()`） |
 | **动态切片护栏（4 项）** | `shardingMaxShards`（`10000`，单次 `SHARD_MAP` 最大允许分片数）、`shardingMaxShardPayloadBytes`（`16384`，单片入参 UTF-8 字节上限）、`shardingDispatchBatchSize`（`500`，分批幂等落盘批大小）、`shardingReducePageSize`（`200`，`SHARD_REDUCE` 流式游标分页大小） |
-| **历史 Retention（8 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`24h`）、`definitionRevisionRetentionCount`（`100`，单定义保留的最新审计修订数上限）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
+| **历史 Retention（8 项）** | `retentionEnabled`（`true`）、`retentionInterval`（`1h`）、`executionRetention`（`30d`）、`logRetention`（`7d`）、`offlineNodeRetention`（`1h`）、`definitionRevisionRetentionCount`（`100`，单定义保留的最新审计修订数上限）、`retentionBatchSize`（`500`）、`retentionBatchPause`（`100ms`） |
 | **结构化日志（4 项）** | `logBatchSize`（`100`）、`logFlushInterval`（`250ms`）、`logMaxLinesPerExecution`（`50000`）、`mirrorLogToSlf4j`（`true`） |
 
 ### 8. 内置零代码 `HttpJob` 与防 SSRF 纵深护栏（`http-job.*`）

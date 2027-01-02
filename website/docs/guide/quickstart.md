@@ -105,7 +105,7 @@ ateng:
   job:
     worker-group: orders        # 按业务微服务分组，@AtengJob 留空时自动继承
     schema:
-      auto-migrate: true        # 开发开箱自动建出 12 张表（V001+V002+V003）；生产无 DDL 权限请置为 false
+      auto-migrate: true        # 开发开箱自动建出 12 张表（V001..V004）；生产无 DDL 权限请置为 false
     scheduler:
       enabled: true             # 三正交角色开关，可任意独立组合
     worker:
@@ -117,7 +117,7 @@ ateng:
       enabled: true             # 含 Micrometer 时自动暴露 9 项 ateng.job.* 指标，无依赖零报错
 ```
 
-> 上述仅为开发起步最小片段。生产嵌入式集群、多数据源隔离、独立服务端四态轻鉴权（`ACCESS_TOKEN` / `STATIC_TOKEN` / `TRUSTED_HEADER`）、高并发虚拟线程与跨库云原生分布式集群等 **7 套复制即用完整配置模板**，请查阅 [全量配置参考与场景模板](../reference/configuration.md)。
+> 上述仅为开发起步最小片段。生产嵌入式集群、多数据源隔离、独立服务端五态轻鉴权（`ACCESS_TOKEN` / `STATIC_TOKEN` / `TRUSTED_HEADER` / `TRUSTED_HEADER_OR_ACCESS_TOKEN`）、高并发虚拟线程与跨库云原生分布式集群等 **7 套复制即用完整配置模板**，请查阅 [全量配置参考与场景模板](../reference/configuration.md)。
 
 ::: tip 集成避坑：限定宿主全局 `@RestControllerAdvice` 作用域
 AtengJob 内置的 `AdminExceptionHandler` 已通过 `assignableTypes = AdminApiControllerMarker.class` 与高优先级 `@Order(Ordered.HIGHEST_PRECEDENCE + 100)` 保护控制面 RFC 9457 `ProblemDetail` 响应，但若业务工程编写了带最高优先级的无范围 `@RestControllerAdvice`，仍可能拦截并改写控制面错误响应。建议始终按业务包显式限定宿主异常切面作用域：
@@ -157,7 +157,7 @@ public class HeartbeatReportJob {
 ## 3. 验证结果与预期落库形态
 
 1. **启动完成诊断摘要**：应用启动后控制台自动输出单行 `[AtengJob] 启动完成诊断摘要`（含 `nodeId`、`workerGroup`、`roles`、`dialect`、`claimStrategy`、`autoMigrate`、`registeredHandlers`、`authMode`、`basePath`）；若未配置控制台鉴权，会同步输出 `[AtengJob][SECURITY ADVISORY]` 安全提醒；
-2. **数据库自动初始化**：`ateng_job_schema_version` 依次写入 `V001`、`V002` 与 `V003` 的 64 位 SHA-256 校验和与 `success = 1`，自动创建全部 12 张 `ateng_job_*` 表（6 张核心调度表 + 2 张治理表 + 4 张工作流编排表）；
+2. **数据库自动初始化**：`ateng_job_schema_version` 依次写入 `V001`、`V002`、`V003` 与 `V004` 的 64 位 SHA-256 校验和与 `success = 1`，自动创建全部 12 张 `ateng_job_*` 表（6 张核心调度表 + 2 张治理表 + 4 张工作流编排表，并附加 V004 节点观测列与 `lease_owner` 索引）；
 3. **DB-Wins 自动建档与双通道日志**：`ateng_job_definition` 新增 `quickstart-heartbeat`（首次建档后重启不覆盖控制台在线改动），在控制台手动点击触发后不仅可实时追踪状态并一键直达 SSE 实时日志抽屉，宿主后台终端也会同步输出 `[AtengJob]` 生命周期与 `ctx.log()` 镜像日志；
 4. **测试延迟订单与 Schema 接口**：
 
