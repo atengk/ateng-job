@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 JAR_DIR="${SCRIPT_DIR}/target"
 resolve_jar() {
-  find "${JAR_DIR}" -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' 2>/dev/null | head -n 1 || true
+  ls -1t "${JAR_DIR}"/sample-embedded-cluster-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\.jar$/ && !/\.original$/ { if (!found) { print; found=1 } }' || true
 }
 JAR_PATH="$(resolve_jar)"
 if [ -z "${JAR_PATH}" ]; then

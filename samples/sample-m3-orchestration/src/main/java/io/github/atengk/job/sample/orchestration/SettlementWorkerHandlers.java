@@ -4,12 +4,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.FinalReportParams;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.SettlementPayoutParams;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -36,16 +37,21 @@ public class SettlementWorkerHandlers {
 
     private static final Logger log = LoggerFactory.getLogger(SettlementWorkerHandlers.class);
 
-    private final String nodeId;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
     private final OrchestrationFaultRegistry faultRegistry;
     private final ObjectMapper objectMapper;
 
-    public SettlementWorkerHandlers(@Value("${ateng.job.node-id:worker-settlement-1}") String nodeId,
+    public SettlementWorkerHandlers(ObjectProvider<JobEngineConfig> engineConfigProvider,
                                     OrchestrationFaultRegistry faultRegistry,
                                     ObjectMapper objectMapper) {
-        this.nodeId = nodeId;
+        this.engineConfigProvider = engineConfigProvider;
         this.faultRegistry = faultRegistry;
         this.objectMapper = objectMapper;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "unknown";
     }
 
     @AtengJob(
@@ -56,6 +62,7 @@ public class SettlementWorkerHandlers {
             defaultParams = "{\"batchId\":\"WF-SMALL-001\",\"totalAmount\":5000,\"channel\":\"SMALL_AUTO\"}"
     )
     public JobResult smallAutoSettle(JobContext context, SettlementPayoutParams params) {
+        String nodeId = resolveNodeId();
         String batchId = params != null && params.batchId() != null ? params.batchId() : "WF-SMALL-001";
         faultRegistry.recordExecution("task:small-auto-settle");
         String ref = "SML-" + batchId;
@@ -74,6 +81,7 @@ public class SettlementWorkerHandlers {
             defaultParams = "{\"batchId\":\"WF-FAST-001\",\"totalAmount\":120000,\"channel\":\"FAST_TRACK\"}"
     )
     public JobResult fastSettle(JobContext context, SettlementPayoutParams params) {
+        String nodeId = resolveNodeId();
         String batchId = params != null && params.batchId() != null ? params.batchId() : "WF-FAST-001";
         faultRegistry.recordExecution("task:fast-settle");
         String ref = "FST-" + batchId;
@@ -96,6 +104,7 @@ public class SettlementWorkerHandlers {
         long totalAmount = params != null ? params.totalAmount() : 250000L;
         String ticket = params != null && params.complianceTicket() != null ? params.complianceTicket() : "NONE";
 
+        String nodeId = resolveNodeId();
         int runs = faultRegistry.recordExecution("task:settlement-payout");
         context.logInfo("[settlement][" + nodeId + "] M3_WF_TRACE 开始资金拨付 batchId=" + batchId
                 + ", totalAmount=" + totalAmount + ", ticket=" + ticket + ", runs=" + runs);
@@ -138,6 +147,7 @@ public class SettlementWorkerHandlers {
                 params != null ? params.smallRef() : null,
                 "UNKNOWN");
 
+        String nodeId = resolveNodeId();
         int runs = faultRegistry.recordExecution("task:settlement-final-report");
         context.logInfo("[settlement][" + nodeId + "] M3_WF_TRACE 菱形汇聚清结算报告落盘 batchId=" + batchId
                 + ", totalAmount=" + totalAmount + ", activeRef=" + activeRef + ", runs=" + runs);

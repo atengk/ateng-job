@@ -4,12 +4,13 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.ComplianceReviewParams;
 import io.github.atengk.job.sample.orchestration.OrchestrationPayloads.RiskScoreParams;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -35,16 +36,21 @@ public class RiskWorkerHandlers {
 
     private static final Logger log = LoggerFactory.getLogger(RiskWorkerHandlers.class);
 
-    private final String nodeId;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
     private final OrchestrationFaultRegistry faultRegistry;
     private final ObjectMapper objectMapper;
 
-    public RiskWorkerHandlers(@Value("${ateng.job.node-id:worker-risk-1}") String nodeId,
+    public RiskWorkerHandlers(ObjectProvider<JobEngineConfig> engineConfigProvider,
                               OrchestrationFaultRegistry faultRegistry,
                               ObjectMapper objectMapper) {
-        this.nodeId = nodeId;
+        this.engineConfigProvider = engineConfigProvider;
         this.faultRegistry = faultRegistry;
         this.objectMapper = objectMapper;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "unknown";
     }
 
     @AtengJob(
@@ -59,6 +65,7 @@ public class RiskWorkerHandlers {
         long totalAmount = params != null ? params.totalAmount() : 250000L;
         boolean vip = params == null || params.vip();
 
+        String nodeId = resolveNodeId();
         int runs = faultRegistry.recordExecution("task:risk-score-eval");
         int riskScore = totalAmount >= 200000L ? 82 : (totalAmount >= 100000L ? 55 : 22);
         String level = riskScore >= 70 ? "HIGH" : "LOW";
@@ -90,6 +97,7 @@ public class RiskWorkerHandlers {
         int riskScore = params != null ? params.riskScore() : 82;
         String level = params != null && params.level() != null ? params.level() : "HIGH";
 
+        String nodeId = resolveNodeId();
         int runs = faultRegistry.recordExecution("task:risk-compliance-review");
         String ticket = "CMP-" + batchId;
         context.logInfo("[risk][" + nodeId + "] M3_WF_TRACE 深度合规复核通过 batchId=" + batchId

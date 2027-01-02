@@ -4,6 +4,7 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.model.EnqueueRequest;
 import io.github.atengk.job.core.model.JobExecution;
 import io.github.atengk.job.core.model.TriggerJobRequest;
+import io.github.atengk.job.engine.JobEngineConfig;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
@@ -41,19 +42,29 @@ public class DistributedDemoController {
 
     private final JobClient jobClient;
     private final ObjectProvider<DataSource> dataSourceProvider;
-    private final String nodeId;
-    private final String workerGroup;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
+    private final String fallbackWorkerGroup;
     private final AtomicInteger callbackCounter = new AtomicInteger(0);
     private final ConcurrentLinkedDeque<Map<String, Object>> recentCallbacks = new ConcurrentLinkedDeque<>();
 
     public DistributedDemoController(JobClient jobClient,
                                      ObjectProvider<DataSource> dataSourceProvider,
-                                     @Value("${ateng.job.node-id:worker-orders-1}") String nodeId,
-                                     @Value("${ateng.job.worker-group:orders}") String workerGroup) {
+                                     ObjectProvider<JobEngineConfig> engineConfigProvider,
+                                     @Value("${ateng.job.worker-group:orders}") String fallbackWorkerGroup) {
         this.jobClient = jobClient;
         this.dataSourceProvider = dataSourceProvider;
-        this.nodeId = nodeId;
-        this.workerGroup = workerGroup;
+        this.engineConfigProvider = engineConfigProvider;
+        this.fallbackWorkerGroup = fallbackWorkerGroup;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "";
+    }
+
+    private String resolveWorkerGroup() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.workerGroup() : fallbackWorkerGroup;
     }
 
     /**
@@ -62,8 +73,8 @@ public class DistributedDemoController {
     @GetMapping("/status")
     public Map<String, Object> status() {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("nodeId", nodeId);
-        result.put("workerGroup", workerGroup);
+        result.put("nodeId", resolveNodeId());
+        result.put("workerGroup", resolveWorkerGroup());
         result.put("hasDataSource", dataSourceProvider.getIfAvailable() != null);
         result.put("jobClientType", jobClient.getClass().getSimpleName());
         result.put("receivedCallbacks", callbackCounter.get());
@@ -84,7 +95,7 @@ public class DistributedDemoController {
         return Map.of(
                 "executionId", executionId,
                 "definitionKey", "order-fulfillment",
-                "enqueuedByNode", nodeId
+                "enqueuedByNode", resolveNodeId()
         );
     }
 
@@ -115,7 +126,7 @@ public class DistributedDemoController {
         return Map.of(
                 "executionId", executionId,
                 "definitionKey", "billing-reconcile",
-                "enqueuedByNode", nodeId
+                "enqueuedByNode", resolveNodeId()
         );
     }
 
@@ -149,9 +160,10 @@ public class DistributedDemoController {
             @RequestBody(required = false) Map<String, Object> payload,
             @RequestHeader(value = "X-Demo-Source", required = false) String sourceHeader) {
         int count = callbackCounter.incrementAndGet();
+        String activeNodeId = resolveNodeId();
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("seq", count);
-        record.put("nodeId", nodeId);
+        record.put("nodeId", activeNodeId);
         record.put("source", sourceHeader != null ? sourceHeader : "unknown");
         record.put("receivedAt", Instant.now().toString());
         record.put("payload", payload == null ? Map.of() : payload);
@@ -164,7 +176,7 @@ public class DistributedDemoController {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("code", 0);
         response.put("status", "ok");
-        response.put("nodeId", nodeId);
+        response.put("nodeId", activeNodeId);
         response.put("receivedCount", count);
         return response;
     }
@@ -175,7 +187,7 @@ public class DistributedDemoController {
     @GetMapping("/callbacks")
     public Map<String, Object> listCallbacks() {
         return Map.of(
-                "nodeId", nodeId,
+                "nodeId", resolveNodeId(),
                 "count", callbackCounter.get(),
                 "items", new ArrayList<>(recentCallbacks)
         );

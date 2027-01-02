@@ -47,7 +47,7 @@ public final class NodeIdentitySupport {
     /**
      * 按配置优先级与端口防撞契约解析最终节点标识。
      *
-     * @param configuredNodeId 显式配置的 {@code nodeId}（非空时原样裁剪返回）
+     * @param configuredNodeId 显式配置的 {@code nodeId}（非空时须无控制字符且长度 {@code <= 128}，裁剪后原样返回）
      * @param workerGroup      当前节点所属工作组（为空时回退 {@link WorkerGroup#DEFAULT_NAME}）
      * @param hostName         主机名（为空时自动探测本机主机名）
      * @param fixedWebPort     明确的固定 Web 监听端口（{@code 1..65535}）；非 Web 进程或随机端口传 {@code null}
@@ -57,8 +57,9 @@ public final class NodeIdentitySupport {
                                               String workerGroup,
                                               String hostName,
                                               Integer fixedWebPort) {
-        if (configuredNodeId != null && !configuredNodeId.isBlank()) {
-            return configuredNodeId.trim();
+        String explicit = validateExplicitNodeId(configuredNodeId);
+        if (explicit != null) {
+            return explicit;
         }
         String group = sanitizeToken(
                 (workerGroup == null || workerGroup.isBlank()) ? WorkerGroup.DEFAULT_NAME : workerGroup,
@@ -75,6 +76,48 @@ public final class NodeIdentitySupport {
         String randomSuffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String candidate = group + "@" + host + "-" + randomSuffix;
         return fitLengthWithStableHash(candidate, "-" + randomSuffix);
+    }
+
+    /**
+     * 校验可选显式 {@code nodeId}：先在裁剪前拦截控制字符/换行符，再校验裁剪后长度不超过
+     * {@link #MAX_NODE_ID_LENGTH}（与 {@code ateng_job_worker_node.node_id VARCHAR(128)} 对齐）。
+     *
+     * @param configuredNodeId 原始配置值（可为 {@code null} 或纯空格空白）
+     * @return 非空时返回裁剪后的合法 {@code nodeId}，为空白时返回 {@code null}
+     */
+    public static String validateExplicitNodeId(String configuredNodeId) {
+        if (configuredNodeId == null) {
+            return null;
+        }
+        rejectControlChars(configuredNodeId, "nodeId");
+        String trimmed = configuredNodeId.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > MAX_NODE_ID_LENGTH) {
+            throw new IllegalArgumentException(
+                    "nodeId 长度不能超过 " + MAX_NODE_ID_LENGTH + " 个字符（当前 " + trimmed.length() + "）");
+        }
+        return trimmed;
+    }
+
+    /**
+     * 拒绝字符串中包含任何 ISO 控制字符（含 {@code \r}、{@code \n}、{@code \t}、{@code \0} 与 DEL），
+     * 防止 HTTP 请求头/路径注入或脏标识写入数据库。
+     *
+     * @param value     待检文本（为 {@code null} 时跳过）
+     * @param fieldName 字段名称（用于异常消息定位）
+     */
+    public static void rejectControlChars(String value, String fieldName) {
+        if (value == null) {
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (Character.isISOControl(ch)) {
+                throw new IllegalArgumentException(fieldName + " 不允许包含控制字符或换行符");
+            }
+        }
     }
 
     /**

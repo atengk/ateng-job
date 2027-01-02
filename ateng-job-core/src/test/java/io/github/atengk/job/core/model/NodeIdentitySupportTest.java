@@ -3,6 +3,7 @@ package io.github.atengk.job.core.model;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * {@link NodeIdentitySupport} 默认节点标识防撞派生与运行环境元数据构造单元测试。
@@ -16,6 +17,22 @@ class NodeIdentitySupportTest {
     void respectsExplicitNodeIdAboveEverythingElse() {
         String id = NodeIdentitySupport.resolveDefaultNodeId("custom-pod-1", "order", "host-a", 8080);
         assertThat(id).isEqualTo("custom-pod-1");
+        String maxLen = "n".repeat(NodeIdentitySupport.MAX_NODE_ID_LENGTH);
+        assertThat(NodeIdentitySupport.resolveDefaultNodeId(maxLen, "order", "host-a", 8080)).isEqualTo(maxLen);
+    }
+
+    @Test
+    void rejectsOverlongOrControlCharExplicitNodeId() {
+        String tooLong = "n".repeat(NodeIdentitySupport.MAX_NODE_ID_LENGTH + 1);
+        assertThatThrownBy(() -> NodeIdentitySupport.resolveDefaultNodeId(tooLong, "order", "host-a", 8080))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("128");
+        assertThatThrownBy(() -> NodeIdentitySupport.resolveDefaultNodeId("node-1\r\n", "order", "host-a", 8080))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("控制字符");
+        assertThatThrownBy(() -> NodeIdentitySupport.resolveDefaultNodeId("\t", "order", "host-a", 8080))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("控制字符");
     }
 
     @Test

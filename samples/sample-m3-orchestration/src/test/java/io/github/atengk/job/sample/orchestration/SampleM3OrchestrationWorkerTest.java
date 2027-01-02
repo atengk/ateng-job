@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer;
 import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.handler.ShardingJobHandler;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.transport.http.HttpJobClient;
 import io.github.atengk.job.transport.http.HttpWorkflowClient;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,7 @@ class SampleM3OrchestrationWorkerTest {
                 HttpResponse<String> status = get(port, "/demo/status");
                 assertThat(status.statusCode()).isEqualTo(200);
                 assertThat(status.body())
+                        .contains("\"nodeId\":\"worker-etl-ut\"")
                         .contains("\"hasDataSource\":false")
                         .contains("\"workerGroup\":\"etl\"")
                         .contains("\"jobClientType\":\"HttpJobClient\"")
@@ -119,6 +121,25 @@ class SampleM3OrchestrationWorkerTest {
                 HttpResponse<String> reset = post(port, "/demo/counters/reset");
                 assertThat(reset.statusCode()).isEqualTo(200);
                 assertThat(reset.body()).contains("\"reset\":true");
+            }
+
+            // 4. 验证未配置 node-id 时 /demo/status 与引擎自动派生 nodeId 一致（不再为空或陈旧默认值）
+            try (ConfigurableApplicationContext autoEtlCtx = new SpringApplication(
+                    SampleM3OrchestrationApplication.class).run(
+                    "--server.port=0",
+                    "--spring.profiles.active=etl",
+                    "--ateng.job.worker-group=etl",
+                    "--ateng.job.remote.server-urls=" + hubUrl,
+                    "--ateng.job.remote.long-poll-wait=100ms",
+                    "--ateng.job.remote.auth.mode=NONE",
+                    "--ateng.job.worker.poll-min-backoff=100ms",
+                    "--ateng.job.worker.poll-max-backoff=200ms"
+            )) {
+                String derivedNodeId = autoEtlCtx.getBean(JobEngineConfig.class).nodeId();
+                assertThat(derivedNodeId).matches("etl@.+-[0-9a-f]{8}");
+                HttpResponse<String> status = get(localPort(autoEtlCtx), "/demo/status");
+                assertThat(status.statusCode()).isEqualTo(200);
+                assertThat(status.body()).contains("\"nodeId\":\"" + derivedNodeId + "\"");
             }
 
             assertThat(recordedPaths).contains("/internal/worker/handlers/register");

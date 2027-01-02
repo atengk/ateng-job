@@ -9,8 +9,11 @@ import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import org.springframework.core.env.MapPropertySource;
+
 import javax.sql.DataSource;
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -111,5 +114,40 @@ class DefaultNodeIdentityAutoConfigurationTest {
                     JobEngineConfig cfg = ctx.getBean(JobEngineConfig.class);
                     assertThat(cfg.nodeId()).isEqualTo("k8s-pod-abc");
                 });
+    }
+
+    @Test
+    void failsFastWhenExplicitNodeIdExceedsMaxLengthOrContainsControlChars() {
+        String overlong = "p".repeat(129);
+        new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(AtengJobAutoConfiguration.class))
+                .withUserConfiguration(TestDataSourceConfig.class)
+                .withPropertyValues(
+                        "server.port=8080",
+                        "ateng.job.node-id=" + overlong,
+                        "ateng.job.worker-group=order",
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false"
+                )
+                .run(ctx -> assertThat(ctx)
+                        .hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("128"));
+
+        new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(AtengJobAutoConfiguration.class))
+                .withUserConfiguration(TestDataSourceConfig.class)
+                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(
+                        new MapPropertySource("ctrl-node-id", Map.of("ateng.job.node-id", "embedded-node\n"))))
+                .withPropertyValues(
+                        "server.port=8080",
+                        "ateng.job.worker-group=order",
+                        "ateng.job.scheduler.enabled=false",
+                        "ateng.job.worker.enabled=false"
+                )
+                .run(ctx -> assertThat(ctx)
+                        .hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("控制字符"));
     }
 }

@@ -3,10 +3,11 @@ package io.github.atengk.job.sample.distributed;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -32,11 +33,16 @@ public class OrdersWorkerHandlers {
 
     private static final Logger log = LoggerFactory.getLogger(OrdersWorkerHandlers.class);
 
-    private final String nodeId;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
     private final AtomicInteger cacheVersion = new AtomicInteger(0);
 
-    public OrdersWorkerHandlers(@Value("${ateng.job.node-id:worker-orders-1}") String nodeId) {
-        this.nodeId = nodeId;
+    public OrdersWorkerHandlers(ObjectProvider<JobEngineConfig> engineConfigProvider) {
+        this.engineConfigProvider = engineConfigProvider;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "unknown";
     }
 
     @AtengJob(
@@ -55,6 +61,7 @@ public class OrdersWorkerHandlers {
                 ? params.channel()
                 : "web";
 
+        String nodeId = resolveNodeId();
         context.logInfo("[orders][" + nodeId + "] 开始履约订单 orderNo=" + orderNo
                 + ", batchSize=" + batchSize + ", channel=" + channel);
         // Logback MDC 桥接日志将自动附带 executionId/attempt 归口上报至中心云原生日志存储
@@ -72,6 +79,7 @@ public class OrdersWorkerHandlers {
             executionMode = ExecutionMode.BROADCAST
     )
     public JobResult refreshOrdersCache(JobContext context) {
+        String nodeId = resolveNodeId();
         int nextVersion = cacheVersion.incrementAndGet();
         context.logInfo("[broadcast][" + nodeId + "] 收到广播缓存刷新指令，本地缓存版本升级至 v" + nextVersion);
         log.info("订单本地缓存刷新成功: nodeId={}, cacheVersion=v{}", nodeId, nextVersion);

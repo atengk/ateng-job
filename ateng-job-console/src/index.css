@@ -703,6 +703,12 @@ html.dark .console-calendar-popup {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   overscroll-behavior: contain;
+  outline: none;
+}
+
+.console-table-scroll:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
 }
 
 @supports not (scrollbar-color: auto) {

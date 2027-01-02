@@ -4,6 +4,7 @@ import io.github.atengk.job.core.client.JobClient;
 import io.github.atengk.job.core.client.WorkflowClient;
 import io.github.atengk.job.core.http.HttpJobConfig;
 import io.github.atengk.job.core.http.HttpJobHandler;
+import io.github.atengk.job.core.model.JobInputValidator;
 import io.github.atengk.job.core.model.NodeIdentitySupport;
 import io.github.atengk.job.core.security.DnsResolver;
 import io.github.atengk.job.core.security.SsrfGuard;
@@ -378,7 +379,14 @@ public class AtengJobWorkerAutoConfiguration {
 
     static void validateNodeAndGroup(AtengJobWorkerProperties properties) {
         HttpPullTransportConfig.rejectControlChars(properties.getNodeId(), "ateng.job.node-id");
+        NodeIdentitySupport.validateExplicitNodeId(properties.getNodeId());
         HttpPullTransportConfig.rejectControlChars(properties.getWorkerGroup(), "ateng.job.worker-group");
+        String workerGroup = properties.getWorkerGroup();
+        if (workerGroup != null && workerGroup.trim().length() > JobInputValidator.MAX_WORKER_GROUP_LENGTH) {
+            throw new IllegalArgumentException(
+                    "ateng.job.worker-group 长度不能超过 " + JobInputValidator.MAX_WORKER_GROUP_LENGTH
+                            + " 个字符（当前 " + workerGroup.trim().length() + "）");
+        }
     }
 
     static String resolveServerUrls(List<String> rawEntries) {

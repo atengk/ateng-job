@@ -20,7 +20,8 @@ management:
 
 ateng:
   job:
-    node-id: ${ATENG_JOB_NODE_ID:worker-etl-1}
+    # 留空时按 <workerGroup>@<hostName>:<port> 自动防撞派生；容器编排场景可通过 ATENG_JOB_NODE_ID 显式指定
+    node-id: ${ATENG_JOB_NODE_ID:}
     worker-group: ${ATENG_JOB_WORKER_GROUP:etl}
     virtual-threads: ${ATENG_JOB_VIRTUAL_THREADS:false}
     remote:

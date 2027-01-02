@@ -23,7 +23,7 @@ services:
     volumes:
       - ./target:/app:ro
     working_dir: /app
-    command: ["sh", "-c", "JAR=$$(find /app -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
+    command: ["sh", "-c", "JAR=$$(ls -1t /app/sample-embedded-cluster-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\\.jar$$/ && !/\\.original$$/ { if (!found) { print; found=1 } }'); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
     environment:
       SERVER_PORT: "18101"
       ATENG_JOB_NODE_ID: cluster-node-1
@@ -41,7 +41,7 @@ services:
     volumes:
       - ./target:/app:ro
     working_dir: /app
-    command: ["sh", "-c", "JAR=$$(find /app -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
+    command: ["sh", "-c", "JAR=$$(ls -1t /app/sample-embedded-cluster-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\\.jar$$/ && !/\\.original$$/ { if (!found) { print; found=1 } }'); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
     environment:
       SERVER_PORT: "18102"
       ATENG_JOB_NODE_ID: cluster-node-2
@@ -59,7 +59,7 @@ services:
     volumes:
       - ./target:/app:ro
     working_dir: /app
-    command: ["sh", "-c", "JAR=$$(find /app -maxdepth 1 -name 'sample-embedded-cluster-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -n 1); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
+    command: ["sh", "-c", "JAR=$$(ls -1t /app/sample-embedded-cluster-*.jar 2>/dev/null | awk '!/-(sources|javadoc)\\.jar$$/ && !/\\.original$$/ { if (!found) { print; found=1 } }'); test -n \"$$JAR\" || { echo '请先执行 mvnw -pl samples/sample-embedded-cluster -am package -DskipTests' >&2; exit 1; }; exec java -Xms128m -Xmx256m -jar \"$$JAR\""]
     environment:
       SERVER_PORT: "18103"
       ATENG_JOB_NODE_ID: cluster-node-3

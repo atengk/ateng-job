@@ -3,10 +3,11 @@ package io.github.atengk.job.sample.distributed;
 import io.github.atengk.job.core.handler.JobContext;
 import io.github.atengk.job.core.model.ExecutionMode;
 import io.github.atengk.job.core.model.JobResult;
+import io.github.atengk.job.engine.JobEngineConfig;
 import io.github.atengk.job.spring.annotation.AtengJob;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -27,11 +28,16 @@ public class BillingWorkerHandlers {
 
     private static final Logger log = LoggerFactory.getLogger(BillingWorkerHandlers.class);
 
-    private final String nodeId;
+    private final ObjectProvider<JobEngineConfig> engineConfigProvider;
     private final AtomicInteger rateTableVersion = new AtomicInteger(0);
 
-    public BillingWorkerHandlers(@Value("${ateng.job.node-id:worker-billing-1}") String nodeId) {
-        this.nodeId = nodeId;
+    public BillingWorkerHandlers(ObjectProvider<JobEngineConfig> engineConfigProvider) {
+        this.engineConfigProvider = engineConfigProvider;
+    }
+
+    private String resolveNodeId() {
+        JobEngineConfig config = engineConfigProvider.getIfAvailable();
+        return config != null ? config.nodeId() : "unknown";
     }
 
     @AtengJob(
@@ -47,6 +53,7 @@ public class BillingWorkerHandlers {
         String accountDate = params != null ? params.accountDate() : "2026-12-30";
         String currency = params != null ? params.currency() : "CNY";
 
+        String nodeId = resolveNodeId();
         context.logInfo("[billing][" + nodeId + "] 启动日终账单对账 accountDate=" + accountDate + ", currency=" + currency);
         log.info("SLF4J-MDC 账务流水核对通过: nodeId={}, accountDate={}, currency={}", nodeId, accountDate, currency);
         Thread.sleep(80);
@@ -62,6 +69,7 @@ public class BillingWorkerHandlers {
             executionMode = ExecutionMode.BROADCAST
     )
     public JobResult refreshRateTable(JobContext context) {
+        String nodeId = resolveNodeId();
         int nextVersion = rateTableVersion.incrementAndGet();
         context.logInfo("[broadcast][" + nodeId + "] 费率表已刷新至 v" + nextVersion);
         return JobResult.ok("rate-v" + nextVersion + "@" + nodeId);
