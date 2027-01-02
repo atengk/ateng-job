@@ -1,4 +1,4 @@
-<mxfile host="app.diagrams.net" modified="2026-12-30T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+<mxfile host="app.diagrams.net" modified="2027-01-02T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
   <diagram id="m2-governance-architecture" name="M2 四大高频生产治理能力核心机制全景">
     <mxGraphModel dx="1440" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1420" pageHeight="790" background="#FFFFFF" math="0" shadow="0">
       <root>
@@ -121,13 +121,13 @@
         <mxCell id="q4-s2" value="&lt;b&gt;② 防 SSRF 拦截&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#be123c;&quot;&gt;禁环回/私网/元数据&lt;br&gt;每跳重定向复检 DNS&lt;br&gt;防 Rebinding&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#fff1f2;strokeColor=#e11d48;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#881337;" vertex="1" parent="q4">
           <mxGeometry x="182" y="56" width="138" height="92" as="geometry"/>
         </mxCell>
-        <mxCell id="q4-s3" value="&lt;b&gt;③ 密钥零落盘&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;${ENV_VAR} 运行期&lt;br&gt;内存解析替换&lt;br&gt;敏感头 *** 脱敏&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;" vertex="1" parent="q4">
+        <mxCell id="q4-s3" value="&lt;b&gt;③ 密钥零落盘&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;HTTP_SECRET_* 前缀&lt;br&gt;白名单内存解析&lt;br&gt;敏感头 *** 脱敏&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;" vertex="1" parent="q4">
           <mxGeometry x="348" y="56" width="132" height="92" as="geometry"/>
         </mxCell>
         <mxCell id="q4-s4" value="&lt;b&gt;④ 确定性断言&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#065f46;&quot;&gt;状态码区间校验&lt;br&gt;自研 JSONPath&lt;br&gt;10 类操作符&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#064e3b;" vertex="1" parent="q4">
           <mxGeometry x="508" y="56" width="126" height="92" as="geometry"/>
         </mxCell>
-        <mxCell id="q4-note" value="安全红线：命中 SSRF 拦截直接抛出不可重试 SSRF_BLOCKED 短路终态 · 响应体默认 1 MiB 硬上限防 OOM · 控制台提供结构化表单与原始 JSON 无损双向切换" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fdba74;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#9a3412;spacing=6;" vertex="1" parent="q4">
+        <mxCell id="q4-note" value="安全红线：命中 SSRF 拦截直接抛出不可重试 SSRF_BLOCKED 短路终态 · 仅允许 ATENG_JOB_HTTP_SECRET_* 前缀环境变量解析防任意泄露 · 响应体默认 1 MiB 硬上限防 OOM" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fdba74;strokeWidth=1.2;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#9a3412;spacing=6;" vertex="1" parent="q4">
           <mxGeometry x="22" y="182" width="612" height="72" as="geometry"/>
         </mxCell>
 

@@ -1,4 +1,4 @@
-<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+<mxfile host="app.diagrams.net" modified="2027-01-02T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
   <diagram id="v002-to-v003-upgrade-flow" name="V002 到 V003 零停机平滑升级与回滚流程">
     <mxGraphModel dx="1440" dy="760" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1420" pageHeight="660" background="#FFFFFF" math="0" shadow="0">
       <root>
@@ -70,7 +70,7 @@
         <mxCell id="rb-2" value="&lt;b&gt;2. 应用镜像 / JAR 直接回退至 0.2.x&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;0.2.x 仅校验 V001/V002 校验和并正常读写既有 8 张表，零冲突&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#fda4af;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#0f172a;spacing=6;" vertex="1" parent="box-rb">
           <mxGeometry x="20" y="110" width="432" height="54" as="geometry"/>
         </mxCell>
-        <mxCell id="rb-3" value="&lt;b&gt;3. 修复后二次前滚至 0.3.x 自动幂等跳过&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;ateng_job_schema_version 比对 V003 SHA-256 一致直接放行&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#10b981;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;spacing=6;" vertex="1" parent="box-rb">
+        <mxCell id="rb-3" value="&lt;b&gt;3. 修复后二次前滚至 0.3.x / 1.x 自动幂等跳过&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;ateng_job_schema_version 比对 V003 SHA-256 一致直接放行&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#ecfdf5;strokeColor=#10b981;strokeWidth=1.3;fontFamily=Microsoft YaHei;fontSize=10.5;fontColor=#065f46;spacing=6;" vertex="1" parent="box-rb">
           <mxGeometry x="20" y="176" width="432" height="54" as="geometry"/>
         </mxCell>
 

@@ -1,14 +1,14 @@
-<mxfile host="app.diagrams.net" modified="2026-12-31T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
-  <diagram id="hot-cold-storage" name="热冷物理分表、M2 治理表与 M3 工作流表全景架构（12 表 V003）">
+<mxfile host="app.diagrams.net" modified="2027-01-02T00:00:00.000Z" agent="ateng-job" version="24.0.0" type="device">
+  <diagram id="hot-cold-storage" name="热冷物理分表、M2 治理表与 M3 工作流表全景架构（12 表 V004）">
     <mxGraphModel dx="1440" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="960" background="#FFFFFF" math="0" shadow="0">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
-        <mxCell id="title" value="热冷物理分表、M2 治理表与 M3 工作流表全景架构（12 张 ateng_job_* 核心表 · V003）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="title" value="热冷物理分表、M2 治理表与 M3 工作流表全景架构（12 张 ateng_job_* 核心表 · V004）" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=19;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="60" y="16" width="1320" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="subtitle" value="UUIDv7 主键（VARCHAR(36)） · UTC 毫秒（BIGINT） · 布尔值（SMALLINT 0/1） · 支持 V001→V002→V003 零停机纯增量迁移" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="UUIDv7 主键（VARCHAR(36)） · UTC 毫秒（BIGINT） · 布尔值（SMALLINT 0/1） · 支持 V001→V002→V003→V004 零停机纯增量迁移" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Microsoft YaHei;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
           <mxGeometry x="60" y="54" width="1320" height="22" as="geometry"/>
         </mxCell>
 
@@ -30,7 +30,7 @@
           <mxGeometry x="492" y="96" width="400" height="318" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-active" value="&lt;b&gt;ateng_job_execution_active&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;仅存 PENDING / RUNNING（含 BROADCAST / SHARD_PARENT）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· id (UUIDv7) / definition_id / scheduled_at / attempt&lt;br&gt;· &lt;b&gt;active_biz_key_hash VARCHAR(64)&lt;/b&gt; 单列 UNIQUE&lt;br&gt;· &lt;b&gt;parent_execution_id / execution_kind&lt;/b&gt; [V003 配额计数]&lt;br&gt;· lease_owner / lease_until / target_node_id / version&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="hot-zone">
+        <mxCell id="t-active" value="&lt;b&gt;ateng_job_execution_active&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#c2410c;&quot;&gt;仅存 PENDING / RUNNING（含 BROADCAST / SHARD_PARENT）&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· id (UUIDv7) / definition_id / scheduled_at / attempt&lt;br&gt;· &lt;b&gt;active_biz_key_hash VARCHAR(64)&lt;/b&gt; 单列 UNIQUE&lt;br&gt;· &lt;b&gt;parent_execution_id / execution_kind&lt;/b&gt; [V003 配额计数]&lt;br&gt;· lease_owner [V004 索引] / lease_until / target_node_id&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="hot-zone">
           <mxGeometry x="22" y="42" width="356" height="190" as="geometry"/>
         </mxCell>
 
@@ -38,11 +38,11 @@
           <mxGeometry x="22" y="248" width="356" height="52" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-node" value="&lt;b&gt;ateng_job_worker_node&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;在线集群心跳与接入模式登记&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· node_id / worker_group / roles_mask / registered_handlers&lt;br&gt;· transport_mode（DIRECT_JDBC / HTTP_PULL）&lt;br&gt;· 非执行节点 max_concurrency=0 / OFFLINE 优雅注销&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+        <mxCell id="t-node" value="&lt;b&gt;ateng_job_worker_node&lt;/b&gt; &lt;font style=&quot;font-size:10px;color:#0369a1;&quot;&gt;[V004]&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;在线集群心跳、接入模式与离线观测&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.48;&quot;&gt;· node_id（端口防撞派生）/ worker_group / transport_mode&lt;br&gt;· &lt;b&gt;offline_reason / runtime_metadata&lt;/b&gt; [V004 观测]&lt;br&gt;· 离线默认保留 1h 自动清理 · 支持控制台一键清理&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.5;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
           <mxGeometry x="492" y="432" width="400" height="126" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-schema" value="&lt;b&gt;ateng_job_schema_version&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;V001 → V002 → V003（独立态可选 SERVER_AUTH_V001 单表） · 64 位 SHA-256 · 支持 auto-migrate=false&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
+        <mxCell id="t-schema" value="&lt;b&gt;ateng_job_schema_version&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#475569;&quot;&gt;V001 → V002 → V003 → V004 · SHA-256 校验&lt;br&gt;独立态可选 SERVER_AUTH_V001 单表 · 支持 auto-migrate=false&lt;/font&gt;" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;strokeWidth=1.4;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="1">
           <mxGeometry x="492" y="574" width="400" height="64" as="geometry"/>
         </mxCell>
 
@@ -51,7 +51,7 @@
           <mxGeometry x="992" y="96" width="412" height="542" as="geometry"/>
         </mxCell>
 
-        <mxCell id="t-exec" value="&lt;b&gt;ateng_job_execution&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;全量 6 态不可变历史冷表&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· execution_kind（STANDARD / BROADCAST_* / &lt;b&gt;SHARD_* / WORKFLOW_NODE&lt;/b&gt;）&lt;br&gt;· &lt;b&gt;output_json (≤64 KiB)&lt;/b&gt; / shard_index / shard_total [V003]&lt;br&gt;· &lt;b&gt;shard_dedup_key (UNIQUE)&lt;/b&gt; / resumed_from_execution_id [V003]&lt;br&gt;· parent_execution_id / root_execution_id / workflow_node_id&lt;br&gt;· 默认保留 30 天（500 条/批低冲击 Retention）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="cold-zone">
+        <mxCell id="t-exec" value="&lt;b&gt;ateng_job_execution&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px;color:#15803d;&quot;&gt;全量 6 态不可变历史冷表&lt;/font&gt;&lt;hr&gt;&lt;div align=&quot;left&quot; style=&quot;font-size:10px;line-height:1.45;&quot;&gt;· execution_kind（STANDARD / BROADCAST_* / &lt;b&gt;SHARD_* / WORKFLOW_NODE&lt;/b&gt;）&lt;br&gt;· &lt;b&gt;output_json (≤64 KiB)&lt;/b&gt; / shard_index / shard_total [V003]&lt;br&gt;· &lt;b&gt;shard_dedup_key (UNIQUE)&lt;/b&gt; / resumed_from_execution_id [V003]&lt;br&gt;· parent / root_execution_id / lease_owner [V004 索引]&lt;br&gt;· 默认保留 30 天（500 条/批低冲击 Retention）&lt;/div&gt;" style="rounded=1;arcSize=5;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;strokeWidth=1.6;fontFamily=Microsoft YaHei;fontSize=11.5;fontColor=#0f172a;spacing=8;" vertex="1" parent="cold-zone">
           <mxGeometry x="22" y="42" width="368" height="202" as="geometry"/>
         </mxCell>
 

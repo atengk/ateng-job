@@ -8,9 +8,10 @@ AtengJob 全形态坚守**零自建账号表与零自建 RBAC 表**原则，所�
 
 ```mermaid
 flowchart LR
-    subgraph Standalone["独立部署 ateng-job-server（四态轻鉴权）"]
+    subgraph Standalone["独立部署 ateng-job-server（五态轻鉴权）"]
         S1["浏览器 / API 调用方"] --> S2{"ATENG_JOB_SERVER_AUTH_MODE"}
         S2 -->|"ACCESS_TOKEN (默认推荐)"| S6["引导根令牌防锁死 +<br/>ateng_job_access_token SHA-256 直查<br/>(免重启签发 / 0 秒吊销 / 5 管理端点)"]
+        S2 -->|"TRUSTED_HEADER_OR_ACCESS_TOKEN"| S7["反代共享密钥不可逆分流<br/>(网关嵌入与独立托管令牌双通道并存)"]
         S2 -->|"STATIC_TOKEN (纯无表)"| S3["Bearer 令牌恒定时间比对<br/>(控制台内存令牌解锁)"]
         S2 -->|"TRUSTED_HEADER (企业 SSO)"| S4["Nginx / OAuth2 Proxy / Envoy<br/>X-Forwarded-* + 共享密钥校验"]
         S2 -->|"NONE (仅本地评估)"| S5["开放评估模式<br/>(启动安全告警横幅)"]
@@ -23,19 +24,20 @@ flowchart LR
     end
 
     S6 --> Core["AdminContextResolver<br/>6 项固定语义权限原子 +<br/>allowedWorkerGroups + TenantScope"]
+    S7 --> Core
     S3 --> Core
     S4 --> Core
     S5 --> Core
     E3 --> Core
     E4 --> Core
-    Core --> API["控制面 REST / SSE (55 通用 + 5 独立态)<br/>越权返回 RFC 9457 401 / 403"]
+    Core --> API["控制面 REST / SSE (58 通用 + 5 独立态)<br/>越权返回 RFC 9457 401 / 403"]
 ```
 
 ### 两种部署形态的认证与权限对照
 
 | 关注点 | 独立部署（`ateng-job-server`） | 嵌入式接入业务系统（`ateng-job-spring-boot-starter`） |
 | :--- | :--- | :--- |
-| **认证由谁完成** | 四态轻鉴权：`ACCESS_TOKEN`（推荐，引导根令牌 + 托管 `ajk_` 令牌）、`STATIC_TOKEN`（纯无表）、前置 SSO 网关（`TRUSTED_HEADER`）或 `NONE`（仅评估） | 直接复用宿主业务既有登录态（JWT / Session / Cookie / Sa-Token / Spring Security） |
+| **认证由谁完成** | 五态轻鉴权：`ACCESS_TOKEN`（推荐，引导根令牌 + 托管 `ajk_` 令牌）、`TRUSTED_HEADER_OR_ACCESS_TOKEN`（网关嵌入与直连令牌双通道复合模式）、`STATIC_TOKEN`（纯无表）、前置 SSO 网关（`TRUSTED_HEADER`）或 `NONE`（仅评估） | 直接复用宿主业务既有登录态（JWT / Session / Cookie / Sa-Token / Spring Security） |
 | **细粒度接口权限怎么接** | `ACCESS_TOKEN` 在控制台「访问令牌」页或 API 按 6 项权限与 `allowedWorkerGroups` 签发/在线编辑/0 秒吊销；`TRUSTED_HEADER` 由网关透传 `X-Forwarded-Permissions` 与 `X-Forwarded-Worker-Groups` | Spring Security 零代码 `authority-mappings` 配置，或实现 `AtengJobAuthProvider` 返回 `JobPrincipal` |
 | **浏览器控制台怎么登录** | `ACCESS_TOKEN` / `STATIC_TOKEN` 零 401 噪音直达**访问令牌解锁页**（默认仅存内存闭包，可选 `sessionStorage`；吊销/过期自动回落解锁页）；`TRUSTED_HEADER` 由前置 SSO 网关拦截登录；全模式顶栏自动呈现「只读」与工作组徽标 | 直接复用宿主登录页；跨源或统一门户嵌入使用 `@atengk/job-embed`（或 `/ateng-job/embed-sdk.js`）通过 `postMessage` 内存态注入与续期；全模式顶栏自动呈现「只读」与工作组徽标 |
 | **未配置鉴权时的安全提醒** | `NONE` 模式启动输出 `[SECURITY WARNING]` 横幅 | 回落 `AllowAllAtengJobAuthProvider` 时启动输出 `[AtengJob][SECURITY ADVISORY]` 告警 |
