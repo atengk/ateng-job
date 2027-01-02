@@ -26,7 +26,7 @@ ATENG_JOB_WAKEUP_REDIS_URI=redis://127.0.0.1:6379/0 \
 ATENG_JOB_LOG_CLICKHOUSE_ENABLED=true \
 ATENG_JOB_LOG_CLICKHOUSE_ENDPOINT=http://127.0.0.1:8123 \
 ATENG_JOB_EXPR_CEL_ENABLED=true \
-java -Dloader.path=./drivers,./plugins -jar ateng-job-server-1.0.0.jar
+java -Dloader.path=./drivers,./plugins -jar ateng-job-server-1.1.0.jar
 ```
 
 > 如需连接 MySQL 8 / MariaDB / 达梦 DM8 / 人大金仓 / Oracle 或外挂自定义 `SqlDialectProvider` / 三方扩展插件，可将对应 JAR 分别放入当前工作目录的 `./drivers`、`./plugins` 目录并以相对路径 `-Dloader.path=./drivers,./plugins` 启动（默认 ZIP 布局支持 `PropertiesLauncher`，容器镜像默认 `WORKDIR /app` 与 `LOADER_PATH=./drivers,./plugins` 保持完全一致）。

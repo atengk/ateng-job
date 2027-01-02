@@ -290,7 +290,7 @@ class AdminNodeControlPlaneTest {
 
         AdminContextResolver resolver = new AdminContextResolver(
                 new AllowAllAtengJobAuthProvider(), null, defStore);
-        return new AdminControlPlaneService(engine, resolver, "/ateng-job", "1.1.0-SNAPSHOT");
+        return new AdminControlPlaneService(engine, resolver, "/ateng-job", "1.1.0");
     }
 
     private static AdminRequestContext contextWith(EnumSet<JobPermission> perms, Set<String> groups) {

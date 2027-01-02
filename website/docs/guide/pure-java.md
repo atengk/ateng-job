@@ -14,7 +14,7 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
     <dependency>
       <groupId>io.github.atengk</groupId>
       <artifactId>ateng-job-bom</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -36,7 +36,7 @@ AtengJob 内核三模块（`ateng-job-core`、`ateng-job-storage-jdbc`、`ateng-
 
 ```kotlin [Gradle Kotlin DSL (build.gradle.kts)]
 dependencies {
-    implementation(platform("io.github.atengk:ateng-job-bom:1.0.0"))
+    implementation(platform("io.github.atengk:ateng-job-bom:1.1.0"))
     implementation("io.github.atengk:ateng-job-engine")
     implementation("io.github.atengk:ateng-job-storage-jdbc")
     // 按需引入目标数据库 JDBC 驱动
@@ -45,7 +45,7 @@ dependencies {
 
 ```groovy [Gradle Groovy (build.gradle)]
 dependencies {
-    implementation platform('io.github.atengk:ateng-job-bom:1.0.0')
+    implementation platform('io.github.atengk:ateng-job-bom:1.1.0')
     implementation 'io.github.atengk:ateng-job-engine'
     implementation 'io.github.atengk:ateng-job-storage-jdbc'
     // 按需引入目标数据库 JDBC 驱动

@@ -113,7 +113,7 @@ public final class AdminOpenApiDocumentBuilder {
                 .withObjectIndenter(lfIndenter)
                 .withArrayIndenter(lfIndenter);
         this.schemaGenerator = new VictoolsJobSchemaGenerator(this.objectMapper);
-        this.version = (version == null || version.isBlank()) ? "1.0.0" : version;
+        this.version = (version == null || version.isBlank()) ? "1.1.0" : version;
         this.tenantHeader = AdminContextResolver.validateTenantHeaderName(tenantHeader);
     }
 

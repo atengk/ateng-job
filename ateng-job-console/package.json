@@ -1,7 +1,7 @@
 {
   "name": "ateng-job-console",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "ateng-job React 19 可视化管理控制台（支持单 Jar 内置静态 SPA 与免登 iframe 嵌入）",
   "license": "Apache-2.0",
